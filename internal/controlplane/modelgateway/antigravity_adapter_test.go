@@ -618,11 +618,19 @@ func TestAWaitingRequestSeesTheQuotaWaitTheRefusedOneRecords(t *testing.T) {
 	call()
 	<-account.asked
 	call()
-	time.Sleep(300 * time.Millisecond)
+	waitForQueued(t, g.server, "acc_1", 1)
 	close(account.proceed)
 	wg.Wait()
 
 	assert.Equal(t, int32(1), first.Load(), "the waiting request does not go to the account that is used up")
+}
+
+// waitForQueued waits until n requests wait their turn on the account.
+func waitForQueued(t *testing.T, server *modelgateway.Server, account string, n int) {
+	t.Helper()
+
+	require.Eventually(t, func() bool { return server.AntigravityQueued(account) == n },
+		10*time.Second, time.Millisecond, "requests never queued on %s", account)
 }
 
 // Scenario (review of PR #1978): the queue of an account is full, and a request that waited its whole time is not
@@ -644,15 +652,49 @@ func TestAFullQueueAndAWaitTooLongAreAnsweredApart(t *testing.T) {
 	var wg sync.WaitGroup
 
 	// One runs and eight wait; the tenth is refused at once.
-	for range 9 {
+	wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
+
+	for range 8 {
 		wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
 	}
 
-	time.Sleep(500 * time.Millisecond)
+	waitForQueued(t, g.server, "acc_1", 8)
 
 	status, _, body := g.call(t, g.key, askFlash+`}`)
 	assert.Equal(t, http.StatusTooManyRequests, status)
 	assert.Contains(t, body, `"code":"queue_full"`)
+
+	close(release)
+	wg.Wait()
+}
+
+// Scenario (review of PR #1978): a request that waits its whole time for the account's place is answered 429
+// queue_timeout, which is not a full queue.
+func TestAWaitTooLongIsAnsweredQueueTimeout(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	backend, _ := cloudCode(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+
+		stream(geminiEvents...)(w, r)
+	})
+	g := newAntigravityGateway(t, backend, &googleAccount{})
+	g.server.SetAntigravityQueueWait(50 * time.Millisecond)
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
+	// The first holds the place: it is in the backend when the second asks.
+	require.Eventually(t, func() bool { return g.server.AntigravityHeld("acc_1") }, 10*time.Second, time.Millisecond)
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	assert.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Contains(t, body, `"code":"queue_timeout"`)
+	assert.NotContains(t, body, "queue_full")
 
 	close(release)
 	wg.Wait()

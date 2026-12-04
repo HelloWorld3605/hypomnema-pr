@@ -643,6 +643,7 @@ const (
 	ChatKindContinued ChatKind = "continued"
 	ChatKindCut       ChatKind = "cut"
 	ChatKindFailed    ChatKind = "failed"
+	ChatKindMcpApp    ChatKind = "mcp_app"
 	ChatKindStopped   ChatKind = "stopped"
 	ChatKindWake      ChatKind = "wake"
 )
@@ -659,6 +660,8 @@ func (e ChatKind) Valid() bool {
 	case ChatKindCut:
 		return true
 	case ChatKindFailed:
+		return true
+	case ChatKindMcpApp:
 		return true
 	case ChatKindStopped:
 		return true
@@ -1620,6 +1623,36 @@ const (
 func (e MachineProviderKind) Valid() bool {
 	switch e {
 	case Aws:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpEventsStatusState.
+const (
+	McpEventsStatusStateError       McpEventsStatusState = "error"
+	McpEventsStatusStateNoBot       McpEventsStatusState = "no_bot"
+	McpEventsStatusStateOff         McpEventsStatusState = "off"
+	McpEventsStatusStatePending     McpEventsStatusState = "pending"
+	McpEventsStatusStateSubscribed  McpEventsStatusState = "subscribed"
+	McpEventsStatusStateUnsupported McpEventsStatusState = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the McpEventsStatusState enum.
+func (e McpEventsStatusState) Valid() bool {
+	switch e {
+	case McpEventsStatusStateError:
+		return true
+	case McpEventsStatusStateNoBot:
+		return true
+	case McpEventsStatusStateOff:
+		return true
+	case McpEventsStatusStatePending:
+		return true
+	case McpEventsStatusStateSubscribed:
+		return true
+	case McpEventsStatusStateUnsupported:
 		return true
 	default:
 		return false
@@ -2823,6 +2856,78 @@ func (e TaskKind) Valid() bool {
 	case Narrow:
 		return true
 	case Quick:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskMessageMode.
+const (
+	TaskMessageModeAuto     TaskMessageMode = "auto"
+	TaskMessageModeFollowUp TaskMessageMode = "follow_up"
+	TaskMessageModeRestart  TaskMessageMode = "restart"
+	TaskMessageModeSteer    TaskMessageMode = "steer"
+)
+
+// Valid indicates whether the value is a known member of the TaskMessageMode enum.
+func (e TaskMessageMode) Valid() bool {
+	switch e {
+	case TaskMessageModeAuto:
+		return true
+	case TaskMessageModeFollowUp:
+		return true
+	case TaskMessageModeRestart:
+		return true
+	case TaskMessageModeSteer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskMessageSenderKind.
+const (
+	TaskMessageSenderCoordinator TaskMessageSenderKind = "coordinator"
+	TaskMessageSenderOwner       TaskMessageSenderKind = "owner"
+	TaskMessageSenderTask        TaskMessageSenderKind = "task"
+)
+
+// Valid indicates whether the value is a known member of the TaskMessageSenderKind enum.
+func (e TaskMessageSenderKind) Valid() bool {
+	switch e {
+	case TaskMessageSenderCoordinator:
+		return true
+	case TaskMessageSenderOwner:
+		return true
+	case TaskMessageSenderTask:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskMessageStatus.
+const (
+	TaskMessageAcked            TaskMessageStatus = "acked"
+	TaskMessagePending          TaskMessageStatus = "pending"
+	TaskMessagePromotedFollowUp TaskMessageStatus = "promoted_followup"
+	TaskMessageSent             TaskMessageStatus = "sent"
+	TaskMessageSuperseded       TaskMessageStatus = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the TaskMessageStatus enum.
+func (e TaskMessageStatus) Valid() bool {
+	switch e {
+	case TaskMessageAcked:
+		return true
+	case TaskMessagePending:
+		return true
+	case TaskMessagePromotedFollowUp:
+		return true
+	case TaskMessageSent:
+		return true
+	case TaskMessageSuperseded:
 		return true
 	default:
 		return false
@@ -5005,7 +5110,7 @@ type ChatGatewayKey struct {
 	Key string `json:"key"`
 }
 
-// ChatKind What a system message is: wake, a wake-up for an event of one of the chat's Runs; failed, pi's model call failed; stopped, the owner stopped the turn; approval, the coordinator is told the owner answered an Approval; artifact, an artifact a Bot showed, which its next revision updates; continued, the control plane restarted and woke the Bot to continue the turn the restart cut; cut, a restart cut the turn and it is not continued.
+// ChatKind What a system message is: wake, a wake-up for an event of one of the chat's Runs; failed, pi's model call failed; stopped, the owner stopped the turn; approval, the coordinator is told the owner answered an Approval; artifact, an artifact a Bot showed, which its next revision updates; continued, the control plane restarted and woke the Bot to continue the turn the restart cut; cut, a restart cut the turn and it is not continued; mcp_app, the app of a remote MCP server's tool a Bot called.
 type ChatKind string
 
 // ChatList defines model for ChatList.
@@ -5033,8 +5138,11 @@ type ChatMessage struct {
 	// EventSeq The event a wake-up reports.
 	EventSeq *int64 `json:"event_seq,omitempty"`
 
-	// Kind What a system message is: wake, a wake-up for an event of one of the chat's Runs; failed, pi's model call failed; stopped, the owner stopped the turn; approval, the coordinator is told the owner answered an Approval; artifact, an artifact a Bot showed, which its next revision updates; continued, the control plane restarted and woke the Bot to continue the turn the restart cut; cut, a restart cut the turn and it is not continued.
+	// Kind What a system message is: wake, a wake-up for an event of one of the chat's Runs; failed, pi's model call failed; stopped, the owner stopped the turn; approval, the coordinator is told the owner answered an Approval; artifact, an artifact a Bot showed, which its next revision updates; continued, the control plane restarted and woke the Bot to continue the turn the restart cut; cut, a restart cut the turn and it is not continued; mcp_app, the app of a remote MCP server's tool a Bot called.
 	Kind *ChatKind `json:"kind,omitempty"`
+
+	// McpApp Which remote MCP server's tool an app is of.
+	McpApp *MCPAppCard `json:"mcp_app,omitempty"`
 
 	// Parts A reply's text and thinking, or a tool's result; absent for owner and system messages.
 	Parts *[]ChatPart `json:"parts,omitempty"`
@@ -6933,6 +7041,71 @@ type LookRunStartedBy string
 // LookRunState held: every model of the explorer's chain had used up its limit; no scheduled look starts before held_until.
 type LookRunState string
 
+// MCPApp An app as kept in its chat: kept as long as the chat, with its page once by its digest.
+type MCPApp struct {
+	ChatId    string    `json:"chat_id"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Csp The origins an app's page declared it needs (MCP Apps' McpUiResourceCsp), each a plain https or wss origin; the frame's policy allows these and nothing else.
+	Csp MCPAppCSP `json:"csp"`
+
+	// FrameUrl The page's short-lived path on this server, for the src of its sandboxed frame.
+	FrameUrl string `json:"frame_url"`
+	Id       string `json:"id"`
+
+	// PrefersBorder Whether the page asked for a border; absent when it did not say.
+	PrefersBorder *bool `json:"prefers_border,omitempty"`
+
+	// ResourceUri The page's ui:// address on its server.
+	ResourceUri string `json:"resource_uri"`
+	Server      string `json:"server"`
+	Title       string `json:"title"`
+	Tool        string `json:"tool"`
+
+	// ToolInput The call's arguments.
+	ToolInput map[string]interface{} `json:"tool_input"`
+
+	// ToolResult The tool's result as the agent was answered, an MCP CallToolResult, credentials hidden.
+	ToolResult map[string]interface{} `json:"tool_result"`
+}
+
+// MCPAppCSP The origins an app's page declared it needs (MCP Apps' McpUiResourceCsp), each a plain https or wss origin; the frame's policy allows these and nothing else.
+type MCPAppCSP struct {
+	BaseUriDomains  []string `json:"base_uri_domains"`
+	ConnectDomains  []string `json:"connect_domains"`
+	FrameDomains    []string `json:"frame_domains"`
+	ResourceDomains []string `json:"resource_domains"`
+}
+
+// MCPAppCard Which remote MCP server's tool an app is of.
+type MCPAppCard struct {
+	Id string `json:"id"`
+
+	// Server The server's Connection label, mcp:<server>.
+	Server string `json:"server"`
+	Title  string `json:"title"`
+
+	// Tool The tool's own name on its server.
+	Tool string `json:"tool"`
+}
+
+// MCPAppToolCall defines model for MCPAppToolCall.
+type MCPAppToolCall struct {
+	Arguments *map[string]interface{} `json:"arguments,omitempty"`
+
+	// Name The tool's own name on the app's server.
+	Name string `json:"name"`
+}
+
+// MCPAppToolResult defines model for MCPAppToolResult.
+type MCPAppToolResult struct {
+	// Error Why the tool gave no result (a refusal, the server's error); absent when it gave one.
+	Error *string `json:"error,omitempty"`
+
+	// Result The tool's result, an MCP CallToolResult, credentials hidden; absent when it gave none.
+	Result *map[string]interface{} `json:"result,omitempty"`
+}
+
 // MachineProvider defines model for MachineProvider.
 type MachineProvider struct {
 	Id   string              `json:"id"`
@@ -6979,6 +7152,37 @@ type MainChatRequest struct {
 	Title    *string `json:"title,omitempty"`
 }
 
+// McpEventsStatus A remote MCP server's events (issue #1772, decision 20): the server is subscribed once a type, and each event it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat; unsupported does not offer events by webhook; subscribed is subscribed to the types events names, waking the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
+type McpEventsStatus struct {
+	// Bots The names of the Bots the server's events wake, as of the last pass: those given it in chats that have a main chat. The server holds one subscription a type, whichever Bots it wakes.
+	Bots []string `json:"bots"`
+
+	// Delivered The events that woke a Bot since the control plane started.
+	Delivered int `json:"delivered"`
+
+	// Events The event types subscribed to, by name.
+	Events []string `json:"events"`
+
+	// LastEventAt When the last event came; absent for none.
+	LastEventAt *time.Time `json:"last_event_at,omitempty"`
+
+	// On The owner's switch for the server's events; off for a new server.
+	On bool `json:"on"`
+
+	// Reason Why it has no Bot, is unsupported or failed; for a subscribed server, which types it refused and which Bots given it have no main chat to be woken in.
+	Reason *string `json:"reason,omitempty"`
+
+	// RefreshBefore When the first subscription ends unless it is refreshed, which it is before; absent for none.
+	RefreshBefore *time.Time `json:"refresh_before,omitempty"`
+
+	// Skipped The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups of a Bot by a server an hour; the next wake-up says how many.
+	Skipped int                  `json:"skipped"`
+	State   McpEventsStatusState `json:"state"`
+}
+
+// McpEventsStatusState defines model for McpEventsStatus.State.
+type McpEventsStatusState string
+
 // McpServerStatus A remote MCP server's status, for a Connection of kind mcp (issue #1772, decision 11); its address is the Connection's address. connected answered and listed its tools; needs_sign_in refused its credential (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken to, for the reason given.
 type McpServerStatus struct {
 	// Auth How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
@@ -6992,6 +7196,9 @@ type McpServerStatus struct {
 
 	// ConnectTimeoutSeconds How long a connect with its tool listing may take.
 	ConnectTimeoutSeconds int `json:"connect_timeout_seconds"`
+
+	// Events A remote MCP server's events (issue #1772, decision 20): the server is subscribed once a type, and each event it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat; unsupported does not offer events by webhook; subscribed is subscribed to the types events names, waking the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
+	Events *McpEventsStatus `json:"events,omitempty"`
 
 	// Headers The names of the headers it is sent with, such as Authorization. Their values are never answered.
 	Headers []string `json:"headers"`
@@ -7523,6 +7730,9 @@ type NewAccountConnection struct {
 
 	// DialAddress Where the address is dialed instead of its host's, as curl's --resolve (issue #850). Absent keeps the one the label has.
 	DialAddress *string `json:"dial_address,omitempty"`
+
+	// Events For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps the label's; a new server starts off.
+	Events *bool `json:"events,omitempty"`
 
 	// Headers For an MCP server (issue #1772): the headers it is sent with, such as Authorization, kept in the vault. Absent keeps the ones the label has; an empty object clears them.
 	Headers *map[string]string `json:"headers,omitempty"`
@@ -8799,6 +9009,13 @@ type SecretValue struct {
 	Values map[string]string `json:"values"`
 }
 
+// SendTaskMessageRequest defines model for SendTaskMessageRequest.
+type SendTaskMessageRequest struct {
+	Body        string           `json:"body"`
+	ClientMsgId *string          `json:"client_msg_id,omitempty"`
+	Mode        *TaskMessageMode `json:"mode,omitempty"`
+}
+
 // SetupChange A change of a Bot or a profile the main Bot made from a chat.
 type SetupChange struct {
 	Action SetupChangeAction `json:"action"`
@@ -9468,6 +9685,32 @@ type TaskKind string
 type TaskList struct {
 	Data []Task `json:"data"`
 }
+
+// TaskMessage defines model for TaskMessage.
+type TaskMessage struct {
+	AckedAt     *time.Time            `json:"acked_at,omitempty"`
+	Body        string                `json:"body"`
+	ClientMsgId *string               `json:"client_msg_id,omitempty"`
+	CreatedAt   time.Time             `json:"created_at"`
+	DispatchId  *string               `json:"dispatch_id,omitempty"`
+	FollowUpId  *string               `json:"follow_up_id,omitempty"`
+	Id          string                `json:"id"`
+	Mode        TaskMessageMode       `json:"mode"`
+	SenderId    *string               `json:"sender_id,omitempty"`
+	SenderKind  TaskMessageSenderKind `json:"sender_kind"`
+	Seq         int64                 `json:"seq"`
+	Status      TaskMessageStatus     `json:"status"`
+	TaskId      string                `json:"task_id"`
+}
+
+// TaskMessageMode defines model for TaskMessageMode.
+type TaskMessageMode string
+
+// TaskMessageSenderKind defines model for TaskMessageSenderKind.
+type TaskMessageSenderKind string
+
+// TaskMessageStatus defines model for TaskMessageStatus.
+type TaskMessageStatus string
 
 // TaskStatus defines model for TaskStatus.
 type TaskStatus string
@@ -10715,6 +10958,9 @@ type IntegrationID = string
 // LarkChannelName defines model for LarkChannelName.
 type LarkChannelName = string
 
+// MCPAppID defines model for MCPAppID.
+type MCPAppID = string
+
 // MeetingID defines model for MeetingID.
 type MeetingID = string
 
@@ -11508,6 +11754,9 @@ type OpenMainChatJSONRequestBody = MainChatRequest
 // UpdateChatJSONRequestBody defines body for UpdateChat for application/json ContentType.
 type UpdateChatJSONRequestBody = ChatChange
 
+// CallMCPAppToolJSONRequestBody defines body for CallMCPAppTool for application/json ContentType.
+type CallMCPAppToolJSONRequestBody = MCPAppToolCall
+
 // SendChatMessageJSONRequestBody defines body for SendChatMessage for application/json ContentType.
 type SendChatMessageJSONRequestBody = NewChatMessage
 
@@ -11822,6 +12071,9 @@ type SetSkillEveryoneJSONRequestBody = SkillEveryone
 
 // FollowUpTaskJSONRequestBody defines body for FollowUpTask for application/json ContentType.
 type FollowUpTaskJSONRequestBody = NewFollowUp
+
+// SendTaskMessageJSONRequestBody defines body for SendTaskMessage for application/json ContentType.
+type SendTaskMessageJSONRequestBody = SendTaskMessageRequest
 
 // MakeVideoJSONRequestBody defines body for MakeVideo for application/json ContentType.
 type MakeVideoJSONRequestBody = VideoMake
@@ -12902,6 +13154,31 @@ type ClientInterface interface {
 	// Corresponds with GET /chats/{chat_id}/gateway-key (the `GetChatGatewayKey` operationId).
 	GetChatGatewayKey(ctx context.Context, chatId ChatID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetMCPApp An MCP app shown in the chat, and the address its page loads from (owner only)
+	//
+	// The app of a remote MCP server's tool a Bot called in this chat (issue #1772, decision 19): the call's arguments and result, the origins its page declared, and frame_url, a short-lived address under /api/v1/mcp-app-frames/ that serves the page to its sandboxed frame, which sends no sign-in, with a sandboxing Content-Security-Policy made from those origins. The address lasts an hour after its last use.
+	//
+	// Corresponds with GET /chats/{chat_id}/mcp-apps/{mcp_app_id} (the `GetMCPApp` operationId).
+	GetMCPApp(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CallMCPAppToolWithBody Run a tool of an MCP app's server for its page (owner only)
+	//
+	// The page's tools/call (MCP Apps): the control plane calls the tool as the chat's Bot, with the credential the vault keeps, once the owner's answer for it lets it (allow runs it, ask waits on his approval card in this chat, never refuses it), and only a tool of the app's own server that the Bot may use, that the Connection's include and exclude lists give, and whose visibility names the app. A tool it may not call is 404; a call that did not run or failed answers error.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call (the `CallMCPAppTool` operationId).
+	CallMCPAppToolWithBody(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CallMCPAppTool Run a tool of an MCP app's server for its page (owner only)
+	//
+	// The page's tools/call (MCP Apps): the control plane calls the tool as the chat's Bot, with the credential the vault keeps, once the owner's answer for it lets it (allow runs it, ask waits on his approval card in this chat, never refuses it), and only a tool of the app's own server that the Bot may use, that the Connection's include and exclude lists give, and whose visibility names the app. A tool it may not call is 404; a call that did not run or failed answers error.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call (the `CallMCPAppTool` operationId).
+	CallMCPAppTool(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, body CallMCPAppToolJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListChatMessages A chat's messages after a cursor, oldest first; optionally wait for the next one
 	//
 	// With after, the messages that follow that seq; with before, the newest messages older than it, so a chat is read from its end a page at a time (issue #502).
@@ -13422,7 +13699,7 @@ type ClientInterface interface {
 
 	// SetGatewayAntigravityModeWithBody Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -13431,7 +13708,7 @@ type ClientInterface interface {
 
 	// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -15604,6 +15881,24 @@ type ClientInterface interface {
 	// Corresponds with POST /tasks/{task_id}/follow-ups (the `FollowUpTask` operationId).
 	FollowUpTask(ctx context.Context, taskId TaskID, body FollowUpTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SendTaskMessageWithBody Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	//
+	// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+	SendTaskMessageWithBody(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SendTaskMessage Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	//
+	// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+	SendTaskMessage(ctx context.Context, taskId TaskID, body SendTaskMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	//
 	// A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
@@ -17592,6 +17887,61 @@ func (c *Client) GetChatGatewayKey(ctx context.Context, chatId ChatID, reqEditor
 	return c.Client.Do(req)
 }
 
+// GetMCPApp An MCP app shown in the chat, and the address its page loads from (owner only)
+//
+// The app of a remote MCP server's tool a Bot called in this chat (issue #1772, decision 19): the call's arguments and result, the origins its page declared, and frame_url, a short-lived address under /api/v1/mcp-app-frames/ that serves the page to its sandboxed frame, which sends no sign-in, with a sandboxing Content-Security-Policy made from those origins. The address lasts an hour after its last use.
+//
+// Corresponds with GET /chats/{chat_id}/mcp-apps/{mcp_app_id} (the `GetMCPApp` operationId).
+func (c *Client) GetMCPApp(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMCPAppRequest(c.Server, chatId, mcpAppId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CallMCPAppToolWithBody Run a tool of an MCP app's server for its page (owner only)
+//
+// The page's tools/call (MCP Apps): the control plane calls the tool as the chat's Bot, with the credential the vault keeps, once the owner's answer for it lets it (allow runs it, ask waits on his approval card in this chat, never refuses it), and only a tool of the app's own server that the Bot may use, that the Connection's include and exclude lists give, and whose visibility names the app. A tool it may not call is 404; a call that did not run or failed answers error.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call (the `CallMCPAppTool` operationId).
+func (c *Client) CallMCPAppToolWithBody(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCallMCPAppToolRequestWithBody(c.Server, chatId, mcpAppId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CallMCPAppTool Run a tool of an MCP app's server for its page (owner only)
+//
+// The page's tools/call (MCP Apps): the control plane calls the tool as the chat's Bot, with the credential the vault keeps, once the owner's answer for it lets it (allow runs it, ask waits on his approval card in this chat, never refuses it), and only a tool of the app's own server that the Bot may use, that the Connection's include and exclude lists give, and whose visibility names the app. A tool it may not call is 404; a call that did not run or failed answers error.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call (the `CallMCPAppTool` operationId).
+func (c *Client) CallMCPAppTool(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, body CallMCPAppToolJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCallMCPAppToolRequest(c.Server, chatId, mcpAppId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListChatMessages A chat's messages after a cursor, oldest first; optionally wait for the next one
 //
 // With after, the messages that follow that seq; with before, the newest messages older than it, so a chat is read from its end a page at a time (issue #502).
@@ -18832,7 +19182,7 @@ func (c *Client) SetGatewayEgressProvider(ctx context.Context, provider string, 
 
 // SetGatewayAntigravityModeWithBody Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18851,7 +19201,7 @@ func (c *Client) SetGatewayAntigravityModeWithBody(ctx context.Context, provider
 
 // SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -23974,6 +24324,44 @@ func (c *Client) FollowUpTask(ctx context.Context, taskId TaskID, body FollowUpT
 	return c.Client.Do(req)
 }
 
+// SendTaskMessageWithBody Send a message to a Task's worker, steering it live while running or queuing a follow-up
+//
+// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+func (c *Client) SendTaskMessageWithBody(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSendTaskMessageRequestWithBody(c.Server, taskId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SendTaskMessage Send a message to a Task's worker, steering it live while running or queuing a follow-up
+//
+// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+func (c *Client) SendTaskMessage(ctx context.Context, taskId TaskID, body SendTaskMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSendTaskMessageRequest(c.Server, taskId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ReopenTask Give a failed Task, or one waiting for a login, a new start
 //
 // A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
@@ -27510,6 +27898,101 @@ func NewGetChatGatewayKeyRequest(server string, chatId ChatID) (*http.Request, e
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewGetMCPAppRequest constructs an http.Request for the GetMCPApp method
+func NewGetMCPAppRequest(server string, chatId ChatID, mcpAppId MCPAppID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "chat_id", chatId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "mcp_app_id", mcpAppId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/chats/%s/mcp-apps/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCallMCPAppToolRequest calls the generic CallMCPAppTool builder with application/json body
+func NewCallMCPAppToolRequest(server string, chatId ChatID, mcpAppId MCPAppID, body CallMCPAppToolJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCallMCPAppToolRequestWithBody(server, chatId, mcpAppId, "application/json", bodyReader)
+}
+
+// NewCallMCPAppToolRequestWithBody constructs an http.Request for the CallMCPAppTool method, with any body, and a specified content type
+func NewCallMCPAppToolRequestWithBody(server string, chatId ChatID, mcpAppId MCPAppID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "chat_id", chatId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "mcp_app_id", mcpAppId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/chats/%s/mcp-apps/%s/tools/call", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -39937,6 +40420,53 @@ func NewFollowUpTaskRequestWithBody(server string, taskId TaskID, contentType st
 	return req, nil
 }
 
+// NewSendTaskMessageRequest calls the generic SendTaskMessage builder with application/json body
+func NewSendTaskMessageRequest(server string, taskId TaskID, body SendTaskMessageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSendTaskMessageRequestWithBody(server, taskId, "application/json", bodyReader)
+}
+
+// NewSendTaskMessageRequestWithBody constructs an http.Request for the SendTaskMessage method, with any body, and a specified content type
+func NewSendTaskMessageRequestWithBody(server string, taskId TaskID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/messages", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewReopenTaskRequest constructs an http.Request for the ReopenTask method
 func NewReopenTaskRequest(server string, taskId TaskID) (*http.Request, error) {
 	var err error
@@ -41671,6 +42201,33 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /chats/{chat_id}/gateway-key (the `GetChatGatewayKey` operationId).
 	GetChatGatewayKeyWithResponse(ctx context.Context, chatId ChatID, reqEditors ...RequestEditorFn) (*GetChatGatewayKeyResponse, error)
 
+	// GetMCPAppWithResponse An MCP app shown in the chat, and the address its page loads from (owner only)
+	//
+	// The app of a remote MCP server's tool a Bot called in this chat (issue #1772, decision 19): the call's arguments and result, the origins its page declared, and frame_url, a short-lived address under /api/v1/mcp-app-frames/ that serves the page to its sandboxed frame, which sends no sign-in, with a sandboxing Content-Security-Policy made from those origins. The address lasts an hour after its last use.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /chats/{chat_id}/mcp-apps/{mcp_app_id} (the `GetMCPApp` operationId).
+	GetMCPAppWithResponse(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, reqEditors ...RequestEditorFn) (*GetMCPAppResponse, error)
+
+	// CallMCPAppToolWithBodyWithResponse Run a tool of an MCP app's server for its page (owner only)
+	//
+	// The page's tools/call (MCP Apps): the control plane calls the tool as the chat's Bot, with the credential the vault keeps, once the owner's answer for it lets it (allow runs it, ask waits on his approval card in this chat, never refuses it), and only a tool of the app's own server that the Bot may use, that the Connection's include and exclude lists give, and whose visibility names the app. A tool it may not call is 404; a call that did not run or failed answers error.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call (the `CallMCPAppTool` operationId).
+	CallMCPAppToolWithBodyWithResponse(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallMCPAppToolResponse, error)
+
+	// CallMCPAppToolWithResponse Run a tool of an MCP app's server for its page (owner only)
+	//
+	// The page's tools/call (MCP Apps): the control plane calls the tool as the chat's Bot, with the credential the vault keeps, once the owner's answer for it lets it (allow runs it, ask waits on his approval card in this chat, never refuses it), and only a tool of the app's own server that the Bot may use, that the Connection's include and exclude lists give, and whose visibility names the app. A tool it may not call is 404; a call that did not run or failed answers error.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call (the `CallMCPAppTool` operationId).
+	CallMCPAppToolWithResponse(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, body CallMCPAppToolJSONRequestBody, reqEditors ...RequestEditorFn) (*CallMCPAppToolResponse, error)
+
 	// ListChatMessagesWithResponse A chat's messages after a cursor, oldest first; optionally wait for the next one
 	//
 	// With after, the messages that follow that seq; with before, the newest messages older than it, so a chat is read from its end a page at a time (issue #502).
@@ -42247,7 +42804,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetGatewayAntigravityModeWithBodyWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -42256,7 +42813,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetGatewayAntigravityModeWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -44684,6 +45241,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /tasks/{task_id}/follow-ups (the `FollowUpTask` operationId).
 	FollowUpTaskWithResponse(ctx context.Context, taskId TaskID, body FollowUpTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*FollowUpTaskResponse, error)
+
+	// SendTaskMessageWithBodyWithResponse Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	//
+	// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+	SendTaskMessageWithBodyWithResponse(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SendTaskMessageResponse, error)
+
+	// SendTaskMessageWithResponse Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	//
+	// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+	SendTaskMessageWithResponse(ctx context.Context, taskId TaskID, body SendTaskMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*SendTaskMessageResponse, error)
 
 	// ReopenTaskWithResponse Give a failed Task, or one waiting for a login, a new start
 	//
@@ -48368,6 +48943,102 @@ func (r GetChatGatewayKeyResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetChatGatewayKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetMCPAppResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MCPApp
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetMCPAppResponse) GetJSON200() *MCPApp {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetMCPAppResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetMCPAppResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMCPAppResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMCPAppResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetMCPAppResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CallMCPAppToolResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MCPAppToolResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CallMCPAppToolResponse) GetJSON200() *MCPAppToolResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CallMCPAppToolResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CallMCPAppToolResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CallMCPAppToolResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CallMCPAppToolResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CallMCPAppToolResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -60794,6 +61465,54 @@ func (r FollowUpTaskResponse) ContentType() string {
 	return ""
 }
 
+type SendTaskMessageResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *TaskMessage
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r SendTaskMessageResponse) GetJSON201() *TaskMessage {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SendTaskMessageResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SendTaskMessageResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SendTaskMessageResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SendTaskMessageResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SendTaskMessageResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ReopenTaskResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -63185,6 +63904,51 @@ func (c *ClientWithResponses) GetChatGatewayKeyWithResponse(ctx context.Context,
 	return ParseGetChatGatewayKeyResponse(rsp)
 }
 
+// GetMCPAppWithResponse An MCP app shown in the chat, and the address its page loads from (owner only)
+//
+// The app of a remote MCP server's tool a Bot called in this chat (issue #1772, decision 19): the call's arguments and result, the origins its page declared, and frame_url, a short-lived address under /api/v1/mcp-app-frames/ that serves the page to its sandboxed frame, which sends no sign-in, with a sandboxing Content-Security-Policy made from those origins. The address lasts an hour after its last use.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /chats/{chat_id}/mcp-apps/{mcp_app_id} (the `GetMCPApp` operationId).
+func (c *ClientWithResponses) GetMCPAppWithResponse(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, reqEditors ...RequestEditorFn) (*GetMCPAppResponse, error) {
+	rsp, err := c.GetMCPApp(ctx, chatId, mcpAppId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMCPAppResponse(rsp)
+}
+
+// CallMCPAppToolWithBodyWithResponse Run a tool of an MCP app's server for its page (owner only)
+//
+// The page's tools/call (MCP Apps): the control plane calls the tool as the chat's Bot, with the credential the vault keeps, once the owner's answer for it lets it (allow runs it, ask waits on his approval card in this chat, never refuses it), and only a tool of the app's own server that the Bot may use, that the Connection's include and exclude lists give, and whose visibility names the app. A tool it may not call is 404; a call that did not run or failed answers error.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call (the `CallMCPAppTool` operationId).
+func (c *ClientWithResponses) CallMCPAppToolWithBodyWithResponse(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallMCPAppToolResponse, error) {
+	rsp, err := c.CallMCPAppToolWithBody(ctx, chatId, mcpAppId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCallMCPAppToolResponse(rsp)
+}
+
+// CallMCPAppToolWithResponse Run a tool of an MCP app's server for its page (owner only)
+//
+// The page's tools/call (MCP Apps): the control plane calls the tool as the chat's Bot, with the credential the vault keeps, once the owner's answer for it lets it (allow runs it, ask waits on his approval card in this chat, never refuses it), and only a tool of the app's own server that the Bot may use, that the Connection's include and exclude lists give, and whose visibility names the app. A tool it may not call is 404; a call that did not run or failed answers error.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call (the `CallMCPAppTool` operationId).
+func (c *ClientWithResponses) CallMCPAppToolWithResponse(ctx context.Context, chatId ChatID, mcpAppId MCPAppID, body CallMCPAppToolJSONRequestBody, reqEditors ...RequestEditorFn) (*CallMCPAppToolResponse, error) {
+	rsp, err := c.CallMCPAppTool(ctx, chatId, mcpAppId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCallMCPAppToolResponse(rsp)
+}
+
 // ListChatMessagesWithResponse A chat's messages after a cursor, oldest first; optionally wait for the next one
 //
 // With after, the messages that follow that seq; with before, the newest messages older than it, so a chat is read from its end a page at a time (issue #502).
@@ -64193,7 +64957,7 @@ func (c *ClientWithResponses) SetGatewayEgressProviderWithResponse(ctx context.C
 
 // SetGatewayAntigravityModeWithBodyWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -64208,7 +64972,7 @@ func (c *ClientWithResponses) SetGatewayAntigravityModeWithBodyWithResponse(ctx 
 
 // SetGatewayAntigravityModeWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -68407,6 +69171,36 @@ func (c *ClientWithResponses) FollowUpTaskWithResponse(ctx context.Context, task
 	return ParseFollowUpTaskResponse(rsp)
 }
 
+// SendTaskMessageWithBodyWithResponse Send a message to a Task's worker, steering it live while running or queuing a follow-up
+//
+// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+func (c *ClientWithResponses) SendTaskMessageWithBodyWithResponse(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SendTaskMessageResponse, error) {
+	rsp, err := c.SendTaskMessageWithBody(ctx, taskId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSendTaskMessageResponse(rsp)
+}
+
+// SendTaskMessageWithResponse Send a message to a Task's worker, steering it live while running or queuing a follow-up
+//
+// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+func (c *ClientWithResponses) SendTaskMessageWithResponse(ctx context.Context, taskId TaskID, body SendTaskMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*SendTaskMessageResponse, error) {
+	rsp, err := c.SendTaskMessage(ctx, taskId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSendTaskMessageResponse(rsp)
+}
+
 // ReopenTaskWithResponse Give a failed Task, or one waiting for a login, a new start
 //
 // A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
@@ -71178,6 +71972,72 @@ func ParseGetChatGatewayKeyResponse(rsp *http.Response) (*GetChatGatewayKeyRespo
 			headers.CacheControl = &value
 		}
 		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetMCPAppResponse parses an HTTP response from a GetMCPAppWithResponse call
+func ParseGetMCPAppResponse(rsp *http.Response) (*GetMCPAppResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMCPAppResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MCPApp
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCallMCPAppToolResponse parses an HTTP response from a CallMCPAppToolWithResponse call
+func ParseCallMCPAppToolResponse(rsp *http.Response) (*CallMCPAppToolResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CallMCPAppToolResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MCPAppToolResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
 	}
 
 	return response, nil
@@ -79766,6 +80626,39 @@ func ParseFollowUpTaskResponse(rsp *http.Response) (*FollowUpTaskResponse, error
 	return response, nil
 }
 
+// ParseSendTaskMessageResponse parses an HTTP response from a SendTaskMessageWithResponse call
+func ParseSendTaskMessageResponse(rsp *http.Response) (*SendTaskMessageResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SendTaskMessageResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest TaskMessage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseReopenTaskResponse parses an HTTP response from a ReopenTaskWithResponse call
 func ParseReopenTaskResponse(rsp *http.Response) (*ReopenTaskResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -80611,6 +81504,12 @@ type ServerInterface interface {
 	// GetChatGatewayKey The model gateway's key of the chat's running pi
 	// (GET /chats/{chat_id}/gateway-key)
 	GetChatGatewayKey(w http.ResponseWriter, r *http.Request, chatId ChatID)
+	// GetMCPApp An MCP app shown in the chat, and the address its page loads from (owner only)
+	// (GET /chats/{chat_id}/mcp-apps/{mcp_app_id})
+	GetMCPApp(w http.ResponseWriter, r *http.Request, chatId ChatID, mcpAppId MCPAppID)
+	// CallMCPAppTool Run a tool of an MCP app's server for its page (owner only)
+	// (POST /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call)
+	CallMCPAppTool(w http.ResponseWriter, r *http.Request, chatId ChatID, mcpAppId MCPAppID)
 	// ListChatMessages A chat's messages after a cursor, oldest first; optionally wait for the next one
 	// (GET /chats/{chat_id}/messages)
 	ListChatMessages(w http.ResponseWriter, r *http.Request, chatId ChatID, params ListChatMessagesParams)
@@ -81400,6 +82299,9 @@ type ServerInterface interface {
 	// FollowUpTask Ask more of a Task's worker that finished or waits at a gate, which continues its own conversation
 	// (POST /tasks/{task_id}/follow-ups)
 	FollowUpTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
+	// SendTaskMessage Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	// (POST /tasks/{task_id}/messages)
+	SendTaskMessage(w http.ResponseWriter, r *http.Request, taskId TaskID)
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	// (POST /tasks/{task_id}/reopen)
 	ReopenTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
@@ -83419,6 +84321,76 @@ func (siw *ServerInterfaceWrapper) GetChatGatewayKey(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetChatGatewayKey(w, r, chatId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMCPApp operation middleware
+func (siw *ServerInterfaceWrapper) GetMCPApp(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "chat_id" -------------
+	var chatId ChatID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "chat_id", r.PathValue("chat_id"), &chatId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "chat_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "mcp_app_id" -------------
+	var mcpAppId MCPAppID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "mcp_app_id", r.PathValue("mcp_app_id"), &mcpAppId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mcp_app_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMCPApp(w, r, chatId, mcpAppId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CallMCPAppTool operation middleware
+func (siw *ServerInterfaceWrapper) CallMCPAppTool(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "chat_id" -------------
+	var chatId ChatID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "chat_id", r.PathValue("chat_id"), &chatId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "chat_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "mcp_app_id" -------------
+	var mcpAppId MCPAppID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "mcp_app_id", r.PathValue("mcp_app_id"), &mcpAppId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "mcp_app_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CallMCPAppTool(w, r, chatId, mcpAppId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -91807,6 +92779,32 @@ func (siw *ServerInterfaceWrapper) FollowUpTask(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// SendTaskMessage operation middleware
+func (siw *ServerInterfaceWrapper) SendTaskMessage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SendTaskMessage(w, r, taskId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ReopenTask operation middleware
 func (siw *ServerInterfaceWrapper) ReopenTask(w http.ResponseWriter, r *http.Request) {
 
@@ -92566,6 +93564,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/end-stop", wrapper.EndUnconfirmedStop)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/reopen", wrapper.ReopenTask)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/follow-ups", wrapper.FollowUpTask)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/messages", wrapper.SendTaskMessage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/dispatches/{dispatch_id}/items", wrapper.ListDispatchItems)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/questions", wrapper.ListQuestions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/questions/{question_id}", wrapper.GetQuestion)
@@ -92871,6 +93870,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/chats/{chat_id}/workspaces/{workspace_id}/move", wrapper.MoveWorkspaceEntry)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/chats/{chat_id}/workspaces/{workspace_id}/changes", wrapper.ListWorkspaceChanges)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/chats/{chat_id}/workspaces/{workspace_id}/diff", wrapper.DiffWorkspaceFile)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/chats/{chat_id}/mcp-apps/{mcp_app_id}", wrapper.GetMCPApp)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call", wrapper.CallMCPAppTool)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/chats/{chat_id}/abort", wrapper.AbortChat)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/chats/{chat_id}/compact", wrapper.CompactChat)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/chats/{chat_id}/gateway-key", wrapper.GetChatGatewayKey)
@@ -95777,6 +96778,87 @@ type GetChatGatewayKeydefaultJSONResponse struct {
 }
 
 func (response GetChatGatewayKeydefaultJSONResponse) VisitGetChatGatewayKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMCPAppRequestObject struct {
+	ChatId   ChatID   `json:"chat_id"`
+	McpAppId MCPAppID `json:"mcp_app_id"`
+}
+
+type GetMCPAppResponseObject interface {
+	VisitGetMCPAppResponse(w http.ResponseWriter) error
+}
+
+type GetMCPApp200JSONResponse MCPApp
+
+func (response GetMCPApp200JSONResponse) VisitGetMCPAppResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMCPAppdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetMCPAppdefaultJSONResponse) VisitGetMCPAppResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CallMCPAppToolRequestObject struct {
+	ChatId   ChatID   `json:"chat_id"`
+	McpAppId MCPAppID `json:"mcp_app_id"`
+	Body     *CallMCPAppToolJSONRequestBody
+}
+
+type CallMCPAppToolResponseObject interface {
+	VisitCallMCPAppToolResponse(w http.ResponseWriter) error
+}
+
+type CallMCPAppTool200JSONResponse MCPAppToolResult
+
+func (response CallMCPAppTool200JSONResponse) VisitCallMCPAppToolResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CallMCPAppTooldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CallMCPAppTooldefaultJSONResponse) VisitCallMCPAppToolResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -106189,6 +107271,46 @@ func (response FollowUpTaskdefaultJSONResponse) VisitFollowUpTaskResponse(w http
 	return err
 }
 
+type SendTaskMessageRequestObject struct {
+	TaskId TaskID `json:"task_id"`
+	Body   *SendTaskMessageJSONRequestBody
+}
+
+type SendTaskMessageResponseObject interface {
+	VisitSendTaskMessageResponse(w http.ResponseWriter) error
+}
+
+type SendTaskMessage201JSONResponse TaskMessage
+
+func (response SendTaskMessage201JSONResponse) VisitSendTaskMessageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTaskMessagedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SendTaskMessagedefaultJSONResponse) VisitSendTaskMessageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ReopenTaskRequestObject struct {
 	TaskId TaskID `json:"task_id"`
 }
@@ -107253,6 +108375,12 @@ type StrictServerInterface interface {
 	// GetChatGatewayKey The model gateway's key of the chat's running pi
 	// (GET /chats/{chat_id}/gateway-key)
 	GetChatGatewayKey(ctx context.Context, request GetChatGatewayKeyRequestObject) (GetChatGatewayKeyResponseObject, error)
+	// GetMCPApp An MCP app shown in the chat, and the address its page loads from (owner only)
+	// (GET /chats/{chat_id}/mcp-apps/{mcp_app_id})
+	GetMCPApp(ctx context.Context, request GetMCPAppRequestObject) (GetMCPAppResponseObject, error)
+	// CallMCPAppTool Run a tool of an MCP app's server for its page (owner only)
+	// (POST /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call)
+	CallMCPAppTool(ctx context.Context, request CallMCPAppToolRequestObject) (CallMCPAppToolResponseObject, error)
 	// ListChatMessages A chat's messages after a cursor, oldest first; optionally wait for the next one
 	// (GET /chats/{chat_id}/messages)
 	ListChatMessages(ctx context.Context, request ListChatMessagesRequestObject) (ListChatMessagesResponseObject, error)
@@ -108042,6 +109170,9 @@ type StrictServerInterface interface {
 	// FollowUpTask Ask more of a Task's worker that finished or waits at a gate, which continues its own conversation
 	// (POST /tasks/{task_id}/follow-ups)
 	FollowUpTask(ctx context.Context, request FollowUpTaskRequestObject) (FollowUpTaskResponseObject, error)
+	// SendTaskMessage Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	// (POST /tasks/{task_id}/messages)
+	SendTaskMessage(ctx context.Context, request SendTaskMessageRequestObject) (SendTaskMessageResponseObject, error)
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	// (POST /tasks/{task_id}/reopen)
 	ReopenTask(ctx context.Context, request ReopenTaskRequestObject) (ReopenTaskResponseObject, error)
@@ -110208,6 +111339,67 @@ func (sh *strictHandler) GetChatGatewayKey(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetChatGatewayKeyResponseObject); ok {
 		if err := validResponse.VisitGetChatGatewayKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMCPApp operation middleware
+func (sh *strictHandler) GetMCPApp(w http.ResponseWriter, r *http.Request, chatId ChatID, mcpAppId MCPAppID) {
+	var request GetMCPAppRequestObject
+
+	request.ChatId = chatId
+	request.McpAppId = mcpAppId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMCPApp(ctx, request.(GetMCPAppRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMCPApp")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMCPAppResponseObject); ok {
+		if err := validResponse.VisitGetMCPAppResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CallMCPAppTool operation middleware
+func (sh *strictHandler) CallMCPAppTool(w http.ResponseWriter, r *http.Request, chatId ChatID, mcpAppId MCPAppID) {
+	var request CallMCPAppToolRequestObject
+
+	request.ChatId = chatId
+	request.McpAppId = mcpAppId
+
+	var body CallMCPAppToolJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CallMCPAppTool(ctx, request.(CallMCPAppToolRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CallMCPAppTool")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CallMCPAppToolResponseObject); ok {
+		if err := validResponse.VisitCallMCPAppToolResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -117746,6 +118938,39 @@ func (sh *strictHandler) FollowUpTask(w http.ResponseWriter, r *http.Request, ta
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(FollowUpTaskResponseObject); ok {
 		if err := validResponse.VisitFollowUpTaskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SendTaskMessage operation middleware
+func (sh *strictHandler) SendTaskMessage(w http.ResponseWriter, r *http.Request, taskId TaskID) {
+	var request SendTaskMessageRequestObject
+
+	request.TaskId = taskId
+
+	var body SendTaskMessageJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SendTaskMessage(ctx, request.(SendTaskMessageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SendTaskMessage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SendTaskMessageResponseObject); ok {
+		if err := validResponse.VisitSendTaskMessageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -822,10 +822,16 @@ func (s *Server) antigravityImage(
 
 	imageModel := ModelImagePrefix + antigravity.ImageModel
 
-	switch _, entry := s.antigravity.enter(ctx, token.AccountID, imageModel, s.svc.clock.Now); entry {
+	switch _, entry := s.admit(ctx, token.AccountID, imageModel); entry {
 	case antigravityEntered:
 	case antigravityGone:
 		return antigravity.ImageAnswer{}, nil, ctx.Err()
+	case antigravityTimedOut:
+		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "queue_timeout",
+			"the request waited its turn on the Antigravity account too long", time.Second), nil
+	case antigravityWorker:
+		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "rate_limit_exceeded",
+			"a native agy worker runs the Antigravity account", time.Second), nil
 	default:
 		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "rate_limit_exceeded",
 			"the Antigravity account's queue of requests is full or its quota rests", time.Second), nil
@@ -840,7 +846,7 @@ func (s *Server) antigravityImage(
 	}
 
 	send := func(token AccountToken) (*http.Response, error) {
-		opts.Project, opts.RequestID = token.Project, antigravity.ImageRequestID(now, s.svc.newID("img"))
+		opts.Project, opts.RequestID = token.Project, antigravity.ImageRequestID(s.svc.clock.Now(), s.svc.newID("img"))
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 			s.antigravityURL+"/"+cloudcode.APIVersion+":generateContent",

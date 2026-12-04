@@ -258,8 +258,9 @@ func (s *Server) tryAccounts(
 		spared  []AccountToken
 		refusal *http.Response
 		// onAccount says the kept refusal is the account's, not the request's (codeMovesOn).
-		onAccount bool
-		stopping  error
+		onAccount    bool
+		refusalCause CoolingCode
+		stopping     error
 		// egressDown is the last account whose node could not carry the request (issue #1825): the account is not cooled, and
 		// the next account is tried, never the control plane's own address.
 		egressDown error
@@ -300,7 +301,7 @@ func (s *Server) tryAccounts(
 			_ = refusal.Body.Close()
 		}
 
-		refusal, onAccount = resp, moves
+		refusal, onAccount, refusalCause = resp, moves, code
 
 		return nil, false, nil
 	}
@@ -364,11 +365,15 @@ func (s *Server) tryAccounts(
 	if firstFree != nil && (refusal != nil && (refusal.StatusCode == http.StatusTooManyRequests || onAccount) ||
 		refusal == nil && errors.As(stopping, &cooling)) {
 		if rest := firstFree(); !rest.Until.IsZero() {
+			var liveOverload bool
 			if refusal != nil {
+				liveOverload = isBreakerFailureResponse(refusal.StatusCode, refusalCause)
 				drain(refusal)
 			}
 
-			return nil, &CoolingError{Until: rest.Until, Code: rest.Code, Reason: rest.Reason}
+			return nil, &CoolingError{
+				Until: rest.Until, Code: rest.Code, Reason: rest.Reason, liveOverload: liveOverload,
+			}
 		}
 	}
 

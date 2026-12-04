@@ -69,6 +69,7 @@ var policies = map[string]policy{
 	"ReopenTask":                 {scope: scopeTask},
 	"EndUnconfirmedStop":         {scope: scopeOwner},
 	"FollowUpTask":               {scope: scopeTask},
+	"SendTaskMessage":            {scope: scopeTask},
 	"ListQuestions":              {},
 	"GetQuestion":                {},
 	"AnswerQuestion":             {scope: scopeQuestion},
@@ -331,7 +332,11 @@ var policies = map[string]policy{
 	"DeleteArtifactShare": {scope: scopeOwner},
 	"GetShare":            {public: true},
 
-	"ListChats":        {scope: scopeOwner},
+	"ListChats": {scope: scopeOwner},
+	// MCP apps (issue #1772, mcpapps.go): only the owner's web opens one and runs its page's tools, whose calls may
+	// wait on his approval as an agent's do.
+	"GetMCPApp":        {scope: scopeOwner},
+	"CallMCPAppTool":   {scope: scopeOwner, long: true},
 	"CreateChat":       {scope: scopeOwner},
 	"OpenMainChat":     {scope: scopeOwner},
 	"GetChat":          {scope: scopeOwner},
@@ -569,6 +574,8 @@ func (s *Server) runOf(ctx context.Context, sc scope, request any) (string, erro
 	case openapi.ReopenTaskRequestObject:
 		return s.runOfTask(ctx, r.TaskId)
 	case openapi.FollowUpTaskRequestObject:
+		return s.runOfTask(ctx, r.TaskId)
+	case openapi.SendTaskMessageRequestObject:
 		return s.runOfTask(ctx, r.TaskId)
 	case openapi.AnswerQuestionRequestObject:
 		return s.runOfQuestion(ctx, r.QuestionId)

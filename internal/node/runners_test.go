@@ -34,6 +34,8 @@ func TestTheRegistryRefusesAMissingOrDuplicateRuntime(t *testing.T) {
 	byRuntime, err := registry(all...)
 	require.NoError(t, err)
 	assert.Len(t, byRuntime, len(knownRuntimes))
+	assert.Subset(t, knownRuntimes, []string{"claude", "codex", "omp", "opencode", "agy"},
+		"agy is looked for and runs workers beside the others (issue #1956)")
 
 	_, err = registry(append(all, entry{"codex", noRuntime{}})...)
 	require.ErrorContains(t, err, "two runtimes are named codex")

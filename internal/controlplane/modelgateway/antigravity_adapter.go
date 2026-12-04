@@ -102,6 +102,7 @@ const (
 	antigravityQueueFull
 	antigravityTimedOut // it waited its whole time and the place did not come
 	antigravityGone     // the client went away
+	antigravityWorker   // a native agy worker runs the account
 )
 
 // enter takes the account's place for a request on a model: at once when it is free, else after the requests ahead
@@ -283,24 +284,27 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 }
 
 // antigravityEnter takes the account's place for a request, waiting its turn. It says entered once the request
-// may go; else the answer to give: 429 when the model rests or the queue is full, an error when the client left.
+// may go; else the answer to give: 429 when the model rests, the queue is full or a native agy worker runs the
+// account, an error when the client left.
 func (s *Server) antigravityEnter(
 	ctx context.Context, accountID, model string,
 ) (entered bool, resp *http.Response, err error) {
-	now := s.svc.clock.Now()
-
-	until, entry := s.antigravity.enter(ctx, accountID, model, s.svc.clock.Now)
+	until, entry := s.admit(ctx, accountID, model)
 	switch entry {
 	case antigravityEntered:
 		return true, nil, nil
 	case antigravityCooling:
+		// The clock is read after the wait: the time it spent in the queue is not the model's rest.
 		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
-			"the Antigravity account's quota for this model is used up", until.Sub(now)), nil
+			"the Antigravity account's quota for this model is used up", until.Sub(s.svc.clock.Now())), nil
 	case antigravityGone:
 		return false, nil, ctx.Err()
 	case antigravityTimedOut:
 		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "queue_timeout",
 			"the request waited its turn on the Antigravity account too long", time.Second), nil
+	case antigravityWorker:
+		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
+			"a native agy worker runs the Antigravity account", time.Second), nil
 	default:
 		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "queue_full",
 			"the Antigravity account's queue of requests is full", time.Second), nil
@@ -311,7 +315,6 @@ func (s *Server) antigravityEnter(
 func (s *Server) antigravityAttempt(
 	ctx context.Context, call chatCall, token AccountToken, budget *antigravity429Spent,
 ) (*http.Response, error) {
-	now := s.svc.clock.Now()
 	model := call.upstream.Model
 	accountID := token.AccountID
 
@@ -387,7 +390,7 @@ func (s *Server) antigravityAttempt(
 	// forgotten once the answer is over (issue #1621, review of PR #1627).
 	s.readQuota(ctx, token.AccountID)
 
-	stream := antigravity.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
+	stream := antigravity.NewStream(s.svc.newID("chatcmpl"), s.svc.clock.Now().Unix(), call.model, built.Names)
 
 	return s.translated(ctx, call, resp, translation{
 		event: stream.Event, finished: stream.Finished, completion: stream.Completion,

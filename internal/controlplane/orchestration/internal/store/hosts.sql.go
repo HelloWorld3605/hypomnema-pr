@@ -148,7 +148,7 @@ func (q *Queries) GetAgentSessionByHash(ctx context.Context, keyHash string) (Ag
 }
 
 const getConnection = `-- name: GetConnection :one
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms, tools_include, tools_exclude FROM connections WHERE integration = ?1 AND label = ?2
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms, tools_include, tools_exclude, events FROM connections WHERE integration = ?1 AND label = ?2
 `
 
 type GetConnectionParams struct {
@@ -183,6 +183,7 @@ func (q *Queries) GetConnection(ctx context.Context, arg GetConnectionParams) (C
 		&i.CallTimeoutMs,
 		&i.ToolsInclude,
 		&i.ToolsExclude,
+		&i.Events,
 	)
 	return i, err
 }
@@ -275,7 +276,7 @@ func (q *Queries) InsertSecretRead(ctx context.Context, arg InsertSecretReadPara
 }
 
 const listConnections = `-- name: ListConnections :many
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms, tools_include, tools_exclude FROM connections ORDER BY integration, created_at, label
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms, tools_include, tools_exclude, events FROM connections ORDER BY integration, created_at, label
 `
 
 func (q *Queries) ListConnections(ctx context.Context) ([]Connection, error) {
@@ -311,6 +312,7 @@ func (q *Queries) ListConnections(ctx context.Context) ([]Connection, error) {
 			&i.CallTimeoutMs,
 			&i.ToolsInclude,
 			&i.ToolsExclude,
+			&i.Events,
 		); err != nil {
 			return nil, err
 		}
@@ -326,7 +328,7 @@ func (q *Queries) ListConnections(ctx context.Context) ([]Connection, error) {
 }
 
 const listConnectionsBySecret = `-- name: ListConnectionsBySecret :many
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms, tools_include, tools_exclude FROM connections WHERE secret = ?1 ORDER BY integration, label
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms, tools_include, tools_exclude, events FROM connections WHERE secret = ?1 ORDER BY integration, label
 `
 
 func (q *Queries) ListConnectionsBySecret(ctx context.Context, secret string) ([]Connection, error) {
@@ -362,6 +364,7 @@ func (q *Queries) ListConnectionsBySecret(ctx context.Context, secret string) ([
 			&i.CallTimeoutMs,
 			&i.ToolsInclude,
 			&i.ToolsExclude,
+			&i.Events,
 		); err != nil {
 			return nil, err
 		}
@@ -377,7 +380,7 @@ func (q *Queries) ListConnectionsBySecret(ctx context.Context, secret string) ([
 }
 
 const listConnectionsOf = `-- name: ListConnectionsOf :many
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms, tools_include, tools_exclude FROM connections WHERE integration = ?1 ORDER BY created_at, label
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms, tools_include, tools_exclude, events FROM connections WHERE integration = ?1 ORDER BY created_at, label
 `
 
 func (q *Queries) ListConnectionsOf(ctx context.Context, integration string) ([]Connection, error) {
@@ -413,6 +416,7 @@ func (q *Queries) ListConnectionsOf(ctx context.Context, integration string) ([]
 			&i.CallTimeoutMs,
 			&i.ToolsInclude,
 			&i.ToolsExclude,
+			&i.Events,
 		); err != nil {
 			return nil, err
 		}

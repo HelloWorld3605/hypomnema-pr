@@ -98,6 +98,8 @@ func (rs runners) Release(id string) { rs.supervisor.Release(id) }
 
 func (rs runners) Answer(id string, q nodeproto.Question) { rs.supervisor.Answer(id, q) }
 
+func (rs runners) Steer(id string, m nodeproto.SteerMessage) { rs.supervisor.Steer(id, m) }
+
 func (rs runners) Asked(id, reportID, questionID string) {
 	rs.supervisor.Asked(id, reportID, questionID)
 }

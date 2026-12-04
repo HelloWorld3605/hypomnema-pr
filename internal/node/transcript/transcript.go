@@ -79,8 +79,8 @@ func SetFormat(dir, format string) error {
 	return nil
 }
 
-// formatOf is the format the journal under dir names; "" when it names none.
-func formatOf(dir string) string {
+// FormatOf is the format the journal under dir names; "" when it names none.
+func FormatOf(dir string) string {
 	raw, _ := os.ReadFile(filepath.Join(dir, formatFile)) //nolint:gosec // the runner's own directory
 
 	return strings.TrimSpace(string(raw))
@@ -204,7 +204,7 @@ func (f *Forwarder) step(ctx context.Context, s *transcript) {
 		return
 	}
 
-	format := formatOf(s.dir)
+	format := FormatOf(s.dir)
 
 	// The runner names the format before the worker starts: a directory with
 	// neither is one being prepared, read on a later tick.

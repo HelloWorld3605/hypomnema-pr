@@ -589,6 +589,21 @@ func (s *Server) tryChat(
 		record.Provider, record.UpstreamModel = target.Provider, target.UpstreamModel
 		record.Status = 0
 
+		probe, retryAfter, allowed := s.modelBreakers.allow(target.Provider, target.UpstreamModel)
+		if !allowed {
+			cooling.addCircuitOpen(retryAfter)
+			exhausted, code = true, CoolingOverloaded
+			if !last {
+				record.movedOn(CoolingOverloaded)
+			}
+			s.logger.WarnContext(ctx, "skipping target: model circuit breaker open",
+				slog.String("event", "modelgateway.circuit_open"), slog.String("provider", target.Provider),
+				slog.String("model", model.Name), slog.String("upstream_model", target.UpstreamModel),
+				slog.Duration("retry_after", retryAfter))
+
+			continue
+		}
+
 		attempt, first := ctx, (*firstEvent)(nil)
 		if req.stream && (!last || laterModel()) {
 			attempt, first = awaitFirstEvent(ctx, firstEventTimeout)
@@ -596,6 +611,9 @@ func (s *Server) tryChat(
 
 		resp, err := s.send(attempt, chatCall{req: req, keyID: keyID, model: model.Name}, target)
 		if ctx.Err() != nil {
+			if probe {
+				s.modelBreakers.releaseProbe(target.Provider, target.UpstreamModel)
+			}
 			if first != nil {
 				first.abandon(resp)
 			} else if resp != nil {
@@ -608,6 +626,7 @@ func (s *Server) tryChat(
 			resp, err = first.wait(resp, err) //nolint:bodyclose // chatReply owns the body.
 		}
 		if err != nil {
+			s.noteBreakerOutcome(target.Provider, target.UpstreamModel, probe, nil, "", err)
 			if cooling.add(err) {
 				// Every account of the target rests, or none serves the model: the next target is tried, as before.
 				// A skip that names no code keeps the code of the move before it (review of PR #1342).
@@ -648,6 +667,7 @@ func (s *Server) tryChat(
 
 		var moves bool
 		code, moves = targetMovesOn(resp)
+		s.noteBreakerOutcome(target.Provider, target.UpstreamModel, probe, resp, code, nil)
 		reply.keep(*record, resp, true)
 		if moves && !last {
 			record.movedOn(code)

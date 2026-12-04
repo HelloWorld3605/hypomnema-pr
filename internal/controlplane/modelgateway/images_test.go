@@ -730,7 +730,7 @@ func TestAnImageWaitingBehindAQuotaRefusalGoesToTheNextAccount(t *testing.T) {
 	post()
 	<-arrived
 	post()
-	time.Sleep(300 * time.Millisecond)
+	waitForQueued(t, g.server, "g_1", 1)
 	close(release)
 	wg.Wait()
 

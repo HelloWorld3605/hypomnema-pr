@@ -567,7 +567,7 @@ function AccountRow({
             </span>
           </ItemDescription>
           <OffNote account={account} />
-          <AccountEgress account={account} />
+          <AccountEgress account={account} provider={owner.provider.name} />
           {state?.action && account.cooling_until && (
             <RestAction action={state.action} until={account.cooling_until} />
           )}
@@ -689,8 +689,11 @@ function AntigravityModeControl({ provider }: { provider: Provider }) {
   )
 }
 
-function AccountEgress({ account }: { account: Account }) {
+export function AccountEgress({ account, provider }: { account: Account; provider: string }) {
   const egress = useGatewayEgress()
+  // In agy mode an account's turns run on any pool node (issue #1867), so the sticky binding does not apply.
+  const agy =
+    egress.data?.providers.find((p) => p.provider === provider)?.antigravity_mode === "agy"
   const bind = useBindAccountEgress()
   const test = useTestAccountEgress()
   const nodes = egress.data?.nodes ?? []
@@ -704,8 +707,14 @@ function AccountEgress({ account }: { account: Account }) {
     >
       <span className="inline-flex items-center gap-1 whitespace-nowrap">
         <Network className="size-3" aria-hidden />
-        Egress: {node?.name ?? "direct"}
-        {account.egress_pinned && " (fixed)"}
+        {agy ? (
+          "Egress: runs on the pool's nodes"
+        ) : (
+          <>
+            Egress: {node?.name ?? "direct"}
+            {account.egress_pinned && " (fixed)"}
+          </>
+        )}
       </span>
       <select
         aria-label={`Egress node of ${account.label}`}
@@ -716,7 +725,7 @@ function AccountEgress({ account }: { account: Account }) {
       >
         <option value="">Automatic</option>
         {nodes
-          .filter((n) => n.in_pool && n.active)
+          .filter((n) => n.in_pool && (n.active || n.connected))
           .map((n) => (
             <option key={n.id} value={n.id}>
               {n.name}

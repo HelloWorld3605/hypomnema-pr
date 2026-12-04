@@ -568,18 +568,30 @@ func launchSpec(bin string, dir *AccountDir) commandSpec {
 		env = append(env, e)
 	}
 
-	env = append(env,
-		"HOME="+home,
-		"USERPROFILE="+home,
-		"SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22",
-		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
-		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
-		"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
-		"BROWSER="+noBrowser(),
-		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
-	)
+	return commandSpec{bin: bin, dir: dir, env: append(env, homeEnv(home)...)}
+}
 
-	return commandSpec{bin: bin, dir: dir, env: env}
+// homeEnv are the variables that put agy on a home: the home in HOME and the XDG folders, the file token store forced
+// (SSH_CONNECTION), no browser and its updater off.
+func homeEnv(home string) []string {
+	return []string{
+		"HOME=" + home,
+		"USERPROFILE=" + home,
+		"SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22",
+		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
+		"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
+		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
+		"BROWSER=" + noBrowser(),
+		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
+	}
+}
+
+// acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, and no approval asked.
+func acpArgs(home string) []string {
+	return []string{
+		"acp", "--gemini-dir", filepath.Join(home, ".gemini"), "--app-data-dir", "antigravity-cli",
+		"--dangerously-skip-permissions",
+	}
 }
 
 // noBrowser is a command that opens nothing.
@@ -611,10 +623,7 @@ func stripped(key string) bool {
 // acp is `agy acp` on the account's home. The client's tools are approved without a prompt: they run at the
 // client, and the bridge only hands their calls back.
 func (c commandSpec) acp() *exec.Cmd {
-	cmd := exec.Command(c.bin, "acp", //nolint:gosec,noctx // agy's own path; the pool owns the process.
-		"--gemini-dir", filepath.Join(c.dir.Root, ".gemini"),
-		"--app-data-dir", "antigravity-cli",
-		"--dangerously-skip-permissions")
+	cmd := exec.Command(c.bin, acpArgs(c.dir.Root)...) //nolint:gosec,noctx // agy's own path; the pool owns the process.
 	cmd.Dir, cmd.Env = c.dir.Root, c.env
 
 	return cmd

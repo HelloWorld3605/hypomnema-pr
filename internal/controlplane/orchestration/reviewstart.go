@@ -165,8 +165,21 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 		return plan, notFound(err, "task", f.TaskID)
 	}
 
-	if readOnlyProfile(plan.author.Profile) || (plan.author.Kind != "narrow" && plan.author.Kind != "broad") {
+	if readOnlyProfile(plan.author.Profile) {
 		return plan, nil
+	}
+
+	if plan.author.Kind != "narrow" && plan.author.Kind != "broad" {
+		// A quick Task is reviewed only when it continued work another Task pushed to its branch: the status gate
+		// then holds the head pending (reviewTaskOfGitHubHead), so a reviewer must come (PR #1979 review).
+		if plan.author.Kind != "quick" {
+			return plan, nil
+		}
+
+		reviewable, err := q.BranchHasReviewableWork(ctx, pushBranchOf(plan.author))
+		if err != nil || !reviewable {
+			return plan, err
+		}
 	}
 
 	// A read of another head made after this one is the pull request's now: this read is stale, and neither starts
@@ -439,7 +452,15 @@ func reviewTask(ctx context.Context, q *store.Queries, author store.Task, pr, he
 	b.WriteString("The control plane started this review: the pull request's checks are green at this head.\n\n")
 	fmt.Fprintf(&b, "## The spec the change was made from (Task %s)\n\n%s\n", origin.ID, strings.TrimSpace(origin.Spec))
 
-	nt := NewTask{Ref: "review", Profile: "reviewer", Kind: author.Kind, ReviewOf: author.ID}
+	kind := author.Kind
+	if kind == "quick" {
+		kind = origin.Kind // a quick author continued the work this review judges
+		if kind == "quick" {
+			kind = "narrow"
+		}
+	}
+
+	nt := NewTask{Ref: "review", Profile: "reviewer", Kind: kind, ReviewOf: author.ID}
 
 	if earlier := lastVerdict(verdicts); earlier != nil {
 		review, err := q.GetTask(ctx, earlier.TaskID)

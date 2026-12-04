@@ -113,6 +113,19 @@ func toIntegrationConnection(c integration.Connection) openapi.IntegrationConnec
 		if !m.CheckedAt.IsZero() {
 			out.Mcp.CheckedAt = &m.CheckedAt
 		}
+		if ev := m.Events; ev != nil {
+			out.Mcp.Events = &openapi.McpEventsStatus{
+				On: ev.On, State: openapi.McpEventsStatusState(ev.State), Reason: opt(ev.Reason),
+				Events: append([]string{}, ev.Events...), Bots: append([]string{}, ev.Bots...),
+				Delivered: ev.Delivered, Skipped: ev.Skipped,
+			}
+			if !ev.RefreshBefore.IsZero() {
+				out.Mcp.Events.RefreshBefore = &ev.RefreshBefore
+			}
+			if !ev.LastEventAt.IsZero() {
+				out.Mcp.Events.LastEventAt = &ev.LastEventAt
+			}
+		}
 	}
 
 	if !c.Access.CheckedAt.IsZero() {
@@ -328,7 +341,7 @@ func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIn
 			server.Auth = new(string(*b.Auth))
 		}
 
-		server.ToolsInclude, server.ToolsExclude = b.ToolsInclude, b.ToolsExclude
+		server.ToolsInclude, server.ToolsExclude, server.Events = b.ToolsInclude, b.ToolsExclude, b.Events
 
 		conn, err = s.integrations.ConnectMCP(ctx, req.Integration, req.Label, server)
 	case val(b.RoleArn) != "" || val(b.Key) != "":

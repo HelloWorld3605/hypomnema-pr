@@ -383,12 +383,12 @@ type ChatMessage struct {
 	ApprovalID    sql.NullString
 	SenderID      sql.NullString
 	SenderName    sql.NullString
-	Kind          string
 	ReadRun       int64
 	Recall        sql.NullString
 	WakeBy        sql.NullString
 	WakeTodo      sql.NullString
 	Via           sql.NullString
+	Kind          string
 }
 
 type ChatMessagesFt struct {
@@ -441,6 +441,7 @@ type Connection struct {
 	CallTimeoutMs      sql.NullInt64
 	ToolsInclude       sql.NullString
 	ToolsExclude       sql.NullString
+	Events             int64
 }
 
 type ConnectionRequest struct {
@@ -518,6 +519,8 @@ type Dispatch struct {
 	RoleChain        string
 	ChainEntry       sql.NullInt64
 	DeclinedLowDisk  int64
+	StopReason       sql.NullString
+	ResumeFailed     int64
 }
 
 type DispatchEffect struct {
@@ -537,6 +540,22 @@ type DispatchItem struct {
 	Kind       string
 	Data       string
 	CreatedAt  int64
+}
+
+type DispatchMessage struct {
+	ID          int64
+	MsgID       string
+	TaskID      string
+	DispatchID  sql.NullString
+	SenderKind  string
+	SenderID    string
+	Body        string
+	Mode        string
+	Status      string
+	ClientMsgID sql.NullString
+	FollowUpID  sql.NullString
+	CreatedAt   int64
+	AckedAt     sql.NullInt64
 }
 
 type DispatchSkill struct {
@@ -898,6 +917,46 @@ type MachineProvider struct {
 	Options     string
 	CreatedAt   int64
 	UpdatedAt   int64
+}
+
+type McpApp struct {
+	ID            string
+	ChatID        string
+	BotID         string
+	MessageSeq    int64
+	Label         string
+	Tool          string
+	Title         string
+	ResourceUri   string
+	PageSha256    string
+	Csp           string
+	PrefersBorder sql.NullInt64
+	ToolInput     string
+	ToolResult    string
+	CreatedAt     int64
+}
+
+type McpAppPage struct {
+	Sha256 string
+	Size   int64
+	Html   string
+}
+
+type McpEventDelivery struct {
+	Label      string
+	Bot        string
+	Name       string
+	EventID    string
+	ReceivedAt int64
+	Woke       int64
+}
+
+type McpEventSubscription struct {
+	Label     string
+	Binding   string
+	Name      string
+	Cursor    sql.NullString
+	UpdatedAt int64
 }
 
 type Meeting struct {

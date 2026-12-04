@@ -30,6 +30,8 @@ func newWithdrawRunner() *withdrawRunner {
 	}
 }
 
+func (r *withdrawRunner) Steer(string, nodeproto.SteerMessage) {}
+
 func (r *withdrawRunner) Withdrawn(_, reportID string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

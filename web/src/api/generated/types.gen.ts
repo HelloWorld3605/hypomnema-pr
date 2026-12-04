@@ -273,6 +273,34 @@ export type FollowUp = {
   created_at: string;
 };
 
+export type TaskMessageMode = 'auto' | 'steer' | 'follow_up' | 'restart';
+
+export type TaskMessageStatus = 'pending' | 'sent' | 'acked' | 'promoted_followup' | 'superseded';
+
+export type TaskMessageSenderKind = 'owner' | 'coordinator' | 'task';
+
+export type SendTaskMessageRequest = {
+  body: string;
+  mode?: TaskMessageMode;
+  client_msg_id?: string;
+};
+
+export type TaskMessage = {
+  seq: number;
+  id: string;
+  task_id: string;
+  dispatch_id?: string;
+  sender_kind: TaskMessageSenderKind;
+  sender_id?: string;
+  body: string;
+  mode: TaskMessageMode;
+  status: TaskMessageStatus;
+  client_msg_id?: string;
+  follow_up_id?: string;
+  created_at: string;
+  acked_at?: string;
+};
+
 export type TaskList = {
   data: Array<Task>;
 };
@@ -2529,6 +2557,46 @@ export type McpServerStatus = {
    * The names of the tools agents are not given.
    */
   tools_exclude?: Array<string>;
+  events?: McpEventsStatus;
+};
+
+/**
+ * A remote MCP server's events (issue #1772, decision 20): the server is subscribed once a type, and each event it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat; unsupported does not offer events by webhook; subscribed is subscribed to the types events names, waking the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
+ */
+export type McpEventsStatus = {
+  /**
+   * The owner's switch for the server's events; off for a new server.
+   */
+  on: boolean;
+  state: 'off' | 'pending' | 'no_bot' | 'unsupported' | 'subscribed' | 'error';
+  /**
+   * Why it has no Bot, is unsupported or failed; for a subscribed server, which types it refused and which Bots given it have no main chat to be woken in.
+   */
+  reason?: string;
+  /**
+   * The event types subscribed to, by name.
+   */
+  events: Array<string>;
+  /**
+   * The names of the Bots the server's events wake, as of the last pass: those given it in chats that have a main chat. The server holds one subscription a type, whichever Bots it wakes.
+   */
+  bots: Array<string>;
+  /**
+   * When the first subscription ends unless it is refreshed, which it is before; absent for none.
+   */
+  refresh_before?: string;
+  /**
+   * The events that woke a Bot since the control plane started.
+   */
+  delivered: number;
+  /**
+   * The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups of a Bot by a server an hour; the next wake-up says how many.
+   */
+  skipped: number;
+  /**
+   * When the last event came; absent for none.
+   */
+  last_event_at?: string;
 };
 
 /**
@@ -2597,6 +2665,10 @@ export type NewAccountConnection = {
    * For an MCP server: the names of its tools agents are not given, even when tools_include names them. Absent keeps the label's list; an empty list takes none away.
    */
   tools_exclude?: Array<string>;
+  /**
+   * For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps the label's; a new server starts off.
+   */
+  events?: boolean;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
@@ -5831,9 +5903,9 @@ export type ChatList = {
 export type ChatRole = 'owner' | 'coordinator' | 'tool' | 'system';
 
 /**
- * What a system message is: wake, a wake-up for an event of one of the chat's Runs; failed, pi's model call failed; stopped, the owner stopped the turn; approval, the coordinator is told the owner answered an Approval; artifact, an artifact a Bot showed, which its next revision updates; continued, the control plane restarted and woke the Bot to continue the turn the restart cut; cut, a restart cut the turn and it is not continued.
+ * What a system message is: wake, a wake-up for an event of one of the chat's Runs; failed, pi's model call failed; stopped, the owner stopped the turn; approval, the coordinator is told the owner answered an Approval; artifact, an artifact a Bot showed, which its next revision updates; continued, the control plane restarted and woke the Bot to continue the turn the restart cut; cut, a restart cut the turn and it is not continued; mcp_app, the app of a remote MCP server's tool a Bot called.
  */
-export type ChatKind = 'wake' | 'failed' | 'stopped' | 'approval' | 'artifact' | 'continued' | 'cut';
+export type ChatKind = 'wake' | 'failed' | 'stopped' | 'approval' | 'artifact' | 'continued' | 'cut' | 'mcp_app';
 
 /**
  * One piece of a reply (text, thinking), of a tool pi ran (tool_result), or the result of a Routine's run told in the chat it was made in (routine_run: id is the run's).
@@ -6008,6 +6080,92 @@ export type Sheet = {
   truncated: boolean;
 };
 
+/**
+ * Which remote MCP server's tool an app is of.
+ */
+export type McpAppCard = {
+  id: string;
+  /**
+   * The server's Connection label, mcp:<server>.
+   */
+  server: string;
+  /**
+   * The tool's own name on its server.
+   */
+  tool: string;
+  title: string;
+};
+
+/**
+ * The origins an app's page declared it needs (MCP Apps' McpUiResourceCsp), each a plain https or wss origin; the frame's policy allows these and nothing else.
+ */
+export type McpAppCsp = {
+  connect_domains: Array<string>;
+  resource_domains: Array<string>;
+  frame_domains: Array<string>;
+  base_uri_domains: Array<string>;
+};
+
+/**
+ * An app as kept in its chat: kept as long as the chat, with its page once by its digest.
+ */
+export type McpApp = {
+  id: string;
+  chat_id: string;
+  server: string;
+  tool: string;
+  title: string;
+  /**
+   * The page's ui:// address on its server.
+   */
+  resource_uri: string;
+  /**
+   * The page's short-lived path on this server, for the src of its sandboxed frame.
+   */
+  frame_url: string;
+  csp: McpAppCsp;
+  /**
+   * Whether the page asked for a border; absent when it did not say.
+   */
+  prefers_border?: boolean;
+  /**
+   * The call's arguments.
+   */
+  tool_input: {
+    [key: string]: unknown;
+  };
+  /**
+   * The tool's result as the agent was answered, an MCP CallToolResult, credentials hidden.
+   */
+  tool_result: {
+    [key: string]: unknown;
+  };
+  created_at: string;
+};
+
+export type McpAppToolCall = {
+  /**
+   * The tool's own name on the app's server.
+   */
+  name: string;
+  arguments?: {
+    [key: string]: unknown;
+  };
+};
+
+export type McpAppToolResult = {
+  /**
+   * The tool's result, an MCP CallToolResult, credentials hidden; absent when it gave none.
+   */
+  result?: {
+    [key: string]: unknown;
+  };
+  /**
+   * Why the tool gave no result (a refusal, the server's error); absent when it gave one.
+   */
+  error?: string;
+};
+
 export type ArtifactFrame = {
   /**
    * The folder's path on this server, ending in "/".
@@ -6151,6 +6309,7 @@ export type ChatMessage = {
   event_seq?: number;
   wake?: ChatWake;
   artifact?: ArtifactCard;
+  mcp_app?: McpAppCard;
   /**
    * The Approval an approval row answers; absent for other messages.
    */
@@ -7229,6 +7388,10 @@ export type NewAccountConnectionWritable = {
    */
   tools_exclude?: Array<string>;
   /**
+   * For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps the label's; a new server starts off.
+   */
+  events?: boolean;
+  /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
   chats?: boolean;
@@ -7389,6 +7552,8 @@ export type ArtifactId = string;
 export type ArtifactRevisionNumber = number;
 
 export type ChatId = string;
+
+export type McpAppId = string;
 
 export type QueueId = number;
 
@@ -7930,6 +8095,33 @@ export type FollowUpTaskResponses = {
 };
 
 export type FollowUpTaskResponse = FollowUpTaskResponses[keyof FollowUpTaskResponses];
+
+export type SendTaskMessageData = {
+  body: SendTaskMessageRequest;
+  path: {
+    task_id: string;
+  };
+  query?: never;
+  url: '/tasks/{task_id}/messages';
+};
+
+export type SendTaskMessageErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SendTaskMessageError = SendTaskMessageErrors[keyof SendTaskMessageErrors];
+
+export type SendTaskMessageResponses = {
+  /**
+   * The durable message.
+   */
+  201: TaskMessage;
+};
+
+export type SendTaskMessageResponse = SendTaskMessageResponses[keyof SendTaskMessageResponses];
 
 export type ListDispatchItemsData = {
   body?: never;
@@ -16675,6 +16867,62 @@ export type DiffWorkspaceFileResponses = {
 };
 
 export type DiffWorkspaceFileResponse = DiffWorkspaceFileResponses[keyof DiffWorkspaceFileResponses];
+
+export type GetMcpAppData = {
+  body?: never;
+  path: {
+    chat_id: string;
+    mcp_app_id: string;
+  };
+  query?: never;
+  url: '/chats/{chat_id}/mcp-apps/{mcp_app_id}';
+};
+
+export type GetMcpAppErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetMcpAppError = GetMcpAppErrors[keyof GetMcpAppErrors];
+
+export type GetMcpAppResponses = {
+  /**
+   * The app.
+   */
+  200: McpApp;
+};
+
+export type GetMcpAppResponse = GetMcpAppResponses[keyof GetMcpAppResponses];
+
+export type CallMcpAppToolData = {
+  body: McpAppToolCall;
+  path: {
+    chat_id: string;
+    mcp_app_id: string;
+  };
+  query?: never;
+  url: '/chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call';
+};
+
+export type CallMcpAppToolErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CallMcpAppToolError = CallMcpAppToolErrors[keyof CallMcpAppToolErrors];
+
+export type CallMcpAppToolResponses = {
+  /**
+   * The tool's result, or why it gave none.
+   */
+  200: McpAppToolResult;
+};
+
+export type CallMcpAppToolResponse = CallMcpAppToolResponses[keyof CallMcpAppToolResponses];
 
 export type AbortChatData = {
   body?: never;

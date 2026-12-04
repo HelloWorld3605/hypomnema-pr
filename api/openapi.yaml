@@ -315,6 +315,30 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         default: { $ref: "#/components/responses/Error" }
+  /tasks/{task_id}/messages:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    post:
+      operationId: SendTaskMessage
+      summary: Send a message to a Task's worker, steering it live while running or queuing a follow-up
+      description: >-
+        Durably records a message for a Task's worker and schedules delivery according to the mode and Task state:
+        running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or
+        mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current
+        Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the
+        same client_msg_id on the same Task returns the existing message.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendTaskMessageRequest" }
+      responses:
+        "201":
+          description: The durable message.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskMessage" }
+        default: { $ref: "#/components/responses/Error" }
   /dispatches/{dispatch_id}/items:
     parameters:
       - name: dispatch_id
@@ -2707,7 +2731,7 @@ paths:
         (issue #1867); only the owner
       description: >-
         Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of
-        the egress pool that are active and connected.
+        the egress pool that are connected and left in the pool, drained or not.
       parameters:
         - name: provider
           in: path
@@ -6124,6 +6148,50 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WorkspaceDiff" }
         default: { $ref: "#/components/responses/Error" }
+  /chats/{chat_id}/mcp-apps/{mcp_app_id}:
+    parameters:
+      - $ref: "#/components/parameters/ChatID"
+      - $ref: "#/components/parameters/MCPAppID"
+    get:
+      operationId: GetMCPApp
+      summary: An MCP app shown in the chat, and the address its page loads from (owner only)
+      description: >-
+        The app of a remote MCP server's tool a Bot called in this chat (issue #1772, decision 19): the call's
+        arguments and result, the origins its page declared, and frame_url, a short-lived address under
+        /api/v1/mcp-app-frames/ that serves the page to its sandboxed frame, which sends no sign-in, with a
+        sandboxing Content-Security-Policy made from those origins. The address lasts an hour after its last use.
+      responses:
+        "200":
+          description: The app.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPApp" }
+        default: { $ref: "#/components/responses/Error" }
+  /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call:
+    parameters:
+      - $ref: "#/components/parameters/ChatID"
+      - $ref: "#/components/parameters/MCPAppID"
+    post:
+      operationId: CallMCPAppTool
+      summary: Run a tool of an MCP app's server for its page (owner only)
+      description: >-
+        The page's tools/call (MCP Apps): the control plane calls the tool as the chat's Bot, with the credential
+        the vault keeps, once the owner's answer for it lets it (allow runs it, ask waits on his approval card in
+        this chat, never refuses it), and only a tool of the app's own server that the Bot may use, that the
+        Connection's include and exclude lists give, and whose visibility names the app. A tool it may not call is
+        404; a call that did not run or failed answers error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MCPAppToolCall" }
+      responses:
+        "200":
+          description: The tool's result, or why it gave none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPAppToolResult" }
+        default: { $ref: "#/components/responses/Error" }
   /chats/{chat_id}/abort:
     parameters:
       - $ref: "#/components/parameters/ChatID"
@@ -6946,6 +7014,11 @@ components:
       in: path
       required: true
       schema: { type: string, minLength: 1 }
+    MCPAppID:
+      name: mcp_app_id
+      in: path
+      required: true
+      schema: { type: string, minLength: 1 }
     QueueID:
       name: queue_id
       in: path
@@ -7336,6 +7409,43 @@ components:
         note: { type: string }
         asked_by: { $ref: "#/components/schemas/Addressee" }
         created_at: { type: string, format: date-time }
+    TaskMessageMode:
+      type: string
+      enum: [auto, steer, follow_up, restart]
+      x-enum-varnames: [TaskMessageModeAuto, TaskMessageModeSteer, TaskMessageModeFollowUp, TaskMessageModeRestart]
+    TaskMessageStatus:
+      type: string
+      enum: [pending, sent, acked, promoted_followup, superseded]
+      x-enum-varnames: [TaskMessagePending, TaskMessageSent, TaskMessageAcked, TaskMessagePromotedFollowUp, TaskMessageSuperseded]
+    TaskMessageSenderKind:
+      type: string
+      enum: [owner, coordinator, task]
+      x-enum-varnames: [TaskMessageSenderOwner, TaskMessageSenderCoordinator, TaskMessageSenderTask]
+    SendTaskMessageRequest:
+      type: object
+      required: [body]
+      additionalProperties: false
+      properties:
+        body: { type: string, minLength: 1, maxLength: 20000 }
+        mode: { $ref: "#/components/schemas/TaskMessageMode" }
+        client_msg_id: { type: string, maxLength: 128 }
+    TaskMessage:
+      type: object
+      required: [seq, id, task_id, sender_kind, body, mode, status, created_at]
+      properties:
+        seq: { type: integer, format: int64 }
+        id: { type: string }
+        task_id: { type: string }
+        dispatch_id: { type: string }
+        sender_kind: { $ref: "#/components/schemas/TaskMessageSenderKind" }
+        sender_id: { type: string }
+        body: { type: string }
+        mode: { $ref: "#/components/schemas/TaskMessageMode" }
+        status: { $ref: "#/components/schemas/TaskMessageStatus" }
+        client_msg_id: { type: string }
+        follow_up_id: { type: string }
+        created_at: { type: string, format: date-time }
+        acked_at: { type: string, format: date-time }
     TaskList:
       type: object
       required: [data]
@@ -9672,6 +9782,47 @@ components:
           type: array
           items: { type: string }
           description: The names of the tools agents are not given.
+        events: { $ref: "#/components/schemas/McpEventsStatus" }
+    McpEventsStatus:
+      type: object
+      description: >-
+        A remote MCP server's events (issue #1772, decision 20): the server is subscribed once a type, and each event
+        it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending
+        is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat;
+        unsupported does not offer events by webhook; subscribed is subscribed to the types events names, waking
+        the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
+      required: [on, state, events, bots, delivered, skipped]
+      properties:
+        on: { type: boolean, description: "The owner's switch for the server's events; off for a new server." }
+        state: { type: string, enum: [off, pending, no_bot, unsupported, subscribed, error] }
+        reason:
+          type: string
+          description: >-
+            Why it has no Bot, is unsupported or failed; for a subscribed server, which types it refused and which
+            Bots given it have no main chat to be woken in.
+        events:
+          type: array
+          items: { type: string }
+          description: The event types subscribed to, by name.
+        bots:
+          type: array
+          items: { type: string }
+          description: >-
+            The names of the Bots the server's events wake, as of the last pass: those given it in chats that have a
+            main chat. The server holds one subscription a type, whichever Bots it wakes.
+        refresh_before:
+          type: string
+          format: date-time
+          description: When the first subscription ends unless it is refreshed, which it is before; absent for none.
+        delivered:
+          type: integer
+          description: The events that woke a Bot since the control plane started.
+        skipped:
+          type: integer
+          description: >-
+            The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups of a
+            Bot by a server an hour; the next wake-up says how many.
+        last_event_at: { type: string, format: date-time, description: "When the last event came; absent for none." }
     ConnectionCannot:
       type: object
       description: One action a Connection's account cannot do at the service, and why.
@@ -9775,6 +9926,11 @@ components:
           description: >-
             For an MCP server: the names of its tools agents are not given, even when tools_include names them.
             Absent keeps the label's list; an empty list takes none away.
+        events:
+          type: boolean
+          description: >-
+            For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps
+            the label's; a new server starts off.
         chats:
           type: boolean
           description: >-
@@ -13342,8 +13498,9 @@ components:
         Approval; artifact, an artifact a Bot showed, which its next
         revision updates; continued, the control plane restarted and woke
         the Bot to continue the turn the restart cut; cut, a restart cut the
-        turn and it is not continued.
-      enum: [wake, failed, stopped, approval, artifact, continued, cut]
+        turn and it is not continued; mcp_app, the app of a remote MCP
+        server's tool a Bot called.
+      enum: [wake, failed, stopped, approval, artifact, continued, cut, mcp_app]
     ChatPart:
       type: object
       description: >-
@@ -13520,6 +13677,72 @@ components:
             Rows past the sheet's 500,000 characters, or past what the
             workbook's 2,000,000 left for it, were left out; the download
             holds them.
+    MCPAppCard:
+      type: object
+      description: Which remote MCP server's tool an app is of.
+      required: [id, server, tool, title]
+      properties:
+        id: { type: string }
+        server: { type: string, description: "The server's Connection label, mcp:<server>." }
+        tool: { type: string, description: The tool's own name on its server. }
+        title: { type: string }
+    MCPAppCSP:
+      type: object
+      description: >-
+        The origins an app's page declared it needs (MCP Apps' McpUiResourceCsp), each a plain https or wss
+        origin; the frame's policy allows these and nothing else.
+      required: [connect_domains, resource_domains, frame_domains, base_uri_domains]
+      properties:
+        connect_domains: { type: array, items: { type: string } }
+        resource_domains: { type: array, items: { type: string } }
+        frame_domains: { type: array, items: { type: string } }
+        base_uri_domains: { type: array, items: { type: string } }
+    MCPApp:
+      type: object
+      description: >-
+        An app as kept in its chat: kept as long as the chat, with its page once by its digest.
+      required: [id, chat_id, server, tool, title, resource_uri, frame_url, csp, tool_input, tool_result, created_at]
+      properties:
+        id: { type: string }
+        chat_id: { type: string }
+        server: { type: string }
+        tool: { type: string }
+        title: { type: string }
+        resource_uri: { type: string, description: "The page's ui:// address on its server." }
+        frame_url:
+          type: string
+          description: The page's short-lived path on this server, for the src of its sandboxed frame.
+        csp: { $ref: "#/components/schemas/MCPAppCSP" }
+        prefers_border:
+          type: boolean
+          description: Whether the page asked for a border; absent when it did not say.
+        tool_input:
+          type: object
+          additionalProperties: true
+          description: The call's arguments.
+        tool_result:
+          type: object
+          additionalProperties: true
+          description: The tool's result as the agent was answered, an MCP CallToolResult, credentials hidden.
+        created_at: { type: string, format: date-time }
+    MCPAppToolCall:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128, description: "The tool's own name on the app's server." }
+        arguments:
+          type: object
+          additionalProperties: true
+    MCPAppToolResult:
+      type: object
+      properties:
+        result:
+          type: object
+          additionalProperties: true
+          description: The tool's result, an MCP CallToolResult, credentials hidden; absent when it gave none.
+        error:
+          type: string
+          description: Why the tool gave no result (a refusal, the server's error); absent when it gave one.
     ArtifactFrame:
       type: object
       required: [url]
@@ -13665,6 +13888,9 @@ components:
         artifact:
           $ref: "#/components/schemas/ArtifactCard"
           description: The artifact an artifact row shows, as it is now; absent for other messages.
+        mcp_app:
+          $ref: "#/components/schemas/MCPAppCard"
+          description: The app an mcp_app row shows; absent for other messages.
         approval_id:
           type: string
           description: The Approval an approval row answers; absent for other messages.

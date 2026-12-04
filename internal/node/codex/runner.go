@@ -209,7 +209,7 @@ func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.L
 	// The whole prompt, then the end of input: exec reads it to the end.
 	return runner.Launch{
 		Format: Format, Write: write, First: [][]byte{[]byte(runner.Prompt(d)), []byte(shim.CloseLine)},
-		Turn: &turn{},
+		Turn: &turn{resuming: runner.Session(d) != ""},
 	}, nil
 }
 
@@ -220,7 +220,7 @@ func (rt *CodexRuntime) Adopted(state []byte) runner.Turn {
 
 	var s saved
 	if json.Unmarshal(state, &s) == nil {
-		t.done, t.failure, t.usage = s.Done, s.Failure, s.Usage
+		t.done, t.failure, t.usage, t.resuming = s.Done, s.Failure, s.Usage, s.Resuming
 	}
 
 	return t
@@ -228,9 +228,10 @@ func (rt *CodexRuntime) Adopted(state []byte) runner.Turn {
 
 // saved is what a turn keeps across a daemon restart.
 type saved struct {
-	Done    bool             `json:"done,omitempty"`
-	Failure string           `json:"failure,omitempty"`
-	Usage   *nodeproto.Usage `json:"usage,omitempty"`
+	Done     bool             `json:"done,omitempty"`
+	Failure  string           `json:"failure,omitempty"`
+	Usage    *nodeproto.Usage `json:"usage,omitempty"`
+	Resuming bool             `json:"resuming,omitempty"`
 }
 
 // env is the worker's whole environment: a clean one, with the gateway's key
@@ -263,9 +264,10 @@ type event struct {
 // it is read once the worker exited.
 type turn struct {
 	// done says a turn completed; failure is what the CLI said when one did not.
-	done    bool
-	failure string
-	usage   *nodeproto.Usage
+	done     bool
+	failure  string
+	usage    *nodeproto.Usage
+	resuming bool
 }
 
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
@@ -304,7 +306,7 @@ func (t *turn) Result() runner.Result {
 
 func (t *turn) State() []byte {
 	//nolint:errchkjson // A bool, a string and numbers.
-	raw, _ := json.Marshal(saved{Done: t.done, Failure: t.failure, Usage: t.usage})
+	raw, _ := json.Marshal(saved{Done: t.done, Failure: t.failure, Usage: t.usage, Resuming: t.resuming})
 
 	return raw
 }
@@ -334,6 +336,9 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 		// thread (codex-rs/protocol/src/error.rs:146-149), as OpenClaw tells the user to /new
 		// (src/shared/assistant-error-format.ts:38) (issue #1052).
 		f.ContextOverflow = contextwindow.Exceeded(t.failure)
+		// If a resumed `codex exec resume <session>` failed before completing a turn (and not due to context overflow),
+		// signal ResumeFailed so the control plane closes the Conversation and falls back to hand-off (issue #688).
+		f.ResumeFailed = t.resuming && !t.done && !f.ContextOverflow
 	}
 
 	return f

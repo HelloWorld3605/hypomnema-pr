@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -54,6 +55,9 @@ type MCPServer struct {
 	// nil keeps a label's own, and an empty list clears it.
 	ToolsInclude *[]string
 	ToolsExclude *[]string
+	// Events is the owner's switch for the server's events (decision 20, mcpevents.go): nil keeps a label's own,
+	// and a new server starts off.
+	Events *bool
 }
 
 // MCPStatus is a server's Connection beside what was last read of it (decision 11).
@@ -79,6 +83,8 @@ type MCPStatus struct {
 	// ToolsInclude and ToolsExclude are the names of the tools agents are given, or are not: none is every tool.
 	ToolsInclude []string
 	ToolsExclude []string
+	// Events is what the control plane holds of its events (decision 20); nil when it takes none.
+	Events *MCPEventsStatus
 }
 
 // WithMCP sets the client remote MCP servers are spoken to with; without it, none can be added.
@@ -155,6 +161,7 @@ func (s *Service) ConnectMCP(ctx context.Context, integration, label string, m M
 	}
 
 	s.checkMCP(ctx, d, saved)
+	s.pokeEvents()
 
 	if again, err := s.store.ConnectionOf(ctx, d.ID, label); err == nil {
 		saved = again
@@ -173,6 +180,17 @@ type sealedMCP struct {
 	Issuer  string            `json:"issuer,omitempty"`
 	// ClientID is the client the grant at Issuer was issued to; with the address it is what the grant is scoped to.
 	ClientID string `json:"client_id,omitempty"`
+	// EventsBinding and EventsSecret are the callback binding and the whsec_ signing secret of the server's event
+	// subscriptions (mcpevents.go), made at its first subscribe. They are kept while the address and the credential
+	// stay; a change of either makes new ones, so the subscriptions of the one before are refused.
+	EventsBinding string `json:"events_binding,omitempty"`
+	EventsSecret  string `json:"events_secret,omitempty"`
+}
+
+// sameCredential says two versions of a server are spoken to at the same address with the same credential.
+func (m sealedMCP) sameCredential(other sealedMCP) bool {
+	return m.URL == other.URL && m.auth() == other.auth() && m.Issuer == other.Issuer &&
+		m.ClientID == other.ClientID && maps.Equal(m.Headers, other.Headers)
 }
 
 // auth is how the server is signed in to.
@@ -274,6 +292,15 @@ func (s *Service) saveMCP(ctx context.Context, d Definition, label, address, hos
 		return orchestration.Connection{}, err
 	}
 
+	if sealed.sameCredential(before) {
+		sealed.EventsBinding, sealed.EventsSecret = before.EventsBinding, before.EventsSecret
+	}
+
+	if m.Events != nil && s.events == nil {
+		return orchestration.Connection{}, fmt.Errorf("%w: this control plane takes no MCP events",
+			orchestration.ErrUnavailable)
+	}
+
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: host, Secret: secret, Address: address,
 	}, m.Chats)
@@ -285,6 +312,10 @@ func (s *Service) saveMCP(ctx context.Context, d Definition, label, address, hos
 
 	if err == nil && (m.ToolsInclude != nil || m.ToolsExclude != nil) {
 		saved, err = s.store.SetConnectionToolFilter(ctx, d.ID, label, m.ToolsInclude, m.ToolsExclude)
+	}
+
+	if err == nil && m.Events != nil {
+		saved, err = s.events.store.SetConnectionEvents(ctx, d.ID, label, *m.Events)
 	}
 
 	if err == nil {
@@ -329,6 +360,10 @@ func (s *Service) restoreMCP(ctx context.Context, d Definition, label string, pr
 	_, _ = s.store.SetConnectionTimeouts(ctx, d.ID, label, &previous.ConnectTimeout, &previous.CallTimeout)
 	_, _ = s.store.SetConnectionToolFilter(ctx, d.ID, label, &previous.ToolsInclude, &previous.ToolsExclude)
 	_ = s.store.SetConnectionSignInFailed(ctx, d.ID, label, previous.SignInFailed)
+
+	if s.events != nil {
+		_, _ = s.events.store.SetConnectionEvents(ctx, d.ID, label, previous.Events)
+	}
 }
 
 // openMCP is what the vault holds of a server; existed is false when it holds nothing.
@@ -534,6 +569,7 @@ func (s *Service) mcpView(ctx context.Context, d Definition, c orchestration.Con
 	status.Tools = slices.Clone(status.Tools)
 	status.ConnectTimeout, status.CallTimeout = c.ConnectTimeout, c.CallTimeout
 	status.ToolsInclude, status.ToolsExclude = slices.Clone(c.ToolsInclude), slices.Clone(c.ToolsExclude)
+	status.Events = s.eventsView(c)
 
 	if status.ConnectTimeout == 0 {
 		status.ConnectTimeout = mcpclient.DefaultConnectTimeout
@@ -599,6 +635,14 @@ func (s *Service) checkMCPAgain(ctx context.Context, d Definition, label string)
 // secret a Connection names; when they cannot go, the removal fails and a later one deletes them
 // (forgetMCPHeaders), so it never says done while they stay.
 func (s *Service) forgetMCP(ctx context.Context, d Definition, conn orchestration.Connection) error {
+	// Its events end first, while its credential is in the vault; no pass subscribes it again until it is gone.
+	if s.events != nil {
+		s.events.run.Lock()
+		defer s.events.run.Unlock()
+
+		s.stopEvents(ctx, conn)
+	}
+
 	s.mcpWriteMu.Lock()
 	defer s.mcpWriteMu.Unlock()
 

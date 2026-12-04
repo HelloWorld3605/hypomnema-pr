@@ -47,6 +47,9 @@ type Server struct {
 	// modelSizes gives a model's context window and largest output as the
 	// gateway knows them (issue #1019); nil when the control plane wired none.
 	modelSizes func(ctx context.Context, model string) (window, output int64, ok bool)
+	// agyCredentials gives an Antigravity account's token pair, for an agy worker (issue #1956); nil when the control
+	// plane wired none.
+	agyCredentials func(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error)
 	// agentKey makes a Dispatch's own key to the agent API, for the
 	// Connections its Run may use; nil when the control plane wired none.
 	agentKey func(ctx context.Context, dispatchID string, uses []string) (string, bool)
@@ -308,6 +311,16 @@ func (s *Server) WithModelSizes(sizes func(ctx context.Context, model string) (w
 	return s
 }
 
+// WithAgyCredentials sets where an agy worker's offer gets its Antigravity account's token pair (issue #1956): the
+// subscriptions, which refresh it first when it ends soon.
+func (s *Server) WithAgyCredentials(
+	creds func(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error),
+) *Server {
+	s.agyCredentials = creds
+
+	return s
+}
+
 // WithModelKeys sets where an offer's model gateway key comes from.
 func (s *Server) WithModelKeys(key func(ctx context.Context, dispatchID, model string) (string, bool)) *Server {
 	s.modelKey = key
@@ -538,7 +551,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		os: n.System.OS, arch: n.System.Arch,
 		cancel:  cancel,
 		out:     make(chan nodeproto.Message, 64),
-		offered: map[string]bool{}, stopped: map[string]bool{}, answered: map[string]bool{},
+		offered: map[string]bool{}, stopped: map[string]bool{}, answered: map[string]bool{}, steered: map[string]bool{},
 		identityWaits: map[string]<-chan struct{}{}, identityDeadline: map[string]time.Time{},
 		identityRead: make(chan identityEnded),
 	}
@@ -598,6 +611,7 @@ type session struct {
 	offered  map[string]bool
 	stopped  map[string]bool
 	answered map[string]bool
+	steered  map[string]bool
 
 	// The offers held while their token's account is read (issue #991), by Dispatch: identityWaits the read each
 	// waits for, identityDeadline when its hold ends (identityWait after it was first held). identityRead says a
@@ -837,6 +851,20 @@ func (c *session) push(ctx context.Context) error {
 			}
 		}
 
+		// An agy worker signs in itself, from its node, with its account's token pair (issue #1956). Without one its
+		// node refuses the offer, and the Dispatch fails to start.
+		if _, signsIn := profilestore.SignsInWith(o.Runtime); signsIn && c.srv.agyCredentials != nil &&
+			o.AccountRef != profilestore.GatewayAccountRef {
+			creds, err := c.srv.agyCredentials(ctx, o.AccountRef)
+			if err != nil {
+				c.srv.logger.WarnContext(ctx, "an agy worker's account gives no token pair",
+					slog.String("dispatch", o.DispatchID), slog.String("account_id", o.AccountRef),
+					slog.String("error", err.Error()))
+			} else {
+				o.AgyCredentials = &creds
+			}
+		}
+
 		// And the model's sizes, so its CLI compacts before the window is full (issue #1019).
 		if c.srv.modelSizes != nil && o.AccountRef == profilestore.GatewayAccountRef && o.Model != "" {
 			if window, output, ok := c.srv.modelSizes(ctx, o.Model); ok {
@@ -903,6 +931,18 @@ func (c *session) push(ctx context.Context) error {
 		c.answered[a.ID] = true
 
 		if err := c.send(ctx, nodeproto.TypeAnswer, c.srv.questionFor(c.nodeID, a)); err != nil {
+			return err
+		}
+	}
+
+	for _, m := range p.Messages {
+		if c.steered[m.ID] {
+			continue
+		}
+
+		c.steered[m.ID] = true
+
+		if err := c.send(ctx, nodeproto.TypeSteer, steerMessageOf(m)); err != nil {
 			return err
 		}
 	}
@@ -1051,7 +1091,7 @@ func (c *session) handle(ctx context.Context, msg nodeproto.Message) error {
 
 		return c.send(ctx, nodeproto.TypeItemsAck, c.srv.items(ctx, c.nodeID, b))
 	case nodeproto.TypeHeartbeatAck, nodeproto.TypeReportAck, nodeproto.TypeOffer, nodeproto.TypeStop,
-		nodeproto.TypeAnswer, nodeproto.TypeItemsAck, nodeproto.TypeError:
+		nodeproto.TypeAnswer, nodeproto.TypeSteer, nodeproto.TypeItemsAck, nodeproto.TypeError:
 		fallthrough
 	default:
 		return c.send(ctx, nodeproto.TypeError,

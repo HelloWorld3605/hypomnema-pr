@@ -136,10 +136,17 @@ function RowView({ row, live }: { row: Row; live: boolean }) {
       )
     case "notice":
       return (
-        <p role="note" className="flex items-center gap-1.5 py-1.5 text-2xs text-muted-foreground">
-          <Info className="size-3 shrink-0" aria-hidden />
-          {row.text}
-        </p>
+        <div
+          role="note"
+          className={cn(
+            "my-1 flex items-start gap-2 rounded-lg border border-border/60 bg-muted/35 px-3 py-2 text-xs leading-relaxed text-foreground/85",
+            offscreen,
+          )}
+          data-testid="transcript-notice"
+        >
+          <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <p className="min-w-0 flex-1 break-words whitespace-pre-wrap">{row.text}</p>
+        </div>
       )
     case "work":
       return <Work entries={row.entries} live={live} />

@@ -19,6 +19,7 @@ import (
 // line is the part of a stream-JSON line that becomes items.
 type line struct {
 	Type    string `json:"type"`
+	UUID    string `json:"uuid"`
 	Message struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -68,6 +69,12 @@ func itemsOf(raw []byte) []nodeproto.Item {
 			}
 		}
 	case "user":
+		if l.UUID != "" {
+			var text string
+			if json.Unmarshal(l.Message.Content, &text) == nil && strings.TrimSpace(text) != "" {
+				out = append(out, nodeproto.Item{Kind: nodeproto.ItemNotice, Text: text})
+			}
+		}
 		for _, b := range blocksOf(l.Message.Content) {
 			if b.Type == "tool_result" {
 				out = append(out, nodeproto.Item{

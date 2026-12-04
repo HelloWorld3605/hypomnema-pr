@@ -72,8 +72,12 @@ func TestAntigravityTenthRequestIsQueueFull(t *testing.T) {
 	a, clock := queueState()
 	a.enter(context.Background(), "acc", "m", clock)
 
+	// The waiters leave when the test ends: none stays parked for the whole wait.
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
 	for range antigravityQueueDepth {
-		enterAsync(a, context.Background(), clock)
+		enterAsync(a, ctx, clock)
 	}
 
 	waitQueued(t, a, antigravityQueueDepth)

@@ -803,7 +803,7 @@ func TestASecondTurnOfARunningAccountIsBusyAfterTheWait(t *testing.T) {
 	gate := filepath.Join(t.TempDir(), "gate")
 	t.Setenv("FAKE_AGY_GATE", gate)
 
-	s.pool.wait = 100 * time.Millisecond
+	s.manager.waitTime = 100 * time.Millisecond
 
 	started := make(chan struct{})
 	first := gatedTurn(t, s, "first", started)
@@ -815,4 +815,98 @@ func TestASecondTurnOfARunningAccountIsBusyAfterTheWait(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(gate, nil, 0o600))
 	assert.Equal(t, "working", texts(waitTurn(t, first)))
+}
+
+func accountTurn(
+	t *testing.T, s *Service, account, content string, started chan<- struct{},
+) <-chan []nodeproto.AgyEvent {
+	t.Helper()
+
+	done := make(chan []nodeproto.AgyEvent, 1)
+	req := turnRequest(chatBody(t, map[string]any{"role": "user", "content": content}))
+	req.AccountID = account
+
+	go func() {
+		var events []nodeproto.AgyEvent
+
+		_ = s.Serve(t.Context(), req, func(ev nodeproto.AgyEvent) error {
+			events = append(events, ev)
+
+			if started != nil && ev.Kind == nodeproto.AgyText {
+				close(started)
+				started = nil
+			}
+
+			return nil
+		})
+
+		done <- events
+	}()
+
+	return done
+}
+
+// The account wait and the place wait share one deadline: a later turn of an account whose first turn waits for a
+// place ends with it, not a wait after it (9router-go manager.go's one wait).
+func TestReviewDefaultWaitCoversBothQueues(t *testing.T) {
+	s, _ := newTestService(t, "gate")
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Setenv("FAKE_AGY_GATE", gate)
+
+	const wait = 600 * time.Millisecond
+
+	s.manager = NewManager(1, 0, wait)
+
+	started := make(chan struct{})
+	running := accountTurn(t, s, "acc_a", "a", started)
+	<-started
+
+	first := accountTurn(t, s, "acc_b", "b1", nil)
+
+	time.Sleep(wait / 2)
+
+	begin := time.Now()
+	second := accountTurn(t, s, "acc_b", "b2", nil)
+
+	busy := waitTurn(t, second)
+	elapsed := time.Since(begin)
+
+	require.Len(t, busy, 1, "%+v", busy)
+	assert.Equal(t, nodeproto.AgyErrBusy, busy[0].Error.Kind)
+	assert.Less(t, elapsed, wait+wait/4, "the second turn waited in both queues one after the other")
+
+	assert.Equal(t, nodeproto.AgyErrBusy, waitTurn(t, first)[0].Error.Kind)
+
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+	assert.Equal(t, "working", texts(waitTurn(t, running)))
+}
+
+// A turn waiting for its account's worker counts against the waiter cap like one waiting for a place.
+func TestReviewDefaultWaiterCapIncludesAccountQueue(t *testing.T) {
+	s, _ := newTestService(t, "gate")
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Setenv("FAKE_AGY_GATE", gate)
+
+	s.manager = NewManager(4, 1, 5*time.Second)
+
+	started := make(chan struct{})
+	running := accountTurn(t, s, "acc_a", "a", started)
+	<-started
+
+	waiting := accountTurn(t, s, "acc_a", "a2", nil) // Waits for its account: the one waiter.
+
+	require.Eventually(t, func() bool {
+		s.manager.mu.Lock()
+		defer s.manager.mu.Unlock()
+
+		return s.manager.waiters == 1
+	}, 2*time.Second, 5*time.Millisecond)
+
+	refused := waitTurn(t, accountTurn(t, s, "acc_b", "b", nil))
+	require.Len(t, refused, 1, "%+v", refused)
+	assert.Equal(t, nodeproto.AgyErrBusy, refused[0].Error.Kind)
+
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+	assert.Equal(t, "working", texts(waitTurn(t, running)))
+	assert.Equal(t, "working", texts(waitTurn(t, waiting)))
 }

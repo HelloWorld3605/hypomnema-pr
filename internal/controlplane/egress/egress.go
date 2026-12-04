@@ -153,7 +153,7 @@ func (r *Resolver) NodeForFree(ctx context.Context, provider string, excluded ma
 	return r.next(ctx, provider, excluded)
 }
 
-// next rotates over the provider's in-pool active nodes: one cursor per provider claimed with Add(1)-1, a scan over
+// next rotates over the provider's in-pool nodes: one cursor per provider claimed with Add(1)-1, a scan over
 // the stable list (never a filtered slice, which skipped every second node), and the cooldown pass first.
 func (r *Resolver) next(ctx context.Context, provider string, excluded map[string]bool) (string, error) {
 	nodes, err := r.store.EgressNodes(ctx)
@@ -163,7 +163,7 @@ func (r *Resolver) next(ctx context.Context, provider string, excluded map[strin
 
 	usable := make([]orchestration.EgressNode, 0, len(nodes))
 	for _, n := range nodes {
-		if n.InPool && n.Active {
+		if n.InPool && (n.Active || n.Connected) {
 			usable = append(usable, n)
 		}
 	}
@@ -211,7 +211,7 @@ func (r *Resolver) next(ctx context.Context, provider string, excluded map[strin
 	return "", nil
 }
 
-// keep says whether the account's current binding still holds: a node in the pool that is active and, unless the
+// keep says whether the account's current binding still holds: a node in the pool and, unless the
 // owner pinned it, was heard from within the grace period.
 func (r *Resolver) keep(binding orchestration.AccountEgress, nodes []orchestration.EgressNode) (string, bool) {
 	if binding.NodeID == "" {
@@ -223,7 +223,7 @@ func (r *Resolver) keep(binding orchestration.AccountEgress, nodes []orchestrati
 			continue
 		}
 
-		if !n.InPool || !n.Active {
+		if !n.InPool || !(n.Active || n.Connected) {
 			return "", false
 		}
 
@@ -246,7 +246,7 @@ func (r *Resolver) stale(n orchestration.EgressNode) bool {
 	return r.clock.Now().Sub(*n.LastSeenAt) > EgressGrace
 }
 
-// candidates are the nodes an automatic binding may take: in the pool and active. A node heard from recently is
+// candidates are the nodes an automatic binding may take: in the pool. A node heard from recently is
 // preferred by leastLoaded, but an offline one is still a candidate: the request cools the account rather than
 // sending it direct, and the account is rebound once the node stays away past EgressGrace.
 func (r *Resolver) candidates(ctx context.Context) ([]orchestration.EgressNode, error) {
@@ -257,7 +257,7 @@ func (r *Resolver) candidates(ctx context.Context) ([]orchestration.EgressNode, 
 
 	out := make([]orchestration.EgressNode, 0, len(nodes))
 	for _, n := range nodes {
-		if n.InPool && n.Active {
+		if n.InPool && (n.Active || n.Connected) {
 			out = append(out, n)
 		}
 	}

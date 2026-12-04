@@ -579,7 +579,7 @@ func TestAnAgyTurnWaitingBehindAQuotaRefusalGoesToTheNextAccount(t *testing.T) {
 	call()
 	<-account.asked
 	call()
-	time.Sleep(300 * time.Millisecond)
+	waitForQueued(t, g.server, "acc_1", 1)
 	close(account.proceed)
 	wg.Wait()
 

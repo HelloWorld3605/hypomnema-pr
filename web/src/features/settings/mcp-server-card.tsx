@@ -3,7 +3,12 @@ import { Plug, RefreshCw } from "lucide-react"
 
 import { checkIntegrationConnectionMutation } from "@/api/generated/@tanstack/react-query.gen"
 import { deleteIntegrationConnection } from "@/api/generated/sdk.gen"
-import type { Integration, IntegrationConnection, McpServerStatus } from "@/api/generated/types.gen"
+import type {
+  Integration,
+  IntegrationConnection,
+  McpEventsStatus,
+  McpServerStatus,
+} from "@/api/generated/types.gen"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
 import { Badge } from "@/components/ui/badge"
@@ -66,6 +71,7 @@ export function McpServerCard({
             <output className="text-sm wrap-anywhere text-muted-foreground">{status.reason}</output>
           )}
           {status && <ToolInventory status={status} />}
+          {status?.events && <EventsLine events={status.events} />}
           {status?.state === "connected" && (
             <AgentActions service={service} connection={connection} />
           )}
@@ -158,5 +164,36 @@ function ToolInventory({ status }: { status: McpServerStatus }) {
         </div>
       </dl>
     </div>
+  )
+}
+
+const eventStates: Record<McpEventsStatus["state"], string> = {
+  off: "Off",
+  pending: "On, subscribing",
+  no_bot: "On, but no Bot can be woken",
+  unsupported: "The server offers none",
+  subscribed: "Subscribed",
+  error: "Failed",
+}
+
+// EventsLine says what a server's events do (issue #1772, decision 20): off, the types subscribed and the Bots they
+// wake, what woke a Bot or was skipped for the rate limit, or why none are.
+function EventsLine({ events }: { events: McpEventsStatus }) {
+  const parts = [eventStates[events.state]]
+  if (events.state === "subscribed" && events.events.length > 0)
+    parts.push(events.events.join(", "))
+  if (events.state === "subscribed" && events.bots.length > 0)
+    parts.push(`for ${events.bots.join(", ")}`)
+  if (events.delivered > 0) parts.push(`${events.delivered} woke a Bot`)
+  if (events.skipped > 0) parts.push(`${events.skipped} skipped by the rate limit`)
+
+  return (
+    <dl className="flex min-w-0 gap-1.5 text-xs text-muted-foreground">
+      <dt>Events</dt>
+      <dd className="wrap-anywhere text-foreground">
+        {parts.join(" · ")}
+        {events.reason && <span className="text-muted-foreground"> ({events.reason})</span>}
+      </dd>
+    </dl>
   )
 }

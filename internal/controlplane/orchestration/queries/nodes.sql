@@ -113,6 +113,15 @@ SELECT node_id, count(*) AS n, CAST(sum(cpu_millis) AS INTEGER) AS cpu_millis,
        CAST(sum(memory_bytes) AS INTEGER) AS memory_bytes
 FROM dispatches WHERE status IN (sqlc.slice(statuses)) GROUP BY node_id;
 
+-- name: ListAccountsInWorkers :many
+-- The accounts the unsettled Dispatches of a runtime's Conversations run under (issue #1956): an Antigravity account
+-- runs one agy worker at a time, on any node, and the model gateway counts it busy meanwhile.
+SELECT DISTINCT c.account_ref
+FROM dispatches d
+JOIN conversations c ON c.id = d.conversation_id
+WHERE c.runtime = @runtime AND d.status IN (sqlc.slice(statuses))
+ORDER BY c.account_ref;
+
 -- name: CountActiveDispatchesPerBot :many
 -- The unsettled Dispatches of each Bot's Runs (issue #660), the Bot found as runBotGives finds it: the Run's own,
 -- else, for a Run a coordinator made in a chat, that chat's; '' for the owner's Runs without a Bot.
