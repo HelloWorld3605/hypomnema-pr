@@ -654,6 +654,37 @@ func (q *Queries) ListEffects(ctx context.Context, dispatchID string) ([]Dispatc
 	return items, nil
 }
 
+const listFirstPromptTimedOut = `-- name: ListFirstPromptTimedOut :many
+SELECT id FROM dispatches
+WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> ''
+  AND progress_at = started_at AND started_at <= CAST(?1 AS INTEGER)
+ORDER BY started_at
+`
+
+// A role-routed Dispatch that has made no progress at all since it started, past the first-prompt timeout (issue #1997).
+func (q *Queries) ListFirstPromptTimedOut(ctx context.Context, startedBefore int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listFirstPromptTimedOut, startedBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGatewayTasksWaitingUntil = `-- name: ListGatewayTasksWaitingUntil :many
 SELECT t.id AS task_id, t.not_before, d.id AS dispatch_id, d.model
 FROM tasks t

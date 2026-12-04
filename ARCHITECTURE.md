@@ -517,7 +517,9 @@ sequenceDiagram
   (`WorkerErrorFallbacks`); the fourth failure fails the Task. The entry that failed is skipped for 60 s by the Tasks of
   its role and kind (`WorkerErrorEntryCooldown`, `placement.failed`). The new Dispatch's `dispatch.created` event
   carries `chain_handoff` (from, to, reason `worker_error`) (issue #1997; oh-my-opencode `runtime_fallback`). A
-  Dispatch with no progress 300 s after its prompt is not yet treated as failed for this rule. Every
+  Dispatch that resumed from an answered Gate does not fall back (the next entry would lose the answer), and a
+  role-routed Dispatch with no progress at all 300 s after it started (`WorkerErrorFirstProgress`, `Reap`) ends
+  `worker_error`. A Task whose entry failed lately and that no backup entry takes waits instead of starting there. Every
   node call carries a request id and is answered once (receipts).
 - `Reap` applies the timers in `limits.go`: queued Dispatches expire after 5 min, lost leases and unconfirmed stops
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,

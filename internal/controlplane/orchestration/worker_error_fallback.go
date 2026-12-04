@@ -37,18 +37,15 @@ func workerErrorFallbacksUsed(ctx context.Context, q *store.Queries, d store.Dis
 // resolveWorkerErrorFallback resolves the next entry of the chain for a Task whose Dispatch ended worker_error (issue
 // #1997): the process ended without finish, or the model's run failed. From oh-my-opencode's runtime_fallback
 // (docs/reference/configuration.md:1130-1166): the next backup model, at most WorkerErrorFallbacks times. ok is false
-// when the Task is pinned, its entry is no longer in the routing, has no entry after its own or may not be handed off; exhausted when an entry was left but
-// the Task used its fallbacks, which fails the Task.
+// when the Task is pinned, its Dispatch resumed from a Gate, its entry is no longer in the routing or it has no entry
+// after its own; exhausted when the Task used its fallbacks, whether or not an entry was left, which fails the Task.
 func resolveWorkerErrorFallback(ctx context.Context, q *store.Queries, task store.Task, last store.Dispatch,
 	stored, current []profilestore.RoleEntry, version store.ProfileVersion, at int, open bool,
 ) (r resolved, ok, exhausted bool, err error) {
-	if task.Runtime.Valid || task.Model.Valid || last.ResumeFailed == 1 || last.RoleChain == "" || at < 0 {
+	// A Dispatch that resumed from an answered Gate carries the owner's answer, which the next entry would not get.
+	if task.Runtime.Valid || task.Model.Valid || last.ResumeFailed == 1 || last.RoleChain == "" || at < 0 ||
+		last.GateQuestionID.Valid {
 		return resolved{}, false, false, nil
-	}
-	r, ok, err = resolveNextEntry(ctx, q, task, stored, current, version, at, open,
-		func(profilestore.RoleEntry) bool { return false })
-	if err != nil || !ok {
-		return resolved{}, false, false, err
 	}
 	used, err := workerErrorFallbacksUsed(ctx, q, last)
 	if err != nil {
@@ -56,6 +53,11 @@ func resolveWorkerErrorFallback(ctx context.Context, q *store.Queries, task stor
 	}
 	if used >= WorkerErrorFallbacks {
 		return resolved{}, false, true, nil
+	}
+	r, ok, err = resolveNextEntry(ctx, q, task, stored, current, version, at, open,
+		func(profilestore.RoleEntry) bool { return false })
+	if err != nil || !ok {
+		return resolved{}, false, false, err
 	}
 	r.handoffFrom, r.handoffReason = entryName(stored[last.ChainEntry.Int64-1]), ChainHandoffWorkerError
 	return r, true, false, nil

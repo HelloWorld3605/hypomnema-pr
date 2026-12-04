@@ -1,6 +1,8 @@
 package orchestration
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +37,15 @@ reviewer:
   quick: [{runtime: codex, provider: codex-subscription, model: gpt-6.2-sol},
     {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}]
 `
+
+// applyBroad gives the implementer's broad kind the entries, the rest as fiveEntryRouting has it.
+func applyBroad(t *testing.T, w *world, entries string) {
+	t.Helper()
+	start := strings.Index(fiveEntryRouting, "  broad:")
+	end := strings.Index(fiveEntryRouting, "  narrow:")
+	routing := fiveEntryRouting[:start] + "  broad:\n" + entries + fiveEntryRouting[end:]
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), routing))
+}
 
 func fiveEntryWorld(t *testing.T) *world {
 	t.Helper()
@@ -121,4 +132,164 @@ func TestCanceledDispatchDoesNotFallBack(t *testing.T) {
 	assert.Equal(t, TaskCanceled, w.task(task.ID).Status)
 	w.alive(w.node)
 	assert.Empty(t, w.schedule().Created)
+}
+
+// createdPayload is the payload of the dispatch.created event of a Dispatch.
+func (w *world) createdPayload(dispatchID string) map[string]any {
+	w.t.Helper()
+	var raw string
+	require.NoError(w.t, w.db.QueryRowContext(w.t.Context(),
+		"SELECT payload FROM events WHERE kind = 'dispatch.created' AND dispatch_id = ?", dispatchID).Scan(&raw))
+	var out map[string]any
+	require.NoError(w.t, json.Unmarshal([]byte(raw), &out))
+	return out
+}
+
+// Scenario (issue #1997, review of PR #2006): a Dispatch whose lease is kept but that sends no progress for 300 s
+// ends worker_error and the Task runs on the next entry.
+func TestSilentDispatchFallsBackAfterFiveMinutes(t *testing.T) {
+	t.Parallel()
+
+	w := fiveEntryWorld(t)
+	task := w.tasks(NewTask{Ref: "silent", Spec: "work"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	first := w.dispatchOf(created[0])
+	call := w.begin(first.ID)
+
+	for range 5 {
+		w.advance(WorkerErrorFirstProgress / 5)
+		w.heartbeat(call)
+		w.alive(w.node)
+	}
+	assert.Equal(t, []string{first.ID}, w.reap().Lost)
+	got := w.dispatchOf(first.ID)
+	assert.Equal(t, DispatchFailed, got.Status)
+	assert.Equal(t, FailureWorkerError, got.FailureClass)
+	assert.Equal(t, TaskReady, w.task(task.ID).Status)
+
+	w.alive(w.node)
+	next := w.schedule().Created
+	require.Len(t, next, 1)
+	assert.Equal(t, "claude-subscription/claude-opus-5-5", w.dispatchOf(next[0]).Model)
+}
+
+// Scenario (issue #1997, review of PR #2006): both entries of a role failed lately; another Task of that role and
+// kind waits instead of starting on the entry that failed.
+func TestTaskWaitsWhenEveryEntryItCouldTakeFailedLately(t *testing.T) {
+	t.Parallel()
+
+	w := fiveEntryWorld(t)
+	applyBroad(t, w, `    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+`)
+	w.tasks(NewTask{Ref: "a", Spec: "a"})
+	failWorkerError(t, w)
+	w.alive(w.node)
+	failWorkerError(t, w)
+
+	b := w.tasks(NewTask{Ref: "b", Spec: "b"})[0]
+	w.advance(time.Second)
+	w.alive(w.node)
+	assert.Empty(t, w.schedule().Created)
+	assert.Equal(t, TaskReady, w.task(b.ID).Status)
+
+	w.advance(WorkerErrorEntryCooldown)
+	w.alive(w.node)
+	assert.NotEmpty(t, w.schedule().Created)
+}
+
+// Scenario (issue #1997, review of PR #2006): the fourth failure on the last entry of the chain fails the Task, with
+// no retry, though no entry is left to move to.
+func TestFourthWorkerErrorAtTheLastEntryFailsTheTask(t *testing.T) {
+	t.Parallel()
+
+	w := fiveEntryWorld(t)
+	applyBroad(t, w, `    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
+    - {runtime: omp, provider: opencode-go, model: hy4-flash-free}
+`)
+	task := w.tasks(NewTask{Ref: "last", Spec: "work"})[0]
+	for range 4 {
+		failWorkerError(t, w)
+		w.alive(w.node)
+	}
+	got := w.task(task.ID)
+	assert.Equal(t, TaskFailed, got.Status)
+	assert.Zero(t, got.FailureCount)
+}
+
+// Scenario (issue #1997, review of PR #2006): a Dispatch that resumed from an answered Gate carries the owner's
+// answer; its worker_error does not hand the Task to another model, which would not get that answer.
+func TestGateAnsweredDispatchDoesNotFallBack(t *testing.T) {
+	t.Parallel()
+
+	w := fiveEntryWorld(t)
+	task := w.tasks(NewTask{Ref: "gate", Spec: "work"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	first := w.dispatchOf(created[0])
+	gate := Ask{Text: "Merge it?", Options: []Option{{Label: "yes"}, {Label: "no"}}, To: AddressOwner}
+	require.NoError(t, w.finish(w.begin(first.ID), Outcome{Gate: &gate, Result: Result{Summary: "ready"}}))
+	open, err := w.s.ListQuestions(t.Context(), QuestionFilter{AddressedTo: AddressOwner, Status: QuestionOpen})
+	require.NoError(t, err)
+	require.Len(t, open, 1)
+	_, err = w.s.AnswerQuestion(t.Context(), open[0].ID, AddressOwner, Answer{Option: choice(1)})
+	require.NoError(t, err)
+
+	w.alive(w.node)
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	second := w.dispatchOf(created[0])
+	require.NoError(t, w.finish(w.begin(second.ID), Outcome{Class: FailureWorkerError}))
+
+	assert.Equal(t, 1, w.task(task.ID).FailureCount, "counted as a failure, not moved")
+	w.advance(BackoffMax * 2)
+	w.alive(w.node)
+	for _, id := range w.schedule().Created {
+		assert.Equal(t, second.Model, w.dispatchOf(id).Model)
+	}
+}
+
+// Scenario (issue #1997, review of PR #2006): the next entry rests after another Task's failure, a later entry runs,
+// and the event still records the move and why.
+func TestHandoffIsRecordedWhenTheNextEntryIsResting(t *testing.T) {
+	t.Parallel()
+
+	w := fiveEntryWorld(t)
+	tasks := w.tasks(NewTask{Ref: "t", Spec: "t"}, NewTask{Ref: "z", Spec: "z"})
+	created := w.schedule().Created
+	require.Len(t, created, 2)
+	byTask := map[string]Dispatch{}
+	for _, id := range created {
+		d := w.dispatchOf(id)
+		byTask[d.TaskID] = d
+	}
+	require.Len(t, byTask, 2)
+	fail := func(d Dispatch) {
+		require.NoError(t, w.finish(w.begin(d.ID), Outcome{Class: FailureWorkerError}))
+	}
+
+	// z fails on entry 1, then on entry 2: entry 2 rests. t, still running on entry 1, then fails.
+	fail(byTask[tasks[1].ID])
+	w.alive(w.node)
+	next := w.schedule().Created
+	require.Len(t, next, 1)
+	second := w.dispatchOf(next[0])
+	require.Equal(t, "claude-subscription/claude-opus-5-5", second.Model)
+	fail(second)
+	fail(byTask[tasks[0].ID])
+
+	w.alive(w.node)
+	var got Dispatch
+	for _, id := range w.schedule().Created {
+		if d := w.dispatchOf(id); d.TaskID == tasks[0].ID {
+			got = d
+		}
+	}
+	require.NotEmpty(t, got.ID)
+	assert.Equal(t, "opencode-go/deepseek-v4.1-flash", got.Model, "entry 2 rests")
+	assert.Equal(t, map[string]any{"from": "codex-subscription/gpt-6.2-sol", "to": "opencode-go/deepseek-v4.1-flash",
+		"reason": ChainHandoffWorkerError}, w.createdPayload(got.ID)["chain_handoff"])
 }

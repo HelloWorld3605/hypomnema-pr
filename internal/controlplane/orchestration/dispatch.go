@@ -1316,6 +1316,8 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'unknown' AND updated_at <= ?9)
 		OR EXISTS (SELECT 1 FROM dispatches
 			WHERE status = 'running' AND waiting_since IS NULL AND progress_at <= ?10)
+		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> ''
+			AND progress_at = started_at AND started_at <= ?11)
 		OR EXISTS (SELECT 1 FROM dispatches
 			WHERE status = 'running' AND stalled_at IS NULL AND waiting_since IS NULL AND progress_at <= ?4)
 		OR EXISTS (SELECT 1 FROM dispatches
@@ -1338,6 +1340,7 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		now-ItemRetention.Milliseconds(),
 		now-UnknownTimeout.Milliseconds(),
 		now-ZombieNoProgressAfter.Milliseconds(),
+		now-WorkerErrorFirstProgress.Milliseconds(),
 	).Scan(&work)
 
 	return work, err
@@ -1452,6 +1455,25 @@ func (s *Service) reapZombies(ctx context.Context, q *store.Queries, now int64, 
 
 		if err := s.settle(ctx, q, now, d, DispatchFailed, FailureLost,
 			&Result{Summary: summaryUnknownTimeout}, nil, false); err != nil {
+			return err
+		}
+
+		out.Lost = append(out.Lost, id)
+	}
+
+	silentIDs, err := q.ListFirstPromptTimedOut(ctx, now-WorkerErrorFirstProgress.Milliseconds())
+	if err != nil {
+		return fmt.Errorf("listing dispatches silent since they started: %w", err)
+	}
+
+	for _, id := range silentIDs {
+		d, err := q.GetDispatch(ctx, id)
+		if err != nil {
+			return notFound(err, "dispatch", id)
+		}
+
+		if err := s.settle(ctx, q, now, d, DispatchFailed, FailureWorkerError,
+			&Result{Summary: summaryFirstPromptTimeout}, nil, false); err != nil {
 			return err
 		}
 

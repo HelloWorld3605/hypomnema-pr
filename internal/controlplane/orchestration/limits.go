@@ -88,6 +88,9 @@ const (
 	// chain before it fails (issue #1997). From: oh-my-opencode runtime_fallback max_fallback_attempts: 3
 	// (docs/reference/configuration.md:1130-1166); applying it to a run that stops without finishing is inference.
 	WorkerErrorFallbacks = 3
+	// WorkerErrorFirstProgress: a role-routed Dispatch that made no progress at all this long after it started ends
+	// worker_error (issue #1997). From: oh-my-opencode runtime_fallback first_prompt_timeout_seconds: 300.
+	WorkerErrorFirstProgress = 5 * time.Minute
 	// WorkerErrorEntryCooldown: how long a chain entry whose Dispatch ended worker_error is skipped by the other
 	// Tasks of its role and kind (issue #1997). From: oh-my-opencode runtime_fallback cooldown_seconds: 60.
 	WorkerErrorEntryCooldown = time.Minute

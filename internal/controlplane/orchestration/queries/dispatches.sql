@@ -203,6 +203,13 @@ WHERE status = 'running' AND waiting_since IS NULL
   AND progress_at <= CAST(@progress_before AS INTEGER)
 ORDER BY progress_at;
 
+-- name: ListFirstPromptTimedOut :many
+-- A role-routed Dispatch that has made no progress at all since it started, past the first-prompt timeout (issue #1997).
+SELECT id FROM dispatches
+WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> ''
+  AND progress_at = started_at AND started_at <= CAST(@started_before AS INTEGER)
+ORDER BY started_at;
+
 -- name: MarkStalled :many
 UPDATE dispatches SET updated_at = @now, stalled_at = @now
 WHERE status = 'running' AND stalled_at IS NULL AND waiting_since IS NULL

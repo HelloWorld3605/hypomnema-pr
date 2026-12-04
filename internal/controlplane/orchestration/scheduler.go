@@ -301,9 +301,13 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		}
 
 		if spec == nil {
-			spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), recentExpiries)
-			if err != nil {
-				return err
+			// An entry whose Dispatch failed lately is not placed again by a Task no backup took: it waits there, as it
+			// does for a cooling account (issue #1997).
+			if p.failedEntryUntil(r) == 0 {
+				spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), recentExpiries)
+				if err != nil {
+					return err
+				}
 			}
 
 			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks

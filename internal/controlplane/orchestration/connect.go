@@ -62,6 +62,8 @@ const (
 	summaryUnknownTimeout = "Lost: the Dispatch remained unknown past the recovery timeout (unknown_timeout)."
 	// summaryReattachLimit: the Dispatch exceeded MaxReattaches across node reconnects (issue #1941).
 	summaryReattachLimit = "Lost: the Dispatch exceeded the reconnect reattach limit (reattach_limit_exceeded)."
+	// summaryFirstPromptTimeout: the Dispatch made no progress at all within WorkerErrorFirstProgress (issue #1997).
+	summaryFirstPromptTimeout = "Stopped: the worker made no progress within the first-prompt timeout."
 	// summaryZombieNoProgress: the Dispatch made no semantic progress past ZombieNoProgressAfter (issue #1941).
 	summaryZombieNoProgress = "Lost: the worker made no progress past the zombie timeout (no_progress_timeout)."
 )
