@@ -62,6 +62,29 @@ func TestAnAdoptedAgyTurnKeepsItsStartupDeadline(t *testing.T) {
 	assert.Equal(t, reason, after.Result().Failure)
 }
 
+func TestAnAdoptedAgyTurnKeepsItsChunkFault(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt: rt, session: "ses_agy", done: true, signsIn: true,
+		fault: &nodeproto.AgyError{
+			Kind:    nodeproto.AgyErrQuota,
+			Message: "agy quota exhausted: agy: ⚠ Individual quota reached.",
+		},
+	}
+	before.text.WriteString("Running tests.")
+
+	after := rt.Adopted(before.State())
+
+	ex := nodeproto.Exit{Kind: "exited"}
+	got := after.Outcome(ex)
+	assert.Equal(t, before.Outcome(ex), got)
+	assert.Equal(t, "rate_limited", got.Class)
+	assert.Equal(t, "usage_limit", got.CoolingCode)
+	assert.Contains(t, got.Summary, "Individual quota reached.")
+}
+
 // Scenario: the daemon restarts while a native agy worker is waiting on a permission question. The adopted turn
 // preserves the pending permission (request id, bridge seq, options and deadline) so Poll still delivers the answer
 // or cancels on timeout (issue #2023, gap 8).
