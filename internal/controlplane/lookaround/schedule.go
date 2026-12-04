@@ -117,7 +117,8 @@ func HeldUntil(runs []orchestration.LookRun) time.Time {
 // started, and not taken (Orca's lookAroundDueAt, bot-look-around-schedule.ts:23-51). A slot missed while the
 // control plane was down is so caught up once, the same day, until the next slot; a slot of an earlier day never is.
 // runs are the Bot's looks from before today's first slot, the oldest first.
-func Due(s orchestration.LookAround, loc *time.Location, runs []orchestration.LookRun, now time.Time) (time.Time, bool) {
+func Due(s orchestration.LookAround, loc *time.Location, runs []orchestration.LookRun, now time.Time,
+) (time.Time, bool) {
 	if !s.On {
 		return time.Time{}, false
 	}

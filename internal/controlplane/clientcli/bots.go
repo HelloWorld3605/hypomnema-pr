@@ -481,7 +481,7 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	// Look around (issue #1811) is set apart from its settings too, by the owner only.
-	look, err := setLookAround(ctx, e, fs, saved.Id)
+	look, looked, err := setLookAround(ctx, e, fs, saved.Id)
 	if err != nil {
 		return err
 	}
@@ -489,18 +489,16 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	return e.print(fs, saved, func() {
 		printBot(e, saved)
 
-		if look != nil {
-			e.printf("%s\n", lookAroundLine(*look))
+		if looked {
+			e.printf("%s\n", lookAroundLine(look))
 		}
 	})
 }
 
-// setLookAround changes what the --look-around flags name of the Bot's Look around; nil when none is given.
-func setLookAround(ctx context.Context, e *env, fs *flag.FlagSet, bot string) (*openapi.LookAround, error) {
-	var (
-		c     openapi.LookAroundChange
-		given bool
-	)
+// setLookAround changes what the --look-around flags name of the Bot's Look around; given is false when none is.
+func setLookAround(ctx context.Context, e *env, fs *flag.FlagSet, bot string,
+) (look openapi.LookAround, given bool, err error) {
+	var c openapi.LookAroundChange
 
 	fs.Visit(func(f *flag.Flag) {
 		v := f.Value.String()
@@ -522,27 +520,27 @@ func setLookAround(ctx context.Context, e *env, fs *flag.FlagSet, bot string) (*
 	})
 
 	if !given {
-		return nil, nil
+		return look, false, nil
 	}
 
 	if v := str(fs, "look-around"); isSet(fs, "look-around") && v != "on" && v != "off" {
-		return nil, fmt.Errorf("--look-around is on or off, not %q", v)
+		return look, true, fmt.Errorf("--look-around is on or off, not %q", v)
 	}
 
 	if c.Every != nil && !c.Every.Valid() {
-		return nil, fmt.Errorf("--look-around-every is 4h or 2h, not %q", *c.Every)
+		return look, true, fmt.Errorf("--look-around-every is 4h or 2h, not %q", *c.Every)
 	}
 
 	resp, err := e.api.SetBotLookAroundWithResponse(ctx, bot, c)
 	if err != nil {
-		return nil, fmt.Errorf("setting the look around of bot %s: %w", bot, err)
+		return look, true, fmt.Errorf("setting the look around of bot %s: %w", bot, err)
 	}
 
 	if resp.JSON200 == nil {
-		return nil, apiError("setting the look around of bot "+bot, resp.StatusCode(), resp.JSONDefault)
+		return look, true, apiError("setting the look around of bot "+bot, resp.StatusCode(), resp.JSONDefault)
 	}
 
-	return resp.JSON200, nil
+	return *resp.JSON200, true, nil
 }
 
 // lookAroundLine says a Bot's Look around in one line, as bots show and bots set print it.

@@ -261,10 +261,10 @@ func TestALookReadsAPullRequestThatWaits(t *testing.T) {
 	kindOf := func(st githost.RequestState) string {
 		t.Helper()
 
-		fact, err := w.s.LookPullRequestFact(ctx, f, st)
+		fact, waits, err := w.s.LookPullRequestFact(ctx, f, st)
 		require.NoError(t, err)
 
-		if fact == nil {
+		if !waits {
 			return ""
 		}
 

@@ -159,14 +159,10 @@ func (f *fakeStore) PullRequestsToFollow(context.Context, bool) ([]orchestration
 }
 
 func (f *fakeStore) LookPullRequestFact(_ context.Context, r orchestration.FollowedRequest, st githost.RequestState,
-) (*orchestration.LookFact, error) {
-	if !st.Conflict {
-		return nil, nil
-	}
-
-	return &orchestration.LookFact{
+) (orchestration.LookFact, bool, error) {
+	return orchestration.LookFact{
 		ID: "pull_request:" + r.URL, Kind: orchestration.FactConflict, Text: "conflicts", Link: r.URL,
-	}, nil
+	}, st.Conflict, nil
 }
 
 func (f *fakeStore) LookModels(context.Context) ([]string, error) { return f.models, nil }
@@ -211,7 +207,9 @@ func (m *fakeModels) CompleteWithOptionalSchema(ctx context.Context, key string,
 	m.requests = append(m.requests, req)
 	m.mu.Unlock()
 
-	return m.answer(ctx, req["model"].(string))
+	model, _ := req["model"].(string)
+
+	return m.answer(ctx, model)
 }
 
 func (m *fakeModels) LookAroundKey(context.Context) (string, error) { return "gwk_look", nil }
@@ -299,8 +297,7 @@ func TestNothingWaitingAsksNoModelAndPostsNothing(t *testing.T) {
 func TestALookAsksTheExplorerChainWithNoToolAndWritesOnlyItsSuggestions(t *testing.T) {
 	t.Parallel()
 
-	var r *rig
-	r = newRig(func(_ context.Context, model string) ([]byte, error) {
+	r := newRig(func(_ context.Context, model string) ([]byte, error) {
 		if model == "claude-subscription/claude-sonnet-5-5" {
 			return nil, &modelgateway.CompletionError{Status: http.StatusBadGateway, Message: "upstream down"}
 		}
@@ -329,14 +326,24 @@ func TestALookAsksTheExplorerChainWithNoToolAndWritesOnlyItsSuggestions(t *testi
 		assert.Equal(t, "gwk_look", req["key"], "recorded on the looks' own key")
 	}
 
-	messages := r.models.requests[1]["messages"].([]any)
-	system := messages[0].(map[string]any)["content"].(string)
+	var sent struct {
+		Messages []struct {
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+
+	raw, err := json.Marshal(r.models.requests[1])
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &sent))
+	require.Len(t, sent.Messages, 2)
+
+	system := sent.Messages[0].Content
 	assert.Contains(t, system, "You have no tools")
 	assert.Contains(t, system, "Still listed in his Inbox (suggest again with the same title only if still true):\n"+
 		"- Review PR #12")
 	assert.Contains(t, system, "never suggest them again, in any wording:\n- Rename the bot")
 	assert.Contains(t, system, "Look for: Anything waiting on the owner")
-	assert.Contains(t, messages[1].(map[string]any)["content"].(string), `"id":"question:qst_1"`)
+	assert.Contains(t, sent.Messages[1].Content, `"id":"question:qst_1"`)
 
 	assert.Equal(t, []string{"StartLook", "PostLookSuggestions", "EndLook"}, r.store.writes,
 		"a look writes its record and the Inbox, nothing else")

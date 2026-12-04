@@ -282,15 +282,15 @@ func liveTasks(tasks []store.Task) int {
 // LookPullRequestFact says what waits on a followed pull request (PullRequestsToFollow), as its host read it: a
 // conflict or failed checks, a verdict incorrect at its head, or a green head with no verdict LookReviewAfter after
 // its CI ended; in each case only while no Task of its Run is going, since one going is the fix or the review.
-// Nil when nothing waits.
+// waits is false when nothing waits.
 func (s *Service) LookPullRequestFact(ctx context.Context, f FollowedRequest, st githost.RequestState,
-) (*LookFact, error) {
+) (fact LookFact, waits bool, err error) {
 	if f.URL == "" {
 		f.URL = requestURL(f.Kind, f.Request)
 	}
 
 	if st.Status != githost.RequestOpen || f.URL == "" {
-		return nil, nil
+		return LookFact{}, false, nil
 	}
 
 	q := s.read()
@@ -298,15 +298,15 @@ func (s *Service) LookPullRequestFact(ctx context.Context, f FollowedRequest, st
 
 	tasks, err := q.ListTasksByRun(ctx, f.RunID)
 	if err != nil {
-		return nil, fmt.Errorf("listing the tasks of run %s: %w", f.RunID, err)
+		return LookFact{}, false, fmt.Errorf("listing the tasks of run %s: %w", f.RunID, err)
 	}
 
 	if liveTasks(tasks) > 0 {
-		return nil, nil
+		return LookFact{}, false, nil
 	}
 
 	head := strings.ToLower(st.Head)
-	fact := LookFact{
+	fact = LookFact{
 		ID: "pull_request:" + strings.ToLower(f.URL), Bot: runBots(ctx, q)(f.RunID), Link: f.URL,
 		Since: time.UnixMilli(now).UTC(),
 	}
@@ -316,7 +316,7 @@ func (s *Service) LookPullRequestFact(ctx context.Context, f FollowedRequest, st
 	case st.Conflict:
 		fact.Kind, fact.Text = FactConflict, where+" conflicts with its base, and no task of its run is going."
 
-		return &fact, nil
+		return fact, true, nil
 	case len(st.Failing) > 0 || len(st.Failed) > 0:
 		failing := st.Failing
 		if len(failing) == 0 {
@@ -327,12 +327,12 @@ func (s *Service) LookPullRequestFact(ctx context.Context, f FollowedRequest, st
 		fact.Text = fmt.Sprintf("%s has failed checks (%s), and no task of its run is going.", where,
 			lookLine(strings.Join(failing, ", "), 200))
 
-		return &fact, nil
+		return fact, true, nil
 	}
 
 	verdicts, err := q.ListReviewVerdicts(ctx, f.URL)
 	if err != nil {
-		return nil, fmt.Errorf("reading the verdicts of %s: %w", f.URL, err)
+		return LookFact{}, false, fmt.Errorf("reading the verdicts of %s: %w", f.URL, err)
 	}
 
 	for _, v := range verdicts {
@@ -341,28 +341,29 @@ func (s *Service) LookPullRequestFact(ctx context.Context, f FollowedRequest, st
 		}
 
 		if v.Verdict != "incorrect" {
-			return nil, nil
+			return LookFact{}, false, nil
 		}
 
 		fact.Kind, fact.Since = FactReviewRejected, time.UnixMilli(v.CreatedAt).UTC()
 		fact.Text = fmt.Sprintf("%s was reviewed incorrect by task %s %s ago, and no task of its run is fixing it.",
 			where, v.TaskID, age(now, v.CreatedAt))
 
-		return &fact, nil
+		return fact, true, nil
 	}
 
 	if len(st.Pending) > 0 || st.Completed == "" {
-		return nil, nil
+		return LookFact{}, false, nil
 	}
 
-	ended, err := time.Parse(time.RFC3339, st.Completed)
-	if err != nil || now-ended.UnixMilli() < LookReviewAfter.Milliseconds() {
-		return nil, nil
+	// A time GitHub did not write as RFC 3339 says nothing of how long it has been green: no fact.
+	if ended, perr := time.Parse(time.RFC3339, st.Completed); perr == nil &&
+		now-ended.UnixMilli() >= LookReviewAfter.Milliseconds() {
+		fact.Kind, fact.Since = FactReviewMissing, ended.UTC()
+		fact.Text = fmt.Sprintf("%s is green since %s ago, with no review verdict at its head and no task of its "+
+			"run going.", where, age(now, ended.UnixMilli()))
+
+		return fact, true, nil
 	}
 
-	fact.Kind, fact.Since = FactReviewMissing, ended.UTC()
-	fact.Text = fmt.Sprintf("%s is green since %s ago, with no review verdict at its head and no task of its run going.",
-		where, age(now, ended.UnixMilli()))
-
-	return &fact, nil
+	return LookFact{}, false, nil
 }

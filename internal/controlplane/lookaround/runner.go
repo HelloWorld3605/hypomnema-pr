@@ -52,7 +52,7 @@ type Store interface {
 	LookFacts(ctx context.Context) ([]orchestration.LookFact, error)
 	PullRequestsToFollow(ctx context.Context, found bool) ([]orchestration.FollowedRequest, error)
 	LookPullRequestFact(ctx context.Context, f orchestration.FollowedRequest,
-		st githost.RequestState) (*orchestration.LookFact, error)
+		st githost.RequestState) (orchestration.LookFact, bool, error)
 	LookModels(ctx context.Context) ([]string, error)
 	LookHistory(ctx context.Context, bot string) (listed, dropped []string, err error)
 	PostLookSuggestions(ctx context.Context, bot, look string, sugs []orchestration.LookSuggestion,
@@ -389,15 +389,15 @@ func (r *Runner) facts(ctx context.Context, bot string) ([]orchestration.LookFac
 				return nil, ctx.Err()
 			}
 
-			fact, err := r.pullRequestFact(ctx, f)
+			fact, waits, err := r.pullRequestFact(ctx, f)
 			if err != nil {
 				r.failed(ctx, "reading a pull request for a look", f.TaskID, err)
 
 				continue
 			}
 
-			if fact != nil {
-				all = append(all, *fact)
+			if waits {
+				all = append(all, fact)
 			}
 		}
 	}
@@ -416,13 +416,14 @@ func (r *Runner) facts(ctx context.Context, bot string) ([]orchestration.LookFac
 	return out, nil
 }
 
-func (r *Runner) pullRequestFact(ctx context.Context, f orchestration.FollowedRequest) (*orchestration.LookFact, error) {
+func (r *Runner) pullRequestFact(ctx context.Context, f orchestration.FollowedRequest,
+) (orchestration.LookFact, bool, error) {
 	readCtx, cancel := context.WithTimeout(ctx, readLimit)
 	defer cancel()
 
 	req, st, err := r.cfg.Read(readCtx, f)
 	if err != nil {
-		return nil, err
+		return orchestration.LookFact{}, false, err
 	}
 
 	f.Request = req
@@ -459,7 +460,13 @@ func (r *Runner) ask(ctx context.Context, bot, focus string, facts []orchestrati
 		name = b.Name
 	}
 
-	system, user := instructions(name, focus, listed, dropped), factsText(facts)
+	system := instructions(name, focus, listed, dropped)
+
+	user, err := factsText(facts)
+	if err != nil {
+		return nil, "", time.Time{}, err
+	}
+
 	limited, last := 0, error(nil)
 
 	for _, m := range models {
