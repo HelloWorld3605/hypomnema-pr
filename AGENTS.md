@@ -145,7 +145,8 @@ check in the same change, and a rule whose mistake can no longer happen is dropp
 
 ## Skills
 
-Vendored skills (Go, shadcn, prompts) live in `.claude/skills/` with their sources in `SOURCES.md`; never install two
+Vendored skills (Go, shadcn, prompts) live in `.agents/skills/`, read by Codex and OpenCode; `.claude/skills` is a
+symlink to it for Claude Code (dify, companion, MemoryOS). Their sources are in `SOURCES.md`; never install two
 skills for one topic ([conventions](docs/conventions.md#agent-skills)). The owner's own skills are installed for the
 owner's user, not in the repository, and may be missing on a node. Use the matching skill when its trigger appears:
 `research-then-decide` (how others do it, design choices), `ship-branch` (commit, PR, CI, merge), `test-audit`
