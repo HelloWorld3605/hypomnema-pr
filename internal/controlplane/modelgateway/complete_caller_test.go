@@ -345,6 +345,8 @@ func TestARealFailureKeepsItsOutcomeAndItsRest(t *testing.T) {
 		return func(_ int, w http.ResponseWriter, r *http.Request) { plain(status, body)(w, r) }
 	}
 
+	failed := event(`{"type":"response.failed","response":{"error":{"code":"server_error","message":"lost"}}}`)
+
 	for _, c := range []struct {
 		name   string
 		handle func(int, http.ResponseWriter, *http.Request)
@@ -376,6 +378,8 @@ func TestARealFailureKeepsItsOutcomeAndItsRest(t *testing.T) {
 			`"message":"The usage limit has been reached","resets_in_seconds":600}}`), false,
 			http.StatusTooManyRequests, []time.Duration{600 * time.Second}, false, modelgateway.OutcomeNoAccount},
 		{"cut short", func(_ int, w http.ResponseWriter, r *http.Request) { stream(helloEvents[:2]...)(w, r) }, false,
+			http.StatusTooManyRequests, []time.Duration{2 * time.Second}, false, modelgateway.OutcomeNoAccount},
+		{"failure, then the caller cancels", openThenWait(sse, helloEvents[0]+failed, func() {}), true,
 			http.StatusTooManyRequests, []time.Duration{2 * time.Second}, false, modelgateway.OutcomeNoAccount},
 		{"refusal, then the caller cancels", refusal(http.StatusInternalServerError, `{"error":{"message":"no"}}`), true,
 			http.StatusInternalServerError, []time.Duration{30 * time.Second}, false, ""},

@@ -261,7 +261,8 @@ export function memoryDir({ index = "", user = "", notes = {} } = {}) {
         `file: [0, ${lines.length}]`);
     }
     lines.splice(at, 0, ...splitLines(args.insert_text));
-    return save(e.rel, lines.join("\n")) ?? { text: `The file ${full(e.rel)} has been edited.` };
+    const updated = lines.join("\n") + (e.text.endsWith("\n") ? "\n" : "");
+    return save(e.rel, updated) ?? { text: `The file ${full(e.rel)} has been edited.` };
   };
 
   const call = (args = {}) => {

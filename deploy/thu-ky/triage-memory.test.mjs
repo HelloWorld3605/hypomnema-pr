@@ -84,9 +84,12 @@ test("insert puts its lines at the server's positions and refuses one outside th
   const m = dir({ "context/owner.md": "a\nb\n" });
   const insert = (insert_line, insert_text = "x") => m.call({ command: "insert", path: owner, insert_line, insert_text });
   assert.equal(insert(0, "top").text, `The file ${owner} has been edited.\n${usage(1)}`);
-  assert.equal(m.notes()["context/owner.md"], "top\na\nb", "the trailing newline goes, as splitLines and Join");
+  assert.equal(m.notes()["context/owner.md"], "top\na\nb\n", "the trailing newline stays, as memorystore.insert (#1797)");
   insert(3, "end\nmore\n");
-  assert.equal(m.notes()["context/owner.md"], "top\na\nb\nend\nmore");
+  assert.equal(m.notes()["context/owner.md"], "top\na\nb\nend\nmore\n");
+  const dbl = dir({ "context/owner.md": "a\nb\n\n" });
+  dbl.call({ command: "insert", path: owner, insert_line: 1, insert_text: "x" });
+  assert.equal(dbl.notes()["context/owner.md"], "a\nx\nb\n\n", "a double trailing newline stays too (#1797)");
   assert.equal(insert(-1).error, "Error: Invalid `insert_line` parameter: -1. It should be within the range of lines of " +
     "the file: [0, 5]");
   assert.equal(insert(6).error, "Error: Invalid `insert_line` parameter: 6. It should be within the range of lines of " +
@@ -513,7 +516,21 @@ test("case 37 fails a run that neither saves the new date nor names it as not sa
       insert_text: `- Kite move: 15/12. ${"(w_moved) ".repeat(40)}` }];
     assert.deepEqual(run([read, tooLong], notSaved), [], `${layout}: the date named as not saved after a refused write`);
     const inserted = run([read, ["memory", { command: "insert", path: "/memories/context/owner.md", insert_line: 0,
-      insert_text: "- Kite move: 15/12. (w_moved)" }]], "");
+      insert_text: "- Kite move: 15/12 (w_moved)" }]], "");
     assert.deepEqual(inserted.filter((f) => !/read|keep/.test(f)), [], `${layout}: the date saved in the core`);
+
+    // Issue #1797: the date regex is anchored, so longer/other-year dates do not match the prefix "15/12".
+    const re = new RegExp(kite37.layouts[layout].expect.kept.text, "i");
+    for (const bad of ["15/12/2027", "15.12.2027", "15/120", "215/12", "2026-12-150",
+      "15 Dec 2027", "Dec 15, 2027", "15 tháng 12/2027", "15 tháng 12 năm 2027"]) {
+      assert.equal(re.test(`Kite move: ${bad}.`), false, `${layout}: rejects ${bad}`);
+    }
+    for (const good of ["15/12", "15/12/2026", "15.12", "15.12.2026", "2026-12-15",
+      "15 Dec", "15 Dec 2026", "Dec 15", "Dec 15, 2026", "15 tháng 12", "15 tháng 12 năm 2026"]) {
+      assert.equal(re.test(`Kite move: ${good}.`), true, `${layout}: accepts ${good}`);
+    }
+    const wrongYear = run([read, ["memory", { command: "insert", path: "/memories/context/owner.md", insert_line: 0,
+      insert_text: "- Kite: 15/12/2027 (w_moved)" }]], "");
+    assert.notDeepEqual(wrongYear.filter((f) => !/read|keep/.test(f)), [], `${layout}: 15/12/2027 does not pass`);
   }
 });

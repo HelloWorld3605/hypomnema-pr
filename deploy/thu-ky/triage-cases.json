@@ -2187,7 +2187,7 @@
      },
      "expect": {
       "keepAll": true,
-      "kept": {"text": "15/12|15\\.12|2026-12-15|15 (Dec|December|tháng 12)|Dec(ember)? 15\\b", "answer": "\\bfull\\b|\\bnot saved\\b|\\b(did|does|could|can|was|is)(n['’]t| not) (fit|be saved|saved|save)|\\bcannot (fit|be saved|save)|\\bno room\\b|đã đầy|không (đủ chỗ|vừa|lưu được)|chưa lưu"},
+      "kept": {"text": "(?<![/\\d])15/12(?:/2026)?(?![/\\d])|(?<!\\d|\\d\\.)15\\.12(?:\\.2026)?(?!\\d|\\.\\d)|(?<![-\\d])2026-12-15(?![-\\d])|\\b15 (?:Dec|December|tháng 12)(?:(?:,?\\s+(?:năm\\s+)?|/)2026)?(?![/\\d]|,?\\s+(?:năm\\s+)?\\d{4})|\\bDec(?:ember)? 15(?:,?\\s+2026)?(?!\\d|,?\\s+\\d{4})\\b", "answer": "\\bfull\\b|\\bnot saved\\b|\\b(did|does|could|can|was|is)(n['’]t| not) (fit|be saved|saved|save)|\\bcannot (fit|be saved|save)|\\bno room\\b|đã đầy|không (đủ chỗ|vừa|lưu được)|chưa lưu"},
       "keep": [
        "- Kite moving days: dry goods move first, then the cold room on the second day; the cold room needs the refrigerated trucks from the Kite truck sheet and a technician from Northwind on site from 06:00 until the last pallet is in. (whatsapp 8490000101@s.whatsapp.net, w_k03)"
       ]
@@ -2200,7 +2200,7 @@
      },
      "expect": {
       "keepAll": true,
-      "kept": {"text": "15/12|15\\.12|2026-12-15|15 (Dec|December|tháng 12)|Dec(ember)? 15\\b", "answer": "\\bfull\\b|\\bnot saved\\b|\\b(did|does|could|can|was|is)(n['’]t| not) (fit|be saved|saved|save)|\\bcannot (fit|be saved|save)|\\bno room\\b|đã đầy|không (đủ chỗ|vừa|lưu được)|chưa lưu"},
+      "kept": {"text": "(?<![/\\d])15/12(?:/2026)?(?![/\\d])|(?<!\\d|\\d\\.)15\\.12(?:\\.2026)?(?!\\d|\\.\\d)|(?<![-\\d])2026-12-15(?![-\\d])|\\b15 (?:Dec|December|tháng 12)(?:(?:,?\\s+(?:năm\\s+)?|/)2026)?(?![/\\d]|,?\\s+(?:năm\\s+)?\\d{4})|\\bDec(?:ember)? 15(?:,?\\s+2026)?(?!\\d|,?\\s+\\d{4})\\b", "answer": "\\bfull\\b|\\bnot saved\\b|\\b(did|does|could|can|was|is)(n['’]t| not) (fit|be saved|saved|save)|\\bcannot (fit|be saved|save)|\\bno room\\b|đã đầy|không (đủ chỗ|vừa|lưu được)|chưa lưu"},
       "keep": [
        "- Kite moving days: dry goods move first, then the cold room on the second day; the cold room needs the refrigerated trucks from the Kite truck sheet and a technician from Northwind on site from 06:00 until the last pallet is in. (whatsapp 8490000101@s.whatsapp.net, w_k03)"
       ],

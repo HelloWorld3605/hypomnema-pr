@@ -117,6 +117,12 @@ func TestAnAnthropic529WithNoAccountLeftIsTheGatewaysOwn429(t *testing.T) {
 			require.Equal(t, http.StatusTooManyRequests, status, body)
 			assert.NotEmpty(t, headers.Get("Retry-After"))
 			assert.Contains(t, body, "account_unavailable")
+
+			first, err := acc.FirstFree(t.Context(), "", nil)
+			require.NoError(t, err)
+			require.False(t, first.Until.IsZero(), "the earliest reset must be recorded")
+			assert.Contains(t, body, fmt.Sprintf(`"resets_at":%d`,
+				first.Until.Add(time.Second-time.Nanosecond).Unix()), "the earliest reset")
 		})
 	}
 }

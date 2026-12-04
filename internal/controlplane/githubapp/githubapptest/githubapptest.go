@@ -79,16 +79,25 @@ type GitHub struct {
 	commitCI    map[string][]Run
 	commitReads int
 	compares    int
-	// mainHead is where main is (MainHead); "" answers that main is not found.
-	mainHead string
+	// branchHeads maps branch name to its head SHA (BranchHead, MainHead); "" answers that the branch is not found.
+	branchHeads map[string]string
+}
+
+// BranchHead moves branch to sha, as GET /repos/{owner}/{repo}/branches/{branch} answers it.
+func (g *GitHub) BranchHead(branch, sha string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.branchHeads == nil {
+		g.branchHeads = map[string]string{}
+	}
+
+	g.branchHeads[branch] = sha
 }
 
 // MainHead moves main to sha, as GET /repos/{owner}/{repo}/branches/main answers it.
 func (g *GitHub) MainHead(sha string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	g.mainHead = sha
+	g.BranchHead("main", sha)
 }
 
 // Run is a workflow's run on a commit: its workflow's name, GitHub's id of it, and its conclusion in GitHub's words,
@@ -500,12 +509,15 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		default:
 			return answer(http.StatusOK, map[string]any{"status": "diverged"})
 		}
-	case r.Method == http.MethodGet && strings.EqualFold(path, "/repos/kl3inIT/hypomnema/branches/main"):
-		if g.mainHead == "" {
+	case r.Method == http.MethodGet && strings.HasPrefix(strings.ToLower(path), "/repos/kl3init/hypomnema/branches/"):
+		branch := path[len("/repos/kl3inIT/hypomnema/branches/"):]
+
+		head := g.branchHeads[branch]
+		if head == "" {
 			return answer(http.StatusNotFound, map[string]any{"message": "Branch not found"})
 		}
 
-		return answer(http.StatusOK, map[string]any{"name": "main", "commit": map[string]any{"sha": g.mainHead}})
+		return answer(http.StatusOK, map[string]any{"name": branch, "commit": map[string]any{"sha": head}})
 	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "object(oid:"):
 		var asked struct {
 			Variables struct {
