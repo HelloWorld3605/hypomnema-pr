@@ -56,6 +56,23 @@ SELECT * FROM pull_request_lookups WHERE dispatch_id = @dispatch_id;
 INSERT INTO pull_request_lookups (dispatch_id, url, since) VALUES (@dispatch_id, @url, @now)
 ON CONFLICT (dispatch_id) DO UPDATE SET url = excluded.url WHERE excluded.url <> '';
 
+-- name: RecordPullRequestState :exec
+-- Stores the last read state of a Dispatch's pull request (issue #1887). Keeps since on conflict and preserves
+-- prior checks/review_decision when a partial update (such as a GitHub App closed/merged webhook) passes ''.
+INSERT INTO pull_request_lookups (dispatch_id, url, since, state, checks, review_decision, read_at)
+VALUES (@dispatch_id, @url, @now, @state, @checks, @review_decision, @read_at)
+ON CONFLICT (dispatch_id) DO UPDATE SET
+    url = CASE WHEN excluded.url <> '' THEN excluded.url ELSE pull_request_lookups.url END,
+    state = excluded.state,
+    checks = CASE WHEN excluded.checks <> '' THEN excluded.checks ELSE pull_request_lookups.checks END,
+    review_decision = CASE WHEN excluded.checks <> '' THEN excluded.review_decision ELSE pull_request_lookups.review_decision END,
+    read_at = excluded.read_at;
+
+-- name: PullRequestLookupsOfDispatches :many
+-- Batch reads the pull request states of the latest Dispatches on a board (issue #1887).
+SELECT * FROM pull_request_lookups
+WHERE dispatch_id IN (sqlc.slice('dispatch_ids')) AND url <> '' AND state <> '';
+
 -- name: MergedCIWaits :many
 -- The merged pull requests of the open Runs of a repository whose CI on their base no wake-up has told yet (issue
 -- #1780): a Task's pull_request escalation that says it merged, with the commit its merge made, and no merged_ci

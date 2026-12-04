@@ -1,40 +1,40 @@
 package modelgateway_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-)
 
-// triageDecisionRequest is the triage's one choice question for a conversation (issue #1216, decision 8), as the
-// Thư ký Bot's check builds it: deploy/thu-ky/triage-decision.test.mjs checks that the check builds this file, and
-// writes it with THU_KY_UPDATE=1, as agentapi's TestTheTriageEvalHasTheBotsTools writes triage-tools.json for the
-// other side.
-const triageDecisionRequest = "../../../deploy/thu-ky/triage-decision-request.json"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/inbox"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretary/eval"
+)
 
 // triageAnswer is a decision model's answer to the triage's question, in System One's shape.
 const triageAnswer = `{"model":"jev-1.13-free","answers":{"triage":{"choice":"reply",` +
 	`"probabilities":{"reply":0.91,"important":0.06,"done":0.01,"skip":0.02},"confidence":0.91}},` +
 	`"usage":{"input_tokens":512,"output_tokens":1,"cost":0}}`
 
-// Scenario (issue #1216, decision 9): the triage's question, as the check asks it, goes through POST /v1/systemone
-// with no model: the gateway takes its shape, asks the head of its own order, OpenCode's free Jev, with the state and
-// the question as they came, and gives the answer back byte for byte, recorded as one usage row.
+// Scenario (issue #1216, decision 9; issue #1814): the triage's question, as Go inbox.BuildTriageDecisionRequest
+// builds it, goes through POST /v1/systemone with no model: the gateway takes its shape, asks the head of its own
+// order, OpenCode's free Jev, with the state and the question as they came, and gives the answer back byte for byte,
+// recorded as one usage row.
 func TestTheTriagesQuestionGoesThroughTheGateway(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile(filepath.FromSlash(triageDecisionRequest))
+	reqBody := inbox.BuildTriageDecisionRequest(
+		inbox.TriageDecisionConversation{Source: "zalo", Name: "Trang", Direct: true},
+		[]inbox.TriageDecisionMessage{
+			{From: "Trang", Text: "Anh xem giúp em báo giá tháng này nhé"},
+		},
+	)
+	raw, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 
 	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{})
@@ -95,69 +95,30 @@ func triageDecider(w http.ResponseWriter, r *http.Request) {
 		choice+`":0.9,"`+other+`":0.1},"confidence":0.9}},"usage":{"input_tokens":100,"output_tokens":1,"cost":0}}`)
 }
 
-// replayRow and replaySummary are what the replay prints with --json (deploy/thu-ky/triage-decision-replay.mjs).
-type replayRow struct {
-	Name    string `json:"name"`
-	Outcome string `json:"outcome"`
-}
-
-type replaySummary struct {
-	Cases      int `json:"cases"`
-	Agree      int `json:"agree"`
-	Better     int `json:"better"`
-	Worse      int `json:"worse"`
-	Unscored   int `json:"unscored"`
-	Asked      int `json:"asked"`
-	Failures   int `json:"failures"`
-	TriageRuns int `json:"triageRuns"`
-}
-
-// Scenario (issue #1216, decision 9; review round 1 of PR #1719): the whole replay of the triage's cases runs
-// through the real POST /v1/systemone, with a fake decision upstream, in the pull request's own checks (the Node
-// tests of deploy/thu-ky run only on main). Each case runs today's triage and the decision's, the triage with
-// deploy/thu-ky/triage-fake-claude.mjs in place of a model; every question the check asks goes through the gateway
-// with no model, so the head of the decision order is asked, and is one usage row.
+// Scenario (issue #1216, decision 9; issue #1814): the whole replay of the triage's cases runs in Go through the real
+// POST /v1/systemone, with a fake decision upstream and eval.RunFakeTriage against the real in-process agentapi server;
+// every question the Go pre-check asks goes through the gateway with no model, so the head of the decision order is
+// asked, and is one usage row.
 func TestTheTriageReplayGoesThroughTheGateway(t *testing.T) {
 	t.Parallel()
-
-	node, err := exec.LookPath("node")
-	if err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatal("the replay needs node on the runner: ", err)
-		}
-
-		t.Skip("node is not installed")
-	}
 
 	free := newDecisionUpstream(t, map[string]http.HandlerFunc{"jev-1.13-free": triageDecider})
 	g := newDecisionGatewayWith(t, newDecisionUpstream(t, map[string]http.HandlerFunc{}), free, &accounts{none: true})
 	srv := httptest.NewServer(g.mux)
 	t.Cleanup(srv.Close)
 
-	root, err := filepath.Abs(filepath.FromSlash("../../.."))
+	cases, err := eval.LoadCases(eval.DefaultCasesPath())
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 
-	replay := filepath.Join(root, "deploy", "thu-ky", "triage-decision-replay.mjs")
-	cmd := exec.CommandContext(ctx, node, replay, "--json") //nolint:gosec // The repository's own script, under node.
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "HYPOMNEMA_GATEWAY_URL="+srv.URL, "HYPOMNEMA_GATEWAY_KEY="+g.key,
-		"THU_KY_CLAUDE="+filepath.Join(root, "deploy", "thu-ky", "triage-fake-claude.mjs"), "TMPDIR="+t.TempDir())
-
-	var stderr bytes.Buffer
-
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	require.NoError(t, err, stderr.String())
-
-	var got struct {
-		Summary replaySummary `json:"summary"`
-		Rows    []replayRow   `json:"rows"`
-	}
-	require.NoError(t, json.Unmarshal(out, &got), string(out))
-	t.Log(stderr.String())
+	got, err := eval.ReplayDecisions(ctx, t, cases, eval.ReplayOptions{
+		Decide: eval.GatewayDecide(srv.URL, g.key, "", srv.Client()),
+		Runner: eval.RunFakeTriage,
+	})
+	require.NoError(t, err)
+	t.Log("\n" + eval.FormatReplayReport(got))
 
 	s := got.Summary
 	assert.Equal(t, 39, s.Cases)

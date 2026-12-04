@@ -51,7 +51,7 @@ flowchart TB
 
 | Binary | Commands | What it does today |
 |---|---|---|
-| `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; the other commands are the owner's and the coordinators' (below) |
+| `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `doctor`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; `doctor [--json]` (`internal/controlplane/doctor`, issue #511) inspects the running install read-only (control plane readiness, `control.sock`, disk, SQLite/vault, coordinator sync/sudoers, pinned tools, nodes/CLIs, connections, open alerts); the other commands are the owner's and the coordinators' (below) |
 | `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
 
 Configuration comes from the environment: `HYPOMNEMA_HTTP_ADDR` (default `127.0.0.1:8080`),
@@ -333,8 +333,18 @@ second one for a Routine's script (`hypomnema-routine`, below), a third that rem
 and `sessions/<chat>` (`hypomnema-chat-rm`, accepting only a chat id of the shape the control plane makes; issue
 #484), a fourth that runs a Bot's background commands as systemd user units (`hypomnema-background`, issue #1084,
 above), one sudoers rule limited to the four, the instructions
-every Bot gets, pi's version with its lockfile (`package.json`, which Dependabot updates; the setup installs it with
-`npm ci`), and the setup script the owner runs with sudo. Each pi, and each Routine's script, runs in a bubblewrap box
+every Bot gets, pi's version with its lockfile (`package.json`, which Dependabot updates), and `setup-coordinator.sh`
+for the first install on a host. After first install, `internal/controlplane/coordinatorsync` (issue #1813) keeps the
+embedded launchers, extensions, `AGENTS.md` and `pi` current without manual `setup-coordinator.sh` runs: `pi` joins
+`internal/controlplane/agentclis` for hourly npm lookups, fixed-version pinning and retries targeting the control plane
+host; `coordinatorsync` diffs embedded files before writing atomically and installs `pi` into immutable
+`$home/pi/versions/<ver>/` folders switched via an atomic `$home/pi/current` symlink (resolved once by `hypomnema-pi`
+before `bwrap` so running chats stay on the version they started with, keeping the previous version on disk and
+retrying failed installs up to 3 times with 1h/2h backoff). `hypomnema serve` syncs at startup when writable and
+surfaces any privilege-blocked drift and one-line `sudo /usr/local/bin/hypomnema update coordinator` command on the
+Machines page and `hypomnema nodes clis`; `hypomnema-update.timer` (`selfupdate.Update` and `selfupdate.Install`) runs
+the root helper, which reads `pi`'s target and reports passed/failed state over `control.sock` (`GET/POST
+/coordinator/sync`). Each pi, and each Routine's script, runs in a bubblewrap box
 with a token of its own (issues #260 and #211, see Bots).
 Logs are JSON on stdout; `serve` stops on SIGINT or SIGTERM and lets requests in flight finish. `/readyz` answers 503
 with `Retry-After` while the database does not answer.
@@ -2571,6 +2581,52 @@ flowchart LR
     commands stay for the owner.
   - Not built: a Routine on a node, a one-time Routine, a run started by an outside event, a Routine that feeds
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
+- Look around ([issue #1811](https://github.com/kl3inIT/hypomnema/issues/1811), after Orca's Look around,
+  `src/shared/bots/bot-look-around.ts` and `src/main/bots/bot-look-around-*.ts` at `e44bfec62d6`; time-named migration
+  `look_around`): a few times a day each Bot whose look is on reads what waits on the owner and suggests up to five
+  next steps in his Inbox. It is built in, not a Routine: no Bot sees or edits it.
+  - **Setting** (`bot_look_around`, `orchestration/lookaround.go`), apart from the Bot's settings and versions: on or
+    off, every 4 hours (8, 12, 16, 20) or 2 hours (8 to 20) in its zone (empty: the control plane's,
+    `HYPOMNEMA_BROWSER_TIMEZONE`, else `TZ`, else UTC), a focus of at most 500 characters, when it was turned on, and
+    why the control plane turned it off. A Bot without a row has the default: on for the main Bot, off for the others.
+    Only the owner changes it: `GET`/`PATCH /bots/{bot_id}/look-around`, `POST /bots/{bot_id}/look-around/looks` (look
+    now), `hypomnema bots set <bot> --look-around on|off --look-around-every 4h|2h --look-around-focus <text>
+    --look-around-zone <zone>`, `hypomnema bots look <bot> [--now]`, a `look around:` line in `bots show`, and the
+    Look around section of the Bot page (switch, how often, the zone with the browser's offered, the focus, Look now,
+    the next and last looks, why it stopped).
+  - **Schedule** (`internal/controlplane/lookaround`, `schedule.go`, Orca's `lookAroundDueAt`): every minute
+    (`routines.TickEvery`) a look is due for the latest slot of today at or before now, not before it was turned on,
+    not while a used-up limit holds, not within an hour after another look started (a look by hand stands in for its
+    slot), and not taken. A slot missed while the control plane was down is so caught up once the same day; an earlier
+    day's never. At start the looks a restart cut are recorded failed and interrupted (no failure of the look), and
+    the looks due begin, five at once and the rest five seconds apart (`routines.OverdueAtOnce`, `OverdueApart`);
+    a slot a restart cut twice is taken.
+  - **Run** (`runner.go`), at most one per Bot (`look_runs`, one `running` per Bot), ten minutes at most (Orca's
+    `LOOK_RUN_LIMIT_MS`). The control plane reads the facts itself (`orchestration/lookfacts.go`): open Runs whose
+    Tasks all ended, that no review stall holds, and that had no event for an hour; the followed pull requests of open Runs, read at their host
+    as the follower reads them, that conflict, have failed checks, were reviewed `incorrect` at their head, or are
+    green an hour after their CI ended with no verdict, each only while no Task of the Run goes; questions to the
+    owner open four hours; running Dispatches with no progress for two hours that wait on no question; Inbox items in
+    progress whose Run ended or whose chat said nothing for two hours; accounts taken off (`off_code`) a day ago. The
+    main Bot reads every fact, another Bot only those of its Runs and items. No fact: no model is asked and nothing is
+    posted. Else the explorer role's `quick` chain (`profilestore.RoleChainTx`, each entry's gateway model), never the
+    Bot's own model, is asked once through the gateway in-process (`CompleteWithOptionalSchema`, on the key
+    `look-around`) with no tool: the facts as quoted JSON lines, the focus, the titles still listed and those the owner
+    dropped. A model that fails or answers what is not the suggestions gives way to the next; a 429 from every one
+    holds the look an hour (`held`, neither failure nor success), after which the slot still owed that day is caught
+    up. The run has no token, chat or tool, so it can write nothing; anything to do is a suggestion the owner starts.
+  - **Suggestions** (`inboxstore/look.go`): each must name facts found, whose words and links become its notes (with
+    its why and the message the Bot is to be asked), so the evidence is the control plane's. They become `proposed`
+    to-dos given to the owner, created by the Bot, of source kind `look` (its id the look). At most five a look; the
+    same title (case and spaces ignored) still listed is kept with its id and age; one the owner dropped in the last
+    30 days is not suggested again; a look that succeeded closes the Bot's proposals it did not repeat. A proposal
+    nobody touched for three days, which the Inbox hides as stale (`inboxstore.StaleAfter`), is not listed: the next
+    look closes it, never names it to the model, gives it no slot of the five, and adds it again, in sight, while it
+    still waits (Orca's `OPEN_FOR_MS`, `bot-look-around-state.ts:23,104-112`).
+  - **Failures**: after two failures in a row the owner is told once through the Bot's Lark Channels (`TellOwner`),
+    and after ten the look turns off with the reason, told too (Routines' `RoutineAlertAfter`, `RoutinePauseAfter`);
+    switching it on again clears it and starts a new streak, its notice included (a look started before then is no
+    failure in a row), as switching a paused Routine on leaves its failures at zero. Looks are kept seven days.
 - Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
   through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1,
   [research](docs/research/2026-12-02-alerting-detection-core.md)): the detection layer in code. A source looks at
@@ -4682,8 +4738,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   active node in the pool with the fewest accounts of its runtime, and keeps it (sticky); the owner may fix one
   account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed, drained or out of the
   pool, or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
-  account whose node is briefly unreachable cools as a refused account does and the next account is tried; it never
-  goes direct. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
+  account whose node is unreachable is not cooled (the node failed, not the account; issue #1950, from 9router-go's
+  `failoverWithoutPark`) and the next account is tried; it never goes direct, and when none can carry the request the
+  answer is the gateway's own 429 with a 30 s rest. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
   address and presents `/node/v1/egress?stream=`, and the gateway's HTTP transport treats that WebSocket as a
   `net.Conn`; TLS stays at the control plane, so the node forwards ciphertext. A no-account provider's requests
   rotate instead: one atomic round-robin cursor per provider, the nodes this turn already tried excluded, and a node
@@ -7287,15 +7344,13 @@ its client API, its CLI and the Bots' tools.
   item (another message, a reply, a meeting's line, another place it was seen) is an `inbox_comment` on it, dated,
   with its source and any contradiction with an earlier one said, never a line added to its notes; an id is written
   once, in parentheses after the words it shows (issue #1186); a file, an Artifact or a report the work made is
-  posted on the item with `inbox_comment`'s `files` and `artifacts` (issue #1207). `deploy/thu-ky/triage.test.mjs` runs the prompt with
-  a real Claude Code against `triage-world.mjs`, the Bot's tools as an MCP server, only when
-  `HYPOMNEMA_TEST_CLAUDE` names it; `triage.eval.mjs` runs the cases of `triage-cases.json` so, only with
-  `THU_KY_EVAL=1` (issue #1182). The MCP server serves the server's own tools and the Bot's Tools block from
-  `triage-tools.json`, which `agentapi`'s `TestTheTriageEvalHasTheBotsTools` writes with `-update` and checks, over
-  `triage-fake.mjs`, a world of Zalo, WhatsApp, Telegram, Lark (`account_read`), meetings and an Inbox the calls
-  change, with
-  the store's rules of who closes what; a case checks the Inbox the run left (issue #1206). The repository's cases
-  are made up; the real ones stay in the main Bot's folder on zm (`thu-ky/triage-cases.real.json`, `THU_KY_CASES`). The Routine's
+  posted on the item with `inbox_comment`'s `files` and `artifacts` (issue #1207). `internal/controlplane/secretary/eval`
+  runs the triage eval harness directly against an in-process control plane (`orchestration.Service`, `inboxstore`,
+  `memorystore`, `agentapi.Server`, `serviceproxy`, and `inbox.TriageCheck`; issue #1814): CI runs
+  `TestTriageCasesContract` and `TestTriageServerToolContracts` without a model, while `TestTriageEval`
+  (`THU_KY_EVAL=1`) and `TestTriageDecisionEval` (`THU_KY_DECIDE_EVAL=1`) run manual model replays via a self-invoked
+  Go stdio MCP bridge (`HYPOMNEMA_EVAL_MCP_BRIDGE=1`) against `testdata/triage-cases.json` (or private real cases in
+  `thu-ky/triage-cases.real.json` on `zm` via `THU_KY_CASES`). The Routine's
   `--timeout` bounds only the check; the Bot's turn has `PromptTimeout`, 60 minutes.
   - **Which chats the secretary reads** ([issue #1270](https://github.com/kl3inIT/hypomnema/issues/1270),
     [research](docs/research/2026-11-27-chats-the-secretary-reads.md)): a flag per chat of each of the owner's
@@ -8034,34 +8089,27 @@ The owner's commands:
   head. The coordinator's `Still disputed` section is not written by the control plane. Creating a reviewer-profile
   Task whose spec names a pull request and a `Head:` that a reviewer Task of an open Run, not ended, already reviews
   is refused (409) naming that Task, whoever made either.
-  The control plane posts a commit status `review` on the head a verdict covers (issue #1279,
-  `orchestration/reviewstatus.go`, after claude-code-action's `agent-approval-check`, a commit status on the head
-  made a required check): `success` for `correct` ("correct: reviewed by Task <id>"), `failure` for `incorrect` or
-  `blocked`, its description the verdict and the review's first finding (its `Findings:` field, else the first
-  line under a Findings heading, else its first line of prose), cut to 140 characters, linking the Task on the
-  Team page under `HYPOMNEMA_PUBLIC_URL`. A `quick` Task's pull request, which needs no worker review, gets
-  `success` "no review needed: quick Task <id>" on each of its heads: the Task is kept in `no_review_requests`
-  (repository, branch, the pull request its evidence names) when it succeeds, whatever becomes of its Run, and each
-  pass finds its pull request by that branch (`githost.FindRequest`, as the follower) and queues its open head,
-  only when the quick Task itself is the Task whose Dispatch last reported publishing that head (`dispatch_effects`
-  `git_push`, from `publish_branch`), so a narrow or broad Task that continues it, or is reopened on it, makes the
-  heads it pushes need their review, and a Task canceled before it pushed changes nothing. A head without that
-  record (on GitLab, where `publish_branch` does not run, or a push the node did not report) gets no automatic
-  status: it fails closed and is posted by hand ([CI runbook](docs/ci.md)). A queued status is dropped as
-  `superseded` when its head is no longer the quick Task's. It is followed until it is merged or closed, its head is
-  not the quick Task's, or a day passed. A branch without a pull request yet is
-  looked up every pass for 10 minutes, then every 15 minutes. The migration keeps the quick Tasks that succeeded
-  before it, with the pull request the follower found. Each status is queued in `review_statuses` (pull request,
-  full head SHA, Task, reason) in the transaction that learns it, a later
-  verdict on the same head replacing it; a verdict naming an abbreviated head is not queued, since a prefix may
-  name a newer commit too. Once a minute, after the reads, the follower reads each queued one's pull request with
-  its repository's Connection token (found by branch with the GitHub App's token where the App covers it; the App
-  only reads statuses) and posts it on that head when it is exactly the pull request's head
-  (`githost.PostStatus`; on GitHub `POST /repos/:owner/:repo/statuses/:sha`, on GitLab `POST /projects/:id/statuses/:sha`). A pull request no longer
-  open, a head that moved, a repository without a token and a status still unposted after a day are dropped
-  with that outcome; a failed post is tried again next minute. A status is of one commit, so a new head has none
-  until it is reviewed. The migration that adds the table queues each pull request's latest verdict, so the
-  open ones get theirs on the first pass. Pull requests no Task made get nothing ([CI runbook](docs/ci.md)).
+  GitHub auto-merge can require `hypomnema/review` along with CI (issue #1937,
+  [CI runbook](docs/ci.md)). Signed GitHub pull-request deliveries observe the head on open, push and
+  reopen. The follower also observes open worker heads. A worker head stays `pending` until the
+  review Task returns a verdict for its full SHA. `correct` posts `success`, `incorrect` posts
+  `failure`, and `blocked` leaves it pending. Review statuses link their Task on the Team page
+  under `HYPOMNEMA_PUBLIC_URL`. A held review stays pending and wakes the coordinator at that head.
+  The GitHub CI rollup leaves out this status when deciding whether CI is green or the author needs
+  a CI follow-up. GitLab keeps the earlier `review` status (issue #1279).
+  For a head with no Task branch or recorded worker push in that repository, the delivery queues
+  `success` with “no review needed.” A quick Task gets the same exemption if its Dispatch reported
+  publishing that exact head on its branch (`dispatch_effects` `git_push`), including quick docs
+  changes. On success, a quick Task is kept in `no_review_requests` so the follower can still find
+  the PR after the Run finishes. A new head pushed by another Task follows that Task's review
+  requirements.
+  Each status is queued in `review_statuses` by PR URL and full SHA, with any deciding Task and the
+  reason. A verdict can replace an earlier status for the same head. Once a minute, the follower
+  reads each queued PR and posts only when it is open at that exact head, using the repository's
+  Connection token (`githost.PostStatus`). A failed request is retried for up to a day. If the
+  PR closes or moves before the post, observing the same head again requeues the status. The
+  migration requeues previously posted legacy GitHub statuses for open Runs and still-followed
+  quick PRs so the new context can be posted on their current heads.
   A review that ends with no unfinished Task enriches the ordinary `task.status` wake, once, and the open Run's
   `review_stall` projects that event until work is added, resumed or the Run ends. The third completed round on
   the same PR ending incorrect shows as waiting for the owner on the
@@ -9611,6 +9659,10 @@ Node (`internal/node`):
   machine with Orca.
 
 ## Where it runs
+
+For the live state of what a running control plane install currently has (versions, readiness, coordinator sync, tools,
+nodes, connections, open alerts), run `hypomnema doctor` (or `hypomnema doctor --json`) on the control plane host
+instead of trusting the historical setup notes below (issue #511).
 
 Since 2026-11-09, on the owner's tailnet (Tailscale). Since 2026-11-10 the control plane is also reachable from
 the internet, so that a machine created at a provider can install the node from it and connect to it:

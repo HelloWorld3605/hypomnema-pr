@@ -46,6 +46,11 @@ func Command(ctx context.Context, cfg Config, args []string, stdin io.Reader, st
 		return secretsKeygen(args[2:], stdout)
 	}
 
+	// doctor inspects the install read-only and still reports when the database is missing or unmigrated (issue #511).
+	if args[0] == "doctor" {
+		return doctorCommand(ctx, cfg, args[1:], stdout)
+	}
+
 	db, err := sqlite.Open(ctx, cfg.Database)
 	if err != nil {
 		return err
@@ -63,6 +68,7 @@ func Command(ctx context.Context, cfg Config, args []string, stdin io.Reader, st
 	subscriptions := newSubscriptions(cfg, svc, secrets, slog.New(slog.DiscardHandler))
 	o := &owner{
 		publicURL: cfg.PublicURL,
+		dbPath:    cfg.Database.Path,
 
 		svc:           svc,
 		vault:         secrets,
@@ -104,8 +110,10 @@ func Command(ctx context.Context, cfg Config, args []string, stdin io.Reader, st
 type owner struct {
 	// publicURL is the control plane's URL as nodes reach it; empty when not configured.
 	publicURL string
-	svc       *orchestration.Service
-	vault     *vault.Service
+	// dbPath is the SQLite database path, used to derive the control plane home directory for fix commands.
+	dbPath string
+	svc    *orchestration.Service
+	vault  *vault.Service
 	// vaultReady says the vault has its root key and can seal a secret.
 	vaultReady    bool
 	subscriptions *subscription.Service

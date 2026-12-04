@@ -39,6 +39,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/lookaround"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/telegram"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/whatsapp"
@@ -467,6 +468,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	if err := clis.KeepPins(ctx); err != nil {
 		logger.WarnContext(ctx, "the agent CLIs' pins are not kept", slog.String("error", err.Error()))
 	}
+
+	// Sync embedded coordinator launchers/extensions and versioned pi at startup when writable (issue #1813).
+	coordSync := newCoordinatorSyncBridge(cfg, clis, logger)
+	coordSync.SyncAtStartup(ctx)
 
 	clisDone := clis.Start(ctx)
 
@@ -915,6 +920,19 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	})
 	// A Bot's pi runs its own Routines with its routines tool, through the same runner (issue #536).
 	agents.WithRoutines(routineRunner)
+
+	// Look around (issue #1811): a few times a day, each Bot whose look is on reads what waits on the owner, has the
+	// explorer role's chain group and word it with no tool, and suggests up to five next steps in his Inbox. Its
+	// hours are read in the Bot's zone, else the control plane's (HYPOMNEMA_BROWSER_TIMEZONE, else TZ, else UTC).
+	lookZone, err := orchestration.LookZone(cfg.BrowserTimeZone, nil)
+	if err != nil {
+		lookZone = time.UTC
+	}
+
+	looks := lookaround.New(svc, lookaround.Config{
+		Models: gatewayServer, Keys: gateway, Read: tokens.readPullRequest, Owner: runtime, Zone: lookZone,
+		Logger: logger,
+	})
 	agents.WithGitSSHKey(sshKey.Pair)
 	agents.WithGitHubApp(app)
 
@@ -949,10 +967,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithSkillDirectory(skillssh.New(&http.Client{Timeout: 30 * time.Second})).
 		WithBuiltinSkills(builtinSkills).
 		WithRoutines(routineRunner).
+		WithLookAround(looks).
 		WithMeetings(meetingWork).
 		WithWeb(modelgateway.BotWeb{MeteredWeb: metered, Chats: sup}).
 		WithWebSearch(webSearchSettings{web: webSearch, gateway: gateway}).
-		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).WithAlerting(alerts).
+		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).
+		WithCoordinatorSync(coordSync).WithAlerting(alerts).
 		WithImages(modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
 			imageSettings{Service: gateway, server: gatewayServer}).
 		WithDecisions(decisionSettings{Service: gateway, server: gatewayServer}).WithGatewayEgress(egressResolver).
@@ -1136,6 +1156,14 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		_ = routineRunner.Run(ctx)
 	}()
 
+	looksDone := make(chan struct{})
+
+	go func() {
+		defer close(looksDone)
+
+		_ = looks.Run(ctx)
+	}()
+
 	channelsDone := make(chan struct{})
 
 	go func() {
@@ -1196,7 +1224,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			return
 		}
 
-		serveControl(ctx, controlListener, sup.WorkingChats, agents.ToolCalls, videoSvc.Renders, sup.BeginUpdate, logger)
+		serveControl(ctx, controlListener, sup.WorkingChats, agents.ToolCalls, videoSvc.Renders,
+			sup.BeginUpdate, coordSync, logger)
 	}()
 
 	serveErr := platform.Serve(ctx, ln, mux, logger)
@@ -1211,6 +1240,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	<-meetingsDone
 	<-alertingDone
 	<-routinesDone
+	<-looksDone
 	<-listeningDone
 	<-channelsDone
 	<-loopDone

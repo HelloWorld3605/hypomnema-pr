@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,9 +25,28 @@ type fakeEgress struct {
 	dials   atomic.Int64
 	exclude []map[string]bool
 	free    []string
+	// nodes names each account's node when the accounts differ; down holds the nodes that cannot be dialed now.
+	nodes map[string]string
+	mu    sync.Mutex
+	down  map[string]bool
 }
 
-func (e *fakeEgress) NodeForAccount(context.Context, string, string, string) (string, error) {
+func (e *fakeEgress) setDown(node string, down bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if e.down == nil {
+		e.down = map[string]bool{}
+	}
+
+	e.down[node] = down
+}
+
+func (e *fakeEgress) NodeForAccount(_ context.Context, _, _, account string) (string, error) {
+	if node, ok := e.nodes[account]; ok {
+		return node, nil
+	}
+
 	return e.node, nil
 }
 
@@ -51,6 +72,14 @@ func (e *fakeEgress) Dial(ctx context.Context, node, addr string) (net.Conn, err
 		return nil, e.err
 	}
 
+	e.mu.Lock()
+	down := e.down[node]
+	e.mu.Unlock()
+
+	if down {
+		return nil, errors.New("node " + node + " is not connected")
+	}
+
 	return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 }
 
@@ -74,7 +103,9 @@ func TestAnAccountsRequestLeavesThroughItsNode(t *testing.T) {
 	assert.NotEmpty(t, sent, "the backend saw it")
 }
 
-func TestAnUnreachableNodeCoolsTheAccountInsteadOfGoingDirect(t *testing.T) {
+// Scenario (issue #1950): the only account's node is down. The request ends with the gateway's own answer, a 429
+// that asks to retry in about 30 s, nothing reaches the provider directly, and the account is not cooled.
+func TestAnUnreachableNodeNeitherCoolsTheAccountNorGoesDirect(t *testing.T) {
 	t.Parallel()
 
 	backend, got := claudeBackend(t, stream(claudeHello...))
@@ -82,14 +113,43 @@ func TestAnUnreachableNodeCoolsTheAccountInsteadOfGoingDirect(t *testing.T) {
 	accounts := &accounts{}
 	g := newClaudeGateway(t, backend, accounts, func(cfg *modelgateway.Config) { cfg.Egress = pool })
 
-	status, _, body := g.call(t, g.key, askClaude+`,"stream":true}`)
+	status, headers, body := g.call(t, g.key, askClaude+`,"stream":true}`)
 	require.Equal(t, http.StatusTooManyRequests, status, body)
+
+	wait, err := strconv.Atoi(headers.Get("Retry-After"))
+	require.NoError(t, err, headers)
+	assert.InDelta(t, 30, wait, 2, "the rest is the transient cooldown")
+
 	got.mu.Lock()
 	reached := len(got.bodies)
 	got.mu.Unlock()
 	assert.Zero(t, reached, "nothing reached the provider directly")
-	assert.NotEmpty(t, accounts.cooled, "the account cooled")
-	assert.Equal(t, modelgateway.CoolingUnknown, accounts.codes["acc_1"])
+	assert.Empty(t, accounts.cooled, "the account is not cooled: the node failed, not it")
+}
+
+// Scenario (issue #1950): account A's node is down, account B's is up. B answers, A is not cooled, and once A's node
+// is back the next request uses A again.
+func TestAnAccountOnADownNodeIsSkippedNotParked(t *testing.T) {
+	t.Parallel()
+
+	backend, _ := claudeBackend(t, stream(claudeHello...))
+	pool := &fakeEgress{nodes: map[string]string{"acc_1": "node_a", "acc_2": "node_b"}}
+	pool.setDown("node_a", true)
+
+	accounts := &accounts{ids: []string{"acc_1", "acc_2"}}
+	g := newClaudeGateway(t, backend, accounts, func(cfg *modelgateway.Config) { cfg.Egress = pool })
+
+	status, _, body := g.call(t, g.key, askClaude+`,"stream":true}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Empty(t, accounts.cooled, "A is not cooled")
+
+	pool.setDown("node_a", false)
+
+	before := pool.dials.Load()
+	status, _, body = g.call(t, g.key, askClaude+`,"stream":true}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, before+1, pool.dials.Load(), "one dial, and it succeeded on A's node")
+	assert.Empty(t, accounts.cooled)
 }
 
 // Scenario: a free provider's 429 parks that node for that provider and the same request retries the next node; the

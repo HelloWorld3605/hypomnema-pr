@@ -274,6 +274,10 @@ var policies = map[string]policy{
 	"ChangeBotMemory":    {},
 	"SetBotMemory":       {scope: scopeOwner},
 	"SetBotRepos":        {scope: scopeOwner},
+	// Look around (issue #1811) is read as the Bot is; only the owner changes it or looks by hand.
+	"GetBotLookAround": {},
+	"SetBotLookAround": {scope: scopeOwner},
+	"StartBotLook":     {scope: scopeOwner},
 	// A Bot's versions (issue #1336) are read as the Bot is; a restore is a save, the owner's or the main Bot's
 	// from its chat, as PutBot.
 	"ListBotVersions":     {},

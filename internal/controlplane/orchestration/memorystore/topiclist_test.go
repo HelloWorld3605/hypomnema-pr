@@ -11,9 +11,8 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 )
 
-// topicListCases is the file of notes and the topic list each gives, which the triage's replay holds its own list to
-// as well (deploy/thu-ky/triage-memory.test.mjs).
-const topicListCases = "../../../../deploy/thu-ky/topic-list-cases.json"
+// topicListCases is the file of notes and the topic list each gives (OpenMausBot's topic index, issue #1468).
+const topicListCases = "testdata/topic-list-cases.json"
 
 // Scenario: issue #1468, decision 3: a prompt run of a Bot's Routines gets, after the core of the owner's context,
 // the list of its topic notes, each note directly under /memories/context/ but the core, by its path and the title,

@@ -2,6 +2,8 @@ package orchestration
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -267,23 +269,67 @@ func TestAHeadWithAVerdictGetsNoReviewer(t *testing.T) {
 // Scenario (issue #1801, the review reference's step 7): a review found the change incorrect; the author fixed it
 // in a follow-up and pushed a new head that went green. The next round's reviewer Task carries the earlier review
 // and the author's answer word for word, the head that review covered, and medium effort.
-func TestALaterRoundCarriesTheEarlierReviewAndTheAuthorsAnswer(t *testing.T) {
+func TestAutoMergeWaitsForEachHeadsReview(t *testing.T) {
 	t.Parallel()
 
 	w := newReviewWorld(t)
-	author := w.author("narrow", "Fix it.")
-	// The first round, as the coordinator made it (this world's reviewer runs on the author's own node).
-	first := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Kind: "narrow",
-		Spec: "Review pull request: " + startedPR + "\nHead: " + firstHead})[0]
-	w.pr = green(firstHead, "")
-	w.follow()
-	require.Len(t, w.reviews(), 1)
+	ctx := t.Context()
+	_, err := w.s.Profiles().AddProviderModels(ctx, "codex-subscription", []string{"gpt-6.2-sol"})
+	require.NoError(t, err)
+	w.gatewayAccount("codex")
+	reviewerNode := w.addNode("node_review", 4, "codex")
+	finishVerdict := func(review Task, summary string) {
+		t.Helper()
 
+		w.alive(reviewerNode)
+		dispatches := w.schedule().Created
+		require.Len(t, dispatches, 1)
+		require.Equal(t, review.ID, w.dispatchOf(dispatches[0]).TaskID)
+		outcome := success(summary)
+		outcome.Result.Evidence = nil
+		require.NoError(t, w.finish(w.begin(dispatches[0]), outcome))
+	}
+	author := w.author("narrow", "Fix it.")
+	// GitHub requires green CI and the review status on the current head before honoring auto-merge.
+	github := (&statusHost{}).host()
+	github.Read = func(context.Context, githost.Kind, githost.Request) (githost.RequestState, error) {
+		return w.pr, nil
+	}
+	statuses := map[string]githost.StatusState{}
+	github.Post = func(_ context.Context, status ReviewStatus) error {
+		statuses[status.Head] = status.State
+		if w.pr.AutoMerge && len(w.pr.Pending) == 0 && len(w.pr.Failing) == 0 &&
+			statuses[w.pr.Head] == githost.StatusSuccess {
+			w.pr.Status = githost.RequestMerged
+		}
+
+		return nil
+	}
+
+	w.pr = green(firstHead, "")
+	w.pr.AutoMerge = true
+	w.pr.Pending = []string{"Required"}
+	w.follow()
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
+	require.Equal(t, githost.StatusPending, statuses[firstHead], "a followed head is gated while CI runs")
+	assert.Empty(t, w.reviews())
+
+	w.pr.Pending = nil
+	w.follow()
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
+	require.Equal(t, githost.RequestOpen, w.pr.Status, "green CI alone cannot merge")
+	reviews := w.reviews()
+	require.Len(t, reviews, 1)
+
+	first := reviews[0]
 	verdict := "Verdict: incorrect\nHead: " + firstHead + "\n[P1] the retry still doubles the request."
-	finishReview(w.world, first.ID, verdict, nil)
+	finishVerdict(first, verdict)
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
+	require.Equal(t, githost.StatusFailure, statuses[firstHead])
+	require.Equal(t, githost.RequestOpen, w.pr.Status)
 
 	w.advance(time.Minute)
-	_, err := w.s.FollowUpTask(t.Context(), author.ID, AddressCoordinator, verdict)
+	_, err = w.s.FollowUpTask(t.Context(), author.ID, AddressCoordinator, verdict)
 	require.NoError(t, err)
 	next, err := w.create(author.ID, DispatchSpec{Continue: true})
 	require.NoError(t, err)
@@ -294,9 +340,14 @@ func TestALaterRoundCarriesTheEarlierReviewAndTheAuthorsAnswer(t *testing.T) {
 	require.NoError(t, w.finish(c, withPR(success("Fixed the doubled retry and added its test."), startedPR)))
 
 	w.pr = green(secondHead, "")
+	w.pr.AutoMerge = true
 	w.follow()
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
+	assert.Equal(t, githost.StatusFailure, statuses[firstHead])
+	require.Equal(t, githost.StatusPending, statuses[secondHead], "the follow-up push needs its own review")
+	require.Equal(t, githost.RequestOpen, w.pr.Status)
 
-	reviews := w.reviews()
+	reviews = w.reviews()
 	require.Len(t, reviews, 2)
 	spec := reviews[1].Spec
 	assert.Contains(t, spec, "Head: "+secondHead)
@@ -304,6 +355,11 @@ func TestALaterRoundCarriesTheEarlierReviewAndTheAuthorsAnswer(t *testing.T) {
 	assert.Contains(t, spec, "## The author's answer (Task "+author.ID+")\n\nFixed the doubled retry and added its test.")
 	assert.Contains(t, spec, "## Reviewed head\nTask "+first.ID+" gave the verdict incorrect at head "+firstHead)
 	assert.Equal(t, "medium", reviews[1].Effort)
+
+	finishVerdict(reviews[1], "Verdict: correct\nHead: "+secondHead+"\nEvidence: test-verified")
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
+	require.Equal(t, githost.StatusSuccess, statuses[secondHead])
+	assert.Equal(t, githost.RequestMerged, w.pr.Status, "green CI and a correct verdict at the current head allow merge")
 }
 
 // Scenario (issue #1801): the reviewer Task cannot be created (here the reviewer profile is gone). The coordinator is
@@ -495,6 +551,12 @@ func TestTheThirdIncorrectRoundHoldsTheAutomaticReview(t *testing.T) {
 	w.advance(time.Minute)
 	w.pr = green(fourthHead, "")
 	w.follow()
+	h := &statusHost{state: w.pr}
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), h.host()))
+	require.Len(t, h.posted, 1)
+	assert.Equal(t, githost.StatusPending, h.posted[0].State)
+	assert.Equal(t, fourthHead, h.posted[0].Head)
+	assert.Equal(t, 1, w.reviewEscalations(), "the coordinator is told about the held head")
 
 	assert.Len(t, w.reviews(), 3, "no fourth round from the control plane")
 	items, err = w.s.read().OpenReviewStallTodosOfRun(t.Context(), w.run.ID)
@@ -809,4 +871,173 @@ func TestAHeadChangeWhileAnOwnerCanceledReviewStopsKeepsTheOwnersCancel(t *testi
 	w.follow()
 
 	assert.Len(t, w.reviews(), 2, "head A's review is not recreated after the owner canceled it")
+}
+
+// roundTripFunc answers an HTTP request in tests without opening a socket.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Scenario (issue #1820, P2 1): a read-only planner Task uses `continues` on a branch that already has an
+// implementer's pull request. The planner never pushes, so it must not be counted as the pull request's author
+// (creating a broad review of the planner) nor block the implementer's own narrow review while running or after it
+// succeeds.
+func TestAPlannerContinuingABranchIsNotCountedAsItsAuthor(t *testing.T) {
+	t.Parallel()
+
+	addPlanner := func(t *testing.T, w *reviewWorld) {
+		t.Helper()
+
+		_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "planner",
+			"name: planner\ndescription: Plan without editing.\npreset: report\nruntime: codex\n")
+		require.NoError(t, err)
+	}
+
+	t.Run("after planner succeeds", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		addPlanner(t, w)
+		w.branchHello(w.node.ID, true)
+		author := w.author("narrow", "Fix the retry loop.")
+
+		w.advance(time.Minute)
+		planner := w.tasks(NewTask{
+			Ref: "plan", Profile: "planner", Kind: "broad", Continues: author.ID,
+			Spec: "Review the design on this branch without changing files.",
+		})[0]
+		_, c := w.start(planner.ID)
+		require.NoError(t, w.finish(c, success("Read-only design notes; nothing pushed.")))
+
+		w.pr = green(firstHead, "")
+		w.follow()
+
+		reviews := w.reviews()
+		require.Len(t, reviews, 1, "one reviewer Task for the implementer's pull request")
+		assert.Equal(t, "narrow", reviews[0].Kind, "review follows the implementer's kind, not the planner's broad")
+		assert.Contains(t, reviews[0].Spec, "## The spec the change was made from (Task "+author.ID+")")
+		assert.NotContains(t, reviews[0].Spec, planner.ID)
+	})
+
+	t.Run("while planner runs", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		addPlanner(t, w)
+		w.branchHello(w.node.ID, true)
+		author := w.author("narrow", "Fix the retry loop.")
+
+		w.advance(time.Minute)
+		planner := w.tasks(NewTask{
+			Ref: "plan", Profile: "planner", Kind: "broad", Continues: author.ID,
+			Spec: "Read-only follow-up analysis.",
+		})[0]
+		w.start(planner.ID)
+
+		w.pr = green(firstHead, "")
+		w.follow()
+
+		reviews := w.reviews()
+		require.Len(t, reviews, 1, "a running read-only planner does not block the implementer's review")
+		assert.Equal(t, "narrow", reviews[0].Kind)
+		assert.Contains(t, reviews[0].Spec, "## The spec the change was made from (Task "+author.ID+")")
+	})
+}
+
+// Scenario (issue #1820, P2 2): GitHub's GraphQL rollup returns only a pending CodeRabbit check before any CI
+// workflow or other check has started (Checks=1, Pending=["CodeRabbit"], Completed=""). The head is not green and
+// must not start a review early.
+func TestACodeRabbitOnlyPendingRollupDoesNotStartReview(t *testing.T) {
+	t.Parallel()
+
+	rollup := `{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE",` +
+		`"headRefOid":"` + firstHead + `","headRefName":"hyp/x","commits":{"nodes":[{"commit":{` +
+		`"statusCheckRollup":{"contexts":{"nodes":[` +
+		`{"__typename":"CheckRun","name":"CodeRabbit","status":"IN_PROGRESS","conclusion":null,` +
+		`"startedAt":"2026-12-03T10:00:00Z","isRequired":false}` +
+		`]}},"checkSuites":{"nodes":[]}}}]}}}}}`
+
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(rollup)),
+		}, nil
+	})}
+	r, ok := githost.ParseRequest(startedPR, githost.KnownKind)
+	require.True(t, ok)
+
+	st, err := githost.ReadRequest(t.Context(), client, githost.GitHub, r, "the-token")
+	require.NoError(t, err)
+	require.Equal(t, 1, st.Checks)
+	require.Equal(t, []string{codeRabbitCheck}, st.Pending)
+	require.Empty(t, st.Completed)
+
+	assert.Equal(t, reviewNotDue, reviewDue(st, t0), "CodeRabbit alone pending is not green CI")
+	assert.Equal(t, reviewNotDue, reviewDue(st, t0.Add(codeRabbitWait)),
+		"even past codeRabbitWait without any completed CI")
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	w.pr = st
+	w.follow()
+	assert.Empty(t, w.reviews(), "no review started before real CI runs")
+}
+
+// Scenario (issue #1820, P2 3): a Run on a registered GitLab host with a token follows an open merge request.
+// While its head_pipeline runs no review starts; once head_pipeline.status is "success", the control plane creates
+// one reviewer Task for that head.
+func TestAGreenGitLabMergeRequestGetsOneReviewerTask(t *testing.T) {
+	t.Parallel()
+
+	const (
+		glHost = "gitlab.company.example"
+		glRepo = "team/platform/api"
+		glMR   = "https://gitlab.company.example/team/platform/api/-/merge_requests/7"
+	)
+
+	w := newReviewWorld(t)
+	_, err := w.s.AddGitHost(t.Context(), glHost, githost.GitLab)
+	require.NoError(t, err)
+
+	w.run, err = w.s.CreateRun(t.Context(), NewRun{
+		Objective: "Ship GitLab fix", CreatedBy: "pi", ChatID: w.chat,
+		Repo: "https://" + glHost + "/" + glRepo,
+	})
+	require.NoError(t, err)
+
+	author := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Kind: "narrow", Spec: "Fix the GitLab MR."})[0]
+	_, c := w.start(author.ID)
+	require.NoError(t, w.finish(c, withPR(success("Opened the merge request."), glMR)))
+
+	pipelineStatus := "running"
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		body := `{"state":"opened","has_conflicts":false,"sha":"` + firstHead + `","source_branch":"hyp/` +
+			author.ID + `","head_pipeline":{"status":"` + pipelineStatus + `"}}`
+
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})}
+
+	read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		r := githost.Request{Repo: f.Repo, Number: 7}
+		st, err := githost.ReadRequest(ctx, client, githost.GitLab, r, "gl-token")
+
+		return r, st, err
+	}
+
+	require.NoError(t, w.s.FollowPullRequests(t.Context(), read, true))
+	assert.Empty(t, w.reviews(), "no review while head_pipeline is running")
+
+	pipelineStatus = "success"
+	require.NoError(t, w.s.FollowPullRequests(t.Context(), read, true))
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 1, "one reviewer Task once head_pipeline succeeds")
+	assert.Equal(t, "narrow", reviews[0].Kind)
+	assert.True(t, strings.HasPrefix(reviews[0].Spec, "Review pull request: "+glMR+"\nHead: "+firstHead+"\n"),
+		reviews[0].Spec)
 }

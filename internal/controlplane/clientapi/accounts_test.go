@@ -1062,3 +1062,44 @@ func TestADeactivatedWorkspaceIsShownAndCheckedAgain(t *testing.T) {
 	assert.Equal(t, openapi.AccountStatusActive, on.JSON200.Status)
 	assert.Nil(t, on.JSON200.OffCode, "the owner's enable ends why")
 }
+
+// Scenario (issue #1949): a limit window whose ResetsAt is zero, Unix epoch 0, or negative omits resets_at in the
+// API response instead of emitting "1970-01-01T00:00:00Z".
+func TestGetAccountLimitsOmitsNonPositiveResetsAt(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	ag, err := w.svc.AddAccount(ctx, "antigravity", "work")
+	require.NoError(t, err)
+
+	future := time.Date(2026, 11, 12, 15, 0, 0, 0, time.UTC)
+	w.srv.WithAccounts(&signedIn{
+		svc: w.svc,
+		limits: map[string]subscription.Limits{
+			ag.ID: {
+				ReadAt: future,
+				Windows: []subscription.Window{
+					{Name: "5 hours (Claude & GPT)", UsedPercent: 0, ResetsAt: time.Unix(0, 0).UTC()},
+					{Name: "week (Claude & GPT)", UsedPercent: 0, ResetsAt: time.Unix(-1, 0).UTC()},
+					{Name: "5 hours (Gemini)", UsedPercent: 0},
+					{Name: "week (Gemini)", UsedPercent: 25, ResetsAt: future},
+				},
+			},
+		},
+	})
+
+	owner, _ := w.token("web", bearertoken.Owner)
+
+	got, err := owner.GetAccountLimitsWithResponse(ctx, ag.ID, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, got.StatusCode(), string(got.Body))
+	require.Len(t, got.JSON200.Windows, 4)
+
+	assert.Nil(t, got.JSON200.Windows[0].ResetsAt, "epoch 0 is omitted")
+	assert.Nil(t, got.JSON200.Windows[1].ResetsAt, "negative unix timestamp is omitted")
+	assert.Nil(t, got.JSON200.Windows[2].ResetsAt, "zero time.Time is omitted")
+	require.NotNil(t, got.JSON200.Windows[3].ResetsAt)
+	assert.True(t, future.Equal(*got.JSON200.Windows[3].ResetsAt))
+}

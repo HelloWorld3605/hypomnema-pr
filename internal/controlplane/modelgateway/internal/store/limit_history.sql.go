@@ -10,6 +10,35 @@ import (
 	"database/sql"
 )
 
+const clearExhaustedSubscriptionLimitWindow = `-- name: ClearExhaustedSubscriptionLimitWindow :exec
+INSERT INTO subscription_limit_readings (account_id, window_name, used_percent, resets_at, read_at)
+SELECT ?1, ?2, -1, NULL, ?3
+WHERE EXISTS (
+    SELECT 1
+    FROM (
+        SELECT used_percent, resets_at
+        FROM subscription_limit_readings
+        WHERE account_id = ?1 AND window_name = ?2
+        ORDER BY read_at DESC, rowid DESC
+        LIMIT 1
+    ) AS previous
+    WHERE previous.used_percent >= 100
+      AND previous.resets_at IS NOT NULL
+      AND previous.resets_at > ?3
+)
+`
+
+type ClearExhaustedSubscriptionLimitWindowParams struct {
+	AccountID  string
+	WindowName string
+	ReadAt     int64
+}
+
+func (q *Queries) ClearExhaustedSubscriptionLimitWindow(ctx context.Context, arg ClearExhaustedSubscriptionLimitWindowParams) error {
+	_, err := q.db.ExecContext(ctx, clearExhaustedSubscriptionLimitWindow, arg.AccountID, arg.WindowName, arg.ReadAt)
+	return err
+}
+
 const deleteSubscriptionLimitReadingsBefore = `-- name: DeleteSubscriptionLimitReadingsBefore :execrows
 DELETE FROM subscription_limit_readings WHERE read_at < ?
 `
@@ -113,16 +142,16 @@ func (q *Queries) LatestSubscriptionLimitReadings(ctx context.Context) ([]Latest
 const updateSubscriptionLimitChange = `-- name: UpdateSubscriptionLimitChange :execrows
 UPDATE subscription_limit_readings
 SET resets_at = ?1
-WHERE rowid IN (
+WHERE subscription_limit_readings.rowid = (
     SELECT latest.rowid
     FROM subscription_limit_readings AS latest
     WHERE latest.account_id = ?2 AND latest.window_name = ?3
-      AND latest.used_percent = ?4
-      AND latest.resets_at < ?1
-      AND abs(latest.resets_at - ?1) <= CAST(?5 AS INTEGER)
     ORDER BY latest.read_at DESC, latest.rowid DESC
     LIMIT 1
 )
+  AND subscription_limit_readings.used_percent = ?4
+  AND subscription_limit_readings.resets_at < ?1
+  AND abs(subscription_limit_readings.resets_at - ?1) <= CAST(?5 AS INTEGER)
 `
 
 type UpdateSubscriptionLimitChangeParams struct {

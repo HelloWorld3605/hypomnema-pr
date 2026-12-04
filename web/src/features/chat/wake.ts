@@ -1,5 +1,5 @@
 import type { ChatWake, TaskDetail } from "@/api/generated/types.gen"
-import { pullRequest, stopping } from "@/features/work/work-state"
+import { pullRequest, stopping, type PullRequestInfo } from "@/features/work/work-state"
 import { firstLine } from "@/lib/text"
 
 // What a wake-up card says (issue #303), from the event the wake-up reports, which never changes, as t3code's
@@ -34,8 +34,8 @@ export type WakeLine = {
   detail?: string
   // action is a link at the end of the line, for a line whose words name no Task: a worker's question.
   action?: WakeLink
-  // pr is the pull request the Task's worker reported.
-  pr?: { url: string; label: string }
+  // pr is the pull request the Task's worker reported (or its polled live state).
+  pr?: PullRequestInfo
   // since is when the worker of a Task running again started, for a clock that ticks on the page.
   since?: string
   text: string

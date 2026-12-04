@@ -75,7 +75,9 @@ func toTask(t orchestration.Task) openapi.Task {
 	}
 }
 
-func toTaskDetail(t orchestration.Task, d *orchestration.Dispatch, fs []orchestration.FollowUp) openapi.TaskDetail {
+func toTaskDetail(t orchestration.Task, d *orchestration.Dispatch, fs []orchestration.FollowUp,
+	pr *orchestration.PullRequestState,
+) openapi.TaskDetail {
 	b := toTask(t)
 	out := openapi.TaskDetail{
 		Id: b.Id, RunId: b.RunId, Position: b.Position, Profile: b.Profile, Spec: b.Spec, Kind: b.Kind, Runtime: b.Runtime,
@@ -91,6 +93,10 @@ func toTaskDetail(t orchestration.Task, d *orchestration.Dispatch, fs []orchestr
 		out.LatestDispatch = &dispatch
 	}
 
+	if pr != nil {
+		out.PullRequest = toPullRequestState(pr)
+	}
+
 	if len(fs) > 0 {
 		list := make([]openapi.FollowUp, 0, len(fs))
 		for _, f := range fs {
@@ -100,6 +106,25 @@ func toTaskDetail(t orchestration.Task, d *orchestration.Dispatch, fs []orchestr
 		}
 
 		out.FollowUps = &list
+	}
+
+	return out
+}
+
+func toPullRequestState(pr *orchestration.PullRequestState) *openapi.PullRequestState {
+	out := &openapi.PullRequestState{
+		Url:    pr.URL,
+		Status: openapi.PullRequestStatus(pr.Status),
+		Checks: openapi.PullRequestChecks(pr.Checks),
+		ReadAt: pr.ReadAt,
+	}
+	if pr.Number > 0 {
+		n := pr.Number
+		out.Number = &n
+	}
+	if pr.ReviewDecision != "" {
+		rd := openapi.PullRequestReviewDecision(pr.ReviewDecision)
+		out.ReviewDecision = &rd
 	}
 
 	return out

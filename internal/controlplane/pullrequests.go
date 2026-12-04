@@ -28,7 +28,7 @@ const pullRequestTimeout = 10 * time.Second
 // (orchestration.FollowPullRequests): every lookUp the branches without one found yet are looked up, and every
 // interval all are read. A conflict or a failed required check with auto-merge armed is sent to the author as a
 // follow-up, and a merge or a close wakes the coordinator (issues #1053, #1168). Every interval, after the
-// reads, the queued `review` statuses are posted (orchestration.PostReviewStatuses, issue #1279), each linking its
+// reads, the queued review statuses are posted (orchestration.PostReviewStatuses, issue #1279), each linking its
 // Task under publicURL.
 func followPullRequests(ctx context.Context, svc *orchestration.Service, tokens connections, logger *slog.Logger,
 	publicURL string, lookUp, every time.Duration,
@@ -129,7 +129,7 @@ func (c connections) readPullRequest(ctx context.Context, f orchestration.Follow
 	return r, st, nil
 }
 
-// reviewStatusHost reads pull requests and posts the `review` status with the token of each repository's
+// reviewStatusHost reads pull requests and posts the review status with the token of each repository's
 // Connection (issue #1279); a branch's pull request is found as readPullRequest finds it, with the GitHub App's
 // token where the App covers the repository. The App asks only to read statuses (githubapp.Permissions), so the
 // status is posted with the Connection's token; a repository without one gets none. A status links its Task on
@@ -157,15 +157,20 @@ func (c connections) reviewStatusHost(publicURL string) orchestration.ReviewStat
 			}
 
 			target := ""
-			if publicURL != "" {
+			if publicURL != "" && s.TaskID != "" {
 				target = publicURL + "/team?" + url.Values{"task": {s.TaskID}}.Encode()
 			}
 
 			ctx, cancel := context.WithTimeout(ctx, pullRequestTimeout)
 			defer cancel()
 
+			statusContext := githost.ReviewStatusContext
+			if s.Kind == githost.GitLab {
+				statusContext = "review"
+			}
+
 			return hideToken(githost.PostStatus(ctx, client, s.Kind, s.Request.Repo, s.Head, githost.Status{
-				Context: orchestration.ReviewStatusContext, State: s.State, Description: s.Description,
+				Context: statusContext, State: s.State, Description: s.Description,
 				TargetURL: target,
 			}, token), token)
 		},

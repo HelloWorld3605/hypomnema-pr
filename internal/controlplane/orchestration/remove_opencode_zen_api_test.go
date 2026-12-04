@@ -225,9 +225,7 @@ func TestUndoingAChangeDoesNotBringBackAZenFallback(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	version := migrationVersion(t, "_remove_opencode_zen_provider.sql")
-	db, p := databaseAt(t, version-1)
-	s := New(db, platform.SystemClock{}, platform.NewID)
+	s, db, _ := newTestService(t)
 
 	bot, err := s.PutBot(ctx, Bot{
 		Name: "Go", AgentSpec: AgentSpec{
@@ -250,9 +248,6 @@ func TestUndoingAChangeDoesNotBringBackAZenFallback(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE setup_changes
 		SET before = replace(before, 'opencode-go/glm-5.3', 'opencode-zen/glm-5.3') WHERE id = ?`,
 		changes[len(changes)-1].ID)
-	require.NoError(t, err)
-
-	_, err = p.UpTo(ctx, version)
 	require.NoError(t, err)
 
 	_, err = s.UndoSetupChange(ctx, changes[len(changes)-1].ID)

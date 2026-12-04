@@ -147,20 +147,23 @@ func TestAVerdictOnAHeadThePullRequestMovedPastPostsNothing(t *testing.T) {
 	assert.Empty(t, h.posted, "a pull request no longer open gets none")
 }
 
-// Scenario (issue #1279): an incorrect or blocked verdict posts `review` = failure on its head, its description
-// the verdict and the review's first finding.
-func TestAnIncorrectOrBlockedVerdictPostsReviewFailureWithItsFirstFinding(t *testing.T) {
+// An incorrect verdict fails GitHub's review status, while a blocked review leaves it pending.
+// Each posts on the head it judged and carries the review's first finding.
+func TestAnIncorrectOrBlockedVerdictPostsItsFirstFinding(t *testing.T) {
 	t.Parallel()
 
-	for _, scenario := range []struct{ name, summary, description string }{
+	for _, scenario := range []struct {
+		name, summary, description string
+		state                      githost.StatusState
+	}{
 		{"incorrect", "Verdict: incorrect\nHead: " + statusHead + "\nEvidence: test-verified\nMerge state: CLEAN\n\n" +
 			"Hold the pull request.\n\n## Execution\n\n- `go test ./...` passed.\n\n## Findings\n\n" +
 			"- **P1 — The change loses data.** A retry drops the row.\n- P2 — a typo.",
-			"incorrect: P1 — The change loses data. A retry drops the row."},
+			"incorrect: P1 — The change loses data. A retry drops the row.", githost.StatusFailure},
 		{"inline", "Verdict: incorrect\nHead: " + statusHead + "\nFindings: [P1] the change loses data",
-			"incorrect: [P1] the change loses data"},
+			"incorrect: [P1] the change loses data", githost.StatusFailure},
 		{"blocked", "Verdict: blocked\nHead: " + statusHead + "\nEvidence: blocked\n\nThe test database would not start.",
-			"blocked: The test database would not start."},
+			"blocked: The test database would not start.", githost.StatusPending},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
@@ -173,7 +176,7 @@ func TestAnIncorrectOrBlockedVerdictPostsReviewFailureWithItsFirstFinding(t *tes
 			h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusHead}}
 			require.NoError(t, world.s.PostReviewStatuses(t.Context(), h.host()))
 			require.Len(t, h.posted, 1)
-			assert.Equal(t, githost.StatusFailure, h.posted[0].State)
+			assert.Equal(t, scenario.state, h.posted[0].State)
 			assert.Equal(t, statusHead, h.posted[0].Head)
 			assert.Equal(t, scenario.description, h.posted[0].Description)
 		})

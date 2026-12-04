@@ -1,6 +1,6 @@
 import { useState } from "react"
 
-import type { AgentCli } from "@/api/generated/types.gen"
+import type { AgentCli, CoordinatorSyncStatus } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
 import { RuntimeMark } from "@/components/icons/runtime-mark"
 import {
@@ -47,7 +47,7 @@ export function AgentClis() {
 
   if (!fleet.data) return null
 
-  const { on, clis } = fleet.data
+  const { on, clis, coordinator } = fleet.data
 
   return (
     <section aria-labelledby="agent-clis" className="mt-8 flex flex-col gap-3">
@@ -77,9 +77,15 @@ export function AgentClis() {
         </span>
       </div>
       {!asking && <ErrorAlert error={turn.error} />}
+      {coordinator && <CoordinatorDriftBanner coordinator={coordinator} />}
       <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {clis.map((cli) => (
-          <CliCard key={cli.name} cli={cli} on={on} />
+          <CliCard
+            key={cli.name}
+            cli={cli}
+            on={on}
+            coordinator={cli.name === "pi" ? coordinator : undefined}
+          />
         ))}
       </ul>
       <TurnOn
@@ -115,7 +121,45 @@ function choices(cli: AgentCli) {
   }
 }
 
-function CliCard({ cli, on }: { cli: AgentCli; on: boolean }) {
+function CoordinatorDriftBanner({ coordinator }: { coordinator: CoordinatorSyncStatus }) {
+  const hasDrift =
+    coordinator.out_of_date_files.length > 0 ||
+    (coordinator.fix_command !== undefined && coordinator.fix_command !== "")
+
+  if (!hasDrift) return null
+
+  return (
+    <div
+      role="alert"
+      className="flex flex-col gap-1.5 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm"
+    >
+      <p className="font-medium">Coordinator files or pi are out of date on the control plane</p>
+      {coordinator.out_of_date_files.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Out of date: {coordinator.out_of_date_files.join(", ")}
+        </p>
+      )}
+      {coordinator.fix_command && (
+        <p className="text-xs text-muted-foreground">
+          Run on the control plane host:{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
+            {coordinator.fix_command}
+          </code>
+        </p>
+      )}
+    </div>
+  )
+}
+
+function CliCard({
+  cli,
+  on,
+  coordinator,
+}: {
+  cli: AgentCli
+  on: boolean
+  coordinator?: CoordinatorSyncStatus
+}) {
   const choose = useAgentCliChoice()
   const retry = useAgentCliRetry()
   const error = choose.error ?? retry.error
@@ -142,6 +186,20 @@ function CliCard({ cli, on }: { cli: AgentCli; on: boolean }) {
             <span className="text-xs text-muted-foreground">{downloadNote(cli)}</span>
           )}
         </dd>
+        {coordinator && (coordinator.pi_installed || coordinator.pi_error) && (
+          <>
+            <dt className="text-muted-foreground">Installed</dt>
+            <dd className="flex min-w-0 flex-col gap-0.5">
+              <span className="tabular-nums">{coordinator.pi_installed ?? "Not installed"}</span>
+              {coordinator.pi_error && (
+                <span role="alert" className="text-xs break-words text-destructive">
+                  pi {coordinator.pi_wanted ?? ""} not used: {coordinator.pi_error}
+                  {coordinator.pi_tries ? ` · ${coordinator.pi_tries} tries` : ""}
+                </span>
+              )}
+            </dd>
+          </>
+        )}
         <dt className="text-muted-foreground">Latest</dt>
         <dd className="flex min-w-0 flex-col gap-0.5">
           <span className="tabular-nums">{cli.latest ?? "Not found yet"}</span>

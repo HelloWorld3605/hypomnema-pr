@@ -260,7 +260,7 @@ func (s *Server) tryAccounts(
 		// onAccount says the kept refusal is the account's, not the request's (codeMovesOn).
 		onAccount bool
 		stopping  error
-		// egressDown is the last account whose node could not carry the request (issue #1825): it is cooled, and
+		// egressDown is the last account whose node could not carry the request (issue #1825): the account is not cooled, and
 		// the next account is tried, never the control plane's own address.
 		egressDown error
 	)
@@ -277,9 +277,9 @@ func (s *Server) tryAccounts(
 			return stop.resp, true, nil
 		}
 		if isEgressDown(err) {
+			// The node failed, not the account: move on, never cool the account (9router-go
+			// internal/handlers/chat/fallback.go failoverWithoutPark; issue #1950).
 			egressDown = err
-			s.park(ctx, runtime, token, s.svc.clock.Now().Add(refusedCooldown), CoolingUnknown,
-				"egress node unreachable")
 
 			return nil, false, nil
 		}
@@ -378,7 +378,7 @@ func (s *Server) tryAccounts(
 
 	if egressDown != nil {
 		return nil, &CoolingError{
-			Until: s.svc.clock.Now().Add(refusedCooldown), Code: CoolingUnknown, Reason: "egress node unreachable",
+			Until: s.svc.clock.Now().Add(transientCooldown), Code: CoolingUnknown, Reason: "egress node unreachable",
 		}
 	}
 

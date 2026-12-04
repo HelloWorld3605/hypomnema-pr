@@ -33,6 +33,7 @@ const (
 	EventQuestionForwarded  EventKind = "question.forwarded"
 	EventQuestionCanceled   EventKind = "question.canceled"
 	EventEscalation         EventKind = "escalation"
+	EventPullRequestState   EventKind = "pull_request.state"
 )
 
 // Event is one entry of the log. Payload is a small JSON object of ids,

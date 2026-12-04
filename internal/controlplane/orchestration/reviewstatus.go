@@ -13,34 +13,11 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
-// The `review` commit status (issue #1279). A narrow or broad Task's pull request merges only after a reviewer
-// judged its head correct; the control plane says so on the head itself, as a commit status the owner makes a
-// required check, as claude-code-action's agent-approval-check posts one on the head it judged
-// (agent-approval-check/README.md, "Mark agent-approval-check as a required status check"). A status is of one
-// commit: a push makes a new head without one, which needs its own review (OpenClaw scripts/pr stamps a review to
-// the exact head), kept cheap by reviewedHead's `git diff <reviewed_sha>..<head>`.
-//
-// What is posted, and when:
-//   - a verdict recorded with its head (recordReviewVerdict): correct is success, incorrect or blocked failure
-//     with the review's first finding;
-//   - a quick Task's pull request: success, "no review needed", on each of its heads, as the coordinator's guide
-//     says quick work needs green CI and no worker review. The Task is kept when it succeeds (keepNoReview; the
-//     migration keeps those that succeeded before), whatever becomes of its Run, which the coordinator may finish
-//     at once (review round 1); each pass finds its pull request by the Task's branch, as the follower does, and
-//     queues a head only when that quick Task itself reported pushing it (quickHead): a head another Task pushed,
-//     or one without a push record (GitLab), gets no automatic status (review rounds 2 to 4).
-//
-// Each is queued in the transaction that learns it and posted by the control plane's follower with the token of
-// the repository's Connection, the one its pull requests are read with. Before posting, the pull request is read:
-// one no longer open, or whose head is not exactly the queued one, gets nothing; a repository without a token
-// gets nothing (ErrCannotFollow). A head is a full SHA: a verdict naming an abbreviated head is not queued, as a
-// prefix may name a newer commit too (review round 1). A post that fails is tried again by the next pass, for reviewStatusWindow.
-// Pull requests no Task made (Dependabot's, the owner's own branches) are not followed and get nothing: the owner
-// posts theirs by hand (docs/ci.md).
-
-// ReviewStatusContext is the name of the commit status, the required check the owner adds.
-const ReviewStatusContext = "review"
-
+// The review status is queued by full commit SHA. The follower checks that the PR is still open
+// at that SHA before it posts. GitHub requires hypomnema/review after the owner enables the branch
+// rule (issue #1937). An open worker head starts pending. A correct verdict passes it, an incorrect
+// verdict fails it, and a blocked review leaves it pending. Quick Tasks are exempt on the heads
+// they reported publishing. The GitHub App observes owner and worker PRs on open, push and reopen.
 // reviewStatusWindow is how long a queued status is tried before it is dropped, as a branch without a pull
 // request is dropped after its lookup window (lookUpWindow; Coder's NoPRRetryWindow).
 const reviewStatusWindow = 24 * time.Hour
@@ -64,8 +41,8 @@ const (
 	statusSuperseded = "superseded"
 )
 
-// ReviewStatus is a `review` status to post: State on Head, the full SHA read from the host, of the pull request,
-// decided by Task TaskID.
+// ReviewStatus is the state to post on the full SHA read from the host. TaskID is empty for a PR
+// outside worker review.
 type ReviewStatus struct {
 	PullRequest string
 	Kind        githost.Kind
@@ -95,7 +72,7 @@ func queueVerdictStatus(ctx context.Context, q *store.Queries, now int64, taskID
 	}
 
 	if err := q.QueueReviewVerdictStatus(ctx, store.QueueReviewVerdictStatusParams{
-		PullRequest: pr, HeadSha: head, TaskID: taskID, Reason: verdict, Now: now,
+		PullRequest: pr, HeadSha: head, TaskID: nullString(taskID), Reason: verdict, Now: now,
 	}); err != nil {
 		return fmt.Errorf("queueing the review status of %s: %w", pr, err)
 	}
@@ -272,7 +249,7 @@ func (s *Service) findNoReview(ctx context.Context, q *store.Queries, host Revie
 		}
 
 		return q.QueueNoReviewStatus(ctx, store.QueueNoReviewStatusParams{
-			PullRequest: url, HeadSha: head, TaskID: row.TaskID, Now: now,
+			PullRequest: url, HeadSha: head, TaskID: nullString(row.TaskID), Now: now,
 		})
 	})
 	if err != nil {
@@ -312,7 +289,7 @@ func (s *Service) PostReviewStatuses(ctx context.Context, host ReviewStatusHost)
 		err = s.write(ctx, func(q *store.Queries, now int64) error {
 			return q.FinishReviewStatus(ctx, store.FinishReviewStatusParams{
 				Now: sql.NullInt64{Int64: now, Valid: true}, Outcome: nullString(outcome), PullRequest: row.PullRequest,
-				HeadSha: row.HeadSha, TaskID: row.TaskID, QueuedAt: row.QueuedAt,
+				HeadSha: row.HeadSha, TaskID: row.TaskID, QueuedAt: row.QueuedAt, Reason: row.Reason,
 			})
 		})
 		if err != nil {
@@ -359,9 +336,24 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 		return statusMoved, nil
 	}
 
-	task, err := q.GetTask(ctx, row.TaskID)
-	if err != nil {
-		return "", notFound(err, "task", row.TaskID)
+	var task store.Task
+	if row.TaskID.Valid {
+		if task, err = q.GetTask(ctx, row.TaskID.String); err != nil {
+			return "", notFound(err, "task", row.TaskID.String)
+		}
+	} else {
+		// A branch may have gained a worker since the delivery queued the exemption.
+		if st.Branch == "" {
+			return "", errors.New("the GitHub pull request has no head branch")
+		}
+
+		taskID, _, err := reviewTaskOfGitHubHead(ctx, q, request.Repo.Path, st.Branch, head)
+		if err != nil {
+			return "", err
+		}
+		if taskID != "" {
+			return statusSuperseded, nil
+		}
 	}
 
 	if row.Reason == "quick" {
@@ -375,11 +367,11 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 		}
 	}
 
-	state, description := reviewStatusOf(row.Reason, task)
+	state, description := reviewStatusOf(kind, row.Reason, task)
 
 	err = host.Post(ctx, ReviewStatus{
 		PullRequest: row.PullRequest, Kind: kind, Request: request, Head: head, State: state,
-		Description: description, TaskID: row.TaskID,
+		Description: description, TaskID: row.TaskID.String,
 	})
 
 	switch {
@@ -393,12 +385,16 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 }
 
 // reviewStatusOf is the state and description a reason gives: the reviewer Task's verdict, or why none is needed.
-func reviewStatusOf(reason string, task store.Task) (githost.StatusState, string) {
+func reviewStatusOf(kind githost.Kind, reason string, task store.Task) (githost.StatusState, string) {
 	switch reason {
 	case "correct":
 		return githost.StatusSuccess, "correct: reviewed by Task " + task.ID
 	case "quick":
 		return githost.StatusSuccess, "no review needed: quick Task " + task.ID
+	case "unreviewed":
+		return githost.StatusSuccess, "no review needed"
+	case "pending":
+		return githost.StatusPending, "waiting for review"
 	}
 
 	finding := firstFinding(task.Result.String)
@@ -406,7 +402,12 @@ func reviewStatusOf(reason string, task store.Task) (githost.StatusState, string
 		finding = "see review Task " + task.ID
 	}
 
-	return githost.StatusFailure, reason + ": " + finding
+	state := githost.StatusFailure
+	if kind == githost.GitHub && reason == "blocked" {
+		state = githost.StatusPending
+	}
+
+	return state, reason + ": " + finding
 }
 
 // The fields a reviewer's summary starts with (deploy/profiles/reviewer.yaml), which are not findings.

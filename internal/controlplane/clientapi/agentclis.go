@@ -7,6 +7,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinatorsync"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
@@ -21,9 +22,21 @@ type AgentCLIs interface {
 	Retry(ctx context.Context, name string) error
 }
 
+// CoordinatorSync reports the control plane host's coordinator files and pi installation status (issue #1813).
+type CoordinatorSync interface {
+	Status(ctx context.Context) *coordinatorsync.Status
+}
+
 // WithAgentCLIs gives the API the fleet's agent CLIs.
 func (s *Server) WithAgentCLIs(clis AgentCLIs) *Server {
 	s.agentCLIs = clis
+
+	return s
+}
+
+// WithCoordinatorSync gives the API the control plane host's coordinator sync status.
+func (s *Server) WithCoordinatorSync(cs CoordinatorSync) *Server {
+	s.coordSync = cs
 
 	return s
 }
@@ -137,6 +150,31 @@ func (s *Server) agentCLIFleet(ctx context.Context) (openapi.AgentCLIs, error) {
 			LookedAt: timePtr(c.LookedAt), LookupError: ptr(c.LookupError), Target: ptr(c.Target),
 			Downloads: downloads, Passed: passed,
 		})
+	}
+
+	if s.coordSync != nil {
+		if st := s.coordSync.Status(ctx); st != nil {
+			outOfDate := st.OutOfDateFiles
+			if outOfDate == nil {
+				outOfDate = []string{}
+			}
+
+			var tries *int
+			if st.PiTries > 0 {
+				t := st.PiTries
+				tries = &t
+			}
+
+			out.Coordinator = &openapi.CoordinatorSyncStatus{
+				PiInstalled:    ptr(st.PiInstalled),
+				PiWanted:       ptr(st.PiWanted),
+				PiError:        ptr(st.PiError),
+				PiTries:        tries,
+				PiRetryAt:      timePtr(st.PiRetryAt),
+				OutOfDateFiles: outOfDate,
+				FixCommand:     ptr(st.FixCommand),
+			}
+		}
 	}
 
 	return out, nil

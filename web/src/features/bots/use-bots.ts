@@ -3,6 +3,8 @@ import { useCallback } from "react"
 
 import "@/api/client"
 import {
+  getBotLookAroundOptions,
+  getBotLookAroundQueryKey,
   getBotOptions,
   getBotQueryKey,
   listBotsOptions,
@@ -17,10 +19,18 @@ import {
   renameBot,
   restoreBotVersion,
   reorderBots as putBotOrder,
+  setBotLookAround,
   setBotMemory,
   setBotRepos,
+  startBotLook,
 } from "@/api/generated/sdk.gen"
-import type { Bot, BotList, BotSettings } from "@/api/generated/types.gen"
+import type {
+  Bot,
+  BotList,
+  BotSettings,
+  LookAround,
+  LookAroundChange,
+} from "@/api/generated/types.gen"
 import { callsOf } from "@/lib/query-keys"
 
 import { reorderBots } from "@/features/shell/bot-rows"
@@ -221,6 +231,50 @@ export function useSetBotRepos() {
     mutationFn: async ({ id, repos }: { id: string; repos: string[] }) =>
       (await setBotRepos({ path: { bot_id: id }, body: { repos } })).data,
     onSuccess: saved,
+  })
+}
+
+// useBotLookAround reads a Bot's Look around (issue #1811): its setting, its next look and its last looks, read
+// again often while a look runs, so its end shows without a reload.
+export function useBotLookAround(id: string) {
+  return useQuery({
+    ...getBotLookAroundOptions({ path: { bot_id: id } }),
+    // An answer short of its fields (an older server's, a fake's) shows the section empty rather than breaking the
+    // whole Bot page.
+    select: (look) => ({
+      ...look,
+      focus: typeof look.focus === "string" ? look.focus : "",
+      zone: typeof look.zone === "string" ? look.zone : "",
+      looks: Array.isArray(look.looks) ? look.looks : [],
+    }),
+    refetchInterval: (query) => {
+      const looks = query.state.data?.looks
+
+      return Array.isArray(looks) && looks.some((look) => look.state === "running") ? 5_000 : 60_000
+    },
+  })
+}
+
+// useSetBotLookAround changes what the change names of a Bot's Look around; only the owner may.
+export function useSetBotLookAround() {
+  const client = useQueryClient()
+
+  return useMutation({
+    mutationFn: async ({ id, change }: { id: string; change: LookAroundChange }) =>
+      (await setBotLookAround({ path: { bot_id: id }, body: change })).data as LookAround,
+    onSuccess: (look, { id }) =>
+      client.setQueryData(getBotLookAroundQueryKey({ path: { bot_id: id } }), look),
+  })
+}
+
+// useStartBotLook looks around now; its suggestions come to the Inbox as proposed items.
+export function useStartBotLook() {
+  const client = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (id: string) => (await startBotLook({ path: { bot_id: id } })).data,
+    onSuccess: (_, id) =>
+      client.invalidateQueries({ queryKey: getBotLookAroundQueryKey({ path: { bot_id: id } }) }),
   })
 }
 
