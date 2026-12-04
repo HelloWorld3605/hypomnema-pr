@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +67,10 @@ func main() {
 		return
 	}
 
+	if path := os.Getenv("FAKE_AGY_PID"); path != "" {
+		_ = os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	}
+
 	logLine("start " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME") + " GEMINI_API_KEY=" +
 		os.Getenv("GEMINI_API_KEY") + " SSH_CONNECTION=" + os.Getenv("SSH_CONNECTION") + " UPDATE=" +
 		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") + " GATEWAY_KEY=" + os.Getenv("HYPOMNEMA_MODEL_KEY"))
@@ -95,6 +100,11 @@ func main() {
 
 		switch m.Method {
 		case "initialize":
+			if mode == "stall-init" {
+				logLine("initialize")
+				select {}
+			}
+
 			version := "1.5.23"
 			if mode == "old" {
 				version = "1.4.0"
@@ -125,6 +135,10 @@ func main() {
 			}
 
 			logLine("session/new " + sid + " cwd=" + p.Cwd + " tools=" + tools[sid])
+			if mode == "stall-session" {
+				select {}
+			}
+
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":%q}}`, id, sid)
 		case "session/set_model":
 			var p struct {
@@ -133,6 +147,9 @@ func main() {
 
 			_ = json.Unmarshal(m.Params, &p)
 			logLine("set_model " + p.ModelID)
+			if mode == "stall-model" {
+				select {}
+			}
 
 			if mode == "unknown-model" {
 				write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Unknown model ID: %s"}}`, id, p.ModelID)
@@ -156,6 +173,10 @@ func main() {
 			}
 
 			logLine("session/load " + p.SessionID)
+			if mode == "stall-session" {
+				select {}
+			}
+
 			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
 		case "session/cancel":
 			var p struct {
@@ -207,6 +228,16 @@ func end(id, stop string) {
 func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cancelled chan struct{}) {
 	switch mode {
 	case "worker":
+		if delay, err := time.ParseDuration(os.Getenv("FAKE_AGY_PROMPT_DELAY")); err == nil && delay > 0 {
+			select {
+			case <-cancelled:
+				end(id, "cancelled")
+
+				return
+			case <-time.After(delay):
+			}
+		}
+
 		chunk(sid, "agent_message_chunk", "Done.")
 
 		if err := bridge.Finish(toolsDir, bridge.Final{

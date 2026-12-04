@@ -80,6 +80,8 @@ type ACPRuntime struct {
 	Env []string
 	// Now is the clock agy's token files and its limits' resets are read by; nil is the wall clock.
 	Now func() time.Time
+	// startupDeadline overrides agyStartupDeadline in tests; zero uses agyStartupDeadline.
+	startupDeadline time.Duration
 
 	mu sync.Mutex
 }
