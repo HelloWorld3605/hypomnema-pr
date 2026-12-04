@@ -2467,7 +2467,7 @@ export type McpServerStatus = {
 };
 
 /**
- * A remote MCP server's events (issue #1772, decision 20): each event it delivers by webhook wakes the Bots given the server, in their main chats. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats; unsupported does not offer events by webhook; subscribed is subscribed to the types events names; error failed for the reason given, and is tried again.
+ * A remote MCP server's events (issue #1772, decision 20): each event it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat; unsupported does not offer events by webhook; subscribed is subscribed to the types events names for the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
  */
 export type McpEventsStatus = {
   /**
@@ -2476,7 +2476,7 @@ export type McpEventsStatus = {
   on: boolean;
   state: 'off' | 'pending' | 'no_bot' | 'unsupported' | 'subscribed' | 'error';
   /**
-   * Why it is unsupported or failed, or which types the server refused.
+   * Why it has no Bot, is unsupported or failed; for a subscribed server, which types it refused and which Bots given it have no main chat to be woken in.
    */
   reason?: string;
   /**
@@ -2484,15 +2484,19 @@ export type McpEventsStatus = {
    */
   events: Array<string>;
   /**
+   * The names of the Bots the events are subscribed for, each with a subscription of its own.
+   */
+  bots: Array<string>;
+  /**
    * When the first subscription ends unless it is refreshed, which it is before; absent for none.
    */
   refresh_before?: string;
   /**
-   * The events that woke the Bots since the control plane started.
+   * The events that woke a Bot since the control plane started.
    */
   delivered: number;
   /**
-   * The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups a server an hour; the next wake-up says how many.
+   * The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups of a Bot by a server an hour; the next wake-up says how many.
    */
   skipped: number;
   /**

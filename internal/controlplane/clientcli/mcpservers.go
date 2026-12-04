@@ -277,7 +277,7 @@ func integrationsMCPList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 func mcpEventsState(ev *openapi.McpEventsStatus) string {
 	out := string(ev.State)
 	if ev.State == openapi.McpEventsStatusStateSubscribed {
-		out += " " + strings.Join(ev.Events, ",")
+		out += " " + strings.Join(ev.Events, ",") + " for " + strings.Join(ev.Bots, ",")
 	}
 
 	if ev.Reason != nil {

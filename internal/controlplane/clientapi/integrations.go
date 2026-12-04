@@ -116,7 +116,8 @@ func toIntegrationConnection(c integration.Connection) openapi.IntegrationConnec
 		if ev := m.Events; ev != nil {
 			out.Mcp.Events = &openapi.McpEventsStatus{
 				On: ev.On, State: openapi.McpEventsStatusState(ev.State), Reason: opt(ev.Reason),
-				Events: append([]string{}, ev.Events...), Delivered: ev.Delivered, Skipped: ev.Skipped,
+				Events: append([]string{}, ev.Events...), Bots: append([]string{}, ev.Bots...),
+				Delivered: ev.Delivered, Skipped: ev.Skipped,
 			}
 			if !ev.RefreshBefore.IsZero() {
 				out.Mcp.Events.RefreshBefore = &ev.RefreshBefore

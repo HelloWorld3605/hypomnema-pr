@@ -40,35 +40,53 @@ func (q *Queries) CountMCPEventsSkippedSinceWake(ctx context.Context, binding st
 	return count, err
 }
 
-const deleteMCPEventCursor = `-- name: DeleteMCPEventCursor :exec
-DELETE FROM mcp_event_cursors WHERE label = ?1 AND name = ?2
-`
-
-type DeleteMCPEventCursorParams struct {
-	Label string
-	Name  string
-}
-
-func (q *Queries) DeleteMCPEventCursor(ctx context.Context, arg DeleteMCPEventCursorParams) error {
-	_, err := q.db.ExecContext(ctx, deleteMCPEventCursor, arg.Label, arg.Name)
-	return err
-}
-
-const deleteMCPEventCursorsOf = `-- name: DeleteMCPEventCursorsOf :exec
-DELETE FROM mcp_event_cursors WHERE label = ?1
-`
-
-func (q *Queries) DeleteMCPEventCursorsOf(ctx context.Context, label string) error {
-	_, err := q.db.ExecContext(ctx, deleteMCPEventCursorsOf, label)
-	return err
-}
-
 const deleteMCPEventDeliveriesOf = `-- name: DeleteMCPEventDeliveriesOf :exec
 DELETE FROM mcp_event_deliveries WHERE label = ?1
 `
 
 func (q *Queries) DeleteMCPEventDeliveriesOf(ctx context.Context, label string) error {
 	_, err := q.db.ExecContext(ctx, deleteMCPEventDeliveriesOf, label)
+	return err
+}
+
+const deleteMCPEventDeliveriesOfBinding = `-- name: DeleteMCPEventDeliveriesOfBinding :exec
+DELETE FROM mcp_event_deliveries WHERE binding = ?1
+`
+
+func (q *Queries) DeleteMCPEventDeliveriesOfBinding(ctx context.Context, binding string) error {
+	_, err := q.db.ExecContext(ctx, deleteMCPEventDeliveriesOfBinding, binding)
+	return err
+}
+
+const deleteMCPEventSubscription = `-- name: DeleteMCPEventSubscription :exec
+DELETE FROM mcp_event_subscriptions WHERE binding = ?1 AND name = ?2
+`
+
+type DeleteMCPEventSubscriptionParams struct {
+	Binding string
+	Name    string
+}
+
+func (q *Queries) DeleteMCPEventSubscription(ctx context.Context, arg DeleteMCPEventSubscriptionParams) error {
+	_, err := q.db.ExecContext(ctx, deleteMCPEventSubscription, arg.Binding, arg.Name)
+	return err
+}
+
+const deleteMCPEventSubscriptionsOf = `-- name: DeleteMCPEventSubscriptionsOf :exec
+DELETE FROM mcp_event_subscriptions WHERE label = ?1
+`
+
+func (q *Queries) DeleteMCPEventSubscriptionsOf(ctx context.Context, label string) error {
+	_, err := q.db.ExecContext(ctx, deleteMCPEventSubscriptionsOf, label)
+	return err
+}
+
+const deleteMCPEventSubscriptionsOfBinding = `-- name: DeleteMCPEventSubscriptionsOfBinding :exec
+DELETE FROM mcp_event_subscriptions WHERE binding = ?1
+`
+
+func (q *Queries) DeleteMCPEventSubscriptionsOfBinding(ctx context.Context, binding string) error {
+	_, err := q.db.ExecContext(ctx, deleteMCPEventSubscriptionsOfBinding, binding)
 	return err
 }
 
@@ -102,29 +120,24 @@ func (q *Queries) InsertMCPEventDelivery(ctx context.Context, arg InsertMCPEvent
 	return result.RowsAffected()
 }
 
-const listMCPEventCursors = `-- name: ListMCPEventCursors :many
-SELECT name, cursor FROM mcp_event_cursors WHERE label = ?1 AND binding = ?2 ORDER BY name
+const listMCPEventSubscriptions = `-- name: ListMCPEventSubscriptions :many
+SELECT name, cursor FROM mcp_event_subscriptions WHERE binding = ?1 ORDER BY name
 `
 
-type ListMCPEventCursorsParams struct {
-	Label   string
-	Binding string
-}
-
-type ListMCPEventCursorsRow struct {
+type ListMCPEventSubscriptionsRow struct {
 	Name   string
 	Cursor sql.NullString
 }
 
-func (q *Queries) ListMCPEventCursors(ctx context.Context, arg ListMCPEventCursorsParams) ([]ListMCPEventCursorsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listMCPEventCursors, arg.Label, arg.Binding)
+func (q *Queries) ListMCPEventSubscriptions(ctx context.Context, binding string) ([]ListMCPEventSubscriptionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMCPEventSubscriptions, binding)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListMCPEventCursorsRow{}
+	items := []ListMCPEventSubscriptionsRow{}
 	for rows.Next() {
-		var i ListMCPEventCursorsRow
+		var i ListMCPEventSubscriptionsRow
 		if err := rows.Scan(&i.Name, &i.Cursor); err != nil {
 			return nil, err
 		}
@@ -177,14 +190,13 @@ func (q *Queries) SetConnectionEvents(ctx context.Context, arg SetConnectionEven
 	return result.RowsAffected()
 }
 
-const upsertMCPEventCursor = `-- name: UpsertMCPEventCursor :exec
-INSERT INTO mcp_event_cursors (label, binding, name, cursor, updated_at)
+const upsertMCPEventSubscription = `-- name: UpsertMCPEventSubscription :exec
+INSERT INTO mcp_event_subscriptions (label, binding, name, cursor, updated_at)
 VALUES (?1, ?2, ?3, ?4, ?5)
-ON CONFLICT (label, name) DO UPDATE SET binding = excluded.binding, cursor = excluded.cursor,
-                                        updated_at = excluded.updated_at
+ON CONFLICT (binding, name) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at
 `
 
-type UpsertMCPEventCursorParams struct {
+type UpsertMCPEventSubscriptionParams struct {
 	Label   string
 	Binding string
 	Name    string
@@ -192,8 +204,8 @@ type UpsertMCPEventCursorParams struct {
 	Now     int64
 }
 
-func (q *Queries) UpsertMCPEventCursor(ctx context.Context, arg UpsertMCPEventCursorParams) error {
-	_, err := q.db.ExecContext(ctx, upsertMCPEventCursor,
+func (q *Queries) UpsertMCPEventSubscription(ctx context.Context, arg UpsertMCPEventSubscriptionParams) error {
+	_, err := q.db.ExecContext(ctx, upsertMCPEventSubscription,
 		arg.Label,
 		arg.Binding,
 		arg.Name,

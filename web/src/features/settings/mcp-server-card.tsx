@@ -170,19 +170,21 @@ function ToolInventory({ status }: { status: McpServerStatus }) {
 const eventStates: Record<McpEventsStatus["state"], string> = {
   off: "Off",
   pending: "On, subscribing",
-  no_bot: "On, but no Bot is given this server in chats",
+  no_bot: "On, but no Bot can be woken",
   unsupported: "The server offers none",
   subscribed: "Subscribed",
   error: "Failed",
 }
 
-// EventsLine says what a server's events do (issue #1772, decision 20): off, the types subscribed and what woke the
-// Bots or was skipped for the rate limit, or why none are.
+// EventsLine says what a server's events do (issue #1772, decision 20): off, the types subscribed and the Bots they
+// wake, what woke a Bot or was skipped for the rate limit, or why none are.
 function EventsLine({ events }: { events: McpEventsStatus }) {
   const parts = [eventStates[events.state]]
   if (events.state === "subscribed" && events.events.length > 0)
     parts.push(events.events.join(", "))
-  if (events.delivered > 0) parts.push(`${events.delivered} woke Bots`)
+  if (events.state === "subscribed" && events.bots.length > 0)
+    parts.push(`for ${events.bots.join(", ")}`)
+  if (events.delivered > 0) parts.push(`${events.delivered} woke a Bot`)
   if (events.skipped > 0) parts.push(`${events.skipped} skipped by the rate limit`)
 
   return (

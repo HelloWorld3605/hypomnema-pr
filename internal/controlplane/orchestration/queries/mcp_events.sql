@@ -1,20 +1,25 @@
 -- name: SetConnectionEvents :execrows
 UPDATE connections SET events = @events, updated_at = @now WHERE integration = @integration AND label = @label;
 
--- name: ListMCPEventCursors :many
-SELECT name, cursor FROM mcp_event_cursors WHERE label = @label AND binding = @binding ORDER BY name;
+-- name: ListMCPEventSubscriptions :many
+SELECT name, cursor FROM mcp_event_subscriptions WHERE binding = @binding ORDER BY name;
 
--- name: UpsertMCPEventCursor :exec
-INSERT INTO mcp_event_cursors (label, binding, name, cursor, updated_at)
+-- name: UpsertMCPEventSubscription :exec
+INSERT INTO mcp_event_subscriptions (label, binding, name, cursor, updated_at)
 VALUES (@label, @binding, @name, @cursor, @now)
-ON CONFLICT (label, name) DO UPDATE SET binding = excluded.binding, cursor = excluded.cursor,
-                                        updated_at = excluded.updated_at;
+ON CONFLICT (binding, name) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at;
 
--- name: DeleteMCPEventCursor :exec
-DELETE FROM mcp_event_cursors WHERE label = @label AND name = @name;
+-- name: DeleteMCPEventSubscription :exec
+DELETE FROM mcp_event_subscriptions WHERE binding = @binding AND name = @name;
 
--- name: DeleteMCPEventCursorsOf :exec
-DELETE FROM mcp_event_cursors WHERE label = @label;
+-- name: DeleteMCPEventSubscriptionsOfBinding :exec
+DELETE FROM mcp_event_subscriptions WHERE binding = @binding;
+
+-- name: DeleteMCPEventDeliveriesOfBinding :exec
+DELETE FROM mcp_event_deliveries WHERE binding = @binding;
+
+-- name: DeleteMCPEventSubscriptionsOf :exec
+DELETE FROM mcp_event_subscriptions WHERE label = @label;
 
 -- name: DeleteMCPEventDeliveriesOf :exec
 DELETE FROM mcp_event_deliveries WHERE label = @label;

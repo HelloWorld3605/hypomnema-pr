@@ -11,13 +11,10 @@ import (
 )
 
 // What the control plane keeps of a remote MCP server's events (issue #1772, decision 20; the subscriptions and the
-// webhook receiver are integration/mcpevents.go's): the owner's switch on the Connection, the cursor of each event
-// type it is subscribed to, and each event delivered, which no delivery wakes the Bots twice for and the rate limit
-// counts. A delivery is kept and its wake-ups written in one transaction, so a server's retry, a replay from the
-// cursor after a restart, or a delivery that came twice never wakes a Bot again.
-
-// mcpEventsChatTitle is the title of a main chat an event makes for a Bot that has none.
-const mcpEventsChatTitle = "MCP events"
+// webhook receiver are integration/mcpevents.go's): the owner's switch on the Connection, each subscription made,
+// one per event type and Bot binding, with the cursor it resumes from, and each event delivered, which no delivery
+// wakes a Bot twice for and the rate limit counts. A delivery is kept and its wake-up written in one transaction, so
+// a server's retry, a replay from the cursor after a restart, or a delivery that came twice never wakes a Bot again.
 
 // SetConnectionEvents turns a remote MCP server's events on or off (Connection.Events).
 func (s *Service) SetConnectionEvents(ctx context.Context, integration, label string, on bool) (Connection, error) {
@@ -38,12 +35,12 @@ func (s *Service) SetConnectionEvents(ctx context.Context, integration, label st
 	return s.ConnectionOf(ctx, integration, label)
 }
 
-// MCPEventCursors are the cursors kept for a server's subscriptions to the callback binding, by event type; nil is
-// a type with no replay, or none kept yet.
-func (s *Service) MCPEventCursors(ctx context.Context, label, binding string) (map[string]*string, error) {
-	rows, err := s.read().ListMCPEventCursors(ctx, store.ListMCPEventCursorsParams{Label: label, Binding: binding})
+// MCPEventSubscriptions are the subscriptions made to a callback binding, by event type, with the cursor each
+// resumes from; nil is a type with no replay, or none kept yet.
+func (s *Service) MCPEventSubscriptions(ctx context.Context, binding string) (map[string]*string, error) {
+	rows, err := s.read().ListMCPEventSubscriptions(ctx, binding)
 	if err != nil {
-		return nil, fmt.Errorf("reading the event cursors of mcp:%s: %w", label, err)
+		return nil, fmt.Errorf("reading the event subscriptions of binding %s: %w", binding, err)
 	}
 
 	out := make(map[string]*string, len(rows))
@@ -58,26 +55,40 @@ func (s *Service) MCPEventCursors(ctx context.Context, label, binding string) (m
 	return out, nil
 }
 
-// SetMCPEventCursor keeps the cursor a subscription resumes from; nil keeps that it has none.
-func (s *Service) SetMCPEventCursor(ctx context.Context, label, binding, name string, cursor *string) error {
+// SetMCPEventSubscription keeps a subscription a server granted, with the cursor it resumes from: nil for a type
+// with no replay, which is kept all the same, so that it is ended when the server is removed.
+func (s *Service) SetMCPEventSubscription(ctx context.Context, label, binding, name string, cursor *string) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
-		return q.UpsertMCPEventCursor(ctx, store.UpsertMCPEventCursorParams{
+		return q.UpsertMCPEventSubscription(ctx, store.UpsertMCPEventSubscriptionParams{
 			Label: label, Binding: binding, Name: name, Cursor: nullStringPtr(cursor), Now: now,
 		})
 	})
 }
 
-// ForgetMCPEventCursor forgets one subscription's cursor: the server no longer offers its type.
-func (s *Service) ForgetMCPEventCursor(ctx context.Context, label, name string) error {
+// ForgetMCPEventSubscription forgets one subscription: it was ended, or the server no longer offers its type.
+func (s *Service) ForgetMCPEventSubscription(ctx context.Context, binding, name string) error {
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
-		return q.DeleteMCPEventCursor(ctx, store.DeleteMCPEventCursorParams{Label: label, Name: name})
+		return q.DeleteMCPEventSubscription(ctx, store.DeleteMCPEventSubscriptionParams{Binding: binding, Name: name})
 	})
 }
 
-// ForgetMCPEvents forgets every cursor and delivery of a server: its events were turned off, or it was removed.
+// ForgetMCPEventBinding forgets the subscriptions and deliveries of one binding: its Bot is no longer given the
+// server.
+func (s *Service) ForgetMCPEventBinding(ctx context.Context, binding string) error {
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		if err := q.DeleteMCPEventSubscriptionsOfBinding(ctx, binding); err != nil {
+			return err
+		}
+
+		return q.DeleteMCPEventDeliveriesOfBinding(ctx, binding)
+	})
+}
+
+// ForgetMCPEvents forgets every subscription and delivery of a server: its events were turned off, it was removed,
+// or it no longer offers them.
 func (s *Service) ForgetMCPEvents(ctx context.Context, label string) error {
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
-		if err := q.DeleteMCPEventCursorsOf(ctx, label); err != nil {
+		if err := q.DeleteMCPEventSubscriptionsOf(ctx, label); err != nil {
 			return err
 		}
 
@@ -85,21 +96,20 @@ func (s *Service) ForgetMCPEvents(ctx context.Context, label string) error {
 	})
 }
 
-// MCPEventDelivery is one event a server delivered, to wake Bots with.
+// MCPEventDelivery is one event a server delivered to the binding of one Bot, to wake that Bot with.
 type MCPEventDelivery struct {
-	// Label is the server's Connection mcp:<label>, Binding the callback it was delivered to, and Name and EventID
-	// the event's type and the server's id of it: the three last name it once.
+	// Label is the server's Connection mcp:<label>, Binding the callback it was delivered to, which is Bot's, and
+	// Name and EventID the event's type and the server's id of it: the three last name it once.
 	Label   string
 	Binding string
+	Bot     string
 	Name    string
 	EventID string
 	// Cursor is the position safe to keep after it; nil keeps the one kept.
 	Cursor *string
-	// Bots are the ids of the Bots it wakes.
-	Bots []string
-	// Text is the wake-up, given how many of the server's events were not woken for since the last that was.
+	// Text is the wake-up, given how many of the events to the binding were not woken for since the last that was.
 	Text func(skipped int) string
-	// Limit is how many events of the server may wake its Bots within Window; Keep is how long a delivery is
+	// Limit is how many events to the binding may wake its Bot within Window; Keep is how long a delivery is
 	// remembered, which must be longer than the server may replay.
 	Limit  int
 	Window time.Duration
@@ -108,32 +118,43 @@ type MCPEventDelivery struct {
 
 // The outcomes of a delivery.
 const (
-	// MCPEventWoke: the event woke its Bots, in their main chats.
+	// MCPEventWoke: the event woke its Bot, in its main chat.
 	MCPEventWoke = "woke"
 	// MCPEventDuplicate: the event was delivered before; nothing was written.
 	MCPEventDuplicate = "duplicate"
-	// MCPEventRateLimited: the server woke its Bots Limit times within Window; the event is kept, and the next
+	// MCPEventRateLimited: the binding woke its Bot Limit times within Window; the event is kept, and the next
 	// wake-up says it was skipped.
 	MCPEventRateLimited = "rate_limited"
-	// MCPEventNoBot: no Bot is given the server; the event is kept and woke none.
-	MCPEventNoBot = "no_bot"
+	// MCPEventNoChat: the Bot is gone, or has no main chat; nothing was written, and no chat was made.
+	MCPEventNoChat = "no_chat"
 )
 
-// MCPEventResult is what a delivery did, and the chats it woke.
+// MCPEventResult is what a delivery did, and the chat it woke.
 type MCPEventResult struct {
 	Outcome string
-	Chats   []string
+	Chat    string
 }
 
-// DeliverMCPEvent keeps an event and wakes its Bots, once: in one transaction it forgets the deliveries older than
-// Keep, refuses an event it kept already, counts the server's wake-ups within Window, keeps the event with whether
-// it wakes, keeps its cursor, and writes the wake-up in the main chat of each Bot, as WakeMainChat writes one (a
-// Bot without a main chat gets one, as there). A Bot deleted meanwhile is passed over.
+// DeliverMCPEvent keeps an event and wakes its Bot, once, in the main chat the Bot has: in one transaction it
+// reads the Bot's main chat, forgets the deliveries older than Keep, refuses an event it kept already, counts the
+// binding's wake-ups within Window, keeps the event with whether it wakes, keeps its cursor, and writes the wake-up
+// as WakeMainChat writes one. A Bot that is gone or has no main chat is woken in none: an event never makes a chat.
 func (s *Service) DeliverMCPEvent(ctx context.Context, d MCPEventDelivery) (MCPEventResult, error) {
 	var out MCPEventResult
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		out = MCPEventResult{}
+
+		bot, err := q.GetBot(ctx, d.Bot)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && !bot.MainChat.Valid) {
+			out.Outcome = MCPEventNoChat
+
+			return nil
+		}
+
+		if err != nil {
+			return err
+		}
 
 		if err := q.PruneMCPEventDeliveries(ctx, store.PruneMCPEventDeliveriesParams{
 			Binding: d.Binding, Before: now - d.Keep.Milliseconds(),
@@ -153,7 +174,7 @@ func (s *Service) DeliverMCPEvent(ctx context.Context, d MCPEventDelivery) (MCPE
 			return err
 		}
 
-		wakes := len(d.Bots) > 0 && woken < int64(d.Limit)
+		wakes := woken < int64(d.Limit)
 
 		n, err := q.InsertMCPEventDelivery(ctx, store.InsertMCPEventDeliveryParams{
 			Label: d.Label, Binding: d.Binding, Name: d.Name, EventID: d.EventID, Now: now, Woke: boolInt(wakes),
@@ -169,19 +190,14 @@ func (s *Service) DeliverMCPEvent(ctx context.Context, d MCPEventDelivery) (MCPE
 		}
 
 		if d.Cursor != nil {
-			if err := q.UpsertMCPEventCursor(ctx, store.UpsertMCPEventCursorParams{
+			if err := q.UpsertMCPEventSubscription(ctx, store.UpsertMCPEventSubscriptionParams{
 				Label: d.Label, Binding: d.Binding, Name: d.Name, Cursor: nullStringPtr(d.Cursor), Now: now,
 			}); err != nil {
 				return err
 			}
 		}
 
-		switch {
-		case len(d.Bots) == 0:
-			out.Outcome = MCPEventNoBot
-
-			return nil
-		case !wakes:
+		if !wakes {
 			out.Outcome = MCPEventRateLimited
 
 			return nil
@@ -192,24 +208,11 @@ func (s *Service) DeliverMCPEvent(ctx context.Context, d MCPEventDelivery) (MCPE
 			return fmt.Errorf("%w: a wake-up is at most %d bytes", ErrInvalid, MaxChatText)
 		}
 
-		out.Outcome = MCPEventWoke
-
-		for _, bot := range d.Bots {
-			chat, _, err := s.createChatTx(ctx, q, now, "", bot, mcpEventsChatTitle, ChatModel{}, mainIfNone)
-			if errors.Is(err, ErrNotFound) {
-				continue
-			}
-
-			if err != nil {
-				return err
-			}
-
-			if err := wakeForBackground(ctx, q, chat, text, now); err != nil {
-				return err
-			}
-
-			out.Chats = append(out.Chats, chat)
+		if err := wakeForBackground(ctx, q, bot.MainChat.String, text, now); err != nil {
+			return err
 		}
+
+		out.Outcome, out.Chat = MCPEventWoke, bot.MainChat.String
 
 		return nil
 	})

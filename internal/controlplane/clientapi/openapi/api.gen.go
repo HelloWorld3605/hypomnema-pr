@@ -6688,9 +6688,12 @@ type MainChatRequest struct {
 	Title    *string `json:"title,omitempty"`
 }
 
-// McpEventsStatus A remote MCP server's events (issue #1772, decision 20): each event it delivers by webhook wakes the Bots given the server, in their main chats. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats; unsupported does not offer events by webhook; subscribed is subscribed to the types events names; error failed for the reason given, and is tried again.
+// McpEventsStatus A remote MCP server's events (issue #1772, decision 20): each event it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat; unsupported does not offer events by webhook; subscribed is subscribed to the types events names for the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
 type McpEventsStatus struct {
-	// Delivered The events that woke the Bots since the control plane started.
+	// Bots The names of the Bots the events are subscribed for, each with a subscription of its own.
+	Bots []string `json:"bots"`
+
+	// Delivered The events that woke a Bot since the control plane started.
 	Delivered int `json:"delivered"`
 
 	// Events The event types subscribed to, by name.
@@ -6702,13 +6705,13 @@ type McpEventsStatus struct {
 	// On The owner's switch for the server's events; off for a new server.
 	On bool `json:"on"`
 
-	// Reason Why it is unsupported or failed, or which types the server refused.
+	// Reason Why it has no Bot, is unsupported or failed; for a subscribed server, which types it refused and which Bots given it have no main chat to be woken in.
 	Reason *string `json:"reason,omitempty"`
 
 	// RefreshBefore When the first subscription ends unless it is refreshed, which it is before; absent for none.
 	RefreshBefore *time.Time `json:"refresh_before,omitempty"`
 
-	// Skipped The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups a server an hour; the next wake-up says how many.
+	// Skipped The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups of a Bot by a server an hour; the next wake-up says how many.
 	Skipped int                  `json:"skipped"`
 	State   McpEventsStatusState `json:"state"`
 }
@@ -6730,7 +6733,7 @@ type McpServerStatus struct {
 	// ConnectTimeoutSeconds How long a connect with its tool listing may take.
 	ConnectTimeoutSeconds int `json:"connect_timeout_seconds"`
 
-	// Events A remote MCP server's events (issue #1772, decision 20): each event it delivers by webhook wakes the Bots given the server, in their main chats. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats; unsupported does not offer events by webhook; subscribed is subscribed to the types events names; error failed for the reason given, and is tried again.
+	// Events A remote MCP server's events (issue #1772, decision 20): each event it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat; unsupported does not offer events by webhook; subscribed is subscribed to the types events names for the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
 	Events *McpEventsStatus `json:"events,omitempty"`
 
 	// Headers The names of the headers it is sent with, such as Authorization. Their values are never answered.

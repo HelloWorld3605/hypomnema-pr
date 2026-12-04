@@ -350,16 +350,16 @@ func TestTheOwnerTurnsAnMCPServersEventsOnAndOff(t *testing.T) {
 	var added map[string]any
 
 	w.jsonCmd(t, &added, "", "integrations", "mcp", "add", "docs", "--url", remote.URL+"/mcp", "--events", "on")
-	assert.Equal(t, map[string]any{"on": true, "state": "pending", "events": []any{}, "delivered": 0.0,
-		"skipped": 0.0}, added["mcp"].(map[string]any)["events"]) //nolint:forcetypeassert // test
+	assert.Equal(t, map[string]any{"on": true, "state": "pending", "events": []any{}, "bots": []any{},
+		"delivered": 0.0, "skipped": 0.0}, added["mcp"].(map[string]any)["events"]) //nolint:forcetypeassert // test
 
 	out, err := w.cmd(t, "integrations", "mcp", "list")
 	require.NoError(t, err)
 	assert.Contains(t, out, "\tevents pending\n")
 
 	w.jsonCmd(t, &added, "", "integrations", "mcp", "add", "docs", "--url", remote.URL+"/mcp", "--events", "off")
-	assert.Equal(t, map[string]any{"on": false, "state": "off", "events": []any{}, "delivered": 0.0,
-		"skipped": 0.0}, added["mcp"].(map[string]any)["events"]) //nolint:forcetypeassert // test
+	assert.Equal(t, map[string]any{"on": false, "state": "off", "events": []any{}, "bots": []any{},
+		"delivered": 0.0, "skipped": 0.0}, added["mcp"].(map[string]any)["events"]) //nolint:forcetypeassert // test
 
 	out, err = w.cmd(t, "integrations", "mcp", "list")
 	require.NoError(t, err)

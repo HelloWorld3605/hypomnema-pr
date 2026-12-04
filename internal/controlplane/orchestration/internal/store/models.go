@@ -853,14 +853,6 @@ type MachineProvider struct {
 	UpdatedAt   int64
 }
 
-type McpEventCursor struct {
-	Label     string
-	Binding   string
-	Name      string
-	Cursor    sql.NullString
-	UpdatedAt int64
-}
-
 type McpEventDelivery struct {
 	Label      string
 	Binding    string
@@ -868,6 +860,14 @@ type McpEventDelivery struct {
 	EventID    string
 	ReceivedAt int64
 	Woke       int64
+}
+
+type McpEventSubscription struct {
+	Label     string
+	Binding   string
+	Name      string
+	Cursor    sql.NullString
+	UpdatedAt int64
 }
 
 type Meeting struct {
