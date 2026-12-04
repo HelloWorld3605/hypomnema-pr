@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +40,181 @@ const (
 	LookUpEvery  = 15 * time.Second
 	lookUpWindow = 2 * time.Minute
 )
+
+// PullRequestState is the last state read of a Task's pull request (issue #1887; Orca HostedReviewState, t3code
+// snapshot): status (open, draft, merged, closed), checks rollup (passing, failing, pending, none), review decision,
+// and when it was last read from the host.
+type PullRequestState struct {
+	URL            string
+	Number         int
+	Status         string
+	Checks         string
+	ReviewDecision string
+	ReadAt         *time.Time
+}
+
+// PullRequestOfDispatch returns the last recorded pull request state for a Dispatch, or false when none was read yet.
+func (s *Service) PullRequestOfDispatch(ctx context.Context, dispatchID string) (PullRequestState, bool, error) {
+	row, err := s.read().PullRequestLookupOf(ctx, dispatchID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PullRequestState{}, false, nil
+	}
+
+	if err != nil {
+		return PullRequestState{}, false, fmt.Errorf("reading pull request state of dispatch %s: %w", dispatchID, err)
+	}
+
+	pr := pullRequestStateFromLookup(row)
+	if pr == nil {
+		return PullRequestState{}, false, nil
+	}
+
+	return *pr, true, nil
+}
+
+func pullRequestStateFromLookup(row store.PullRequestLookup) *PullRequestState {
+	if row.Url == "" || row.State == "" {
+		return nil
+	}
+
+	out := &PullRequestState{
+		URL:            row.Url,
+		Number:         pullRequestNumber(row.Url),
+		Status:         row.State,
+		Checks:         row.Checks,
+		ReviewDecision: row.ReviewDecision,
+		ReadAt:         optionalTime(row.ReadAt),
+	}
+	if out.Checks == "" {
+		out.Checks = "none"
+	}
+
+	return out
+}
+
+// pullRequestNumber extracts the pull/merge request number from its canonical URL (/pull/N or /merge_requests/N).
+func pullRequestNumber(rawURL string) int {
+	for _, marker := range []string{"/pull/", "/merge_requests/"} {
+		_, after, ok := strings.Cut(rawURL, marker)
+		if !ok {
+			continue
+		}
+
+		digits, _, _ := strings.Cut(after, "/")
+		digits, _, _ = strings.Cut(digits, "?")
+		digits, _, _ = strings.Cut(digits, "#")
+
+		if n, err := strconv.Atoi(digits); err == nil && n > 0 {
+			return n
+		}
+	}
+
+	return 0
+}
+
+// requestStatusOf maps a host's RequestState to the HostedReviewState status: open, draft, merged, or closed.
+func requestStatusOf(st githost.RequestState) string {
+	switch st.Status {
+	case githost.RequestMerged:
+		return "merged"
+	case githost.RequestClosed:
+		return "closed"
+	default:
+		if st.Draft {
+			return "draft"
+		}
+
+		return "open"
+	}
+}
+
+// requestChecksOf maps a host's RequestState checks to passing, failing, pending, or none.
+func requestChecksOf(st githost.RequestState) string {
+	switch {
+	case len(st.Failing) > 0 || len(st.Failed) > 0:
+		return "failing"
+	case len(st.Pending) > 0:
+		return "pending"
+	case st.Checks > 0:
+		return "passing"
+	default:
+		return "none"
+	}
+}
+
+// recordPullRequestState persists the latest host-read state on pull_request_lookups and emits EventPullRequestState
+// when status, checks, or review_decision changed, so the Work board and Task panel update live over SSE.
+func (s *Service) recordPullRequestState(ctx context.Context, runID, taskID, dispatchID, url string,
+	st githost.RequestState, partial bool,
+) error {
+	status := requestStatusOf(st)
+	checks := requestChecksOf(st)
+	review := string(st.ReviewDecision)
+	if partial {
+		checks = ""
+		review = ""
+	}
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		return recordPullRequestStateTx(ctx, q, now, runID, taskID, dispatchID, url, status, checks, review)
+	})
+	if err != nil {
+		return fmt.Errorf("recording pull request state of task %s: %w", taskID, err)
+	}
+
+	return nil
+}
+
+func recordPullRequestStateTx(ctx context.Context, q *store.Queries, now int64,
+	runID, taskID, dispatchID, url, status, checks, review string,
+) error {
+	prev, err := q.PullRequestLookupOf(ctx, dispatchID)
+	hadPrev := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading previous pull request state of dispatch %s: %w", dispatchID, err)
+	}
+
+	if err := q.RecordPullRequestState(ctx, store.RecordPullRequestStateParams{
+		DispatchID:     dispatchID,
+		Url:            url,
+		Now:            now,
+		State:          status,
+		Checks:         checks,
+		ReviewDecision: review,
+		ReadAt:         sql.NullInt64{Int64: now, Valid: true},
+	}); err != nil {
+		return err
+	}
+
+	effChecks := checks
+	effReview := review
+	if checks == "" && hadPrev {
+		effChecks = prev.Checks
+		effReview = prev.ReviewDecision
+	}
+
+	if effChecks == "" {
+		effChecks = "none"
+	}
+
+	changed := !hadPrev || prev.State != status || prev.Checks != effChecks || prev.ReviewDecision != effReview
+	if !changed {
+		return nil
+	}
+
+	payload := map[string]any{
+		"url":    url,
+		"status": status,
+		"checks": effChecks,
+	}
+	if effReview != "" {
+		payload["review_decision"] = effReview
+	}
+
+	return emit(ctx, q, now, event{
+		kind: EventPullRequestState, run: runID, task: taskID, dispatch: dispatchID, payload: payload,
+	})
+}
 
 // FollowedRequest is a pull request the control plane follows: the one on the branch of a succeeded Task, by its
 // last Dispatch. Hint is the pull request read first: the one found before (Found), else the one the worker's
@@ -512,6 +688,10 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 				}
 			}
 
+			if err := s.recordPullRequestState(ctx, f.RunID, f.TaskID, f.DispatchID, f.URL, st, false); err != nil {
+				errs = append(errs, err)
+			}
+
 			if err := s.queueFollowedGitHubHead(ctx, f, st); err != nil {
 				errs = append(errs, err)
 			}
@@ -606,6 +786,10 @@ func (s *Service) SettleClosedPullRequest(ctx context.Context, r githost.Request
 		}
 
 		if outcome != PullRequestGone {
+			if recErr := s.recordPullRequestState(ctx, f.RunID, f.TaskID, f.DispatchID, f.URL, st, true); recErr != nil {
+				return settled, recErr
+			}
+
 			settled++
 		}
 	}
@@ -740,6 +924,10 @@ func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPull
 		}
 
 		seen[key] = true
+
+		if err := s.recordPullRequestState(ctx, row.RunID, row.TaskID, row.DispatchID, row.URL, st, false); err != nil {
+			errs = append(errs, err)
+		}
 
 		if st.Status != githost.RequestMerged && st.Status != githost.RequestClosed {
 			continue
@@ -902,6 +1090,11 @@ func (s *Service) settleEndedTaskPullRequest(ctx context.Context, row endedTaskP
 		if err := emit(ctx, q, now, event{
 			kind: EventEscalation, run: row.RunID, task: row.TaskID, dispatch: row.DispatchID, payload: payload,
 		}); err != nil {
+			return err
+		}
+
+		if err := recordPullRequestStateTx(ctx, q, now, row.RunID, row.TaskID, row.DispatchID, row.URL,
+			requestStatusOf(st), "", ""); err != nil {
 			return err
 		}
 

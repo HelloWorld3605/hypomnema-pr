@@ -12,11 +12,12 @@ import (
 // BoardLimitMax caps the Tasks one ListBoardTasks returns.
 const BoardLimitMax = 500
 
-// BoardTask is a Task with its latest Dispatch and follow-ups.
+// BoardTask is a Task with its latest Dispatch, follow-ups, and last read pull request state.
 type BoardTask struct {
 	Task           Task
 	LatestDispatch *Dispatch
 	FollowUps      []FollowUp
+	PullRequest    *PullRequestState
 }
 
 // ListBoardTasks returns the Tasks of open Runs and other Tasks changed at or
@@ -69,6 +70,8 @@ func (s *Service) ListBoardTasks(ctx context.Context, since time.Time, limit int
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading latest board task dispatches: %w", err)
 	}
+	dispatchIDs := make([]string, 0, len(dispatches))
+	dispatchIndex := make(map[string]int, len(dispatches))
 	for _, row := range dispatches {
 		dispatch, err := dispatchFromRow(row)
 		if err != nil {
@@ -79,6 +82,22 @@ func (s *Service) ListBoardTasks(ctx context.Context, since time.Time, limit int
 			continue
 		}
 		tasks[i].LatestDispatch = &dispatch
+		dispatchIDs = append(dispatchIDs, row.ID)
+		dispatchIndex[row.ID] = i
+	}
+
+	if len(dispatchIDs) > 0 {
+		lookups, err := q.PullRequestLookupsOfDispatches(ctx, dispatchIDs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading board task pull request states: %w", err)
+		}
+		for _, row := range lookups {
+			i, ok := dispatchIndex[row.DispatchID]
+			if !ok {
+				continue
+			}
+			tasks[i].PullRequest = pullRequestStateFromLookup(row)
+		}
 	}
 
 	runs, err := listBoardRuns(ctx, q, runIDs)

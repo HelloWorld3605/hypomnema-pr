@@ -6,7 +6,6 @@ import {
   CircleDot,
   CirclePause,
   CircleX,
-  ExternalLink,
   MessageCircleQuestion,
   TriangleAlert,
   type LucideIcon,
@@ -17,6 +16,7 @@ import "@/api/client"
 import type { ChatWake } from "@/api/generated/types.gen"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
+import { PullRequestBadge } from "@/features/work/pull-request-badge"
 import { useRun, useWork } from "@/features/work/use-work"
 import { useNow } from "@/hooks/use-now"
 import { firstLine } from "@/lib/text"
@@ -94,18 +94,7 @@ export function WakeCard({ wake, at }: { wake: ChatWake; at?: string }) {
           </span>
         )}
         {line.action && <WakeChip link={line.action} />}
-        {line.pr && (
-          <a
-            href={line.pr.url}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={`Open ${line.pr.label}`}
-            className={cn(buttonVariants({ variant: "outline", size: "chip" }), "text-done")}
-          >
-            {line.pr.label}
-            <ExternalLink aria-hidden />
-          </a>
-        )}
+        {line.pr && <PullRequestBadge pr={line.pr} compact />}
       </p>
       <div aria-hidden="true" className="min-w-4 flex-1">
         <Separator />

@@ -46,6 +46,11 @@ func Command(ctx context.Context, cfg Config, args []string, stdin io.Reader, st
 		return secretsKeygen(args[2:], stdout)
 	}
 
+	// doctor inspects the install read-only and still reports when the database is missing or unmigrated (issue #511).
+	if args[0] == "doctor" {
+		return doctorCommand(ctx, cfg, args[1:], stdout)
+	}
+
 	db, err := sqlite.Open(ctx, cfg.Database)
 	if err != nil {
 		return err

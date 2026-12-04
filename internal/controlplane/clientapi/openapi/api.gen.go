@@ -2298,6 +2298,75 @@ func (e PullRequestCIState) Valid() bool {
 	}
 }
 
+// Defines values for PullRequestChecks.
+const (
+	PullRequestChecksFailing PullRequestChecks = "failing"
+	PullRequestChecksNone    PullRequestChecks = "none"
+	PullRequestChecksPassing PullRequestChecks = "passing"
+	PullRequestChecksPending PullRequestChecks = "pending"
+)
+
+// Valid indicates whether the value is a known member of the PullRequestChecks enum.
+func (e PullRequestChecks) Valid() bool {
+	switch e {
+	case PullRequestChecksFailing:
+		return true
+	case PullRequestChecksNone:
+		return true
+	case PullRequestChecksPassing:
+		return true
+	case PullRequestChecksPending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PullRequestReviewDecision.
+const (
+	PullRequestReviewDecisionApproved         PullRequestReviewDecision = "approved"
+	PullRequestReviewDecisionChangesRequested PullRequestReviewDecision = "changes_requested"
+	PullRequestReviewDecisionReviewRequired   PullRequestReviewDecision = "review_required"
+)
+
+// Valid indicates whether the value is a known member of the PullRequestReviewDecision enum.
+func (e PullRequestReviewDecision) Valid() bool {
+	switch e {
+	case PullRequestReviewDecisionApproved:
+		return true
+	case PullRequestReviewDecisionChangesRequested:
+		return true
+	case PullRequestReviewDecisionReviewRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PullRequestStatus.
+const (
+	PullRequestStatusClosed PullRequestStatus = "closed"
+	PullRequestStatusDraft  PullRequestStatus = "draft"
+	PullRequestStatusMerged PullRequestStatus = "merged"
+	PullRequestStatusOpen   PullRequestStatus = "open"
+)
+
+// Valid indicates whether the value is a known member of the PullRequestStatus enum.
+func (e PullRequestStatus) Valid() bool {
+	switch e {
+	case PullRequestStatusClosed:
+		return true
+	case PullRequestStatusDraft:
+		return true
+	case PullRequestStatusMerged:
+		return true
+	case PullRequestStatusOpen:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for QuestionMode.
 const (
 	QuestionModeGate QuestionMode = "gate"
@@ -5463,7 +5532,7 @@ type Event struct {
 	CreatedAt  time.Time `json:"created_at"`
 	DispatchId *string   `json:"dispatch_id,omitempty"`
 
-	// Kind run.created, run.finished, run.canceled, task.created, task.status, dispatch.created, dispatch.status, conversation.closed, question.opened, question.answered, question.forwarded, question.canceled or escalation.
+	// Kind run.created, run.finished, run.canceled, task.created, task.status, dispatch.created, dispatch.status, conversation.closed, question.opened, question.answered, question.forwarded, question.canceled, escalation or pull_request.state.
 	Kind   string  `json:"kind"`
 	NodeId *string `json:"node_id,omitempty"`
 
@@ -8189,6 +8258,36 @@ type PullRequestCI struct {
 // PullRequestCIState defines model for PullRequestCI.State.
 type PullRequestCIState string
 
+// PullRequestChecks Rollup of the pull request head's checks.
+type PullRequestChecks string
+
+// PullRequestReviewDecision Review decision on the pull request, when the host reports one.
+type PullRequestReviewDecision string
+
+// PullRequestState defines model for PullRequestState.
+type PullRequestState struct {
+	// Checks Rollup of the pull request head's checks.
+	Checks PullRequestChecks `json:"checks"`
+
+	// Number Pull or merge request number on its host.
+	Number *int `json:"number,omitempty"`
+
+	// ReadAt When the control plane last read this state from the host.
+	ReadAt *time.Time `json:"read_at,omitempty"`
+
+	// ReviewDecision Review decision on the pull request, when the host reports one.
+	ReviewDecision *PullRequestReviewDecision `json:"review_decision,omitempty"`
+
+	// Status The pull request's state on its host (Orca HostedReviewState, t3code snapshot).
+	Status PullRequestStatus `json:"status"`
+
+	// Url Canonical URL of the pull request on its host.
+	Url string `json:"url"`
+}
+
+// PullRequestStatus The pull request's state on its host (Orca HostedReviewState, t3code snapshot).
+type PullRequestStatus string
+
 // PushSubscription defines model for PushSubscription.
 type PushSubscription struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -9339,8 +9438,9 @@ type TaskDetail struct {
 	Position  int        `json:"position"`
 
 	// PrBase The base of the pull request it opens when it is not the Run's base.
-	PrBase  *string `json:"pr_base,omitempty"`
-	Profile string  `json:"profile"`
+	PrBase      *string           `json:"pr_base,omitempty"`
+	Profile     string            `json:"profile"`
+	PullRequest *PullRequestState `json:"pull_request,omitempty"`
 
 	// PushBranch The branch this Task's commits are pushed to when it is not its own hyp/<id>: the branch of the Task it continues.
 	PushBranch *string `json:"push_branch,omitempty"`
@@ -13322,7 +13422,7 @@ type ClientInterface interface {
 
 	// SetGatewayAntigravityModeWithBody Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -13331,7 +13431,7 @@ type ClientInterface interface {
 
 	// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -18732,7 +18832,7 @@ func (c *Client) SetGatewayEgressProvider(ctx context.Context, provider string, 
 
 // SetGatewayAntigravityModeWithBody Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18751,7 +18851,7 @@ func (c *Client) SetGatewayAntigravityModeWithBody(ctx context.Context, provider
 
 // SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -42147,7 +42247,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetGatewayAntigravityModeWithBodyWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -42156,7 +42256,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetGatewayAntigravityModeWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -64093,7 +64193,7 @@ func (c *ClientWithResponses) SetGatewayEgressProviderWithResponse(ctx context.C
 
 // SetGatewayAntigravityModeWithBodyWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -64108,7 +64208,7 @@ func (c *ClientWithResponses) SetGatewayAntigravityModeWithBodyWithResponse(ctx 
 
 // SetGatewayAntigravityModeWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

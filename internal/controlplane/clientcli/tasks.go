@@ -132,6 +132,10 @@ func tasksShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			e.printf("used: %s\n", usageLine(*t.Usage))
 		}
 
+		if t.PullRequest != nil {
+			e.printf("pull request: %s %s\n", pullRequestLine(*t.PullRequest), t.PullRequest.Url)
+		}
+
 		if d := t.LatestDispatch; d != nil {
 			e.printf("latest dispatch %s on %s: %s\n", d.Id, d.NodeId, d.Status)
 
@@ -261,24 +265,53 @@ func tasksList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	})
 }
 
-// taskLine is what a card says of a Task: what its worker does now, else its result, else its spec.
+// taskLine is what a card says of a Task: what its worker does now, else its result, else its spec, with its pull
+// request state when known.
 func taskLine(t openapi.TaskDetail) string {
+	var line string
+
 	if d := t.LatestDispatch; d != nil {
 		if t.Status == openapi.TaskStatusRunning && val(d.Activity) != "" {
-			return firstLine(val(d.Activity))
-		}
-
-		if d.Result != nil {
-			line := firstLine(d.Result.Summary)
+			line = firstLine(val(d.Activity))
+		} else if d.Result != nil {
+			line = firstLine(d.Result.Summary)
 			for _, ev := range d.Result.Evidence {
 				line += "  " + ev.Ref
 			}
-
-			return line
 		}
 	}
 
-	return firstLine(t.Spec)
+	if line == "" {
+		line = firstLine(t.Spec)
+	}
+
+	if t.PullRequest != nil {
+		line += "  " + pullRequestLine(*t.PullRequest)
+	}
+
+	return line
+}
+
+// pullRequestLine formats a Task's pull request state for CLI output (issue #1887):
+// e.g. "PR #78 (open, checks failing, changes requested)" or "PR #78 (merged)".
+func pullRequestLine(pr openapi.PullRequestState) string {
+	label := "PR"
+	if n := val(pr.Number); n > 0 {
+		label = fmt.Sprintf("PR #%d", n)
+	}
+
+	parts := []string{string(pr.Status)}
+	if pr.Status == openapi.PullRequestStatusOpen || pr.Status == openapi.PullRequestStatusDraft {
+		if pr.Checks != "" && pr.Checks != openapi.PullRequestChecksNone {
+			parts = append(parts, "checks "+string(pr.Checks))
+		}
+
+		if rd := val(pr.ReviewDecision); rd != "" {
+			parts = append(parts, strings.ReplaceAll(string(rd), "_", " "))
+		}
+	}
+
+	return fmt.Sprintf("%s (%s)", label, strings.Join(parts, ", "))
 }
 
 // followWait is how long one request waits for the next item of a transcript,

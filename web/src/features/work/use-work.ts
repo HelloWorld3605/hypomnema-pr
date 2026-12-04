@@ -7,6 +7,7 @@ import {
   getRunOptions,
   getRunQueryKey,
   getTaskOptions,
+  getTaskQueryKey,
   listChatWorkspacesQueryKey,
   listNodesOptions,
   listProfilesOptions,
@@ -70,6 +71,7 @@ const everyWorkRead = callsOf(
   listQuestionsQueryKey(),
   listRunsQueryKey(),
   getRunQueryKey({ path: { run_id: "" } }),
+  getTaskQueryKey({ path: { task_id: "" } }),
 )
 
 // everyFolderList matches every cached read of a chat's folders but a file's own text and bytes

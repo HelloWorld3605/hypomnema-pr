@@ -51,7 +51,7 @@ flowchart TB
 
 | Binary | Commands | What it does today |
 |---|---|---|
-| `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; the other commands are the owner's and the coordinators' (below) |
+| `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `doctor`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; `doctor [--json]` (`internal/controlplane/doctor`, issue #511) inspects the running install read-only (control plane readiness, `control.sock`, disk, SQLite/vault, coordinator sync/sudoers, pinned tools, nodes/CLIs, connections, open alerts); the other commands are the owner's and the coordinators' (below) |
 | `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
 
 Configuration comes from the environment: `HYPOMNEMA_HTTP_ADDR` (default `127.0.0.1:8080`),
@@ -4693,11 +4693,13 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   `internal/db/proxyPools.go:18-28`, `internal/handlers/chat/connections.go:117-230`,
   `internal/handlers/chat/proxy_cooldown.go`). One switch per provider (`gateway_egress_providers`), off by default:
   on, every subscription account of that provider is bound to a node from the pool (`accounts.egress_node_id`), the
-  node in the pool with the fewest accounts of its runtime, and keeps it (sticky); the owner may fix one
+  connected node in the pool with the fewest accounts of its runtime (a drained node still lends its address, issue
+  #1945), and keeps it (sticky); the owner may fix one
   account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed or out of the
-  pool (a drained node still lends its address, issue #1945), or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
-  account whose node is briefly unreachable cools as a refused account does and the next account is tried; it never
-  goes direct. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
+  pool, or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
+  account whose node is unreachable is not cooled (the node failed, not the account; issue #1950, from 9router-go's
+  `failoverWithoutPark`) and the next account is tried; it never goes direct, and when none can carry the request the
+  answer is the gateway's own 429 with a 30 s rest. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
   address and presents `/node/v1/egress?stream=`, and the gateway's HTTP transport treats that WebSocket as a
   `net.Conn`; TLS stays at the control plane, so the node forwards ciphertext. A no-account provider's requests
   rotate instead: one atomic round-robin cursor per provider, the nodes this turn already tried excluded, and a node
@@ -9616,6 +9618,10 @@ Node (`internal/node`):
   machine with Orca.
 
 ## Where it runs
+
+For the live state of what a running control plane install currently has (versions, readiness, coordinator sync, tools,
+nodes, connections, open alerts), run `hypomnema doctor` (or `hypomnema doctor --json`) on the control plane host
+instead of trusting the historical setup notes below (issue #511).
 
 Since 2026-11-09, on the owner's tailnet (Tailscale). Since 2026-11-10 the control plane is also reachable from
 the internet, so that a machine created at a provider can install the node from it and connect to it:

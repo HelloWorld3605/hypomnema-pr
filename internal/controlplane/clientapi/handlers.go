@@ -178,14 +178,24 @@ func (s *Server) taskDetail(ctx context.Context, t orchestration.Task) (openapi.
 
 	d, err := s.svc.LatestDispatch(ctx, t.ID)
 	if errors.Is(err, orchestration.ErrNotFound) {
-		return toTaskDetail(t, nil, fs), nil
+		return toTaskDetail(t, nil, fs, nil), nil
 	}
 
 	if err != nil {
 		return openapi.TaskDetail{}, err
 	}
 
-	return toTaskDetail(t, &d, fs), nil
+	pr, ok, err := s.svc.PullRequestOfDispatch(ctx, d.ID)
+	if err != nil {
+		return openapi.TaskDetail{}, err
+	}
+
+	var prPtr *orchestration.PullRequestState
+	if ok {
+		prPtr = &pr
+	}
+
+	return toTaskDetail(t, &d, fs, prPtr), nil
 }
 
 // FinishRun closes a Run whose Tasks have all ended.
@@ -307,7 +317,7 @@ func (s *Server) ListTasks(ctx context.Context, req openapi.ListTasksRequestObje
 	}
 
 	for _, t := range tasks {
-		out.Data = append(out.Data, toTaskDetail(t.Task, t.LatestDispatch, t.FollowUps))
+		out.Data = append(out.Data, toTaskDetail(t.Task, t.LatestDispatch, t.FollowUps, t.PullRequest))
 	}
 	for _, run := range runs {
 		out.Runs = append(out.Runs, toRun(run))

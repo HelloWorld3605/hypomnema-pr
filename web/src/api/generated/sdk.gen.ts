@@ -1618,7 +1618,7 @@ export const setGatewayEgressProvider = <ThrowOnError extends boolean = true>(op
 /**
  * Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
  *
- * Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+ * Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
  */
 export const setGatewayAntigravityMode = <ThrowOnError extends boolean = true>(options: Options<SetGatewayAntigravityModeData, ThrowOnError>): RequestResult<SetGatewayAntigravityModeResponses, unknown, ThrowOnError> => (options.client ?? client).put<SetGatewayAntigravityModeResponses, unknown, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

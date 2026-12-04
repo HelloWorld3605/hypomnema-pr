@@ -163,7 +163,7 @@ func (r *Resolver) next(ctx context.Context, provider string, excluded map[strin
 
 	usable := make([]orchestration.EgressNode, 0, len(nodes))
 	for _, n := range nodes {
-		if n.InPool {
+		if n.InPool && (n.Active || n.Connected) {
 			usable = append(usable, n)
 		}
 	}
@@ -223,7 +223,7 @@ func (r *Resolver) keep(binding orchestration.AccountEgress, nodes []orchestrati
 			continue
 		}
 
-		if !n.InPool {
+		if !n.InPool || !(n.Active || n.Connected) {
 			return "", false
 		}
 
@@ -257,7 +257,7 @@ func (r *Resolver) candidates(ctx context.Context) ([]orchestration.EgressNode, 
 
 	out := make([]orchestration.EgressNode, 0, len(nodes))
 	for _, n := range nodes {
-		if n.InPool {
+		if n.InPool && (n.Active || n.Connected) {
 			out = append(out, n)
 		}
 	}
