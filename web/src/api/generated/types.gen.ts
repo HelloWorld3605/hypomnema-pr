@@ -4046,6 +4046,26 @@ export type GatewayKey = {
    * When the gateway last served a request with it; absent when never.
    */
   last_used_at?: string;
+  /**
+   * When the key stops authenticating; absent when it never expires.
+   */
+  expires_at?: string;
+  /**
+   * Maximum requests per minute; absent when unlimited.
+   */
+  rpm_limit?: number;
+  /**
+   * Maximum tokens per minute; absent when unlimited.
+   */
+  tpm_limit?: number;
+  /**
+   * Maximum total tokens since creation or last quota reset; absent when unlimited.
+   */
+  token_quota?: number;
+  /**
+   * When the key's token quota watermark was last reset; absent when never reset.
+   */
+  quota_reset_at?: string;
 };
 
 export type GatewayKeyAccount = {
@@ -4085,6 +4105,22 @@ export type NewGatewayKey = {
    * Its own web search order (issue #1277): these are asked first, the others after in the order of Settings; the order of Settings when left out or empty. A provider switched off stays off.
    */
   search_order?: Array<WebSearchProvider>;
+  /**
+   * When the key expires; never expires when omitted.
+   */
+  expires_at?: string;
+  /**
+   * Maximum requests per minute; unlimited when omitted.
+   */
+  rpm_limit?: number;
+  /**
+   * Maximum tokens per minute; unlimited when omitted.
+   */
+  tpm_limit?: number;
+  /**
+   * Maximum total tokens; unlimited when omitted.
+   */
+  token_quota?: number;
 };
 
 export type GatewayKeyUpdate = {
@@ -4108,6 +4144,22 @@ export type GatewayKeyUpdate = {
    * Its own web search order (issue #1277); empty means the order of Settings again, omitted means unchanged.
    */
   search_order?: Array<WebSearchProvider>;
+  /**
+   * RFC3339 date-time when the key expires; empty string clears expiration, omitted leaves it unchanged.
+   */
+  expires_at?: string;
+  /**
+   * Maximum requests per minute; 0 clears the limit, omitted leaves it unchanged.
+   */
+  rpm_limit?: number;
+  /**
+   * Maximum tokens per minute; 0 clears the limit, omitted leaves it unchanged.
+   */
+  tpm_limit?: number;
+  /**
+   * Maximum total tokens; 0 clears the quota, omitted leaves it unchanged.
+   */
+  token_quota?: number;
 };
 
 export type GatewayEndpointSelection = 'search' | 'fetch' | 'images' | 'audio' | 'decisions' | '*';
@@ -12105,6 +12157,60 @@ export type GetGatewayKeyValueResponses = {
 };
 
 export type GetGatewayKeyValueResponse = GetGatewayKeyValueResponses[keyof GetGatewayKeyValueResponses];
+
+export type RotateGatewayKeyData = {
+  body?: never;
+  path: {
+    key_id: string;
+  };
+  query?: never;
+  url: '/gateway/keys/{key_id}/rotate';
+};
+
+export type RotateGatewayKeyErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RotateGatewayKeyError = RotateGatewayKeyErrors[keyof RotateGatewayKeyErrors];
+
+export type RotateGatewayKeyResponses = {
+  /**
+   * The rotated key and its new value.
+   */
+  200: CreatedGatewayKey;
+};
+
+export type RotateGatewayKeyResponse = RotateGatewayKeyResponses[keyof RotateGatewayKeyResponses];
+
+export type ResetGatewayKeyQuotaData = {
+  body?: never;
+  path: {
+    key_id: string;
+  };
+  query?: never;
+  url: '/gateway/keys/{key_id}/reset-quota';
+};
+
+export type ResetGatewayKeyQuotaErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ResetGatewayKeyQuotaError = ResetGatewayKeyQuotaErrors[keyof ResetGatewayKeyQuotaErrors];
+
+export type ResetGatewayKeyQuotaResponses = {
+  /**
+   * The updated key with its new quota reset timestamp.
+   */
+  200: GatewayKey;
+};
+
+export type ResetGatewayKeyQuotaResponse = ResetGatewayKeyQuotaResponses[keyof ResetGatewayKeyQuotaResponses];
 
 export type GetGatewayToolConfigData = {
   body?: never;

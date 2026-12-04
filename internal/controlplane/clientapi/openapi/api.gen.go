@@ -5878,7 +5878,10 @@ type GatewayKey struct {
 
 	// Endpoints What it may use besides chat (issue
 	Endpoints []GatewayEndpoint `json:"endpoints"`
-	Id        string            `json:"id"`
+
+	// ExpiresAt When the key stops authenticating; absent when it never expires.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Id        string     `json:"id"`
 
 	// LastUsedAt When the gateway last served a request with it; absent when never.
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
@@ -5893,8 +5896,20 @@ type GatewayKey struct {
 	// Prefix The key's start, to tell keys apart; empty for a key made before it was kept.
 	Prefix string `json:"prefix"`
 
+	// QuotaResetAt When the key's token quota watermark was last reset; absent when never reset.
+	QuotaResetAt *time.Time `json:"quota_reset_at,omitempty"`
+
+	// RpmLimit Maximum requests per minute; absent when unlimited.
+	RpmLimit *int `json:"rpm_limit,omitempty"`
+
 	// SearchOrder Its own web search order (issue #1277): these are asked first, the others after in the order of Settings. Empty for the order of Settings.
 	SearchOrder []WebSearchProvider `json:"search_order"`
+
+	// TokenQuota Maximum total tokens since creation or last quota reset; absent when unlimited.
+	TokenQuota *int `json:"token_quota,omitempty"`
+
+	// TpmLimit Maximum tokens per minute; absent when unlimited.
+	TpmLimit *int `json:"tpm_limit,omitempty"`
 }
 
 // GatewayKeyAccount defines model for GatewayKeyAccount.
@@ -5921,14 +5936,26 @@ type GatewayKeyUpdate struct {
 	// Endpoints The new list of kinds besides chat; empty means none, omitted means unchanged, and ["*"] means every kind, including kinds added later. The wildcard cannot be combined with named kinds.
 	Endpoints *[]GatewayEndpointSelection `json:"endpoints,omitempty"`
 
+	// ExpiresAt RFC3339 date-time when the key expires; empty string clears expiration, omitted leaves it unchanged.
+	ExpiresAt *string `json:"expires_at,omitempty"`
+
 	// Models The new list of model names; empty means every model, omitted means unchanged.
 	Models *[]string `json:"models,omitempty"`
 
 	// Name The new name; when omitted the name is unchanged.
 	Name *string `json:"name,omitempty"`
 
+	// RpmLimit Maximum requests per minute; 0 clears the limit, omitted leaves it unchanged.
+	RpmLimit *int `json:"rpm_limit,omitempty"`
+
 	// SearchOrder Its own web search order (issue #1277); empty means the order of Settings again, omitted means unchanged.
 	SearchOrder *[]WebSearchProvider `json:"search_order,omitempty"`
+
+	// TokenQuota Maximum total tokens; 0 clears the quota, omitted leaves it unchanged.
+	TokenQuota *int `json:"token_quota,omitempty"`
+
+	// TpmLimit Maximum tokens per minute; 0 clears the limit, omitted leaves it unchanged.
+	TpmLimit *int `json:"tpm_limit,omitempty"`
 }
 
 // GatewayKeyValue defines model for GatewayKeyValue.
@@ -7955,14 +7982,26 @@ type NewGatewayKey struct {
 	// Endpoints What it may use besides chat; every kind when left out, none when empty. A key that may use every kind should leave it out, so a kind added later is given too.
 	Endpoints *[]GatewayEndpoint `json:"endpoints,omitempty"`
 
+	// ExpiresAt When the key expires; never expires when omitted.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
 	// Models The model names it may use; every model when left out or empty.
 	Models *[]string `json:"models,omitempty"`
 
 	// Name What the owner calls the client that uses it, such as opencode-laptop.
 	Name string `json:"name"`
 
+	// RpmLimit Maximum requests per minute; unlimited when omitted.
+	RpmLimit *int `json:"rpm_limit,omitempty"`
+
 	// SearchOrder Its own web search order (issue #1277): these are asked first, the others after in the order of Settings; the order of Settings when left out or empty. A provider switched off stays off.
 	SearchOrder *[]WebSearchProvider `json:"search_order,omitempty"`
+
+	// TokenQuota Maximum total tokens; unlimited when omitted.
+	TokenQuota *int `json:"token_quota,omitempty"`
+
+	// TpmLimit Maximum tokens per minute; unlimited when omitted.
+	TpmLimit *int `json:"tpm_limit,omitempty"`
 }
 
 // NewGitHost defines model for NewGitHost.
@@ -14062,6 +14101,18 @@ type ClientInterface interface {
 	// Corresponds with GET /gateway/keys/{key_id}/connect/{tool} (the `GetGatewayToolConfig` operationId).
 	GetGatewayToolConfig(ctx context.Context, keyId string, tool GatewayTool, params *GetGatewayToolConfigParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+	ResetGatewayKeyQuota(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+	//
+	// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+	RotateGatewayKey(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	//
 	// Corresponds with GET /gateway/keys/{key_id}/value (the `GetGatewayKeyValue` operationId).
@@ -19721,6 +19772,38 @@ func (c *Client) UpdateGatewayKey(ctx context.Context, keyId string, body Update
 // Corresponds with GET /gateway/keys/{key_id}/connect/{tool} (the `GetGatewayToolConfig` operationId).
 func (c *Client) GetGatewayToolConfig(ctx context.Context, keyId string, tool GatewayTool, params *GetGatewayToolConfigParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetGatewayToolConfigRequest(c.Server, keyId, tool, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+//
+// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+func (c *Client) ResetGatewayKeyQuota(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetGatewayKeyQuotaRequest(c.Server, keyId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+//
+// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+//
+// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+func (c *Client) RotateGatewayKey(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRotateGatewayKeyRequest(c.Server, keyId)
 	if err != nil {
 		return nil, err
 	}
@@ -31469,6 +31552,74 @@ func NewGetGatewayToolConfigRequest(server string, keyId string, tool GatewayToo
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewResetGatewayKeyQuotaRequest constructs an http.Request for the ResetGatewayKeyQuota method
+func NewResetGatewayKeyQuotaRequest(server string, keyId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "key_id", keyId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/keys/%s/reset-quota", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRotateGatewayKeyRequest constructs an http.Request for the RotateGatewayKey method
+func NewRotateGatewayKeyRequest(server string, keyId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "key_id", keyId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/keys/%s/rotate", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -43651,6 +43802,22 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/keys/{key_id}/connect/{tool} (the `GetGatewayToolConfig` operationId).
 	GetGatewayToolConfigWithResponse(ctx context.Context, keyId string, tool GatewayTool, params *GetGatewayToolConfigParams, reqEditors ...RequestEditorFn) (*GetGatewayToolConfigResponse, error)
 
+	// ResetGatewayKeyQuotaWithResponse Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+	ResetGatewayKeyQuotaWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*ResetGatewayKeyQuotaResponse, error)
+
+	// RotateGatewayKeyWithResponse Rotate an owner-made key in place and return its new value once; only the owner
+	//
+	// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+	RotateGatewayKeyWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*RotateGatewayKeyResponse, error)
+
 	// GetGatewayKeyValueWithResponse Read the stored value of an owner-made key; only the owner
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -52578,6 +52745,109 @@ func (r GetGatewayToolConfigResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetGatewayToolConfigResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetGatewayKeyQuotaResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayKey
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResetGatewayKeyQuotaResponse) GetJSON200() *GatewayKey {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ResetGatewayKeyQuotaResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetGatewayKeyQuotaResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetGatewayKeyQuotaResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetGatewayKeyQuotaResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetGatewayKeyQuotaResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// RotateGatewayKeyResponse200Headers the declared response headers of an HTTP 200 response for RotateGatewayKey
+type RotateGatewayKeyResponse200Headers struct {
+	CacheControl *string
+}
+
+type RotateGatewayKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CreatedGatewayKey
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *RotateGatewayKeyResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RotateGatewayKeyResponse) GetJSON200() *CreatedGatewayKey {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RotateGatewayKeyResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RotateGatewayKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RotateGatewayKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RotateGatewayKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RotateGatewayKeyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -66182,6 +66452,34 @@ func (c *ClientWithResponses) GetGatewayToolConfigWithResponse(ctx context.Conte
 	return ParseGetGatewayToolConfigResponse(rsp)
 }
 
+// ResetGatewayKeyQuotaWithResponse Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+func (c *ClientWithResponses) ResetGatewayKeyQuotaWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*ResetGatewayKeyQuotaResponse, error) {
+	rsp, err := c.ResetGatewayKeyQuota(ctx, keyId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetGatewayKeyQuotaResponse(rsp)
+}
+
+// RotateGatewayKeyWithResponse Rotate an owner-made key in place and return its new value once; only the owner
+//
+// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+func (c *ClientWithResponses) RotateGatewayKeyWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*RotateGatewayKeyResponse, error) {
+	rsp, err := c.RotateGatewayKey(ctx, keyId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRotateGatewayKeyResponse(rsp)
+}
+
 // GetGatewayKeyValueWithResponse Read the stored value of an owner-made key; only the owner
 //
 // Returns a wrapper object for the known response body format(s).
@@ -75048,6 +75346,85 @@ func ParseGetGatewayToolConfigResponse(rsp *http.Response) (*GetGatewayToolConfi
 	return response, nil
 }
 
+// ParseResetGatewayKeyQuotaResponse parses an HTTP response from a ResetGatewayKeyQuotaWithResponse call
+func ParseResetGatewayKeyQuotaResponse(rsp *http.Response) (*ResetGatewayKeyQuotaResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetGatewayKeyQuotaResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRotateGatewayKeyResponse parses an HTTP response from a RotateGatewayKeyWithResponse call
+func ParseRotateGatewayKeyResponse(rsp *http.Response) (*RotateGatewayKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RotateGatewayKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CreatedGatewayKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers RotateGatewayKeyResponse200Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseGetGatewayKeyValueResponse parses an HTTP response from a GetGatewayKeyValueWithResponse call
 func ParseGetGatewayKeyValueResponse(rsp *http.Response) (*GetGatewayKeyValueResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -82973,6 +83350,12 @@ type ServerInterface interface {
 	// GetGatewayToolConfig The file that points a tool at the gateway with an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/connect/{tool})
 	GetGatewayToolConfig(w http.ResponseWriter, r *http.Request, keyId string, tool GatewayTool, params GetGatewayToolConfigParams)
+	// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	// (POST /gateway/keys/{key_id}/reset-quota)
+	ResetGatewayKeyQuota(w http.ResponseWriter, r *http.Request, keyId string)
+	// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+	// (POST /gateway/keys/{key_id}/rotate)
+	RotateGatewayKey(w http.ResponseWriter, r *http.Request, keyId string)
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(w http.ResponseWriter, r *http.Request, keyId string)
@@ -87720,6 +88103,58 @@ func (siw *ServerInterfaceWrapper) GetGatewayToolConfig(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetGatewayToolConfig(w, r, keyId, tool, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetGatewayKeyQuota operation middleware
+func (siw *ServerInterfaceWrapper) ResetGatewayKeyQuota(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetGatewayKeyQuota(w, r, keyId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RotateGatewayKey operation middleware
+func (siw *ServerInterfaceWrapper) RotateGatewayKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RotateGatewayKey(w, r, keyId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -95245,6 +95680,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateway/keys/{key_id}", wrapper.RevokeGatewayKey)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/gateway/keys/{key_id}", wrapper.UpdateGatewayKey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys/{key_id}/value", wrapper.GetGatewayKeyValue)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/keys/{key_id}/rotate", wrapper.RotateGatewayKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/keys/{key_id}/reset-quota", wrapper.ResetGatewayKeyQuota)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys/{key_id}/connect/{tool}", wrapper.GetGatewayToolConfig)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage", wrapper.GetGatewayUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/requests", wrapper.ListGatewayRequests)
@@ -100709,6 +101146,94 @@ type GetGatewayToolConfigdefaultJSONResponse struct {
 }
 
 func (response GetGatewayToolConfigdefaultJSONResponse) VisitGetGatewayToolConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayKeyQuotaRequestObject struct {
+	KeyId string `json:"key_id"`
+}
+
+type ResetGatewayKeyQuotaResponseObject interface {
+	VisitResetGatewayKeyQuotaResponse(w http.ResponseWriter) error
+}
+
+type ResetGatewayKeyQuota200JSONResponse GatewayKey
+
+func (response ResetGatewayKeyQuota200JSONResponse) VisitResetGatewayKeyQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayKeyQuotadefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ResetGatewayKeyQuotadefaultJSONResponse) VisitResetGatewayKeyQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateGatewayKeyRequestObject struct {
+	KeyId string `json:"key_id"`
+}
+
+type RotateGatewayKeyResponseObject interface {
+	VisitRotateGatewayKeyResponse(w http.ResponseWriter) error
+}
+
+type RotateGatewayKey200ResponseHeaders struct {
+	CacheControl *string
+}
+
+type RotateGatewayKey200JSONResponse struct {
+	Body    CreatedGatewayKey
+	Headers RotateGatewayKey200ResponseHeaders
+}
+
+func (response RotateGatewayKey200JSONResponse) VisitRotateGatewayKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.CacheControl != nil {
+		w.Header().Set("Cache-Control", fmt.Sprint(*response.Headers.CacheControl))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateGatewayKeydefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RotateGatewayKeydefaultJSONResponse) VisitRotateGatewayKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -110306,6 +110831,12 @@ type StrictServerInterface interface {
 	// GetGatewayToolConfig The file that points a tool at the gateway with an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/connect/{tool})
 	GetGatewayToolConfig(ctx context.Context, request GetGatewayToolConfigRequestObject) (GetGatewayToolConfigResponseObject, error)
+	// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	// (POST /gateway/keys/{key_id}/reset-quota)
+	ResetGatewayKeyQuota(ctx context.Context, request ResetGatewayKeyQuotaRequestObject) (ResetGatewayKeyQuotaResponseObject, error)
+	// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+	// (POST /gateway/keys/{key_id}/rotate)
+	RotateGatewayKey(ctx context.Context, request RotateGatewayKeyRequestObject) (RotateGatewayKeyResponseObject, error)
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(ctx context.Context, request GetGatewayKeyValueRequestObject) (GetGatewayKeyValueResponseObject, error)
@@ -114887,6 +115418,58 @@ func (sh *strictHandler) GetGatewayToolConfig(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetGatewayToolConfigResponseObject); ok {
 		if err := validResponse.VisitGetGatewayToolConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetGatewayKeyQuota operation middleware
+func (sh *strictHandler) ResetGatewayKeyQuota(w http.ResponseWriter, r *http.Request, keyId string) {
+	var request ResetGatewayKeyQuotaRequestObject
+
+	request.KeyId = keyId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResetGatewayKeyQuota(ctx, request.(ResetGatewayKeyQuotaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetGatewayKeyQuota")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetGatewayKeyQuotaResponseObject); ok {
+		if err := validResponse.VisitResetGatewayKeyQuotaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RotateGatewayKey operation middleware
+func (sh *strictHandler) RotateGatewayKey(w http.ResponseWriter, r *http.Request, keyId string) {
+	var request RotateGatewayKeyRequestObject
+
+	request.KeyId = keyId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RotateGatewayKey(ctx, request.(RotateGatewayKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RotateGatewayKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RotateGatewayKeyResponseObject); ok {
+		if err := validResponse.VisitRotateGatewayKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

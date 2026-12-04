@@ -488,6 +488,24 @@ func (q *Queries) GatewayKeyLastUsed(ctx context.Context, keyID string) (int64, 
 	return created_at, err
 }
 
+const gatewayKeyUsedTokens = `-- name: GatewayKeyUsedTokens :one
+SELECT CAST(COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS INTEGER) AS total_tokens
+FROM gateway_usage
+WHERE key_id = ?1 AND created_at >= ?2
+`
+
+type GatewayKeyUsedTokensParams struct {
+	KeyID string
+	Since int64
+}
+
+func (q *Queries) GatewayKeyUsedTokens(ctx context.Context, arg GatewayKeyUsedTokensParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, gatewayKeyUsedTokens, arg.KeyID, arg.Since)
+	var total_tokens int64
+	err := row.Scan(&total_tokens)
+	return total_tokens, err
+}
+
 const gatewayKeysLastUsed = `-- name: GatewayKeysLastUsed :many
 SELECT key_id, CAST(MAX(created_at) AS INTEGER) AS last_used FROM gateway_usage GROUP BY key_id
 `
@@ -534,7 +552,7 @@ func (q *Queries) GetChatBotForKey(ctx context.Context, chatID string) (string, 
 }
 
 const getGatewayKey = `-- name: GetGatewayKey :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE id = ?1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at FROM gateway_keys WHERE id = ?1
 `
 
 func (q *Queries) GetGatewayKey(ctx context.Context, id string) (GatewayKey, error) {
@@ -558,12 +576,17 @@ func (q *Queries) GetGatewayKey(ctx context.Context, id string) (GatewayKey, err
 		&i.LastUsedAt,
 		&i.CoordinatorTokenID,
 		&i.OwnAccounts,
+		&i.ExpiresAt,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.TokenQuota,
+		&i.QuotaResetAt,
 	)
 	return i, err
 }
 
 const getGatewayKeyByHash = `-- name: GetGatewayKeyByHash :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE key_hash = ?1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at FROM gateway_keys WHERE key_hash = ?1
 `
 
 func (q *Queries) GetGatewayKeyByHash(ctx context.Context, keyHash string) (GatewayKey, error) {
@@ -587,6 +610,11 @@ func (q *Queries) GetGatewayKeyByHash(ctx context.Context, keyHash string) (Gate
 		&i.LastUsedAt,
 		&i.CoordinatorTokenID,
 		&i.OwnAccounts,
+		&i.ExpiresAt,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.TokenQuota,
+		&i.QuotaResetAt,
 	)
 	return i, err
 }
@@ -609,7 +637,7 @@ func (q *Queries) GetGatewayModel(ctx context.Context, name string) (GatewayMode
 }
 
 const getLatestGatewayKeyOfChat = `-- name: GetLatestGatewayKeyOfChat :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at FROM gateway_keys WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
 // The newest key of a chat, working or not (issue #723): a voice message heard before the chat's pi starts is
@@ -635,12 +663,17 @@ func (q *Queries) GetLatestGatewayKeyOfChat(ctx context.Context, chatID sql.Null
 		&i.LastUsedAt,
 		&i.CoordinatorTokenID,
 		&i.OwnAccounts,
+		&i.ExpiresAt,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.TokenQuota,
+		&i.QuotaResetAt,
 	)
 	return i, err
 }
 
 const getLatestGatewayKeyOfDispatch = `-- name: GetLatestGatewayKeyOfDispatch :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE dispatch_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at FROM gateway_keys WHERE dispatch_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
 func (q *Queries) GetLatestGatewayKeyOfDispatch(ctx context.Context, dispatchID sql.NullString) (GatewayKey, error) {
@@ -664,12 +697,17 @@ func (q *Queries) GetLatestGatewayKeyOfDispatch(ctx context.Context, dispatchID 
 		&i.LastUsedAt,
 		&i.CoordinatorTokenID,
 		&i.OwnAccounts,
+		&i.ExpiresAt,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.TokenQuota,
+		&i.QuotaResetAt,
 	)
 	return i, err
 }
 
 const getLiveGatewayKeyOfDispatch = `-- name: GetLiveGatewayKeyOfDispatch :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE dispatch_id = ?1 AND revoked_at IS NULL
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at FROM gateway_keys WHERE dispatch_id = ?1 AND revoked_at IS NULL
 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
@@ -695,12 +733,17 @@ func (q *Queries) GetLiveGatewayKeyOfDispatch(ctx context.Context, dispatchID sq
 		&i.LastUsedAt,
 		&i.CoordinatorTokenID,
 		&i.OwnAccounts,
+		&i.ExpiresAt,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.TokenQuota,
+		&i.QuotaResetAt,
 	)
 	return i, err
 }
 
 const getLiveOwnerGatewayKey = `-- name: GetLiveOwnerGatewayKey :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE id = ?1 AND revoked_at IS NULL
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at FROM gateway_keys WHERE id = ?1 AND revoked_at IS NULL
   AND dispatch_id IS NULL AND chat_id IS NULL AND bot_id IS NULL
 `
 
@@ -725,6 +768,11 @@ func (q *Queries) GetLiveOwnerGatewayKey(ctx context.Context, id string) (Gatewa
 		&i.LastUsedAt,
 		&i.CoordinatorTokenID,
 		&i.OwnAccounts,
+		&i.ExpiresAt,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.TokenQuota,
+		&i.QuotaResetAt,
 	)
 	return i, err
 }
@@ -753,9 +801,11 @@ func (q *Queries) InsertAntigravityRewrite(ctx context.Context, arg InsertAntigr
 
 const insertGatewayKey = `-- name: InsertGatewayKey :exec
 INSERT INTO gateway_keys (id, name, key_hash, key_prefix, models, endpoints, dispatch_id, chat_id, bot_id, created_at,
-                          secret_version_id, masked_value, coordinator_token_id)
+                          secret_version_id, masked_value, coordinator_token_id,
+                          expires_at, rpm_limit, tpm_limit, token_quota)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-        ?11, ?12, ?13)
+        ?11, ?12, ?13,
+        ?14, ?15, ?16, ?17)
 `
 
 type InsertGatewayKeyParams struct {
@@ -772,6 +822,10 @@ type InsertGatewayKeyParams struct {
 	SecretVersionID    sql.NullString
 	MaskedValue        string
 	CoordinatorTokenID sql.NullString
+	ExpiresAt          sql.NullInt64
+	RpmLimit           sql.NullInt64
+	TpmLimit           sql.NullInt64
+	TokenQuota         sql.NullInt64
 }
 
 func (q *Queries) InsertGatewayKey(ctx context.Context, arg InsertGatewayKeyParams) error {
@@ -789,6 +843,10 @@ func (q *Queries) InsertGatewayKey(ctx context.Context, arg InsertGatewayKeyPara
 		arg.SecretVersionID,
 		arg.MaskedValue,
 		arg.CoordinatorTokenID,
+		arg.ExpiresAt,
+		arg.RpmLimit,
+		arg.TpmLimit,
+		arg.TokenQuota,
 	)
 	return err
 }
@@ -1195,7 +1253,7 @@ func (q *Queries) ListGatewayKeySearchOrder(ctx context.Context, keyID string) (
 }
 
 const listGatewayKeys = `-- name: ListGatewayKeys :many
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys ORDER BY name
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at FROM gateway_keys ORDER BY name
 `
 
 func (q *Queries) ListGatewayKeys(ctx context.Context) ([]GatewayKey, error) {
@@ -1225,6 +1283,11 @@ func (q *Queries) ListGatewayKeys(ctx context.Context) ([]GatewayKey, error) {
 			&i.LastUsedAt,
 			&i.CoordinatorTokenID,
 			&i.OwnAccounts,
+			&i.ExpiresAt,
+			&i.RpmLimit,
+			&i.TpmLimit,
+			&i.TokenQuota,
+			&i.QuotaResetAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1737,6 +1800,45 @@ func (q *Queries) PruneGatewaySearchUsage(ctx context.Context, before string) er
 	return err
 }
 
+const resetGatewayKeyQuota = `-- name: ResetGatewayKeyQuota :one
+UPDATE gateway_keys SET quota_reset_at = ?1 WHERE id = ?2 AND revoked_at IS NULL RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at
+`
+
+type ResetGatewayKeyQuotaParams struct {
+	Now sql.NullInt64
+	ID  string
+}
+
+func (q *Queries) ResetGatewayKeyQuota(ctx context.Context, arg ResetGatewayKeyQuotaParams) (GatewayKey, error) {
+	row := q.db.QueryRowContext(ctx, resetGatewayKeyQuota, arg.Now, arg.ID)
+	var i GatewayKey
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.KeyHash,
+		&i.Models,
+		&i.CreatedAt,
+		&i.RevokedAt,
+		&i.DispatchID,
+		&i.ChatID,
+		&i.KeyPrefix,
+		&i.BotID,
+		&i.Endpoints,
+		&i.SecretVersionID,
+		&i.MaskedValue,
+		&i.RevokeReason,
+		&i.LastUsedAt,
+		&i.CoordinatorTokenID,
+		&i.OwnAccounts,
+		&i.ExpiresAt,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.TokenQuota,
+		&i.QuotaResetAt,
+	)
+	return i, err
+}
+
 const revokeGatewayChatKeys = `-- name: RevokeGatewayChatKeys :execrows
 UPDATE gateway_keys SET revoked_at = ?1, revoke_reason = ?2 WHERE chat_id IS NOT NULL AND revoked_at IS NULL
 `
@@ -1881,6 +1983,56 @@ type RevokeGatewayKeysOfNodeParams struct {
 func (q *Queries) RevokeGatewayKeysOfNode(ctx context.Context, arg RevokeGatewayKeysOfNodeParams) error {
 	_, err := q.db.ExecContext(ctx, revokeGatewayKeysOfNode, arg.Now, arg.Reason, arg.NodeID)
 	return err
+}
+
+const rotateGatewayKey = `-- name: RotateGatewayKey :one
+UPDATE gateway_keys
+SET key_hash = ?1, key_prefix = ?2, secret_version_id = ?3, masked_value = ?4
+WHERE id = ?5 AND revoked_at IS NULL RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at
+`
+
+type RotateGatewayKeyParams struct {
+	KeyHash         string
+	KeyPrefix       string
+	SecretVersionID sql.NullString
+	MaskedValue     string
+	ID              string
+}
+
+func (q *Queries) RotateGatewayKey(ctx context.Context, arg RotateGatewayKeyParams) (GatewayKey, error) {
+	row := q.db.QueryRowContext(ctx, rotateGatewayKey,
+		arg.KeyHash,
+		arg.KeyPrefix,
+		arg.SecretVersionID,
+		arg.MaskedValue,
+		arg.ID,
+	)
+	var i GatewayKey
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.KeyHash,
+		&i.Models,
+		&i.CreatedAt,
+		&i.RevokedAt,
+		&i.DispatchID,
+		&i.ChatID,
+		&i.KeyPrefix,
+		&i.BotID,
+		&i.Endpoints,
+		&i.SecretVersionID,
+		&i.MaskedValue,
+		&i.RevokeReason,
+		&i.LastUsedAt,
+		&i.CoordinatorTokenID,
+		&i.OwnAccounts,
+		&i.ExpiresAt,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.TokenQuota,
+		&i.QuotaResetAt,
+	)
+	return i, err
 }
 
 const setGatewayAudioLiveModel = `-- name: SetGatewayAudioLiveModel :exec
@@ -2094,17 +2246,30 @@ func (q *Queries) TouchGatewayKey(ctx context.Context, arg TouchGatewayKeyParams
 
 const updateGatewayKey = `-- name: UpdateGatewayKey :one
 UPDATE OR IGNORE gateway_keys
-SET name = coalesce(?1, name), models = coalesce(?2, models),
-    endpoints = CASE WHEN CAST(?3 AS BOOLEAN) THEN ?4 ELSE endpoints END
-WHERE id = ?5 RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts
+SET name = coalesce(?1, name),
+    models = coalesce(?2, models),
+    endpoints = CASE WHEN CAST(?3 AS BOOLEAN) THEN ?4 ELSE endpoints END,
+    expires_at = CASE WHEN CAST(?5 AS BOOLEAN) THEN ?6 ELSE expires_at END,
+    rpm_limit = CASE WHEN CAST(?7 AS BOOLEAN) THEN ?8 ELSE rpm_limit END,
+    tpm_limit = CASE WHEN CAST(?9 AS BOOLEAN) THEN ?10 ELSE tpm_limit END,
+    token_quota = CASE WHEN CAST(?11 AS BOOLEAN) THEN ?12 ELSE token_quota END
+WHERE id = ?13 RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at
 `
 
 type UpdateGatewayKeyParams struct {
-	Name         sql.NullString
-	Models       sql.NullString
-	SetEndpoints bool
-	Endpoints    sql.NullString
-	ID           string
+	Name          sql.NullString
+	Models        sql.NullString
+	SetEndpoints  bool
+	Endpoints     sql.NullString
+	SetExpiresAt  bool
+	ExpiresAt     sql.NullInt64
+	SetRpmLimit   bool
+	RpmLimit      sql.NullInt64
+	SetTpmLimit   bool
+	TpmLimit      sql.NullInt64
+	SetTokenQuota bool
+	TokenQuota    sql.NullInt64
+	ID            string
 }
 
 func (q *Queries) UpdateGatewayKey(ctx context.Context, arg UpdateGatewayKeyParams) (GatewayKey, error) {
@@ -2113,6 +2278,14 @@ func (q *Queries) UpdateGatewayKey(ctx context.Context, arg UpdateGatewayKeyPara
 		arg.Models,
 		arg.SetEndpoints,
 		arg.Endpoints,
+		arg.SetExpiresAt,
+		arg.ExpiresAt,
+		arg.SetRpmLimit,
+		arg.RpmLimit,
+		arg.SetTpmLimit,
+		arg.TpmLimit,
+		arg.SetTokenQuota,
+		arg.TokenQuota,
 		arg.ID,
 	)
 	var i GatewayKey
@@ -2134,6 +2307,11 @@ func (q *Queries) UpdateGatewayKey(ctx context.Context, arg UpdateGatewayKeyPara
 		&i.LastUsedAt,
 		&i.CoordinatorTokenID,
 		&i.OwnAccounts,
+		&i.ExpiresAt,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.TokenQuota,
+		&i.QuotaResetAt,
 	)
 	return i, err
 }
