@@ -1220,7 +1220,10 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
 		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
 		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
-		OR EXISTS (SELECT 1 FROM dispatch_items WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?8))`
+		OR EXISTS (SELECT 1 FROM dispatch_items WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?8))
+		OR EXISTS (SELECT 1 FROM vault_mask_versions m WHERE NOT EXISTS (
+			SELECT 1 FROM vault_mask_read_contexts r
+			WHERE r.version_id = m.id AND (r.settled_at IS NULL OR r.settled_at >= ?8)))`
 
 	var work bool
 	err := s.readDB.QueryRowContext(ctx, query,
