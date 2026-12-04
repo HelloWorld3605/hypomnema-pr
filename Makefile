@@ -57,13 +57,17 @@ deps-check: cross-build-check ## Fail when a binary links a tree or driver it mu
 
 # The release builds the node for Linux and macOS only, but the node keeps Windows code (`*_windows.go`); a file that
 # builds for unix alone would break the other platforms silently (issue #1510). Build only, as Tailscale's `cross` job.
+# Linux arm64 is vetted across internal/node/... so *_linux_test.go files are also checked for amd64-only syscalls
+# (issue #1744).
 CROSS_NODE_PLATFORMS ?= windows/amd64 darwin/arm64
 
-cross-build-check: ## Fail when the node does not build for Windows or macOS
+cross-build-check: ## Fail when the node does not build for Windows or macOS, or vet for linux/arm64
 	@set -e; for p in $(CROSS_NODE_PLATFORMS); do \
 		echo "cmd/hypomnema-node for $$p"; \
 		GOOS="$${p%/*}" GOARCH="$${p#*/}" CGO_ENABLED=0 $(GO) build -o /dev/null ./cmd/hypomnema-node; \
 	done
+	@echo "internal/node/... vet for linux/arm64"
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 $(GO) vet ./internal/node/...
 
 # Fetches each declaration at the revision catalog_sources.json pins, checks its SHA-256 and what the pinned CLI sends,
 # and prints what changed (issues #739, #740, #741, #742). Run by hand with a CLI's bump; CI runs only the catalogs' offline

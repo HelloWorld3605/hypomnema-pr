@@ -58,7 +58,7 @@ func (s *Server) completeRequest(ctx context.Context, keyID string, body []byte,
 	answer, err := s.complete(ctx, call, model, &record)
 
 	if sv, ok := ctx.Value(servedKey{}).(*served); ok {
-		record.AccountID = sv.id
+		sv.fill(&record)
 	}
 
 	record.Duration = s.svc.clock.Now().Sub(started)
@@ -126,9 +126,6 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 
 		resp, err := s.send(ctx, call, target)
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, callerGone(ctx, record)
-			}
 			if cooling.add(err) {
 				// The code of a target whose accounts all rest is kept as a move's (issue #1335, row 6).
 				if !last {
@@ -136,6 +133,9 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 				}
 
 				continue
+			}
+			if ctx.Err() != nil {
+				return nil, callerGone(ctx, record)
 			}
 
 			s.logger.WarnContext(ctx, "a gateway target gave no answer",
@@ -191,7 +191,7 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 		return body, nil
 	}
 
-	if resp := s.coolingResponse(ctx, "/v1/chat/completions", cooling, record); resp != nil {
+	if resp := s.coolingResponse(ctx, "/v1/chat/completions", cooling, record, len(call.req.raw)); resp != nil {
 		_ = resp.Body.Close()
 		return nil, &CompletionError{Status: resp.StatusCode, Message: record.Error}
 	}
@@ -235,7 +235,7 @@ func (s *Service) ownerKey(ctx context.Context, prefix string, endpoint Endpoint
 	for _, k := range keys {
 		taken[k.Name] = true
 
-		if k.RevokedAt == nil && k.DispatchID == "" && k.ChatID == "" &&
+		if k.RevokedAt == nil && k.DispatchID == "" && k.ChatID == "" && k.Reaches(endpoint) &&
 			(k.Name == prefix || strings.HasPrefix(k.Name, prefix+"-")) {
 			return k.ID, nil
 		}

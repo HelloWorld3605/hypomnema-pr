@@ -1213,7 +1213,7 @@ func TestTheOwnerCompactsAChat(t *testing.T) {
 	got, err = owner.GetChatWithResponse(ctx, id)
 	require.NoError(t, err)
 	require.NotNil(t, got.JSON200.ContextUsage)
-	assert.Equal(t, int64(150000), got.JSON200.ContextUsage.ReserveTokens, "pi compacts a 1M window at 850,000")
+	assert.Equal(t, int64(800000), got.JSON200.ContextUsage.ReserveTokens, "pi compacts a 1M window at 200,000")
 
 	require.NoError(t, w.svc.SetChatContextUsage(ctx, id, orchestration.ContextUsage{Window: 64000}))
 

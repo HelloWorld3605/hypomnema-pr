@@ -46,7 +46,7 @@ func TestTheOwnerSeesAndSetsTheFleetsAgentCLIs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, listed.StatusCode(), string(listed.Body))
 	assert.False(t, listed.JSON200.On, "off until the owner turns it on")
-	require.Len(t, listed.JSON200.Clis, 4)
+	require.Len(t, listed.JSON200.Clis, 5)
 	assert.Equal(t, openapi.AgentCLIName("claude"), listed.JSON200.Clis[0].Name)
 	assert.Nil(t, listed.JSON200.Clis[0].Target, "no Claude Code is named while off")
 	assert.Equal(t, "18.18.6", val(listed.JSON200.Clis[2].Target), "omp stays at the pin")

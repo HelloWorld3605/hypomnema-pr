@@ -191,6 +191,7 @@ func (e Addressee) Valid() bool {
 
 // Defines values for AgentCLIName.
 const (
+	AgentCLINameAgy      AgentCLIName = "agy"
 	AgentCLINameClaude   AgentCLIName = "claude"
 	AgentCLINameCodex    AgentCLIName = "codex"
 	AgentCLINameOmp      AgentCLIName = "omp"
@@ -200,6 +201,8 @@ const (
 // Valid indicates whether the value is a known member of the AgentCLIName enum.
 func (e AgentCLIName) Valid() bool {
 	switch e {
+	case AgentCLINameAgy:
+		return true
 	case AgentCLINameClaude:
 		return true
 	case AgentCLINameCodex:
@@ -1044,6 +1047,42 @@ func (e ErrorCode) Valid() bool {
 	case Unavailable:
 		return true
 	case ValidationFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GatewayAntigravityModeChoiceMode.
+const (
+	GatewayAntigravityModeChoiceModeAgy    GatewayAntigravityModeChoiceMode = "agy"
+	GatewayAntigravityModeChoiceModeDirect GatewayAntigravityModeChoiceMode = "direct"
+)
+
+// Valid indicates whether the value is a known member of the GatewayAntigravityModeChoiceMode enum.
+func (e GatewayAntigravityModeChoiceMode) Valid() bool {
+	switch e {
+	case GatewayAntigravityModeChoiceModeAgy:
+		return true
+	case GatewayAntigravityModeChoiceModeDirect:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GatewayEgressProviderAntigravityMode.
+const (
+	GatewayEgressProviderAntigravityModeAgy    GatewayEgressProviderAntigravityMode = "agy"
+	GatewayEgressProviderAntigravityModeDirect GatewayEgressProviderAntigravityMode = "direct"
+)
+
+// Valid indicates whether the value is a known member of the GatewayEgressProviderAntigravityMode enum.
+func (e GatewayEgressProviderAntigravityMode) Valid() bool {
+	switch e {
+	case GatewayEgressProviderAntigravityModeAgy:
+		return true
+	case GatewayEgressProviderAntigravityModeDirect:
 		return true
 	default:
 		return false
@@ -3629,6 +3668,9 @@ func (e ListStudioItemsParamsState) Valid() bool {
 
 // Account defines model for Account.
 type Account struct {
+	// AppealUrl Google's link to appeal an account it suspended for its terms (issue #1841), kept on the account and shown here; never written to a log. Absent when Google suspended none, or named no link.
+	AppealUrl *string `json:"appeal_url,omitempty"`
+
 	// CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
 	CoolingCode *CoolingCode `json:"cooling_code,omitempty"`
 
@@ -3638,9 +3680,15 @@ type Account struct {
 
 	// CreatedAt When the account was added (issue
 	CreatedAt time.Time `json:"created_at"`
-	Email     *string   `json:"email,omitempty"`
-	Id        string    `json:"id"`
-	Label     string    `json:"label"`
+
+	// EgressNodeId The node its requests leave through (issue
+	EgressNodeId *string `json:"egress_node_id,omitempty"`
+
+	// EgressPinned Whether the owner fixed that node by hand; automatic assignment never moves a pinned account.
+	EgressPinned *bool   `json:"egress_pinned,omitempty"`
+	Email        *string `json:"email,omitempty"`
+	Id           string  `json:"id"`
+	Label        string  `json:"label"`
 
 	// OffAt When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the account served.
 	OffAt *time.Time `json:"off_at,omitempty"`
@@ -5342,6 +5390,74 @@ type FollowUp struct {
 	Note      string    `json:"note"`
 }
 
+// GatewayAntigravityModeChoice defines model for GatewayAntigravityModeChoice.
+type GatewayAntigravityModeChoice struct {
+	Mode GatewayAntigravityModeChoiceMode `json:"mode"`
+}
+
+// GatewayAntigravityModeChoiceMode defines model for GatewayAntigravityModeChoice.Mode.
+type GatewayAntigravityModeChoiceMode string
+
+// GatewayEgress defines model for GatewayEgress.
+type GatewayEgress struct {
+	// Nodes Every node that still exists.
+	Nodes []GatewayEgressNode `json:"nodes"`
+
+	// Providers One switch per provider, off until the owner turns it on.
+	Providers []GatewayEgressProvider `json:"providers"`
+}
+
+// GatewayEgressBinding defines model for GatewayEgressBinding.
+type GatewayEgressBinding struct {
+	// NodeId The node to fix the account to; empty returns it to automatic assignment.
+	NodeId string `json:"node_id"`
+}
+
+// GatewayEgressNode defines model for GatewayEgressNode.
+type GatewayEgressNode struct {
+	// Active Whether the node takes work (status active).
+	Active bool `json:"active"`
+
+	// Bound How many accounts are bound to it.
+	Bound int `json:"bound"`
+
+	// Connected Whether the node was heard from recently.
+	Connected bool   `json:"connected"`
+	Id        string `json:"id"`
+
+	// InPool Whether the owner left the node in the pool; every node is in it by default.
+	InPool bool   `json:"in_pool"`
+	Name   string `json:"name"`
+}
+
+// GatewayEgressProvider defines model for GatewayEgressProvider.
+type GatewayEgressProvider struct {
+	// AntigravityMode For an Antigravity provider: agy, its turns run by the official agy CLI on the pool's nodes (the default), or direct, the control plane's Cloud Code call (issue #1867). Absent for any other provider.
+	AntigravityMode *GatewayEgressProviderAntigravityMode `json:"antigravity_mode,omitempty"`
+
+	// Enabled Whether the provider's subscription accounts leave through the pool.
+	Enabled  bool   `json:"enabled"`
+	Provider string `json:"provider"`
+}
+
+// GatewayEgressProviderAntigravityMode For an Antigravity provider: agy, its turns run by the official agy CLI on the pool's nodes (the default), or direct, the control plane's Cloud Code call (issue #1867). Absent for any other provider.
+type GatewayEgressProviderAntigravityMode string
+
+// GatewayEgressSwitch defines model for GatewayEgressSwitch.
+type GatewayEgressSwitch struct {
+	Enabled bool `json:"enabled"`
+}
+
+// GatewayEgressTest defines model for GatewayEgressTest.
+type GatewayEgressTest struct {
+	ElapsedMs int `json:"elapsed_ms"`
+
+	// Ip The public address the provider would see.
+	Ip     string  `json:"ip"`
+	Node   *string `json:"node,omitempty"`
+	NodeId *string `json:"node_id,omitempty"`
+}
+
 // GatewayEndpoint A kind of request besides chat: search is /v1/search and /v1/alpha/search, fetch is /v1/web/fetch, images is /v1/images/generations and /v1/images/edits, audio is /v1/audio/transcriptions, /v1/audio/speech and /v1/audio/voices, decisions is /v1/systemone.
 type GatewayEndpoint string
 
@@ -6137,6 +6253,60 @@ type InboxChatState string
 // InboxNeedsYou defines model for InboxNeedsYou.
 type InboxNeedsYou struct {
 	Count int `json:"count"`
+}
+
+// InboxTriageMigrate defines model for InboxTriageMigrate.
+type InboxTriageMigrate struct {
+	// Bot The Bot's id, whose folder holds thu-ky/filters.json; the main Bot when left out.
+	Bot *string `json:"bot,omitempty"`
+}
+
+// InboxTriageMigrated defines model for InboxTriageMigrated.
+type InboxTriageMigrated struct {
+	DropChats     InboxChatMoved      `json:"drop_chats"`
+	Imported      []string            `json:"imported"`
+	Settings      InboxTriageSettings `json:"settings"`
+	StateImported bool                `json:"state_imported"`
+	UnknownKeys   []string            `json:"unknown_keys"`
+}
+
+// InboxTriageSettings defines model for InboxTriageSettings.
+type InboxTriageSettings struct {
+	DropLarkApps         bool       `json:"drop_lark_apps"`
+	FirstLookBackMinutes int        `json:"first_look_back_minutes"`
+	GmailQuery           string     `json:"gmail_query"`
+	LarkChats            int        `json:"lark_chats"`
+	LarkIdleStop         int        `json:"lark_idle_stop"`
+	LarkMessages         int        `json:"lark_messages"`
+	LarkSearchPages      int        `json:"lark_search_pages"`
+	ListHeaders          []string   `json:"list_headers"`
+	NoReply              []string   `json:"no_reply"`
+	OwnerNames           []string   `json:"owner_names"`
+	PerRun               int        `json:"per_run"`
+	PerSource            int        `json:"per_source"`
+	PrintBytes           int        `json:"print_bytes"`
+	ScanMessages         int        `json:"scan_messages"`
+	TriageDecisions      bool       `json:"triage_decisions"`
+	UpdatedAt            *time.Time `json:"updated_at,omitempty"`
+}
+
+// InboxTriageSettingsInput defines model for InboxTriageSettingsInput.
+type InboxTriageSettingsInput struct {
+	DropLarkApps         bool     `json:"drop_lark_apps"`
+	FirstLookBackMinutes int      `json:"first_look_back_minutes"`
+	GmailQuery           string   `json:"gmail_query"`
+	LarkChats            int      `json:"lark_chats"`
+	LarkIdleStop         int      `json:"lark_idle_stop"`
+	LarkMessages         int      `json:"lark_messages"`
+	LarkSearchPages      int      `json:"lark_search_pages"`
+	ListHeaders          []string `json:"list_headers"`
+	NoReply              []string `json:"no_reply"`
+	OwnerNames           []string `json:"owner_names"`
+	PerRun               int      `json:"per_run"`
+	PerSource            int      `json:"per_source"`
+	PrintBytes           int      `json:"print_bytes"`
+	ScanMessages         int      `json:"scan_messages"`
+	TriageDecisions      bool     `json:"triage_decisions"`
 }
 
 // Integration A service that signs in with an account or is an app, and what the owner set up for it.
@@ -7994,6 +8164,9 @@ type Routine struct {
 	// Bot The id of the Bot whose Routine it is.
 	Bot string `json:"bot"`
 
+	// BuiltinCheck Built-in Go pre-run check key (e.g. inbox_triage) for a prompt Routine (issue
+	BuiltinCheck *string `json:"builtin_check,omitempty"`
+
 	// CanUndo The last change was a Bot's and can be undone.
 	CanUndo bool `json:"can_undo"`
 
@@ -8149,6 +8322,9 @@ type RoutineSettings struct {
 
 	// Announce Whether a run's result goes to that chat; it does when absent.
 	Announce *bool `json:"announce,omitempty"`
+
+	// BuiltinCheck Built-in Go pre-run check key (owner-only, mutually exclusive with script; issue
+	BuiltinCheck *string `json:"builtin_check,omitempty"`
 
 	// ChatId The chat the Routine is made in; a Bot names the chat it works in.
 	ChatId *string `json:"chat_id,omitempty"`
@@ -11091,6 +11267,18 @@ type SetDecisionOrderJSONRequestBody = DecisionOrder
 // TryDecisionJSONRequestBody defines body for TryDecision for application/json ContentType.
 type TryDecisionJSONRequestBody = DecisionAsk
 
+// BindAccountEgressJSONRequestBody defines body for BindAccountEgress for application/json ContentType.
+type BindAccountEgressJSONRequestBody = GatewayEgressBinding
+
+// SetGatewayEgressNodeJSONRequestBody defines body for SetGatewayEgressNode for application/json ContentType.
+type SetGatewayEgressNodeJSONRequestBody = GatewayEgressSwitch
+
+// SetGatewayEgressProviderJSONRequestBody defines body for SetGatewayEgressProvider for application/json ContentType.
+type SetGatewayEgressProviderJSONRequestBody = GatewayEgressSwitch
+
+// SetGatewayAntigravityModeJSONRequestBody defines body for SetGatewayAntigravityMode for application/json ContentType.
+type SetGatewayAntigravityModeJSONRequestBody = GatewayAntigravityModeChoice
+
 // SetImageOrderJSONRequestBody defines body for SetImageOrder for application/json ContentType.
 type SetImageOrderJSONRequestBody = ImageOrder
 
@@ -11165,6 +11353,12 @@ type UndoInboxChatsBulkJSONRequestBody = InboxChatBulkReceipt
 
 // SetInboxChatJSONRequestBody defines body for SetInboxChat for application/json ContentType.
 type SetInboxChatJSONRequestBody = InboxChatChoice
+
+// SetInboxTriageSettingsJSONRequestBody defines body for SetInboxTriageSettings for application/json ContentType.
+type SetInboxTriageSettingsJSONRequestBody = InboxTriageSettingsInput
+
+// MigrateInboxTriageFiltersJSONRequestBody defines body for MigrateInboxTriageFilters for application/json ContentType.
+type MigrateInboxTriageFiltersJSONRequestBody = InboxTriageMigrate
 
 // EditTodoJSONRequestBody defines body for EditTodo for application/json ContentType.
 type EditTodoJSONRequestBody = TodoEdit
@@ -12844,6 +13038,76 @@ type ClientInterface interface {
 	// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
 	TryDecision(ctx context.Context, body TryDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetGatewayEgress The node egress pool's switches, nodes and account bindings (issue
+	//
+	// Corresponds with GET /gateway/egress (the `GetGatewayEgress` operationId).
+	GetGatewayEgress(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BindAccountEgressWithBody Fix the node one account leaves through, or return it to automatic (issue
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+	BindAccountEgressWithBody(ctx context.Context, accountId AccountID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BindAccountEgress Fix the node one account leaves through, or return it to automatic (issue
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+	BindAccountEgress(ctx context.Context, accountId AccountID, body BindAccountEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TestAccountEgress The address a provider would see for this account, asked through its node (issue
+	//
+	// Corresponds with POST /gateway/egress/accounts/{account_id}/test (the `TestAccountEgress` operationId).
+	TestAccountEgress(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayEgressNodeWithBody Leave one node in or out of the egress pool (issue
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+	SetGatewayEgressNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayEgressNode Leave one node in or out of the egress pool (issue
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+	SetGatewayEgressNode(ctx context.Context, nodeId NodeID, body SetGatewayEgressNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayEgressProviderWithBody Turn one provider's egress pool on or off (issue
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+	SetGatewayEgressProviderWithBody(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayEgressProvider Turn one provider's egress pool on or off (issue
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+	SetGatewayEgressProvider(ctx context.Context, provider string, body SetGatewayEgressProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayAntigravityModeWithBody Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	//
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+	SetGatewayAntigravityModeWithBody(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	//
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+	SetGatewayAntigravityMode(ctx context.Context, provider string, body SetGatewayAntigravityModeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	//
 	// Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -13429,6 +13693,49 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /inbox/needs-you (the `GetInboxNeedsYou` operationId).
 	GetInboxNeedsYou(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetInboxTriageSettings Owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Corresponds with GET /inbox/settings (the `GetInboxTriageSettings` operationId).
+	GetInboxTriageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetInboxTriageSettingsWithBody Save owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+	SetInboxTriageSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetInboxTriageSettings Save owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+	SetInboxTriageSettings(ctx context.Context, body SetInboxTriageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MigrateInboxTriageFiltersWithBody Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	//
+	// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+	MigrateInboxTriageFiltersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MigrateInboxTriageFilters Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	//
+	// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+	MigrateInboxTriageFilters(ctx context.Context, body MigrateInboxTriageFiltersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetTodo A to-do with its history
 	//
@@ -17989,6 +18296,176 @@ func (c *Client) TryDecision(ctx context.Context, body TryDecisionJSONRequestBod
 	return c.Client.Do(req)
 }
 
+// GetGatewayEgress The node egress pool's switches, nodes and account bindings (issue
+//
+// Corresponds with GET /gateway/egress (the `GetGatewayEgress` operationId).
+func (c *Client) GetGatewayEgress(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetGatewayEgressRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BindAccountEgressWithBody Fix the node one account leaves through, or return it to automatic (issue
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+func (c *Client) BindAccountEgressWithBody(ctx context.Context, accountId AccountID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBindAccountEgressRequestWithBody(c.Server, accountId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BindAccountEgress Fix the node one account leaves through, or return it to automatic (issue
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+func (c *Client) BindAccountEgress(ctx context.Context, accountId AccountID, body BindAccountEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBindAccountEgressRequest(c.Server, accountId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestAccountEgress The address a provider would see for this account, asked through its node (issue
+//
+// Corresponds with POST /gateway/egress/accounts/{account_id}/test (the `TestAccountEgress` operationId).
+func (c *Client) TestAccountEgress(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestAccountEgressRequest(c.Server, accountId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayEgressNodeWithBody Leave one node in or out of the egress pool (issue
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+func (c *Client) SetGatewayEgressNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayEgressNodeRequestWithBody(c.Server, nodeId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayEgressNode Leave one node in or out of the egress pool (issue
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+func (c *Client) SetGatewayEgressNode(ctx context.Context, nodeId NodeID, body SetGatewayEgressNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayEgressNodeRequest(c.Server, nodeId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayEgressProviderWithBody Turn one provider's egress pool on or off (issue
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+func (c *Client) SetGatewayEgressProviderWithBody(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayEgressProviderRequestWithBody(c.Server, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayEgressProvider Turn one provider's egress pool on or off (issue
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+func (c *Client) SetGatewayEgressProvider(ctx context.Context, provider string, body SetGatewayEgressProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayEgressProviderRequest(c.Server, provider, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayAntigravityModeWithBody Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+//
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+func (c *Client) SetGatewayAntigravityModeWithBody(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayAntigravityModeRequestWithBody(c.Server, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+//
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+func (c *Client) SetGatewayAntigravityMode(ctx context.Context, provider string, body SetGatewayAntigravityModeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayAntigravityModeRequest(c.Server, provider, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 //
 // Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -19325,6 +19802,99 @@ func (c *Client) SetInboxChat(ctx context.Context, integration IntegrationID, la
 // Corresponds with GET /inbox/needs-you (the `GetInboxNeedsYou` operationId).
 func (c *Client) GetInboxNeedsYou(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetInboxNeedsYouRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetInboxTriageSettings Owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Corresponds with GET /inbox/settings (the `GetInboxTriageSettings` operationId).
+func (c *Client) GetInboxTriageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetInboxTriageSettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetInboxTriageSettingsWithBody Save owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+func (c *Client) SetInboxTriageSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetInboxTriageSettingsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetInboxTriageSettings Save owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+func (c *Client) SetInboxTriageSettings(ctx context.Context, body SetInboxTriageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetInboxTriageSettingsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MigrateInboxTriageFiltersWithBody Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+//
+// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+func (c *Client) MigrateInboxTriageFiltersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMigrateInboxTriageFiltersRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MigrateInboxTriageFilters Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+//
+// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+func (c *Client) MigrateInboxTriageFilters(ctx context.Context, body MigrateInboxTriageFiltersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMigrateInboxTriageFiltersRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -28906,6 +29476,255 @@ func NewTryDecisionRequestWithBody(server string, contentType string, body io.Re
 	return req, nil
 }
 
+// NewGetGatewayEgressRequest constructs an http.Request for the GetGatewayEgress method
+func NewGetGatewayEgressRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewBindAccountEgressRequest calls the generic BindAccountEgress builder with application/json body
+func NewBindAccountEgressRequest(server string, accountId AccountID, body BindAccountEgressJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBindAccountEgressRequestWithBody(server, accountId, "application/json", bodyReader)
+}
+
+// NewBindAccountEgressRequestWithBody constructs an http.Request for the BindAccountEgress method, with any body, and a specified content type
+func NewBindAccountEgressRequestWithBody(server string, accountId AccountID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress/accounts/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewTestAccountEgressRequest constructs an http.Request for the TestAccountEgress method
+func NewTestAccountEgressRequest(server string, accountId AccountID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress/accounts/%s/test", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetGatewayEgressNodeRequest calls the generic SetGatewayEgressNode builder with application/json body
+func NewSetGatewayEgressNodeRequest(server string, nodeId NodeID, body SetGatewayEgressNodeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetGatewayEgressNodeRequestWithBody(server, nodeId, "application/json", bodyReader)
+}
+
+// NewSetGatewayEgressNodeRequestWithBody constructs an http.Request for the SetGatewayEgressNode method, with any body, and a specified content type
+func NewSetGatewayEgressNodeRequestWithBody(server string, nodeId NodeID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "node_id", nodeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress/nodes/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetGatewayEgressProviderRequest calls the generic SetGatewayEgressProvider builder with application/json body
+func NewSetGatewayEgressProviderRequest(server string, provider string, body SetGatewayEgressProviderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetGatewayEgressProviderRequestWithBody(server, provider, "application/json", bodyReader)
+}
+
+// NewSetGatewayEgressProviderRequestWithBody constructs an http.Request for the SetGatewayEgressProvider method, with any body, and a specified content type
+func NewSetGatewayEgressProviderRequestWithBody(server string, provider string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress/providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetGatewayAntigravityModeRequest calls the generic SetGatewayAntigravityMode builder with application/json body
+func NewSetGatewayAntigravityModeRequest(server string, provider string, body SetGatewayAntigravityModeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetGatewayAntigravityModeRequestWithBody(server, provider, "application/json", bodyReader)
+}
+
+// NewSetGatewayAntigravityModeRequestWithBody constructs an http.Request for the SetGatewayAntigravityMode method, with any body, and a specified content type
+func NewSetGatewayAntigravityModeRequestWithBody(server string, provider string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress/providers/%s/antigravity-mode", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetImagesRequest constructs an http.Request for the GetImages method
 func NewGetImagesRequest(server string) (*http.Request, error) {
 	var err error
@@ -31255,6 +32074,113 @@ func NewGetInboxNeedsYouRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewGetInboxTriageSettingsRequest constructs an http.Request for the GetInboxTriageSettings method
+func NewGetInboxTriageSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/inbox/settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetInboxTriageSettingsRequest calls the generic SetInboxTriageSettings builder with application/json body
+func NewSetInboxTriageSettingsRequest(server string, body SetInboxTriageSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetInboxTriageSettingsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetInboxTriageSettingsRequestWithBody constructs an http.Request for the SetInboxTriageSettings method, with any body, and a specified content type
+func NewSetInboxTriageSettingsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/inbox/settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewMigrateInboxTriageFiltersRequest calls the generic MigrateInboxTriageFilters builder with application/json body
+func NewMigrateInboxTriageFiltersRequest(server string, body MigrateInboxTriageFiltersJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewMigrateInboxTriageFiltersRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewMigrateInboxTriageFiltersRequestWithBody constructs an http.Request for the MigrateInboxTriageFilters method, with any body, and a specified content type
+func NewMigrateInboxTriageFiltersRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/inbox/settings/migrate")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -40710,6 +41636,80 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
 	TryDecisionWithResponse(ctx context.Context, body TryDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*TryDecisionResponse, error)
 
+	// GetGatewayEgressWithResponse The node egress pool's switches, nodes and account bindings (issue
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/egress (the `GetGatewayEgress` operationId).
+	GetGatewayEgressWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetGatewayEgressResponse, error)
+
+	// BindAccountEgressWithBodyWithResponse Fix the node one account leaves through, or return it to automatic (issue
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+	BindAccountEgressWithBodyWithResponse(ctx context.Context, accountId AccountID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAccountEgressResponse, error)
+
+	// BindAccountEgressWithResponse Fix the node one account leaves through, or return it to automatic (issue
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+	BindAccountEgressWithResponse(ctx context.Context, accountId AccountID, body BindAccountEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAccountEgressResponse, error)
+
+	// TestAccountEgressWithResponse The address a provider would see for this account, asked through its node (issue
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/egress/accounts/{account_id}/test (the `TestAccountEgress` operationId).
+	TestAccountEgressWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*TestAccountEgressResponse, error)
+
+	// SetGatewayEgressNodeWithBodyWithResponse Leave one node in or out of the egress pool (issue
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+	SetGatewayEgressNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayEgressNodeResponse, error)
+
+	// SetGatewayEgressNodeWithResponse Leave one node in or out of the egress pool (issue
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+	SetGatewayEgressNodeWithResponse(ctx context.Context, nodeId NodeID, body SetGatewayEgressNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayEgressNodeResponse, error)
+
+	// SetGatewayEgressProviderWithBodyWithResponse Turn one provider's egress pool on or off (issue
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+	SetGatewayEgressProviderWithBodyWithResponse(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayEgressProviderResponse, error)
+
+	// SetGatewayEgressProviderWithResponse Turn one provider's egress pool on or off (issue
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+	SetGatewayEgressProviderWithResponse(ctx context.Context, provider string, body SetGatewayEgressProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayEgressProviderResponse, error)
+
+	// SetGatewayAntigravityModeWithBodyWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	//
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+	SetGatewayAntigravityModeWithBodyWithResponse(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayAntigravityModeResponse, error)
+
+	// SetGatewayAntigravityModeWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	//
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+	SetGatewayAntigravityModeWithResponse(ctx context.Context, provider string, body SetGatewayAntigravityModeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayAntigravityModeResponse, error)
+
 	// GetImagesWithResponse The image providers in the order a request asks them, each with its switch, state, model and usage
 	//
 	// Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -41347,6 +42347,51 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /inbox/needs-you (the `GetInboxNeedsYou` operationId).
 	GetInboxNeedsYouWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetInboxNeedsYouResponse, error)
+
+	// GetInboxTriageSettingsWithResponse Owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /inbox/settings (the `GetInboxTriageSettings` operationId).
+	GetInboxTriageSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetInboxTriageSettingsResponse, error)
+
+	// SetInboxTriageSettingsWithBodyWithResponse Save owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+	SetInboxTriageSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetInboxTriageSettingsResponse, error)
+
+	// SetInboxTriageSettingsWithResponse Save owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+	SetInboxTriageSettingsWithResponse(ctx context.Context, body SetInboxTriageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetInboxTriageSettingsResponse, error)
+
+	// MigrateInboxTriageFiltersWithBodyWithResponse Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	//
+	// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+	MigrateInboxTriageFiltersWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MigrateInboxTriageFiltersResponse, error)
+
+	// MigrateInboxTriageFiltersWithResponse Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	//
+	// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+	MigrateInboxTriageFiltersWithResponse(ctx context.Context, body MigrateInboxTriageFiltersJSONRequestBody, reqEditors ...RequestEditorFn) (*MigrateInboxTriageFiltersResponse, error)
 
 	// GetTodoWithResponse A to-do with its history
 	//
@@ -48750,6 +49795,252 @@ func (r TryDecisionResponse) ContentType() string {
 	return ""
 }
 
+type GetGatewayEgressResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayEgress
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetGatewayEgressResponse) GetJSON200() *GatewayEgress {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r GetGatewayEgressResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetGatewayEgressResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetGatewayEgressResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetGatewayEgressResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type BindAccountEgressResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Account
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BindAccountEgressResponse) GetJSON200() *Account {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r BindAccountEgressResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BindAccountEgressResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BindAccountEgressResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BindAccountEgressResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type TestAccountEgressResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayEgressTest
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TestAccountEgressResponse) GetJSON200() *GatewayEgressTest {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r TestAccountEgressResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r TestAccountEgressResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TestAccountEgressResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TestAccountEgressResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetGatewayEgressNodeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayEgress
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetGatewayEgressNodeResponse) GetJSON200() *GatewayEgress {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetGatewayEgressNodeResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetGatewayEgressNodeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetGatewayEgressNodeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetGatewayEgressNodeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetGatewayEgressProviderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayEgress
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetGatewayEgressProviderResponse) GetJSON200() *GatewayEgress {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetGatewayEgressProviderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetGatewayEgressProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetGatewayEgressProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetGatewayEgressProviderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetGatewayAntigravityModeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayEgress
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetGatewayAntigravityModeResponse) GetJSON200() *GatewayEgress {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetGatewayAntigravityModeResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetGatewayAntigravityModeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetGatewayAntigravityModeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetGatewayAntigravityModeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetImagesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -51178,6 +52469,150 @@ func (r GetInboxNeedsYouResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetInboxNeedsYouResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetInboxTriageSettingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InboxTriageSettings
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetInboxTriageSettingsResponse) GetJSON200() *InboxTriageSettings {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetInboxTriageSettingsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetInboxTriageSettingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetInboxTriageSettingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetInboxTriageSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetInboxTriageSettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetInboxTriageSettingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InboxTriageSettings
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetInboxTriageSettingsResponse) GetJSON200() *InboxTriageSettings {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetInboxTriageSettingsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetInboxTriageSettingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetInboxTriageSettingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetInboxTriageSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetInboxTriageSettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type MigrateInboxTriageFiltersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InboxTriageMigrated
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r MigrateInboxTriageFiltersResponse) GetJSON200() *InboxTriageMigrated {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r MigrateInboxTriageFiltersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r MigrateInboxTriageFiltersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r MigrateInboxTriageFiltersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r MigrateInboxTriageFiltersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r MigrateInboxTriageFiltersResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -61895,6 +63330,140 @@ func (c *ClientWithResponses) TryDecisionWithResponse(ctx context.Context, body 
 	return ParseTryDecisionResponse(rsp)
 }
 
+// GetGatewayEgressWithResponse The node egress pool's switches, nodes and account bindings (issue
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/egress (the `GetGatewayEgress` operationId).
+func (c *ClientWithResponses) GetGatewayEgressWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetGatewayEgressResponse, error) {
+	rsp, err := c.GetGatewayEgress(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetGatewayEgressResponse(rsp)
+}
+
+// BindAccountEgressWithBodyWithResponse Fix the node one account leaves through, or return it to automatic (issue
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+func (c *ClientWithResponses) BindAccountEgressWithBodyWithResponse(ctx context.Context, accountId AccountID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAccountEgressResponse, error) {
+	rsp, err := c.BindAccountEgressWithBody(ctx, accountId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBindAccountEgressResponse(rsp)
+}
+
+// BindAccountEgressWithResponse Fix the node one account leaves through, or return it to automatic (issue
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+func (c *ClientWithResponses) BindAccountEgressWithResponse(ctx context.Context, accountId AccountID, body BindAccountEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAccountEgressResponse, error) {
+	rsp, err := c.BindAccountEgress(ctx, accountId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBindAccountEgressResponse(rsp)
+}
+
+// TestAccountEgressWithResponse The address a provider would see for this account, asked through its node (issue
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/egress/accounts/{account_id}/test (the `TestAccountEgress` operationId).
+func (c *ClientWithResponses) TestAccountEgressWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*TestAccountEgressResponse, error) {
+	rsp, err := c.TestAccountEgress(ctx, accountId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestAccountEgressResponse(rsp)
+}
+
+// SetGatewayEgressNodeWithBodyWithResponse Leave one node in or out of the egress pool (issue
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+func (c *ClientWithResponses) SetGatewayEgressNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayEgressNodeResponse, error) {
+	rsp, err := c.SetGatewayEgressNodeWithBody(ctx, nodeId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayEgressNodeResponse(rsp)
+}
+
+// SetGatewayEgressNodeWithResponse Leave one node in or out of the egress pool (issue
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+func (c *ClientWithResponses) SetGatewayEgressNodeWithResponse(ctx context.Context, nodeId NodeID, body SetGatewayEgressNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayEgressNodeResponse, error) {
+	rsp, err := c.SetGatewayEgressNode(ctx, nodeId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayEgressNodeResponse(rsp)
+}
+
+// SetGatewayEgressProviderWithBodyWithResponse Turn one provider's egress pool on or off (issue
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+func (c *ClientWithResponses) SetGatewayEgressProviderWithBodyWithResponse(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayEgressProviderResponse, error) {
+	rsp, err := c.SetGatewayEgressProviderWithBody(ctx, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayEgressProviderResponse(rsp)
+}
+
+// SetGatewayEgressProviderWithResponse Turn one provider's egress pool on or off (issue
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+func (c *ClientWithResponses) SetGatewayEgressProviderWithResponse(ctx context.Context, provider string, body SetGatewayEgressProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayEgressProviderResponse, error) {
+	rsp, err := c.SetGatewayEgressProvider(ctx, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayEgressProviderResponse(rsp)
+}
+
+// SetGatewayAntigravityModeWithBodyWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+//
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+func (c *ClientWithResponses) SetGatewayAntigravityModeWithBodyWithResponse(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayAntigravityModeResponse, error) {
+	rsp, err := c.SetGatewayAntigravityModeWithBody(ctx, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayAntigravityModeResponse(rsp)
+}
+
+// SetGatewayAntigravityModeWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+//
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+func (c *ClientWithResponses) SetGatewayAntigravityModeWithResponse(ctx context.Context, provider string, body SetGatewayAntigravityModeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayAntigravityModeResponse, error) {
+	rsp, err := c.SetGatewayAntigravityMode(ctx, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayAntigravityModeResponse(rsp)
+}
+
 // GetImagesWithResponse The image providers in the order a request asks them, each with its switch, state, model and usage
 //
 // Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -62987,6 +64556,81 @@ func (c *ClientWithResponses) GetInboxNeedsYouWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseGetInboxNeedsYouResponse(rsp)
+}
+
+// GetInboxTriageSettingsWithResponse Owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /inbox/settings (the `GetInboxTriageSettings` operationId).
+func (c *ClientWithResponses) GetInboxTriageSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetInboxTriageSettingsResponse, error) {
+	rsp, err := c.GetInboxTriageSettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetInboxTriageSettingsResponse(rsp)
+}
+
+// SetInboxTriageSettingsWithBodyWithResponse Save owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+func (c *ClientWithResponses) SetInboxTriageSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetInboxTriageSettingsResponse, error) {
+	rsp, err := c.SetInboxTriageSettingsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetInboxTriageSettingsResponse(rsp)
+}
+
+// SetInboxTriageSettingsWithResponse Save owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+func (c *ClientWithResponses) SetInboxTriageSettingsWithResponse(ctx context.Context, body SetInboxTriageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetInboxTriageSettingsResponse, error) {
+	rsp, err := c.SetInboxTriageSettings(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetInboxTriageSettingsResponse(rsp)
+}
+
+// MigrateInboxTriageFiltersWithBodyWithResponse Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+//
+// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+func (c *ClientWithResponses) MigrateInboxTriageFiltersWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MigrateInboxTriageFiltersResponse, error) {
+	rsp, err := c.MigrateInboxTriageFiltersWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMigrateInboxTriageFiltersResponse(rsp)
+}
+
+// MigrateInboxTriageFiltersWithResponse Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+//
+// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+func (c *ClientWithResponses) MigrateInboxTriageFiltersWithResponse(ctx context.Context, body MigrateInboxTriageFiltersJSONRequestBody, reqEditors ...RequestEditorFn) (*MigrateInboxTriageFiltersResponse, error) {
+	rsp, err := c.MigrateInboxTriageFilters(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMigrateInboxTriageFiltersResponse(rsp)
 }
 
 // GetTodoWithResponse A to-do with its history
@@ -70138,6 +71782,162 @@ func ParseTryDecisionResponse(rsp *http.Response) (*TryDecisionResponse, error) 
 	return response, nil
 }
 
+// ParseGetGatewayEgressResponse parses an HTTP response from a GetGatewayEgressWithResponse call
+func ParseGetGatewayEgressResponse(rsp *http.Response) (*GetGatewayEgressResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetGatewayEgressResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayEgress
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseBindAccountEgressResponse parses an HTTP response from a BindAccountEgressWithResponse call
+func ParseBindAccountEgressResponse(rsp *http.Response) (*BindAccountEgressResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BindAccountEgressResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Account
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTestAccountEgressResponse parses an HTTP response from a TestAccountEgressWithResponse call
+func ParseTestAccountEgressResponse(rsp *http.Response) (*TestAccountEgressResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TestAccountEgressResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayEgressTest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetGatewayEgressNodeResponse parses an HTTP response from a SetGatewayEgressNodeWithResponse call
+func ParseSetGatewayEgressNodeResponse(rsp *http.Response) (*SetGatewayEgressNodeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetGatewayEgressNodeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayEgress
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetGatewayEgressProviderResponse parses an HTTP response from a SetGatewayEgressProviderWithResponse call
+func ParseSetGatewayEgressProviderResponse(rsp *http.Response) (*SetGatewayEgressProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetGatewayEgressProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayEgress
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetGatewayAntigravityModeResponse parses an HTTP response from a SetGatewayAntigravityModeWithResponse call
+func ParseSetGatewayAntigravityModeResponse(rsp *http.Response) (*SetGatewayAntigravityModeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetGatewayAntigravityModeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayEgress
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetImagesResponse parses an HTTP response from a GetImagesWithResponse call
 func ParseGetImagesResponse(rsp *http.Response) (*GetImagesResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -71817,6 +73617,105 @@ func ParseGetInboxNeedsYouResponse(rsp *http.Response) (*GetInboxNeedsYouRespons
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest InboxNeedsYou
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetInboxTriageSettingsResponse parses an HTTP response from a GetInboxTriageSettingsWithResponse call
+func ParseGetInboxTriageSettingsResponse(rsp *http.Response) (*GetInboxTriageSettingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetInboxTriageSettingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InboxTriageSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetInboxTriageSettingsResponse parses an HTTP response from a SetInboxTriageSettingsWithResponse call
+func ParseSetInboxTriageSettingsResponse(rsp *http.Response) (*SetInboxTriageSettingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetInboxTriageSettingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InboxTriageSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseMigrateInboxTriageFiltersResponse parses an HTTP response from a MigrateInboxTriageFiltersWithResponse call
+func ParseMigrateInboxTriageFiltersResponse(rsp *http.Response) (*MigrateInboxTriageFiltersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &MigrateInboxTriageFiltersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InboxTriageMigrated
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -77982,6 +79881,24 @@ type ServerInterface interface {
 	// TryDecision Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
 	// (POST /gateway/decisions/try)
 	TryDecision(w http.ResponseWriter, r *http.Request)
+	// GetGatewayEgress The node egress pool's switches, nodes and account bindings (issue
+	// (GET /gateway/egress)
+	GetGatewayEgress(w http.ResponseWriter, r *http.Request)
+	// BindAccountEgress Fix the node one account leaves through, or return it to automatic (issue
+	// (PUT /gateway/egress/accounts/{account_id})
+	BindAccountEgress(w http.ResponseWriter, r *http.Request, accountId AccountID)
+	// TestAccountEgress The address a provider would see for this account, asked through its node (issue
+	// (POST /gateway/egress/accounts/{account_id}/test)
+	TestAccountEgress(w http.ResponseWriter, r *http.Request, accountId AccountID)
+	// SetGatewayEgressNode Leave one node in or out of the egress pool (issue
+	// (PUT /gateway/egress/nodes/{node_id})
+	SetGatewayEgressNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
+	// SetGatewayEgressProvider Turn one provider's egress pool on or off (issue
+	// (PUT /gateway/egress/providers/{provider})
+	SetGatewayEgressProvider(w http.ResponseWriter, r *http.Request, provider string)
+	// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	// (PUT /gateway/egress/providers/{provider}/antigravity-mode)
+	SetGatewayAntigravityMode(w http.ResponseWriter, r *http.Request, provider string)
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	// (GET /gateway/images)
 	GetImages(w http.ResponseWriter, r *http.Request)
@@ -78135,6 +80052,15 @@ type ServerInterface interface {
 	// GetInboxNeedsYou How many things in the Inbox need the owner now, for the sidebar
 	// (GET /inbox/needs-you)
 	GetInboxNeedsYou(w http.ResponseWriter, r *http.Request)
+	// GetInboxTriageSettings Owner filter settings for the secretary triage Go pre-check; only the owner
+	// (GET /inbox/settings)
+	GetInboxTriageSettings(w http.ResponseWriter, r *http.Request)
+	// SetInboxTriageSettings Save owner filter settings for the secretary triage Go pre-check; only the owner
+	// (PUT /inbox/settings)
+	SetInboxTriageSettings(w http.ResponseWriter, r *http.Request)
+	// MigrateInboxTriageFilters Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	// (POST /inbox/settings/migrate)
+	MigrateInboxTriageFilters(w http.ResponseWriter, r *http.Request)
 	// GetTodo A to-do with its history
 	// (GET /inbox/{todo_id})
 	GetTodo(w http.ResponseWriter, r *http.Request, todoId TodoID)
@@ -82245,6 +84171,150 @@ func (siw *ServerInterfaceWrapper) TryDecision(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetGatewayEgress operation middleware
+func (siw *ServerInterfaceWrapper) GetGatewayEgress(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGatewayEgress(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BindAccountEgress operation middleware
+func (siw *ServerInterfaceWrapper) BindAccountEgress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account_id" -------------
+	var accountId AccountID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account_id", r.PathValue("account_id"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BindAccountEgress(w, r, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestAccountEgress operation middleware
+func (siw *ServerInterfaceWrapper) TestAccountEgress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account_id" -------------
+	var accountId AccountID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account_id", r.PathValue("account_id"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestAccountEgress(w, r, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetGatewayEgressNode operation middleware
+func (siw *ServerInterfaceWrapper) SetGatewayEgressNode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "node_id" -------------
+	var nodeId NodeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "node_id", r.PathValue("node_id"), &nodeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "node_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetGatewayEgressNode(w, r, nodeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetGatewayEgressProvider operation middleware
+func (siw *ServerInterfaceWrapper) SetGatewayEgressProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetGatewayEgressProvider(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetGatewayAntigravityMode operation middleware
+func (siw *ServerInterfaceWrapper) SetGatewayAntigravityMode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetGatewayAntigravityMode(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetImages operation middleware
 func (siw *ServerInterfaceWrapper) GetImages(w http.ResponseWriter, r *http.Request) {
 
@@ -83764,6 +85834,48 @@ func (siw *ServerInterfaceWrapper) GetInboxNeedsYou(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetInboxNeedsYou(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetInboxTriageSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetInboxTriageSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetInboxTriageSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetInboxTriageSettings operation middleware
+func (siw *ServerInterfaceWrapper) SetInboxTriageSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetInboxTriageSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MigrateInboxTriageFilters operation middleware
+func (siw *ServerInterfaceWrapper) MigrateInboxTriageFilters(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MigrateInboxTriageFilters(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -89631,6 +91743,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/back", wrapper.EndAccountUsageLimit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/models", wrapper.ListGatewayModels)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}/attributes", wrapper.SetGatewayModelAttributes)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/egress", wrapper.GetGatewayEgress)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/providers/{provider}", wrapper.SetGatewayEgressProvider)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/providers/{provider}/antigravity-mode", wrapper.SetGatewayAntigravityMode)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/nodes/{node_id}", wrapper.SetGatewayEgressNode)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/accounts/{account_id}", wrapper.BindAccountEgress)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/egress/accounts/{account_id}/test", wrapper.TestAccountEgress)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys", wrapper.ListGatewayKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/keys", wrapper.CreateGatewayKey)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateway/keys/{key_id}", wrapper.RevokeGatewayKey)
@@ -89819,6 +91937,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inbox", wrapper.CreateTodo)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inbox/needs-you", wrapper.GetInboxNeedsYou)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inbox/chat-sources", wrapper.ListInboxChatSources)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inbox/settings", wrapper.GetInboxTriageSettings)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/inbox/settings", wrapper.SetInboxTriageSettings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inbox/settings/migrate", wrapper.MigrateInboxTriageFilters)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inbox/chat-sources/moves", wrapper.MoveInboxDropChats)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inbox/chat-sources/{integration}/{label}", wrapper.ListInboxChats)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inbox/chat-sources/{integration}/{label}/bulk", wrapper.SetInboxChatsBulk)
@@ -94451,6 +96572,141 @@ func (response TryDecisiondefaultJSONResponse) VisitTryDecisionResponse(w http.R
 	return err
 }
 
+type GetGatewayEgressRequestObject struct {
+}
+
+type GetGatewayEgressResponseObject interface {
+	VisitGetGatewayEgressResponse(w http.ResponseWriter) error
+}
+
+type GetGatewayEgress200JSONResponse GatewayEgress
+
+func (response GetGatewayEgress200JSONResponse) VisitGetGatewayEgressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BindAccountEgressRequestObject struct {
+	AccountId AccountID `json:"account_id"`
+	Body      *BindAccountEgressJSONRequestBody
+}
+
+type BindAccountEgressResponseObject interface {
+	VisitBindAccountEgressResponse(w http.ResponseWriter) error
+}
+
+type BindAccountEgress200JSONResponse Account
+
+func (response BindAccountEgress200JSONResponse) VisitBindAccountEgressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestAccountEgressRequestObject struct {
+	AccountId AccountID `json:"account_id"`
+}
+
+type TestAccountEgressResponseObject interface {
+	VisitTestAccountEgressResponse(w http.ResponseWriter) error
+}
+
+type TestAccountEgress200JSONResponse GatewayEgressTest
+
+func (response TestAccountEgress200JSONResponse) VisitTestAccountEgressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetGatewayEgressNodeRequestObject struct {
+	NodeId NodeID `json:"node_id"`
+	Body   *SetGatewayEgressNodeJSONRequestBody
+}
+
+type SetGatewayEgressNodeResponseObject interface {
+	VisitSetGatewayEgressNodeResponse(w http.ResponseWriter) error
+}
+
+type SetGatewayEgressNode200JSONResponse GatewayEgress
+
+func (response SetGatewayEgressNode200JSONResponse) VisitSetGatewayEgressNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetGatewayEgressProviderRequestObject struct {
+	Provider string `json:"provider"`
+	Body     *SetGatewayEgressProviderJSONRequestBody
+}
+
+type SetGatewayEgressProviderResponseObject interface {
+	VisitSetGatewayEgressProviderResponse(w http.ResponseWriter) error
+}
+
+type SetGatewayEgressProvider200JSONResponse GatewayEgress
+
+func (response SetGatewayEgressProvider200JSONResponse) VisitSetGatewayEgressProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetGatewayAntigravityModeRequestObject struct {
+	Provider string `json:"provider"`
+	Body     *SetGatewayAntigravityModeJSONRequestBody
+}
+
+type SetGatewayAntigravityModeResponseObject interface {
+	VisitSetGatewayAntigravityModeResponse(w http.ResponseWriter) error
+}
+
+type SetGatewayAntigravityMode200JSONResponse GatewayEgress
+
+func (response SetGatewayAntigravityMode200JSONResponse) VisitSetGatewayAntigravityModeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetImagesRequestObject struct {
 }
 
@@ -96452,6 +98708,122 @@ type GetInboxNeedsYoudefaultJSONResponse struct {
 }
 
 func (response GetInboxNeedsYoudefaultJSONResponse) VisitGetInboxNeedsYouResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetInboxTriageSettingsRequestObject struct {
+}
+
+type GetInboxTriageSettingsResponseObject interface {
+	VisitGetInboxTriageSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetInboxTriageSettings200JSONResponse InboxTriageSettings
+
+func (response GetInboxTriageSettings200JSONResponse) VisitGetInboxTriageSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetInboxTriageSettingsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetInboxTriageSettingsdefaultJSONResponse) VisitGetInboxTriageSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInboxTriageSettingsRequestObject struct {
+	Body *SetInboxTriageSettingsJSONRequestBody
+}
+
+type SetInboxTriageSettingsResponseObject interface {
+	VisitSetInboxTriageSettingsResponse(w http.ResponseWriter) error
+}
+
+type SetInboxTriageSettings200JSONResponse InboxTriageSettings
+
+func (response SetInboxTriageSettings200JSONResponse) VisitSetInboxTriageSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInboxTriageSettingsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetInboxTriageSettingsdefaultJSONResponse) VisitSetInboxTriageSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MigrateInboxTriageFiltersRequestObject struct {
+	Body *MigrateInboxTriageFiltersJSONRequestBody
+}
+
+type MigrateInboxTriageFiltersResponseObject interface {
+	VisitMigrateInboxTriageFiltersResponse(w http.ResponseWriter) error
+}
+
+type MigrateInboxTriageFilters200JSONResponse InboxTriageMigrated
+
+func (response MigrateInboxTriageFilters200JSONResponse) VisitMigrateInboxTriageFiltersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MigrateInboxTriageFiltersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response MigrateInboxTriageFiltersdefaultJSONResponse) VisitMigrateInboxTriageFiltersResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -103943,6 +106315,24 @@ type StrictServerInterface interface {
 	// TryDecision Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
 	// (POST /gateway/decisions/try)
 	TryDecision(ctx context.Context, request TryDecisionRequestObject) (TryDecisionResponseObject, error)
+	// GetGatewayEgress The node egress pool's switches, nodes and account bindings (issue
+	// (GET /gateway/egress)
+	GetGatewayEgress(ctx context.Context, request GetGatewayEgressRequestObject) (GetGatewayEgressResponseObject, error)
+	// BindAccountEgress Fix the node one account leaves through, or return it to automatic (issue
+	// (PUT /gateway/egress/accounts/{account_id})
+	BindAccountEgress(ctx context.Context, request BindAccountEgressRequestObject) (BindAccountEgressResponseObject, error)
+	// TestAccountEgress The address a provider would see for this account, asked through its node (issue
+	// (POST /gateway/egress/accounts/{account_id}/test)
+	TestAccountEgress(ctx context.Context, request TestAccountEgressRequestObject) (TestAccountEgressResponseObject, error)
+	// SetGatewayEgressNode Leave one node in or out of the egress pool (issue
+	// (PUT /gateway/egress/nodes/{node_id})
+	SetGatewayEgressNode(ctx context.Context, request SetGatewayEgressNodeRequestObject) (SetGatewayEgressNodeResponseObject, error)
+	// SetGatewayEgressProvider Turn one provider's egress pool on or off (issue
+	// (PUT /gateway/egress/providers/{provider})
+	SetGatewayEgressProvider(ctx context.Context, request SetGatewayEgressProviderRequestObject) (SetGatewayEgressProviderResponseObject, error)
+	// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	// (PUT /gateway/egress/providers/{provider}/antigravity-mode)
+	SetGatewayAntigravityMode(ctx context.Context, request SetGatewayAntigravityModeRequestObject) (SetGatewayAntigravityModeResponseObject, error)
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	// (GET /gateway/images)
 	GetImages(ctx context.Context, request GetImagesRequestObject) (GetImagesResponseObject, error)
@@ -104096,6 +106486,15 @@ type StrictServerInterface interface {
 	// GetInboxNeedsYou How many things in the Inbox need the owner now, for the sidebar
 	// (GET /inbox/needs-you)
 	GetInboxNeedsYou(ctx context.Context, request GetInboxNeedsYouRequestObject) (GetInboxNeedsYouResponseObject, error)
+	// GetInboxTriageSettings Owner filter settings for the secretary triage Go pre-check; only the owner
+	// (GET /inbox/settings)
+	GetInboxTriageSettings(ctx context.Context, request GetInboxTriageSettingsRequestObject) (GetInboxTriageSettingsResponseObject, error)
+	// SetInboxTriageSettings Save owner filter settings for the secretary triage Go pre-check; only the owner
+	// (PUT /inbox/settings)
+	SetInboxTriageSettings(ctx context.Context, request SetInboxTriageSettingsRequestObject) (SetInboxTriageSettingsResponseObject, error)
+	// MigrateInboxTriageFilters Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	// (POST /inbox/settings/migrate)
+	MigrateInboxTriageFilters(ctx context.Context, request MigrateInboxTriageFiltersRequestObject) (MigrateInboxTriageFiltersResponseObject, error)
 	// GetTodo A to-do with its history
 	// (GET /inbox/{todo_id})
 	GetTodo(ctx context.Context, request GetTodoRequestObject) (GetTodoResponseObject, error)
@@ -107970,6 +110369,188 @@ func (sh *strictHandler) TryDecision(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// GetGatewayEgress operation middleware
+func (sh *strictHandler) GetGatewayEgress(w http.ResponseWriter, r *http.Request) {
+	var request GetGatewayEgressRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetGatewayEgress(ctx, request.(GetGatewayEgressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGatewayEgress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGatewayEgressResponseObject); ok {
+		if err := validResponse.VisitGetGatewayEgressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BindAccountEgress operation middleware
+func (sh *strictHandler) BindAccountEgress(w http.ResponseWriter, r *http.Request, accountId AccountID) {
+	var request BindAccountEgressRequestObject
+
+	request.AccountId = accountId
+
+	var body BindAccountEgressJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.BindAccountEgress(ctx, request.(BindAccountEgressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BindAccountEgress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BindAccountEgressResponseObject); ok {
+		if err := validResponse.VisitBindAccountEgressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestAccountEgress operation middleware
+func (sh *strictHandler) TestAccountEgress(w http.ResponseWriter, r *http.Request, accountId AccountID) {
+	var request TestAccountEgressRequestObject
+
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TestAccountEgress(ctx, request.(TestAccountEgressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestAccountEgress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestAccountEgressResponseObject); ok {
+		if err := validResponse.VisitTestAccountEgressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetGatewayEgressNode operation middleware
+func (sh *strictHandler) SetGatewayEgressNode(w http.ResponseWriter, r *http.Request, nodeId NodeID) {
+	var request SetGatewayEgressNodeRequestObject
+
+	request.NodeId = nodeId
+
+	var body SetGatewayEgressNodeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetGatewayEgressNode(ctx, request.(SetGatewayEgressNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetGatewayEgressNode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetGatewayEgressNodeResponseObject); ok {
+		if err := validResponse.VisitSetGatewayEgressNodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetGatewayEgressProvider operation middleware
+func (sh *strictHandler) SetGatewayEgressProvider(w http.ResponseWriter, r *http.Request, provider string) {
+	var request SetGatewayEgressProviderRequestObject
+
+	request.Provider = provider
+
+	var body SetGatewayEgressProviderJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetGatewayEgressProvider(ctx, request.(SetGatewayEgressProviderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetGatewayEgressProvider")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetGatewayEgressProviderResponseObject); ok {
+		if err := validResponse.VisitSetGatewayEgressProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetGatewayAntigravityMode operation middleware
+func (sh *strictHandler) SetGatewayAntigravityMode(w http.ResponseWriter, r *http.Request, provider string) {
+	var request SetGatewayAntigravityModeRequestObject
+
+	request.Provider = provider
+
+	var body SetGatewayAntigravityModeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetGatewayAntigravityMode(ctx, request.(SetGatewayAntigravityModeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetGatewayAntigravityMode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetGatewayAntigravityModeResponseObject); ok {
+		if err := validResponse.VisitSetGatewayAntigravityModeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetImages operation middleware
 func (sh *strictHandler) GetImages(w http.ResponseWriter, r *http.Request) {
 	var request GetImagesRequestObject
@@ -109440,6 +112021,92 @@ func (sh *strictHandler) GetInboxNeedsYou(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetInboxNeedsYouResponseObject); ok {
 		if err := validResponse.VisitGetInboxNeedsYouResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetInboxTriageSettings operation middleware
+func (sh *strictHandler) GetInboxTriageSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetInboxTriageSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetInboxTriageSettings(ctx, request.(GetInboxTriageSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetInboxTriageSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetInboxTriageSettingsResponseObject); ok {
+		if err := validResponse.VisitGetInboxTriageSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetInboxTriageSettings operation middleware
+func (sh *strictHandler) SetInboxTriageSettings(w http.ResponseWriter, r *http.Request) {
+	var request SetInboxTriageSettingsRequestObject
+
+	var body SetInboxTriageSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetInboxTriageSettings(ctx, request.(SetInboxTriageSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetInboxTriageSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetInboxTriageSettingsResponseObject); ok {
+		if err := validResponse.VisitSetInboxTriageSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MigrateInboxTriageFilters operation middleware
+func (sh *strictHandler) MigrateInboxTriageFilters(w http.ResponseWriter, r *http.Request) {
+	var request MigrateInboxTriageFiltersRequestObject
+
+	var body MigrateInboxTriageFiltersJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.MigrateInboxTriageFilters(ctx, request.(MigrateInboxTriageFiltersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MigrateInboxTriageFilters")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MigrateInboxTriageFiltersResponseObject); ok {
+		if err := validResponse.VisitMigrateInboxTriageFiltersResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

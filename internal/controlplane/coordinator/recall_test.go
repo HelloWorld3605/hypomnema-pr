@@ -70,8 +70,8 @@ func TestAnOwnersCommentOnAnItemRecallsTheBotsMainChat(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	td, err = svc.Inbox().Hand(ctx, inboxstore.Change{Actor: inboxOwner, ID: td.ID, Revision: td.Revision}, vmap.ID,
-		"Look at its numbers this week.")
+	td, err = svc.Inbox().HandWith(ctx, inboxstore.Change{Actor: inboxOwner, ID: td.ID, Revision: td.Revision}, vmap.ID,
+		inboxstore.HandInput{Prompt: "Look at its numbers this week."})
 	require.NoError(t, err)
 	require.NotEmpty(t, td.Chat)
 
@@ -85,7 +85,8 @@ func TestAnOwnersCommentOnAnItemRecallsTheBotsMainChat(t *testing.T) {
 	assert.Contains(t, handed, "<owner_prompt>\nLook at its numbers this week.\n</owner_prompt>",
 		"the wake-up follows the block")
 
-	_, err = svc.Inbox().Comment(ctx, inboxOwner, td.ID, "Does the revenue dashboard count refunds too?")
+	_, err = svc.Inbox().CommentWith(ctx, inboxOwner, td.ID,
+		"Does the revenue dashboard count refunds too?", inboxstore.Attached{})
 	require.NoError(t, err)
 
 	commented := next()

@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router"
 import { ArrowRight, ChevronRight, UsersRound } from "lucide-react"
 import { useMemo, type ReactNode } from "react"
 
+import type { Chat } from "@/api/generated/types.gen"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
@@ -28,7 +29,6 @@ import {
   teamMapSnapshot,
   type OwnerQuestion,
   type TeamBot,
-  type TeamMapEdge,
 } from "./team-map"
 
 // TeamScreen is the Team page (issue #262), adapted from OpenMausBot's TeamMapPage (Apache License 2.0, Copyright
@@ -52,7 +52,6 @@ export function TeamScreen({
   const pending = usePending()
   const machines = useMachines()
   const { cards } = useWork()
-  const now = useNow()
 
   const list = useMemo(() => bots.data ?? [], [bots.data])
   const chatList = useMemo(() => chats.data ?? [], [chats.data])
@@ -67,13 +66,14 @@ export function TeamScreen({
   const names = useMemo(() => list.map((b) => b.id), [list])
   const links = useMemo(() => teamLinks(work, names), [work, names])
   const questions = useMemo(() => ownerQuestions(cards), [cards])
-  const reviews = cards.filter(
-    (card) =>
-      card.run.review_stall?.waiting_for_owner && card.run.review_stall.task_id === card.task.id,
-  )
-  const edges = useMemo(
-    () => buildTeamMapEdges(names, teamMapSnapshot(cards, chatList, now)),
-    [names, cards, chatList, now],
+  const reviews = useMemo(
+    () =>
+      cards.filter(
+        (card) =>
+          card.run.review_stall?.waiting_for_owner &&
+          card.run.review_stall.task_id === card.task.id,
+      ),
+    [cards],
   )
   const selected = useMemo(() => {
     if (!task) return undefined
@@ -136,16 +136,16 @@ export function TeamScreen({
               machines={work}
               links={links}
               selected={selected}
-              now={now}
               onOpenBot={openBot}
               onOpenTask={onOpenTask}
             />
           </div>
           <Handoffs
+            names={names}
+            cards={cards}
+            chats={chatList}
             questions={questions}
             reviews={reviews}
-            edges={edges}
-            now={now}
             onOpen={openWork}
             onOpenReview={onOpenTask}
           />
@@ -155,22 +155,32 @@ export function TeamScreen({
   )
 }
 
+const edgeRefreshMs = 30_000
+
 // Handoffs is OpenMausBot's "Who hands work to whom": the questions to the owner, then a row a Bot and agent pair.
 function Handoffs({
+  names,
+  cards,
+  chats,
   questions,
   reviews,
-  edges,
-  now,
   onOpen,
   onOpenReview,
 }: {
+  names: string[]
+  cards: Card[]
+  chats: Chat[]
   questions: OwnerQuestion[]
   reviews: Card[]
-  edges: TeamMapEdge[]
-  now: number
   onOpen: (chatId: string | undefined, taskId: string) => void
   onOpenReview: (taskId: string) => void
 }) {
+  // Completed handoffs expire after 24 h; a coarse tick keeps the cutoff fresh without re-rendering TeamScreen.
+  const snapshotNow = useNow(cards.length > 0, edgeRefreshMs)
+  const edges = useMemo(
+    () => buildTeamMapEdges(names, teamMapSnapshot(cards, chats, snapshotNow)),
+    [names, cards, chats, snapshotNow],
+  )
   const count = questions.length + reviews.length + edges.length
   if (count === 0) return null
 
@@ -234,13 +244,17 @@ function Handoffs({
             }
             onOpen={() => onOpen(edge.chatId, edge.taskId)}
             trailing={
-              edge.state === "running"
-                ? edge.since
-                  ? elapsed(edge.since, now)
-                  : "–"
-                : edge.state === "connected" && edge.lastAt
-                  ? since(new Date(edge.lastAt).toISOString(), now)
-                  : "–"
+              edge.state === "running" ? (
+                edge.since ? (
+                  <EdgeElapsed from={edge.since} />
+                ) : (
+                  "–"
+                )
+              ) : edge.state === "connected" && edge.lastAt ? (
+                <EdgeSince at={edge.lastAt} />
+              ) : (
+                "–"
+              )
             }
           >
             <span className="shrink-0 font-medium">{edge.sourceBot}</span>
@@ -253,6 +267,18 @@ function Handoffs({
       </ul>
     </details>
   )
+}
+
+function EdgeElapsed({ from }: { from: string }) {
+  const now = useNow()
+
+  return <>{elapsed(from, now)}</>
+}
+
+function EdgeSince({ at }: { at: number }) {
+  const now = useNow(true, edgeRefreshMs)
+
+  return <>{since(new Date(at).toISOString(), now)}</>
 }
 
 // Row is a line of the list that opens what it is about; it is its own design, as a row that opens

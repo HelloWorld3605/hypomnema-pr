@@ -32,16 +32,18 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
-// The four CLIs, as nodes name them.
+// The CLIs, as nodes name them. agy is the official Antigravity CLI, which runs the model gateway's Antigravity
+// turns on the nodes (issue #1867), not workers.
 const (
 	Claude   = "claude"
 	Codex    = "codex"
 	Omp      = "omp"
 	Opencode = "opencode"
+	Agy      = "agy"
 )
 
 // Names are the CLIs the fleet keeps, in the order a node is told them.
-func Names() []string { return []string{Claude, Codex, Omp, Opencode} }
+func Names() []string { return []string{Claude, Codex, Omp, Opencode, Agy} }
 
 var (
 	// ErrInvalid is a choice this package refuses.
@@ -68,6 +70,8 @@ type Endpoints struct {
 	GitHubAPI string
 	// NPM is npm's registry, for opencode's packages.
 	NPM string
+	// Agy is the Antigravity CLI's release server: <Agy>/manifests/<platform>.json, as its installer reads it.
+	Agy string
 }
 
 func (e Endpoints) withDefaults() Endpoints {
@@ -81,6 +85,10 @@ func (e Endpoints) withDefaults() Endpoints {
 
 	if e.NPM == "" {
 		e.NPM = "https://registry.npmjs.org"
+	}
+
+	if e.Agy == "" {
+		e.Agy = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
 	}
 
 	return e
@@ -138,7 +146,7 @@ func New(cfg Config) *Service {
 		s.logger = slog.New(slog.DiscardHandler)
 	}
 
-	s.lookups = map[string]lookup{Claude: s.claude, Codex: s.codex, Omp: s.omp, Opencode: s.opencode}
+	s.lookups = map[string]lookup{Claude: s.claude, Codex: s.codex, Omp: s.omp, Opencode: s.opencode, Agy: s.agy}
 
 	return s
 }

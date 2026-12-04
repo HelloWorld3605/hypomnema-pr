@@ -105,6 +105,24 @@ func (s *Service) ListEvents(ctx context.Context, after int64, f EventFilter, li
 	return page, nil
 }
 
+// Topic names a commit domain for topic-scoped wake-ups (Coder's in-memory
+// pubsub, coderd/database/pubsub/pubsub_memory.go:30-87).
+type Topic string
+
+// Wake-up topics.
+const (
+	TopicOrchestration Topic = "orchestration"
+	TopicUsers         Topic = "users"
+	TopicMemories      Topic = "memories"
+	TopicChannels      Topic = "channels"
+	TopicRoutines      Topic = "routines"
+	TopicMeetings      Topic = "meetings"
+	TopicGitHub        Topic = "github"
+	TopicInbox         Topic = "inbox"
+	TopicProfiles      Topic = "profiles"
+	TopicAlerting      Topic = "alerting"
+)
+
 // Subscribe returns a channel that is signaled after commits that changed a
 // row, until ctx ends; a commit that wrote nothing signals no one (issue
 // #586). A signal carries no data and may stand for several commits, or for
@@ -114,25 +132,60 @@ func (s *Service) Subscribe(ctx context.Context) <-chan struct{} {
 	return s.notify.subscribe(ctx)
 }
 
-// notifier fans a wake-up signal out to subscribers.
-type notifier struct {
-	mu   sync.Mutex
-	subs map[chan struct{}]struct{}
+// SubscribeTopics returns a channel that is signaled only after commits to one
+// of the named topics, until ctx ends. With no topics it behaves like Subscribe.
+func (s *Service) SubscribeTopics(ctx context.Context, topics ...Topic) <-chan struct{} {
+	return s.notify.subscribe(ctx, topics...)
 }
 
-func newNotifier() *notifier { return &notifier{subs: map[chan struct{}]struct{}{}} }
+// notifier fans wake-up signals out to wildcard and topic-scoped subscribers
+// (From Coder coderd/database/pubsub/pubsub_memory.go:30-87).
+type notifier struct {
+	mu     sync.RWMutex
+	all    map[chan struct{}]struct{}
+	topics map[Topic]map[chan struct{}]struct{}
+}
 
-func (n *notifier) subscribe(ctx context.Context) <-chan struct{} {
+func newNotifier() *notifier {
+	return &notifier{
+		all:    map[chan struct{}]struct{}{},
+		topics: map[Topic]map[chan struct{}]struct{}{},
+	}
+}
+
+func (n *notifier) subscribe(ctx context.Context, topics ...Topic) <-chan struct{} {
 	c := make(chan struct{}, 1)
 
 	n.mu.Lock()
-	n.subs[c] = struct{}{}
+	if len(topics) == 0 {
+		n.all[c] = struct{}{}
+	} else {
+		for _, t := range topics {
+			subs := n.topics[t]
+			if subs == nil {
+				subs = map[chan struct{}]struct{}{}
+				n.topics[t] = subs
+			}
+
+			subs[c] = struct{}{}
+		}
+	}
 	n.mu.Unlock()
 
 	go func() {
 		<-ctx.Done()
 		n.mu.Lock()
-		delete(n.subs, c)
+		if len(topics) == 0 {
+			delete(n.all, c)
+		} else {
+			for _, t := range topics {
+				subs := n.topics[t]
+				delete(subs, c)
+				if len(subs) == 0 {
+					delete(n.topics, t)
+				}
+			}
+		}
 		close(c)
 		n.mu.Unlock()
 	}()
@@ -140,11 +193,23 @@ func (n *notifier) subscribe(ctx context.Context) <-chan struct{} {
 	return c
 }
 
-func (n *notifier) signal() {
-	n.mu.Lock()
-	defer n.mu.Unlock()
+// publish wakes all wildcard subscribers and any subscriber registered for topic.
+func (n *notifier) publish(topic Topic) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
 
-	for c := range n.subs {
+	signalAll(n.all)
+	signalAll(n.topics[topic])
+}
+
+// signalFor returns a zero-argument callback that publishes topic, for
+// storeutil.Write and domain stores.
+func (n *notifier) signalFor(topic Topic) func() {
+	return func() { n.publish(topic) }
+}
+
+func signalAll(subs map[chan struct{}]struct{}) {
+	for c := range subs {
 		select {
 		case c <- struct{}{}:
 		default:

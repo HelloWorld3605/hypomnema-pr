@@ -23,25 +23,31 @@ import (
 //     refresh token known dead as refused_credential_revoked. A refresh that works, or fails for another cause (an
 //     invalid scope, an account on hold, the endpoint out of reach), keeps the rest it had (sub2api rests an OAuth 401
 //     that a refresh may fix, ratelimit_service.go:483-538);
-//   - a disabled organization: a 403 permission_error whose code is organization_disabled (read where Claude Code
-//     reads it: error.details.error_code, error.error_code, error.code) or whose words say "organization has been
-//     disabled" (Claude Code's isOrganizationDisabled; sub2api ratelimit_service.go:435-439).
+//   - a disabled organization or OAuth disallowed for the organization: a 403 permission_error whose code is
+//     organization_disabled or oauth_not_allowed_for_organization (read where Claude Code reads it:
+//     error.details.error_code, error.error_code, error.code) or whose words say "organization has been disabled"
+//     (Claude Code's isOrganizationDisabled; sub2api ratelimit_service.go:435-439) or "not allowed for this
+//     organization" (issue #1915; OpenClaw src/agents/failover/message-patterns.ts:90-97 classifies "not allowed for
+//     this organization" as auth_permanent; OmniRoute open-sse/services/usage/claude.ts:404-416 reads
+//     oauth_not_allowed_for_organization as refusing every OAuth call for the account; sub2api
+//     ratelimit_service.go:571-583,1015-1059 disables Anthropic accounts on 403).
 //
 // The account is taken off only while the token set refused is still its current one (orchestration.TakeAccountOff):
 // a 401 that comes back after the owner signed it in again records nothing.
 //
-// Everything else rests as before (claudeCool): another 401 or 403, such as an organization's policy refusing OAuth
-// (oauth_not_allowed_for_organization), a 429 and any server error. 9router-go reads every 401 and 403 as one
-// credential failure that rests (internal/errclass/classify.go classifyType, classifyStatus): nothing there tells an
-// account gone, so this stays Claude's.
+// Everything else rests as before (claudeCool): another 401 or 403, a 429 and any server error. 9router-go reads
+// every 401 and 403 as one credential failure that rests (internal/errclass/classify.go classifyType, classifyStatus):
+// nothing there tells an account gone, so this stays Claude's.
 
 // claudeRevokedText is how Anthropic's message for a revoked token starts.
 var claudeRevokedText = regexp.MustCompile(`^OAuth (?:access )?token has been revoked\b`)
 
-// claudeOrgDisabledText and claudeOrgDisabledCode say an organization was disabled.
+// claudeOrgDisabled* and claudeOAuthNotAllowed* say an organization was disabled or refuses OAuth for this account.
 const (
-	claudeOrgDisabledText = "organization has been disabled"
-	claudeOrgDisabledCode = "organization_disabled"
+	claudeOrgDisabledText     = "organization has been disabled"
+	claudeOrgDisabledCode     = "organization_disabled"
+	claudeOAuthNotAllowedText = "not allowed for this organization"
+	claudeOAuthNotAllowedCode = "oauth_not_allowed_for_organization"
 )
 
 // claudeRefusedForGood reports whether an answer of Anthropic's refuses its account for good, and its code and short
@@ -85,7 +91,10 @@ func claudeRefusedForGood(status int, body []byte, stood bool) (string, bool) {
 
 		return reason, stood && auth && claudeRevokedText.MatchString(message)
 	case http.StatusForbidden:
-		disabled := code == claudeOrgDisabledCode || strings.Contains(strings.ToLower(message), claudeOrgDisabledText)
+		lower := strings.ToLower(message)
+		disabled := code == claudeOrgDisabledCode || code == claudeOAuthNotAllowedCode ||
+			strings.Contains(lower, claudeOrgDisabledText) ||
+			strings.Contains(lower, claudeOAuthNotAllowedText)
 
 		return reason, e.Type == "permission_error" && disabled
 	default:

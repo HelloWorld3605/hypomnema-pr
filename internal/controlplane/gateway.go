@@ -33,6 +33,9 @@ const gatewayUsage = "gateway models apply FILE | gateway models list | gateway 
 	"[--accounts a,b|*] [--search-order codex,claude,exa|settings] | " +
 	"gateway keys show-value <key id> | " +
 	"gateway antigravity-rewrites list | gateway antigravity-rewrites set FILE | " +
+	"gateway egress list | gateway egress on|off <provider> | gateway egress node on|off <node> | " +
+	"gateway egress bind <account> <node|auto> | gateway antigravity-mode list | " +
+	"gateway antigravity-mode <provider> agy|direct | " +
 	"gateway usage [--limit N] | gateway usage --by provider|account [--period 24h|7d|30d|90d|12m]"
 
 // gatewaySecrets gives the gateway a provider's key from the vault. A
@@ -153,6 +156,12 @@ func (g gatewayAccounts) UsedUpUntil(ctx context.Context, accountID, model strin
 	return g.subs.UsedUpUntil(ctx, accountID, model)
 }
 
+// QuotaCutoffUntil says until when a window of a model's Antigravity group is at or below the quota cutoff, two
+// percent left (issue #1841, OmniRoute's quotaPreflight.ts).
+func (g gatewayAccounts) QuotaCutoffUntil(ctx context.Context, accountID, model string) time.Time {
+	return g.subs.QuotaCutoffUntil(ctx, accountID, model)
+}
+
 func (g gatewayAccounts) NoteQuota(accountID string, left float64) {
 	g.subs.NoteQuota(accountID, left)
 }
@@ -240,10 +249,20 @@ func (g gatewayAccounts) Verified(ctx context.Context, token modelgateway.Accoun
 	return g.subs.Verified(ctx, subsToken(token))
 }
 
+// Appeal keeps the link Google gave to appeal an account it suspended for its terms (issue #1841).
+func (g gatewayAccounts) Appeal(ctx context.Context, token modelgateway.AccountToken, url string) error {
+	return g.subs.Appeal(ctx, subsToken(token), url)
+}
+
+// AppealCleared forgets that link once a call works under the account (issue #1841).
+func (g gatewayAccounts) AppealCleared(ctx context.Context, token modelgateway.AccountToken) error {
+	return g.subs.AppealCleared(ctx, subsToken(token))
+}
+
 func subsToken(token modelgateway.AccountToken) subscription.Token {
 	return subscription.Token{
 		AccountID: token.AccountID, ExternalID: token.ExternalID, Version: token.Version,
-		VerificationRetry: token.VerificationRetry,
+		VerificationRetry: token.VerificationRetry, AppealURL: token.AppealURL,
 	}
 }
 
@@ -273,9 +292,9 @@ func accountToken(t subscription.Token, err error) (modelgateway.AccountToken, e
 	}
 
 	return modelgateway.AccountToken{
-		AccountID: t.AccountID, ExternalID: t.ExternalID, AccessToken: t.AccessToken, Project: t.Project,
+		AccountID: t.AccountID, Runtime: t.Runtime, ExternalID: t.ExternalID, AccessToken: t.AccessToken, Project: t.Project,
 		Plan: t.Plan, Version: t.Version, Verifying: t.Verifying,
-		VerificationRetry: t.VerificationRetry,
+		VerificationRetry: t.VerificationRetry, AppealURL: t.AppealURL,
 	}, nil
 }
 
@@ -337,7 +356,7 @@ func gatewayServedLimits(
 			return free.ServedLimits(ctx, upstream)
 		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderOpenCodeGo,
 			profilestore.ProviderQoder:
-			runtime, _ := subscription.ProviderRuntime(kind)
+			runtime, _ := profilestore.SubscriptionRuntime(kind)
 
 			return subs.ServedLimits(keyAccounts(listDeadline(ctx)), runtime, upstream)
 		default:
@@ -354,7 +373,7 @@ func gatewayServedWire(subs servedWires) func(ctx context.Context, kind, upstrea
 			return "", false
 		}
 
-		runtime, _ := subscription.ProviderRuntime(kind)
+		runtime, _ := profilestore.SubscriptionRuntime(kind)
 
 		return subs.ServedWire(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
@@ -368,7 +387,7 @@ func gatewayServedName(subs servedNames) func(ctx context.Context, kind, upstrea
 			return "", false
 		}
 
-		runtime, _ := subscription.ProviderRuntime(kind)
+		runtime, _ := profilestore.SubscriptionRuntime(kind)
 
 		return subs.ServedDisplayName(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
@@ -382,7 +401,7 @@ func gatewayServedFree(subs servedFree) func(ctx context.Context, kind, upstream
 			return false
 		}
 
-		runtime, _ := subscription.ProviderRuntime(kind)
+		runtime, _ := profilestore.SubscriptionRuntime(kind)
 
 		return subs.ServedFree(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
@@ -436,6 +455,14 @@ func (o *owner) gatewayCommand(ctx context.Context, args []string) error {
 
 	if len(args) >= 1 && args[0] == "antigravity-rewrites" {
 		return o.gatewayRewrites(ctx, args[1:])
+	}
+
+	if len(args) >= 2 && args[0] == "egress" {
+		return o.gatewayEgressCommand(ctx, args[1:], usage)
+	}
+
+	if len(args) >= 2 && args[0] == "antigravity-mode" {
+		return o.gatewayAntigravityMode(ctx, args[1:], usage)
 	}
 
 	if len(args) < 2 {
@@ -903,4 +930,126 @@ func millis(d *time.Duration) string {
 	}
 
 	return d.Round(time.Millisecond).String()
+}
+
+// gatewayAntigravityMode is `gateway antigravity-mode …` (issue #1867): how each Antigravity provider's turns are
+// served, by agy on the nodes (the default) or by the direct call.
+func (o *owner) gatewayAntigravityMode(ctx context.Context, args []string, usage error) error {
+	switch {
+	case len(args) == 1 && args[0] == "list":
+		providers, err := o.svc.Profiles().ListProviders(ctx)
+		if err != nil {
+			return err
+		}
+
+		for _, p := range providers {
+			if p.Kind != profilestore.ProviderAntigravitySubscription {
+				continue
+			}
+
+			mode, err := o.svc.AntigravityModeOf(ctx, p.Name)
+			if err != nil {
+				return err
+			}
+
+			o.printf("%s\t%s\n", p.Name, mode)
+		}
+
+		return nil
+	case len(args) == 2:
+		p, err := o.svc.Profiles().GetProvider(ctx, args[0])
+		if err != nil {
+			return err
+		}
+
+		if p.Kind != profilestore.ProviderAntigravitySubscription {
+			return fmt.Errorf("%w: %s is not an Antigravity provider", orchestration.ErrInvalid, p.Name)
+		}
+
+		if err := o.svc.SetAntigravityMode(ctx, p.Name, args[1]); err != nil {
+			return err
+		}
+
+		o.printf("%s is served by %s\n", p.Name, args[1])
+
+		return nil
+	default:
+		return usage
+	}
+}
+
+// gatewayEgressCommand is `gateway egress …` (issue #1825): the per-provider switch, a node's place in the pool, and
+// an account's binding.
+func (o *owner) gatewayEgressCommand(ctx context.Context, args []string, usage error) error {
+	switch {
+	case len(args) == 1 && args[0] == "list":
+		providers, err := o.svc.Profiles().ListProviders(ctx)
+		if err != nil {
+			return err
+		}
+
+		switches, err := o.svc.EgressProviders(ctx)
+		if err != nil {
+			return err
+		}
+
+		on := map[string]bool{}
+		for _, sw := range switches {
+			on[sw.Provider] = sw.Enabled
+		}
+
+		for _, p := range providers {
+			o.printf("%s\t%s\n", p.Name, map[bool]string{true: "pool", false: "direct"}[on[p.Name]])
+		}
+
+		nodes, err := o.svc.EgressNodes(ctx)
+		if err != nil {
+			return err
+		}
+
+		for _, n := range nodes {
+			o.printf("node %s (%s) %s, in_pool=%t active=%t connected=%t bound=%d\n",
+				n.ID, n.Name, n.ID, n.InPool, n.Active, n.Connected, n.Bound)
+		}
+
+		return nil
+	case len(args) == 2 && (args[0] == "on" || args[0] == "off"):
+		p, err := o.svc.Profiles().GetProvider(ctx, args[1])
+		if err != nil {
+			return err
+		}
+
+		runtime, _ := profilestore.AccountRuntime(p.Kind)
+		if err := o.svc.SetEgressEnabled(ctx, p.Name, runtime, args[0] == "on"); err != nil {
+			return err
+		}
+
+		o.printf("egress pool of %s is %s\n", p.Name, args[0])
+
+		return nil
+	case len(args) == 3 && args[0] == "node" && (args[1] == "on" || args[1] == "off"):
+		if err := o.svc.SetNodeEgress(ctx, args[2], args[1] == "on"); err != nil {
+			return err
+		}
+
+		o.printf("node %s is %s the egress pool\n", args[2], map[bool]string{true: "in", false: "out"}[args[1] == "on"])
+
+		return nil
+	case len(args) == 3 && args[0] == "bind":
+		node := args[2]
+		if node == "auto" {
+			node = ""
+		}
+
+		if err := o.svc.BindAccountEgress(ctx, args[1], node, node != ""); err != nil {
+			return err
+		}
+
+		word := map[bool]string{true: node, false: "automatic assignment"}[node != ""]
+		o.printf("account %s leaves through %s\n", args[1], word)
+
+		return nil
+	default:
+		return usage
+	}
 }

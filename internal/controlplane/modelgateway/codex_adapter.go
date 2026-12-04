@@ -47,12 +47,25 @@ const (
 	codexLiteHeader = "x-openai-internal-codex-responses-lite"
 	// maxEventBytes bounds one event of the backend's stream.
 	maxEventBytes = 10 << 20
+	// codexMaxTruncatedAccounts caps how many Codex accounts a single request
+	// tries when the backend closes its stream early with no output
+	// (upstream_truncated, issue #1916): CLIProxyAPI caps credential retries
+	// per round (internal/config/config.go:121-124, MaxRetryCredentials;
+	// sdk/cliproxy/auth/conductor_execution.go:1623, 2329), Bifrost does not
+	// walk the whole key pool on transient 5xx
+	// (docs/features/retries-and-fallbacks.mdx:24-29), and 9router-go avoids
+	// parking every account on a provider-wide outage
+	// (internal/handlers/chat/fallback.go:531-536). Stopping after two accounts
+	// lets the gateway move on to the next target or fallback model.
+	codexMaxTruncatedAccounts = 2
 )
 
 // AccountToken is an account's access token with what the vendor knows the
 // account by. It is never logged.
 type AccountToken struct {
 	AccountID string
+	// Runtime is the built-in provider the account belongs to (issue #1825): its egress binding is keyed by it.
+	Runtime string
 	// ExternalID is the vendor's id of the account (Codex: the ChatGPT account).
 	ExternalID  string
 	AccessToken string
@@ -69,6 +82,9 @@ type AccountToken struct {
 	Verifying bool
 	// VerificationRetry is the deadline claimed by this request's retry, if any.
 	VerificationRetry *atomic.Int64
+	// AppealURL is Google's link to appeal an account it suspended for its terms (issue #1841), kept on the
+	// account; a call that works clears it. It is never logged.
+	AppealURL string
 }
 
 // ErrNoAccount says no account of a kind can be used now: none is logged
@@ -211,6 +227,7 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 	}
 
 	model := call.upstream.Model
+	truncated := 0
 
 	resp, err := s.underModelAccounts(ctx, codexRuntime, listedModel(model), built.CacheKey, nil,
 		s.codexModelReset(model),
@@ -219,7 +236,7 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 				return resting, nil
 			}
 
-			resp, err := s.codexCall(ctx, &token, listedModel(model), built)
+			resp, err := s.codexCall(ctx, call.upstream.Provider, &token, listedModel(model), built)
 			if err != nil {
 				return nil, err
 			}
@@ -228,7 +245,16 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 				return s.codexRefused(ctx, token, model, resp), nil
 			}
 
-			return s.codexAnswer(ctx, call, token, built, resp)
+			var wasTruncated bool
+			out, err := s.codexAnswer(ctx, call, token, built, resp, func() { wasTruncated = true })
+			if err == nil && wasTruncated {
+				truncated++
+				if truncated >= codexMaxTruncatedAccounts {
+					return nil, &accountRetryStopError{resp: out}
+				}
+			}
+
+			return out, err
 		})
 	if err != nil {
 		return nil, fmt.Errorf("provider %q: %w", call.upstream.Provider, err)
@@ -245,20 +271,22 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 // CyberPolicy and BioPolicy errors (codex-rs/protocol/src/error.rs,
 // RetryPolicy::Never).
 func (s *Server) codexCall(
-	ctx context.Context, token *AccountToken, model forModel, built codex.Request,
+	ctx context.Context, provider string, token *AccountToken, model forModel, built codex.Request,
 ) (*http.Response, error) {
-	resp, err := s.codexPost(ctx, *token, built)
+	resp, err := s.codexPost(ctx, provider, *token, built)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized || refusedForPolicy(peekBody(resp)) {
 		return resp, err
 	}
 
 	return s.retryRefusedAccount(ctx, resp, token, model, true, func(fresh AccountToken) (*http.Response, error) {
-		return s.codexPost(ctx, fresh, built)
+		return s.codexPost(ctx, provider, fresh, built)
 	})
 }
 
 // codexPost sends a built request under an account, as the Codex CLI would.
-func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.Request) (*http.Response, error) {
+func (s *Server) codexPost(
+	ctx context.Context, provider string, token AccountToken, built codex.Request,
+) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.codexURL+"/responses", bytes.NewReader(built.Body))
 	if err != nil {
 		return nil, fmt.Errorf("building the request to Codex: %w", err)
@@ -281,9 +309,13 @@ func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.
 		req.Header[codexLiteHeader] = []string{"true"}
 	}
 
-	resp, err := doChatHTTP(s.client, req)
+	resp, err := s.doAccount(ctx, provider, codexRuntime, token, s.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Codex: %w", err)
+	}
+
+	if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Content-Type") == "application/json" {
+		return resp, nil
 	}
 
 	s.noteQuota(token, resp.Header, codexQuotaLeft)
@@ -399,7 +431,7 @@ func (s *Server) codexCool(ctx context.Context, token AccountToken, model string
 		until = latest
 	}
 
-	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded)
+	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded, failure.Reason())
 	s.logger.WarnContext(ctx, "a model of an account rests",
 		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
 		slog.String("model", model), slog.Time("until", until), slog.String("reason", failure.Reason()))
@@ -482,6 +514,7 @@ func codexCode(failure *codex.Failure) CoolingCode {
 // codexAnswer turns the backend's event stream into the answer.
 func (s *Server) codexAnswer(
 	ctx context.Context, call chatCall, token AccountToken, built codex.Request, resp *http.Response,
+	onTruncated func(),
 ) (*http.Response, error) {
 	now := s.svc.clock.Now()
 	stream := codex.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
@@ -493,6 +526,9 @@ func (s *Server) codexAnswer(
 		refusal: func(rest bool) *http.Response {
 			failure := stream.Failed()
 			if failure == nil {
+				if rest && onTruncated != nil {
+					onTruncated()
+				}
 				failure = &codex.Failure{
 					Status: http.StatusBadGateway, Type: typeServer, Code: "upstream_truncated",
 					Message: "Codex ended its answer early",

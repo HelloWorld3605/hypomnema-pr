@@ -74,8 +74,9 @@ const (
 
 // Store keeps the memories of agents and the one about the owner.
 type Store struct {
-	db    *sql.DB
-	clock platform.Clock
+	db     *sql.DB
+	readDB *sql.DB
+	clock  platform.Clock
 	// signal wakes the orchestration's event readers after each commit.
 	signal func()
 }
@@ -83,7 +84,16 @@ type Store struct {
 // New returns the Store over the orchestration database. signal is the
 // root's, called after each commit as for every other write.
 func New(db *sql.DB, clock platform.Clock, signal func()) *Store {
-	return &Store{db: db, clock: clock, signal: signal}
+	return &Store{db: db, readDB: db, clock: clock, signal: signal}
+}
+
+// WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).
+func (s *Store) WithReadDB(db *sql.DB) *Store {
+	if db != nil {
+		s.readDB = db
+	}
+
+	return s
 }
 
 func (s *Store) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
@@ -91,7 +101,7 @@ func (s *Store) write(ctx context.Context, fn func(q *store.Queries, now int64) 
 }
 
 func (s *Store) read() *store.Queries {
-	return store.New(s.db)
+	return store.New(s.readDB)
 }
 
 // AgentMemory returns an agent's memory; an agent that has kept nothing has

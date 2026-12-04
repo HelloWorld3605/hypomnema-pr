@@ -71,8 +71,8 @@ func TestReviewOwnerMarkTakesTheOwnersOwnWords(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	silent, err = w.s.Inbox().Hand(ctx, inboxstore.Change{Actor: inboxOwner, ID: silent.ID, Revision: silent.Revision},
-		DefaultBotID, "")
+	silent, err = w.s.Inbox().HandWith(ctx, inboxstore.Change{Actor: inboxOwner, ID: silent.ID, Revision: silent.Revision},
+		DefaultBotID, inboxstore.HandInput{})
 	require.NoError(t, err)
 	assert.False(t, w.ownerTurn(silent.Chat), "handed over without a word")
 
@@ -86,7 +86,8 @@ func TestReviewOwnerMarkTakesTheOwnersOwnWords(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, w.ownerTurn(given.Chat), "given in the item he adds, without a word")
 
-	_, err = w.s.Inbox().Comment(ctx, inboxOwner, given.ID, "đọc nhóm WhatsApp của Kai giúp anh")
+	_, err = w.s.Inbox().CommentWith(ctx, inboxOwner, given.ID,
+		"đọc nhóm WhatsApp của Kai giúp anh", inboxstore.Attached{})
 	require.NoError(t, err)
 	assert.True(t, w.ownerTurn(given.Chat), "his comment is his turn")
 
@@ -261,8 +262,8 @@ func TestReviewEmptyHandoffClearsTheMark(t *testing.T) {
 		inboxstore.Edit{Assignee: &inboxstore.Assignee{Kind: inboxstore.Me}})
 	require.NoError(t, err)
 
-	given, err := w.s.Inbox().Hand(ctx, inboxstore.Change{Actor: inboxOwner, ID: taken.ID, Revision: taken.Revision},
-		w.beyond.ID, "")
+	given, err := w.s.Inbox().HandWith(ctx, inboxstore.Change{Actor: inboxOwner, ID: taken.ID, Revision: taken.Revision},
+		w.beyond.ID, inboxstore.HandInput{})
 	require.NoError(t, err)
 	require.Equal(t, td.Chat, given.Chat)
 	assert.False(t, w.ownerTurn(given.Chat), "given without a word")

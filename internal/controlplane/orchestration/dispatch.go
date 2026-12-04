@@ -1131,11 +1131,21 @@ func requestStop(ctx context.Context, q *store.Queries, now int64, d store.Dispa
 // Reap applies the timers: queued Dispatches expire, lost leases make the
 // outcome unknown, unconfirmed stops become stop_unknown, and stalled or
 // overlong Dispatches and unavailable nodes are escalated, never killed. It
-// also drops ended cooldowns and old receipts. One transaction.
+// also drops ended cooldowns and old receipts. One transaction, skipped when
+// ReadDB shows no work due.
 func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 	out := Reaped{Expired: []string{}, Unknown: []string{}, StopUnknown: []string{}, Escalations: []Escalation{}}
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
+	work, err := s.hasReapWork(ctx, s.clock.Now().UnixMilli())
+	if err != nil {
+		return Reaped{}, fmt.Errorf("reaping: checking work: %w", err)
+	}
+
+	if !work {
+		return out, nil
+	}
+
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		if err := s.reapQueued(ctx, q, now, &out); err != nil {
 			return err
 		}
@@ -1161,6 +1171,38 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 	}
 
 	return out, nil
+}
+
+// hasReapWork runs a cheap read-only check on ReadDB so empty Reap passes skip
+// acquiring a BEGIN IMMEDIATE write transaction.
+func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
+	const query = `SELECT
+		EXISTS (SELECT 1 FROM dispatches WHERE status = 'queued' AND created_at <= ?1)
+		OR EXISTS (SELECT 1 FROM dispatches WHERE status IN ('starting', 'running', 'stopping') AND lease_expires_at <= ?2)
+		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'stopping' AND stop_acked_at <= ?3)
+		OR EXISTS (SELECT 1 FROM dispatches
+			WHERE status = 'running' AND stalled_at IS NULL AND waiting_since IS NULL AND progress_at <= ?4)
+		OR EXISTS (SELECT 1 FROM dispatches
+			WHERE status = 'running' AND overrun_at IS NULL AND started_at + waited_ms + ?5 <= coalesce(waiting_since, ?2))
+		OR EXISTS (SELECT 1 FROM questions WHERE status = 'open' AND addressed_to = 'owner' AND remind_at <= ?2)
+		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
+		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
+		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
+		OR EXISTS (SELECT 1 FROM dispatch_items WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?8))`
+
+	var work bool
+	err := s.readDB.QueryRowContext(ctx, query,
+		now-QueueTimeout.Milliseconds(),
+		now,
+		now-StopTimeout.Milliseconds(),
+		now-StallAfter.Milliseconds(),
+		MaxDuration.Milliseconds(),
+		now-ReceiptRetention.Milliseconds(),
+		ReceiptKeep,
+		now-ItemRetention.Milliseconds(),
+	).Scan(&work)
+
+	return work, err
 }
 
 func (s *Service) reapQueued(ctx context.Context, q *store.Queries, now int64, out *Reaped) error {

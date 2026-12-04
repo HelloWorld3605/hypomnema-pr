@@ -23,7 +23,7 @@ import (
 
 // SearchSettings reads what the owner set, for each search.
 func (s *Service) SearchSettings(ctx context.Context) (websearch.Settings, error) {
-	rows, err := store.New(s.db).ListGatewaySearchProviders(ctx)
+	rows, err := s.read().ListGatewaySearchProviders(ctx)
 	if err != nil {
 		return websearch.Settings{}, fmt.Errorf("reading the search providers' settings: %w", err)
 	}
@@ -139,7 +139,7 @@ func (s *Service) RecordSearch(ctx context.Context, u websearch.Use) error {
 // SearchCounts are the counts of the UTC day and month now is in, for each
 // provider and key.
 func (s *Service) SearchCounts(ctx context.Context, now time.Time) ([]websearch.Count, error) {
-	rows, err := store.New(s.db).ListGatewaySearchUsage(ctx, usageDay(monthStart(now)))
+	rows, err := s.read().ListGatewaySearchUsage(ctx, usageDay(monthStart(now)))
 	if err != nil {
 		return nil, fmt.Errorf("reading the web search counts: %w", err)
 	}

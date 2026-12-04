@@ -187,6 +187,13 @@ func fakeClaude(mode string) int {
 
 				continue
 			}
+			if mode == "org-disabled" {
+				emit(out, map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true,
+					"result": "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead."})
+				exit = 1
+
+				continue
+			}
 
 			if mode != "nofinish" {
 				_ = bridge.Finish(bridgeDir(), bridge.Final{
@@ -246,8 +253,14 @@ func emitNotice(out *json.Encoder, mode string) bool {
 		// No real turn follows: the CLI goes idle and waits for input.
 		emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
 	}
+	if mode == "notice" {
+		// Give the supervisor time to read the notice and close stdin if it failed to skip it, so the close cannot
+		// race behind the permission request that follows (issue #1642).
+		time.Sleep(500 * time.Millisecond)
+		return false
+	}
 
-	return mode != "notice"
+	return true
 }
 
 func emitInterimResult(out *json.Encoder, mode string) {
@@ -442,10 +455,20 @@ type rig struct {
 	worktree string
 }
 
+func socketTestHome(t *testing.T) string {
+	t.Helper()
+
+	home, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+
+	return home
+}
+
 func newRig(t *testing.T, mode string) *rig {
 	t.Helper()
 
-	home := t.TempDir()
+	home := socketTestHome(t)
 
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -561,6 +584,62 @@ func TestAPI429IsRateLimitedEvenWithoutAResetEvent(t *testing.T) {
 	require.Len(t, reporter.finished, 1)
 	assert.Equal(t, "rate_limited", reporter.finished[0].Class)
 	assert.Nil(t, reporter.finished[0].ResetsAt)
+}
+
+// Scenario: Claude Code exits because the organization disabled subscription access (issue #1915).
+// The dispatch is classified as needs_auth so orchestration blocks the task immediately instead of
+// burning worker_error retries.
+func TestOrgSubscriptionDisabledIsNeedsAuth(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "org-disabled")
+	r := newReporter("dsp_1")
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch("dsp_1"), r))
+	r.wait(t)
+
+	require.Len(t, r.finished, 1)
+	assert.Equal(t, "needs_auth", r.finished[0].Class)
+	assert.Contains(t, r.finished[0].Summary, "Your organization has disabled Claude subscription access")
+}
+
+func TestTurnOutcomeClassifiesOrgDisabledAsNeedsAuth(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		result string
+		want   string
+	}{
+		{
+			name: "claude code subscription access disabled",
+			result: "Your organization has disabled Claude subscription access for Claude Code" +
+				" · Use an Anthropic API key instead.",
+			want: "needs_auth",
+		},
+		{
+			name:   "organization has been disabled",
+			result: "This organization has been disabled.",
+			want:   "needs_auth",
+		},
+		{
+			name:   "oauth not allowed for organization",
+			result: "OAuth authentication is currently not allowed for this organization.",
+			want:   "needs_auth",
+		},
+		{
+			name:   "unrelated failure stays worker_error",
+			result: "boom",
+			want:   "worker_error",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tr := &turn{result: &event{Type: "result", Subtype: "error_during_execution", Result: tc.result}}
+			got := tr.Outcome(nodeproto.Exit{})
+			assert.Equal(t, tc.want, got.Class)
+		})
+	}
 }
 
 // Scenario: Claude Code says at start that the tools server failed (issue
@@ -725,6 +804,7 @@ func TestEmptyTaskNotificationResultKeepsInputOpen(t *testing.T) {
 	g := newRig(t, "notice")
 	r := newReporter("dsp_1")
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+	t.Cleanup(func() { g.sup.Release(r.ID()) })
 	r.wait(t)
 
 	require.Len(t, r.finished, 1)
@@ -745,6 +825,7 @@ func TestOtherNotificationResultsCloseInput(t *testing.T) {
 			g := newRig(t, mode)
 			r := newReporter("dsp_1")
 			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+			t.Cleanup(func() { g.sup.Release(r.ID()) })
 			r.wait(t)
 
 			require.Len(t, r.finished, 1)

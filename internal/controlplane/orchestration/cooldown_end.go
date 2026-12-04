@@ -173,7 +173,7 @@ func (s *Service) EndUsageCooldown(ctx context.Context, seen Cooldown, serves fu
 }
 
 // modelsServed says whether an account serves a gateway model: one of the model's targets is on a provider of the
-// account's subscription (subscriptionAccounts) and the account serves the target's model. A model of the gateway's
+// account's subscription (profilestore.SubscriptionRuntime) and the account serves the target's model. A model of the gateway's
 // table has its targets there; any other name is "<provider>/<model>", a subscription's own model (modelgateway
 // subscriptionModel).
 type modelsServed struct {
@@ -215,7 +215,7 @@ func (m modelsServed) find(ctx context.Context, model string) (bool, error) {
 		}
 
 		for _, t := range targets {
-			if subscriptionAccounts[t.Kind] == m.runtime && m.serves(t.UpstreamModel) {
+			if rt, ok := profilestore.SubscriptionRuntime(t.Kind); ok && rt == m.runtime && m.serves(t.UpstreamModel) {
 				return true, nil
 			}
 		}
@@ -237,5 +237,7 @@ func (m modelsServed) find(ctx context.Context, model string) (bool, error) {
 		return false, fmt.Errorf("reading provider %s: %w", provider, err)
 	}
 
-	return subscriptionAccounts[p.Kind] == m.runtime && m.serves(upstream), nil
+	rt, ok := profilestore.SubscriptionRuntime(p.Kind)
+
+	return ok && rt == m.runtime && m.serves(upstream), nil
 }

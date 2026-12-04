@@ -249,7 +249,7 @@ func TestAnItemGivenToABotInADepartmentTakesIt(t *testing.T) {
 	vmap := w.project(t, "VMAP", w.lan)
 	bp := w.project(t, "BeyondPilot")
 
-	handed, err := w.inbox.Hand(ctx, by(owner, w.fromChat(t)), w.lan, "")
+	handed, err := w.inbox.HandWith(ctx, by(owner, w.fromChat(t)), w.lan, inboxstore.HandInput{})
 	require.NoError(t, err)
 	assert.Equal(t, vmap.ID, handed.Project, "handed by the owner")
 
@@ -292,11 +292,11 @@ func TestAnItemGivenToABotInADepartmentTakesIt(t *testing.T) {
 		Assignee: me, Project: bp.ID,
 	})
 	require.NoError(t, err)
-	theirs, err = w.inbox.Hand(ctx, by(owner, theirs), w.lan, "")
+	theirs, err = w.inbox.HandWith(ctx, by(owner, theirs), w.lan, inboxstore.HandInput{})
 	require.NoError(t, err)
 	assert.Equal(t, bp.ID, theirs.Project, "an item with a project keeps it")
 
-	kais, err := w.inbox.Hand(ctx, by(owner, w.fromChat(t)), w.kai, "")
+	kais, err := w.inbox.HandWith(ctx, by(owner, w.fromChat(t)), w.kai, inboxstore.HandInput{})
 	require.NoError(t, err)
 	assert.Empty(t, kais.Project, "kai is in no department")
 }

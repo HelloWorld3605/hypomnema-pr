@@ -45,7 +45,6 @@ export function TeamCanvas({
   machines,
   links,
   selected,
-  now,
   onOpenBot,
   onOpenTask,
 }: {
@@ -54,7 +53,6 @@ export function TeamCanvas({
   links: TeamLink[]
   // The open Task, its Bot and its machine: every other card fades.
   selected?: { task: string; bot?: string; node?: string }
-  now: number
   onOpenBot: (bot: TeamBot) => void
   onOpenTask: (taskId: string) => void
 }) {
@@ -339,7 +337,6 @@ export function TeamCanvas({
               y={box.y}
               faded={fades(undefined, box.id)}
               selected={selected?.task}
-              now={now}
               onOpenTask={onOpenTask}
             />
           ) : null

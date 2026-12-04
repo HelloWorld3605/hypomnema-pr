@@ -2,6 +2,8 @@ package mcpclient_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -418,4 +420,224 @@ func TestDiscoverSaysWhenAServerAsksForNoSignIn(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, mcpclient.ErrSignInRequired)
 	assert.ErrorContains(t, err, "does not ask for a sign-in")
+}
+
+// Scenario (#1830): RFC 9728 §3.3 requires the protected resource metadata's resource member to match the server's
+// address. A challenge pointing at metadata for another resource, or well-known metadata whose resource differs (or is
+// empty), is refused before any request reaches the authorization server.
+func TestDiscoverRefusesMismatchedProtectedResourceMetadata(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		setup   func(mux *http.ServeMux, baseURL, asURL string) (wantMetaURL string)
+		wantErr string
+	}{
+		{
+			name: "challenge resource_metadata for another resource",
+			setup: func(mux *http.ServeMux, baseURL, asURL string) string {
+				metaURL := baseURL + "/resource-metadata"
+				mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, metaURL))
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				mux.HandleFunc("GET /resource-metadata", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              "https://other.example/mcp",
+						"authorization_servers": []string{asURL},
+					})
+				})
+
+				return metaURL
+			},
+			wantErr: "https://other.example/mcp",
+		},
+		{
+			name: "path well-known resource differs",
+			setup: func(mux *http.ServeMux, baseURL, asURL string) string {
+				metaURL := baseURL + "/.well-known/oauth-protected-resource/mcp"
+				mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("WWW-Authenticate", "Bearer")
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              "https://other.example/mcp",
+						"authorization_servers": []string{asURL},
+					})
+				})
+
+				return metaURL
+			},
+			wantErr: "https://other.example/mcp",
+		},
+		{
+			name: "root well-known resource differs from endpoint path",
+			setup: func(mux *http.ServeMux, baseURL, asURL string) string {
+				metaURL := baseURL + "/.well-known/oauth-protected-resource"
+				mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("WWW-Authenticate", "Bearer")
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              baseURL,
+						"authorization_servers": []string{asURL},
+					})
+				})
+
+				return metaURL
+			},
+			wantErr: "is for",
+		},
+		{
+			name: "empty resource in metadata",
+			setup: func(mux *http.ServeMux, baseURL, asURL string) string {
+				metaURL := baseURL + "/resource-metadata"
+				mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, metaURL))
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				mux.HandleFunc("GET /resource-metadata", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"authorization_servers": []string{asURL},
+					})
+				})
+
+				return metaURL
+			},
+			wantErr: `is for ""`,
+		},
+		{
+			name: "non-https authorization server in metadata",
+			setup: func(mux *http.ServeMux, baseURL, _ string) string {
+				metaURL := baseURL + "/resource-metadata"
+				mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, metaURL))
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				mux.HandleFunc("GET /resource-metadata", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              baseURL + "/mcp",
+						"authorization_servers": []string{"http://auth.example"},
+					})
+				})
+
+				return metaURL
+			},
+			wantErr: "non-https authorization server http://auth.example",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var asRequests atomic.Int32
+
+			as := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				asRequests.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(as.Close)
+
+			mux := http.NewServeMux()
+			srv := httptest.NewTLSServer(mux)
+			t.Cleanup(srv.Close)
+
+			wantMetaURL := tc.setup(mux, srv.URL, as.URL)
+			client := clientOf(t, srv, netip.MustParsePrefix("127.0.0.1/32"))
+
+			_, err := client.Discover(t.Context(), mcpclient.Server{URL: srv.URL + "/mcp"})
+			require.Error(t, err)
+			require.ErrorContains(t, err, wantMetaURL)
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.Zero(t, asRequests.Load(), "no request reaches the authorization server on a metadata mismatch")
+		})
+	}
+}
+
+// Scenario (#1830): a resource_metadata address in WWW-Authenticate must use https. A non-https address is refused
+// immediately, named in the sanitized reason without leaking header secrets, with no request to the authorization
+// server or fallback well-known endpoints.
+func TestDiscoverRefusesNonHTTPSResourceMetadata(t *testing.T) {
+	t.Parallel()
+
+	const headerValue = "ctx7-key-never-shown"
+
+	var (
+		asRequests       atomic.Int32
+		wellKnownFetched atomic.Int32
+	)
+
+	as := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asRequests.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(as.Close)
+
+	mux := http.NewServeMux()
+	srv := httptest.NewTLSServer(mux)
+	t.Cleanup(srv.Close)
+
+	badMeta := "http://meta.example/prm?k=" + headerValue
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, badMeta))
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	mux.HandleFunc("GET /.well-known/", func(w http.ResponseWriter, _ *http.Request) {
+		wellKnownFetched.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"resource":              srv.URL + "/mcp",
+			"authorization_servers": []string{as.URL},
+		})
+	})
+
+	client := clientOf(t, srv, netip.MustParsePrefix("127.0.0.1/32"))
+
+	_, err := client.Discover(t.Context(), mcpclient.Server{
+		URL: srv.URL + "/mcp", Headers: map[string]string{"X-Key": headerValue},
+	})
+	require.Error(t, err)
+	require.ErrorContains(t, err, "http://meta.example/prm")
+	require.ErrorContains(t, err, "https://")
+	assert.NotContains(t, err.Error(), headerValue)
+	assert.Zero(t, wellKnownFetched.Load(), "must not fall back to well-known on a non-https resource_metadata")
+	assert.Zero(t, asRequests.Load(), "no request reaches the authorization server")
+}
+
+// Scenario (#1830): trailing slash differences between prm.Resource and srv.URL are normalized as RFC 8414 §3.3
+// compares issuers.
+func TestDiscoverAcceptsResourceWithTrailingSlashDifference(t *testing.T) {
+	t.Parallel()
+
+	as := oauthtest.NewAuthServer(t)
+	as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, true })
+
+	mux := http.NewServeMux()
+	srv := httptest.NewTLSServer(mux)
+	t.Cleanup(srv.Close)
+
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/resource-metadata"`, srv.URL))
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	mux.HandleFunc("GET /resource-metadata", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"resource":              srv.URL + "/mcp/",
+			"authorization_servers": []string{as.URL},
+		})
+	})
+
+	client := clientOf(t, srv, netip.MustParsePrefix("127.0.0.1/32"))
+
+	found, err := client.Discover(t.Context(), mcpclient.Server{URL: srv.URL + "/mcp"})
+	require.NoError(t, err)
+	assert.Equal(t, as.URL, found.Issuer)
+	assert.True(t, found.MetadataDocument)
 }

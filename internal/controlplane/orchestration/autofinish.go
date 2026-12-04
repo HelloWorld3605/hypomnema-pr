@@ -41,9 +41,14 @@ const autoFinishAfter = 5 * time.Minute
 const mergedCIHold = time.Hour
 
 // FinishSettledRuns finishes every open Run that meets the conditions and has been quiet for autoFinishAfter, and
-// says which. A Run that does not qualify is left as it is. Every condition is read again inside the transaction
-// that finishes the Run, so a Task, a wake-up or a merge committed meanwhile keeps it open.
+// says which. A Run that does not qualify is left as it is. Pending wake-ups are written first so a startup sweep
+// cannot finish a Run whose events have not woken its coordinator yet (issue #1843). Every condition is read again
+// inside the transaction that finishes the Run, so a Task, a wake-up or a merge committed meanwhile keeps it open.
 func (s *Service) FinishSettledRuns(ctx context.Context) ([]string, error) {
+	if _, err := s.WakeChats(ctx); err != nil {
+		return nil, fmt.Errorf("waking chats before finishing runs: %w", err)
+	}
+
 	ids, err := s.read().ListOpenRunIDs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing the open runs: %w", err)

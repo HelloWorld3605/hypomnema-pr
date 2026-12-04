@@ -38,6 +38,9 @@ func NewQoder(endpoints qoder.Endpoints, clock platform.Clock) *Qoder {
 	return &Qoder{client: qoder.New(&http.Client{Timeout: limitsTimeout}, endpoints, clock.Now)}
 }
 
+// setTransport puts the vendor's calls behind the egress transport (issue #1825).
+func (q *Qoder) setTransport(rt http.RoundTripper) { q.client.SetTransport(rt) }
+
 // Runtime implements Vendor.
 func (*Qoder) Runtime() string { return QoderRuntime }
 
@@ -60,7 +63,7 @@ func (*Qoder) Refresh(context.Context, vault.Payload) (vault.Refreshed, error) {
 }
 
 // Identify implements Vendor: a PAT names nobody until it is exchanged.
-func (*Qoder) Identify(vault.Payload) (Identity, error) { return Identity{}, nil }
+func (*Qoder) Identify(context.Context, vault.Payload) (Identity, error) { return Identity{}, nil }
 
 // Models implements ModelLister with the account's own list, each model with its window, largest output and full
 // name.

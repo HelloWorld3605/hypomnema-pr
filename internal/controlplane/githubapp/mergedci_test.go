@@ -548,3 +548,144 @@ func TestReviewDescendantCompletionBeforeMergeDelivery(t *testing.T) {
 		githubapptest.PushWorkflowRunCompleted(laterSHA, 31, "success")))
 	assert.Empty(t, w.wakes(w.chat), "never two")
 }
+
+// Scenario (issue #1788): two pull requests wait on the same merge commit on two base branches (main and release).
+// The merge commit's CI was canceled, main moved on to a green commit, and release did not move. ReadMergedCI groups
+// catch-up by (repo, merge commit, base): main's Run is woken with main's head, and release's Run is not woken from
+// main's commit.
+func TestReviewCatchUpKeepsBaseBranchesSeparate(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newMainApp(t)
+
+	mainChat, _, mainTask := w.succeededTask(1777)
+	releaseChat, _, _ := w.succeededTask(1778)
+
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 40, Conclusion: "CANCELLED"}) //nolint:misspell // GitHub's
+	w.gh.MainCI(laterSHA, githubapptest.Run{Name: "CI", ID: 41, Conclusion: "SUCCESS"})
+	w.gh.MainHead(laterSHA)
+	w.gh.BranchHead("release", mergeSHA)
+
+	mergedByPR := func(_ context.Context, f orchestration.FollowedRequest) (githost.Request, githost.RequestState, error) {
+		base := "main"
+		if f.Hint.Number == 1778 {
+			base = "release"
+		}
+
+		return *f.Hint, githost.RequestState{
+			Status: githost.RequestMerged, Head: githubapptest.Head, Base: base, MergeCommit: mergeSHA,
+		}, nil
+	}
+	require.NoError(t, w.svc.FollowPullRequests(ctx, mergedByPR, true))
+	require.Len(t, w.wakes(mainChat), 1, "main's merge wake")
+	require.Len(t, w.wakes(releaseChat), 1, "release's merge wake")
+
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+
+	mainGot := w.wakes(mainChat)
+	require.Len(t, mainGot, 1, "main's Run wakes from main's head")
+	assert.Contains(t, mainGot[0], "CI on main passed at "+laterSHA[:12]+", which contains "+mergeSHA[:12]+
+		", the merge of pull request https://github.com/kl3inIT/hypomnema/pull/1777 of task "+mainTask)
+
+	assert.Empty(t, w.wakes(releaseChat), "release's Run must not be woken from main's head")
+
+	waits, err := w.svc.OpenMergedCIWaits(ctx)
+	require.NoError(t, err)
+	require.Len(t, waits, 1, "release still waits")
+	assert.Equal(t, "release", waits[0].Base)
+}
+
+// Scenario (issue #1788): two pull requests wait on the same merge commit on main and release, whose own CI was
+// canceled, and each base branch moved on to its own descendant commit with a different CI outcome. ReadMergedCI reads
+// each base branch's own head and wakes each Run with its own branch's commit and conclusion.
+func TestCatchUpReadsEachBaseBranchHeadIndependently(t *testing.T) {
+	t.Parallel()
+
+	const releaseSHA = "f0e1d2c3b4a5968778695a4b3c2d1e0f12345678"
+
+	ctx := t.Context()
+	w := newMainApp(t)
+
+	mainChat, _, mainTask := w.succeededTask(1777)
+	releaseChat, _, releaseTask := w.succeededTask(1778)
+
+	w.gh.MainCommit(releaseSHA, mergeSHA)
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 50, Conclusion: "CANCELLED"}) //nolint:misspell // GitHub's
+	w.gh.MainCI(laterSHA, githubapptest.Run{Name: "CI", ID: 51, Conclusion: "SUCCESS"})
+	w.gh.MainCI(releaseSHA, githubapptest.Run{Name: "CI", ID: 52, Conclusion: "FAILURE"})
+	w.gh.MainHead(laterSHA)
+	w.gh.BranchHead("release", releaseSHA)
+
+	mergedByPR := func(_ context.Context, f orchestration.FollowedRequest) (githost.Request, githost.RequestState, error) {
+		base := "main"
+		if f.Hint.Number == 1778 {
+			base = "release"
+		}
+
+		return *f.Hint, githost.RequestState{
+			Status: githost.RequestMerged, Head: githubapptest.Head, Base: base, MergeCommit: mergeSHA,
+		}, nil
+	}
+	require.NoError(t, w.svc.FollowPullRequests(ctx, mergedByPR, true))
+	require.Len(t, w.wakes(mainChat), 1, "main's merge wake")
+	require.Len(t, w.wakes(releaseChat), 1, "release's merge wake")
+
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+
+	mainGot := w.wakes(mainChat)
+	require.Len(t, mainGot, 1)
+	assert.Contains(t, mainGot[0], "CI on main passed at "+laterSHA[:12]+", which contains "+mergeSHA[:12]+
+		", the merge of pull request https://github.com/kl3inIT/hypomnema/pull/1777 of task "+mainTask)
+
+	releaseGot := w.wakes(releaseChat)
+	require.Len(t, releaseGot, 1)
+	assert.Contains(t, releaseGot[0], "CI on release failed at "+releaseSHA[:12]+", which contains "+mergeSHA[:12]+
+		", the merge of pull request https://github.com/kl3inIT/hypomnema/pull/1778 of task "+releaseTask)
+}
+
+// Scenario (issue #1788): the webhook path (mergeRecorded) also groups waits by base branch when two pull requests
+// share a merge commit across different base branches: main moved on to a green head while release stayed at the merge
+// commit, so recording release's merge wakes main from main's head without falsely waking release.
+func TestMergeRecordedCatchUpKeepsBaseBranchesSeparate(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newMainApp(t)
+
+	mainChat, _, mainTask := w.succeededTask(1777)
+	releaseChat, _, releaseTask := w.succeededTask(1778)
+
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 60, Conclusion: "CANCELLED"}) //nolint:misspell // GitHub's
+	w.gh.MainCI(laterSHA, githubapptest.Run{Name: "CI", ID: 61, Conclusion: "SUCCESS"})
+	w.gh.MainHead(laterSHA)
+	w.gh.BranchHead("release", mergeSHA)
+
+	// Record main's merge via FollowPullRequests (without ReadMergedCI yet) so main's wait exists first.
+	mainMerged := func(_ context.Context, f orchestration.FollowedRequest) (githost.Request, githost.RequestState, error) {
+		if f.Hint.Number == 1777 {
+			return *f.Hint, githost.RequestState{
+				Status: githost.RequestMerged, Head: githubapptest.Head, Base: "main", MergeCommit: mergeSHA,
+			}, nil
+		}
+
+		return *f.Hint, githost.RequestState{Status: githost.RequestOpen, Head: githubapptest.Head}, nil
+	}
+	require.NoError(t, w.svc.FollowPullRequests(ctx, mainMerged, true))
+	require.Len(t, w.wakes(mainChat), 1, "main's merge wake")
+
+	// Now deliver the pull_request merged webhook for release at the same mergeSHA.
+	require.Equal(t, http.StatusAccepted, w.deliver("pull_request", "merged-1778-release",
+		[]byte(fmt.Sprintf(`{"action":"closed","installation":{"id":77},"repository":{"full_name":"kl3inIT/hypomnema"},
+		"pull_request":{"number":1778,"state":"closed","merged":true,"merge_commit_sha":%q,
+		"head":{"sha":%q,"ref":"hyp/%s"},"base":{"ref":"release"}}}`, mergeSHA, githubapptest.Head, releaseTask))))
+
+	mainGot := w.wakes(mainChat)
+	require.Len(t, mainGot, 1, "main's Run wakes from main's head")
+	assert.Contains(t, mainGot[0], "CI on main passed at "+laterSHA[:12]+", which contains "+mergeSHA[:12]+
+		", the merge of pull request https://github.com/kl3inIT/hypomnema/pull/1777 of task "+mainTask)
+
+	releaseGot := w.wakes(releaseChat)
+	require.Len(t, releaseGot, 1, "release gets only the merge wake, not a CI wake from main")
+	assert.Contains(t, releaseGot[0], "merged into release at "+mergeSHA[:12])
+}

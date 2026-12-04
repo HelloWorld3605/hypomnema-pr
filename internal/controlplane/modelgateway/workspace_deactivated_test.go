@@ -105,11 +105,12 @@ func TestACodex402BodyIsNotPassedOnToTheClient(t *testing.T) {
 
 			status, _, answer := g.call(t, g.key, askSol+`,"stream":true}`)
 			// The only account rests on the 402, so the client gets the gateway's own 429, which carries none of the
-			// backend's words (issue #1794).
+			// backend's words (issue #1794); the usage row keeps the backend's billing reason (issue #1821).
 			require.Equal(t, http.StatusTooManyRequests, status, answer)
 			assert.NotContains(t, answer, "eyJhbGciOiJIUzI1NiJ9")
 			assert.NotContains(t, answer, "sk-proj")
 			assert.Contains(t, answer, `"cooling_code":"billing"`)
+			assert.Contains(t, g.lastUsage(t).Error, "no credits for")
 		})
 	}
 }

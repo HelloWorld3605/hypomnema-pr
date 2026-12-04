@@ -69,7 +69,8 @@ const (
 const statusOverloaded = 529
 
 // movesOn reports whether an answer of one account sends the request to the
-// next: the statuses 9router-go retries on another account.
+// next: the statuses 9router-go retries on another account, plus Anthropic's
+// 529 (statusOverloaded), which classifyFailure reads as overloaded.
 func movesOn(status int) bool {
 	switch status {
 	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusTooManyRequests,
@@ -161,12 +162,12 @@ func newAccountState() *accountState {
 // the exact model on a connection (open-sse/services/accountFallback/
 // exactModelLock.ts lockExactModel). A later rest only lengthens it; it
 // keeps why (code, issue #1305).
-func (a *accountState) rest(account, model string, until time.Time, code CoolingCode) {
+func (a *accountState) rest(account, model string, until time.Time, code CoolingCode, reason string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	if key := account + "\x00" + model; until.After(a.rests[key].Until) {
-		a.rests[key] = Rest{Until: until, Code: code}
+		a.rests[key] = Rest{Until: until, Code: code, Reason: reason}
 	}
 }
 
@@ -236,6 +237,14 @@ func (s *Server) underModelAccounts(
 	})
 }
 
+// accountRetryStopError wraps a refusal that ends account cycling for the current
+// target immediately, returning resp to the caller (for example to fail over
+// to the next target or fallback model) instead of walking every remaining
+// account (issue #1916).
+type accountRetryStopError struct{ resp *http.Response }
+
+func (e *accountRetryStopError) Error() string { return "stop account cycling" }
+
 func (s *Server) tryAccounts(
 	ctx context.Context, runtime string, model forModel, session string, usedLast func(AccountToken) bool,
 	attempt func(AccountToken) (*http.Response, error), firstFree func() Rest,
@@ -251,12 +260,30 @@ func (s *Server) tryAccounts(
 		// onAccount says the kept refusal is the account's, not the request's (codeMovesOn).
 		onAccount bool
 		stopping  error
+		// egressDown is the last account whose node could not carry the request (issue #1825): it is cooled, and
+		// the next account is tried, never the control plane's own address.
+		egressDown error
 	)
 
 	try := func(token AccountToken) (*http.Response, bool, error) {
 		noteServed(ctx, token.AccountID)
 
 		resp, err := attempt(token)
+		if stop, ok := errors.AsType[*accountRetryStopError](err); ok {
+			if refusal != nil {
+				_ = refusal.Body.Close()
+			}
+
+			return stop.resp, true, nil
+		}
+		if isEgressDown(err) {
+			egressDown = err
+			s.park(ctx, runtime, token, s.svc.clock.Now().Add(refusedCooldown), CoolingUnknown,
+				"egress node unreachable")
+
+			return nil, false, nil
+		}
+
 		if err != nil || !movesOn(resp.StatusCode) {
 			return resp, true, err
 		}
@@ -347,6 +374,12 @@ func (s *Server) tryAccounts(
 
 	if refusal != nil {
 		return refusal, nil
+	}
+
+	if egressDown != nil {
+		return nil, &CoolingError{
+			Until: s.svc.clock.Now().Add(refusedCooldown), Code: CoolingUnknown, Reason: "egress node unreachable",
+		}
 	}
 
 	return nil, stopping

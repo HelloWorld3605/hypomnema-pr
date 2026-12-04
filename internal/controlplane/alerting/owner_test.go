@@ -240,3 +240,218 @@ func status(t *testing.T, a *alerting.Alerting) alerting.SourceStatus {
 
 	return listed[0]
 }
+
+// blockingDirectory wraps directory and pauses one named Bot or Connection lookup so a concurrency test can complete a
+// second SetSource deterministically while the first is in flight.
+type blockingDirectory struct {
+	base      directory
+	onBot     string
+	onConn    string
+	entered   chan struct{}
+	release   chan struct{}
+	enterOnce sync.Once
+}
+
+func (d *blockingDirectory) Connection(ctx context.Context, integration, label string) error {
+	if d.onConn != "" && label == d.onConn {
+		d.enterOnce.Do(func() { close(d.entered) })
+		select {
+		case <-d.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	return d.base.Connection(ctx, integration, label)
+}
+
+func (d *blockingDirectory) Bot(ctx context.Context, id string) error {
+	if d.onBot != "" && id == d.onBot {
+		d.enterOnce.Do(func() { close(d.entered) })
+		select {
+		case <-d.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	return d.base.Bot(ctx, id)
+}
+
+func (w *world) layerWithDirectory(source alerting.Source, dir alerting.Directory) *alerting.Alerting {
+	w.t.Helper()
+
+	registry := alerting.NewRegistry()
+	require.NoError(w.t, registry.Register(source, alerting.Timing{Every: time.Hour}))
+
+	return alerting.New(alerting.Config{
+		Store: w.store, Registry: registry, Directory: dir, Logger: slog.New(slog.DiscardHandler),
+	})
+}
+
+// Scenario: two concurrent SetSource calls change disjoint fields of the same source — one changes only the Bot while
+// the other changes only the Connection — and neither overwrites the field it omitted. When a concurrent update clears
+// the Connection and disables the source, an in-flight enable that omitted Connection is refused rather than writing an
+// enabled source with no Connection.
+func TestConcurrentSetSourcePreservesOmittedFields(t *testing.T) {
+	t.Parallel()
+
+	t.Run("bot update does not overwrite concurrent connection update", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctx := t.Context()
+		w.connect("aws", "main-read")
+		w.connect("aws", "other-read")
+
+		botA, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "bot-a"})
+		require.NoError(t, err)
+		botB, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "bot-b"})
+		require.NoError(t, err)
+
+		dir := &blockingDirectory{
+			base:    directory{svc: w.svc},
+			onBot:   botB.ID,
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		a := w.layerWithDirectory(&paidSource{}, dir)
+
+		_, err = a.SetSource(ctx, "aws-cost", alerting.SourceChange{
+			Enabled: true, Connection: new("aws:main-read"), Bot: new(botA.ID),
+		})
+		require.NoError(t, err)
+
+		botDone := make(chan error, 1)
+
+		go func() {
+			_, err := a.SetSource(ctx, "aws-cost", alerting.SourceChange{
+				Enabled: true, Bot: new(botB.ID),
+			})
+			botDone <- err
+		}()
+
+		<-dir.entered
+
+		connUpdated, err := a.SetSource(ctx, "aws-cost", alerting.SourceChange{
+			Enabled: true, Connection: new("aws:other-read"),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "aws:other-read", connUpdated.Connection)
+		assert.Equal(t, botA.ID, connUpdated.Bot)
+
+		close(dir.release)
+		require.NoError(t, <-botDone)
+
+		got, err := a.Source(ctx, "aws-cost")
+		require.NoError(t, err)
+		assert.Equal(t, "aws:other-read", got.Connection, "omitted Connection must not be overwritten")
+		assert.Equal(t, botB.ID, got.Bot)
+	})
+
+	t.Run("connection update does not overwrite concurrent bot update", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctx := t.Context()
+		w.connect("aws", "main-read")
+		w.connect("aws", "other-read")
+
+		botA, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "bot-a"})
+		require.NoError(t, err)
+		botB, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "bot-b"})
+		require.NoError(t, err)
+
+		dir := &blockingDirectory{
+			base:    directory{svc: w.svc},
+			onConn:  "other-read",
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		a := w.layerWithDirectory(&paidSource{}, dir)
+
+		_, err = a.SetSource(ctx, "aws-cost", alerting.SourceChange{
+			Enabled: true, Connection: new("aws:main-read"), Bot: new(botA.ID),
+		})
+		require.NoError(t, err)
+
+		connDone := make(chan error, 1)
+
+		go func() {
+			_, err := a.SetSource(ctx, "aws-cost", alerting.SourceChange{
+				Enabled: true, Connection: new("aws:other-read"),
+			})
+			connDone <- err
+		}()
+
+		<-dir.entered
+
+		botUpdated, err := a.SetSource(ctx, "aws-cost", alerting.SourceChange{
+			Enabled: true, Bot: new(botB.ID),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "aws:main-read", botUpdated.Connection)
+		assert.Equal(t, botB.ID, botUpdated.Bot)
+
+		close(dir.release)
+		require.NoError(t, <-connDone)
+
+		got, err := a.Source(ctx, "aws-cost")
+		require.NoError(t, err)
+		assert.Equal(t, "aws:other-read", got.Connection)
+		assert.Equal(t, botB.ID, got.Bot, "omitted Bot must not be overwritten")
+	})
+
+	t.Run("enable omitting connection is refused when concurrent update clears connection", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctx := t.Context()
+		w.connect("aws", "main-read")
+
+		botA, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "bot-a"})
+		require.NoError(t, err)
+		botB, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "bot-b"})
+		require.NoError(t, err)
+
+		dir := &blockingDirectory{
+			base:    directory{svc: w.svc},
+			onBot:   botB.ID,
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		a := w.layerWithDirectory(&paidSource{}, dir)
+
+		_, err = a.SetSource(ctx, "aws-cost", alerting.SourceChange{
+			Enabled: true, Connection: new("aws:main-read"), Bot: new(botA.ID),
+		})
+		require.NoError(t, err)
+
+		botDone := make(chan error, 1)
+
+		go func() {
+			_, err := a.SetSource(ctx, "aws-cost", alerting.SourceChange{
+				Enabled: true, Bot: new(botB.ID),
+			})
+			botDone <- err
+		}()
+
+		<-dir.entered
+
+		cleared, err := a.SetSource(ctx, "aws-cost", alerting.SourceChange{
+			Enabled: false, Connection: new(""),
+		})
+		require.NoError(t, err)
+		assert.False(t, cleared.Enabled)
+		assert.Empty(t, cleared.Connection)
+
+		close(dir.release)
+		require.ErrorIs(t, <-botDone, storeerr.ErrInvalid)
+
+		got, err := a.Source(ctx, "aws-cost")
+		require.NoError(t, err)
+		assert.False(t, got.Enabled)
+		assert.Empty(t, got.Connection)
+		assert.Equal(t, botA.ID, got.Bot)
+	})
+}

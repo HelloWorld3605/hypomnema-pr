@@ -23,6 +23,18 @@ const (
 // Limits implements LimitReader: the windows of each group the account's quota is counted in, as the summary
 // gives them.
 func (a *Antigravity) Limits(ctx context.Context, token Token) ([]Window, error) {
+	// On agy, the quota is agy's own /usage on a node, as Orca reads it, and no Cloud Code call is made (issue #1867).
+	if a.usage != nil {
+		envelope, ok, err := a.usage.ReadUsage(ctx, token.AccountID)
+		if err != nil {
+			return nil, err
+		}
+
+		if ok {
+			return usageWindows(envelope)
+		}
+	}
+
 	var (
 		answer quotaSummary
 		failed []error
@@ -151,6 +163,45 @@ func quotaGroupOf(name string) string {
 
 // groupWindow names a group's window: "5 hours (Gemini)", "week (Claude & GPT)".
 func groupWindow(window, group string) string { return window + " (" + group + ")" }
+
+// minRemainingPercent is the part of a window at or below which an account is passed over: OmniRoute's quota
+// cutoff, "minimum remaining %" (open-sse/services/quotaPreflight.ts, DEFAULT_MIN_REMAINING_PERCENT = 2; issue
+// #1841). A window whose reset already passed is not counted: an old reading must not park an account that may
+// have reset (usableQuotaSnapshot).
+const minRemainingPercent = 2
+
+// QuotaCutoffUntil reports until when an account is nearly out of a window of the model's group, from the last
+// reading of its limits: the latest reset among the group's windows at or below minRemainingPercent remaining.
+// Zero when no such window is, the reading is stale or failed, or the model's group is unknown. The cutoff is
+// checked before a request is sent, so a nearly spent account is switched away from rather than asked once more.
+func (s *Service) QuotaCutoffUntil(ctx context.Context, id, model string) time.Time {
+	group := quotaGroupOf(model)
+	if group == "" {
+		return time.Time{}
+	}
+
+	limits, err := s.Limits(ctx, id, false)
+	if err != nil || limits.Stale != nil {
+		return time.Time{}
+	}
+
+	now := s.clock.Now()
+
+	var until time.Time
+
+	for _, w := range limits.Windows {
+		if !strings.HasSuffix(w.Name, " ("+group+")") || w.UsedPercent < 100-minRemainingPercent ||
+			!w.ResetsAt.After(now) {
+			continue
+		}
+
+		if w.ResetsAt.After(until) {
+			until = w.ResetsAt
+		}
+	}
+
+	return until
+}
 
 // UsedUpUntil reports until when an account cannot serve a model because a window of the model's group is used
 // up (issue #576), from the account's last reading of its limits; zero when none is, or nothing is known.

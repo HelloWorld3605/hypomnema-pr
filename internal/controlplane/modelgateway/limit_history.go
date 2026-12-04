@@ -27,7 +27,7 @@ type StoredLimitReading struct {
 // StoredLimitReadings gives the last stored reading of each window of each account, so a restarted control plane
 // keeps what it knew of a used-up window (issue #1826).
 func (s *Service) StoredLimitReadings(ctx context.Context) ([]StoredLimitReading, error) {
-	rows, err := store.New(s.db).LatestSubscriptionLimitReadings(ctx)
+	rows, err := s.read().LatestSubscriptionLimitReadings(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading the subscription limit history: %w", err)
 	}

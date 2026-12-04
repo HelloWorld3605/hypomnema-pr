@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/cloudcode"
@@ -64,6 +65,14 @@ type Config struct {
 	// Speech hears and makes speech for /v1/audio/* (issue #694); nil: those
 	// routes answer that there is none.
 	Speech *speech.Service
+	// Egress is the node pool the providers' requests leave through (issue #1825); nil: every request is direct.
+	Egress Egress
+	// EgressRelayProxy gives the loopback proxy URL the OpenCode Free relay dials for a node (issue #1825); nil or
+	// empty: the relay goes direct.
+	EgressRelayProxy func(nodeID string) string
+	// Agy is the nodes that run Antigravity's turns with the official agy CLI (issue #1867); nil: every Antigravity
+	// turn is a direct call.
+	Agy AgyNodes
 }
 
 // Server serves the gateway's HTTP API.
@@ -106,7 +115,26 @@ type Server struct {
 	speech *speech.Service
 	// overflows are the keys' runs of prompts that did not fit their model (issue #1052).
 	overflows *overflows
+	// fallbackPins keeps a Bot chat on the fallback model it fell over to during its warm window (issue #1930).
+	fallbackPins *fallbackPins
+	// egress is the node pool providers' requests leave through (issue #1825); nil: direct.
+	egress Egress
+	// egressRelayProxy gives the loopback proxy the OpenCode Free relay dials for a node.
+	egressRelayProxy func(nodeID string) string
+	// egressClients are the per-node clients, by node and base client.
+	egressMu      sync.Mutex
+	egressClients map[egressClientKey]*http.Client
+	// agy runs Antigravity's turns on the nodes (issue #1867); nil: direct.
+	agy *agyState
 }
+
+const (
+	// upstreamMaxIdleConns and upstreamMaxIdleConnsPerHost raise the idle connection pool above
+	// http.DefaultTransport's 2-per-host default so concurrent workers and bots reuse TCP+TLS connections to shared
+	// LLM hosts (issue #1892).
+	upstreamMaxIdleConns        = 128
+	upstreamMaxIdleConnsPerHost = 32
+)
 
 // NewServer returns the gateway's HTTP API over a Service.
 func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
@@ -118,6 +146,8 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 	// provider's first answer is bounded, and the idle timeout covers the rest.
 	//nolint:forcetypeassert // the standard library's own type
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = upstreamMaxIdleConns
+	transport.MaxIdleConnsPerHost = upstreamMaxIdleConnsPerHost
 	transport.ResponseHeaderTimeout = responseHeaderTimeout
 
 	wholeChatTransport := transport.Clone()
@@ -162,22 +192,27 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		chatFallbacks: cfg.ChatFallbacks,
 		svc:           svc, logger: logger, client: &http.Client{Transport: transport}, idleTimeout: cfg.StreamIdleTimeout,
 		accounts: cfg.Subscriptions, codexURL: strings.TrimRight(cfg.CodexBaseURL, "/"),
-		claudeURL:       strings.TrimRight(cfg.ClaudeBaseURL, "/"),
-		antigravityURL:  strings.TrimRight(cfg.AntigravityBaseURL, "/"),
-		antigravity:     newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
-		goURL:           strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
-		openRouterURL:   strings.TrimRight(cfg.OpenRouterBaseURL, "/"),
-		freeDecisionURL: strings.TrimRight(cfg.OpenCodeFreeDecisionURL, "/"),
-		freeRelayURL:    strings.TrimRight(cfg.OpenCodeFreeRelayURL, "/"),
-		freeRests:       newFreeRests(),
-		qoder:           qoder.New(nil, cfg.Qoder, svc.clock.Now),
-		accountState:    newAccountState(),
-		web:             cfg.Web,
-		wholeChatClient: &http.Client{Transport: wholeChatTransport},
-		imageClient:     &http.Client{Transport: imageTransport},
-		imageRests:      newImageRests(),
-		overflows:       newOverflows(),
-		speech:          cfg.Speech,
+		claudeURL:        strings.TrimRight(cfg.ClaudeBaseURL, "/"),
+		antigravityURL:   strings.TrimRight(cfg.AntigravityBaseURL, "/"),
+		antigravity:      newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
+		goURL:            strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
+		openRouterURL:    strings.TrimRight(cfg.OpenRouterBaseURL, "/"),
+		freeDecisionURL:  strings.TrimRight(cfg.OpenCodeFreeDecisionURL, "/"),
+		freeRelayURL:     strings.TrimRight(cfg.OpenCodeFreeRelayURL, "/"),
+		freeRests:        newFreeRests(),
+		qoder:            qoder.New(nil, cfg.Qoder, svc.clock.Now),
+		accountState:     newAccountState(),
+		web:              cfg.Web,
+		wholeChatClient:  &http.Client{Transport: wholeChatTransport},
+		imageClient:      &http.Client{Transport: imageTransport},
+		imageRests:       newImageRests(),
+		overflows:        newOverflows(),
+		fallbackPins:     newFallbackPins(),
+		speech:           cfg.Speech,
+		egress:           cfg.Egress,
+		egressRelayProxy: cfg.EgressRelayProxy,
+		egressClients:    map[egressClientKey]*http.Client{},
+		agy:              newAgyState(cfg.Agy),
 	}
 }
 

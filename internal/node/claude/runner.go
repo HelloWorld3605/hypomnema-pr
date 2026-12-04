@@ -539,7 +539,10 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	case res.APIErrorStatus == http.StatusTooManyRequests:
 		f.Class = "rate_limited"
 	case strings.Contains(lower, "invalid api key") || strings.Contains(lower, "please run /login") ||
-		strings.Contains(lower, "authentication") || strings.Contains(lower, "oauth token"):
+		strings.Contains(lower, "authentication") || strings.Contains(lower, "oauth token") ||
+		strings.Contains(lower, "organization has disabled claude subscription access") ||
+		strings.Contains(lower, "organization has been disabled") ||
+		strings.Contains(lower, "not allowed for this organization"):
 		f.Class = "needs_auth"
 	default:
 		f.Class = "worker_error"

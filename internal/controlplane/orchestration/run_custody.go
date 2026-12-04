@@ -382,18 +382,22 @@ func moveMainRunsTx(ctx context.Context, q *store.Queries, now int64, from, to s
 
 // sameRoute refuses a create whose key made a Run by another routing intent than this request's (issue #1358): its
 // request hash leaves ChatNamed out, so that receipts kept before the field existed still match (review rounds 1
-// and 2 of PR #1343), and a Bot's chat named or not hashes as one. The Run the key made says which it was: a chat
-// named is the Run's chat, and only a chat named routes a Bot's Run by RoutedChat. A key reused for another request
-// is refused, as once refuses one whose request differs (Omnara's Idempotency-Key, Stripe's idempotent requests).
+// and 2 of PR #1343), and a Bot's chat named or not hashes as one. The Run the key made says which it was: only a
+// named chat routes a Run by RoutedChat, which still holds after moveMainRunsTx moves the Run to a new main chat
+// (issue #1687); falling back to comparing chat IDs covers receipts kept before RoutedBy existed, whose routed_by
+// is empty. A key reused for another request is refused, as once refuses one whose request differs (Omnara's
+// Idempotency-Key, Stripe's idempotent requests).
 func sameRoute(ctx context.Context, q *store.Queries, o Once, nr NewRun, id string) error {
 	run, err := q.GetRun(ctx, id)
 	if err != nil {
 		return notFound(err, "run", id)
 	}
 
+	routed := RoutedBy(run.RoutedBy.String)
+
 	switch {
-	case nr.ChatNamed && run.ChatID.String != nr.ChatID,
-		nr.Bot != "" && !nr.ChatNamed && RoutedBy(run.RoutedBy.String) == RoutedChat:
+	case nr.ChatNamed && routed != RoutedChat && run.ChatID.String != nr.ChatID,
+		nr.Bot != "" && !nr.ChatNamed && routed == RoutedChat:
 		return fmt.Errorf("%w: key %q made run %s in chat %s, not by this request's route", ErrIdempotencyConflict,
 			o.Key, id, run.ChatID.String)
 	}

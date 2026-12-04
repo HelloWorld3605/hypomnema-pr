@@ -86,10 +86,10 @@ func TestPiSettingsScaleCompactionToEachModelsWindow(t *testing.T) {
 
 	assert.Equal(t, map[string]int64{
 		"model-gateway/claude-sonnet": 30000,
-		"model-gateway/gpt-sol":       150000,
+		"model-gateway/gpt-sol":       800000,
 		"model-gateway/small":         16384,
-		"gateway/gpt-sol":             60000,
-	}, reserve, "the same model under two providers has the window each gives; one with no window keeps pi's")
+		"gateway/gpt-sol":             200000,
+	}, reserve, "each model scales to its window up to the 200k trigger ceiling; one without keeps pi's")
 
 	_, err = w.cmd(t, "pi-settings", filepath.Join(t.TempDir(), "missing.json"))
 	require.Error(t, err, "without models pi would not know its windows")

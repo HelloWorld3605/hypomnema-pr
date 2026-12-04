@@ -2669,6 +2669,107 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayModel" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/egress:
+    get:
+      operationId: GetGatewayEgress
+      summary: The node egress pool's switches, nodes and account bindings (issue #1825); only the owner
+      responses:
+        '200':
+          description: The pool.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/providers/{provider}:
+    put:
+      operationId: SetGatewayEgressProvider
+      summary: Turn one provider's egress pool on or off (issue #1825); only the owner
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayEgressSwitch' }
+      responses:
+        '200':
+          description: The pool after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/providers/{provider}/antigravity-mode:
+    put:
+      operationId: SetGatewayAntigravityMode
+      summary: >-
+        Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call
+        (issue #1867); only the owner
+      description: >-
+        Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of
+        the egress pool that are active and connected.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayAntigravityModeChoice' }
+      responses:
+        '200':
+          description: The pool after the change, with each Antigravity provider's mode.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/nodes/{node_id}:
+    put:
+      operationId: SetGatewayEgressNode
+      summary: Leave one node in or out of the egress pool (issue #1825); only the owner
+      parameters:
+        - $ref: '#/components/parameters/NodeID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayEgressSwitch' }
+      responses:
+        '200':
+          description: The pool after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/accounts/{account_id}:
+    put:
+      operationId: BindAccountEgress
+      summary: Fix the node one account leaves through, or return it to automatic (issue #1825); only the owner
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayEgressBinding' }
+      responses:
+        '200':
+          description: The account after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+  /gateway/egress/accounts/{account_id}/test:
+    post:
+      operationId: TestAccountEgress
+      summary: The address a provider would see for this account, asked through its node (issue #1825); only the owner
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      responses:
+        '200':
+          description: The address, its node, and how long it took.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgressTest' }
   /gateway/keys:
     get:
       operationId: ListGatewayKeys
@@ -6233,6 +6334,53 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/InboxChatSourceList" }
         default: { $ref: "#/components/responses/Error" }
+  /inbox/settings:
+    get:
+      operationId: GetInboxTriageSettings
+      summary: Owner filter settings for the secretary triage Go pre-check; only the owner
+      description: Issue #1814. Returns the saved filter rules and caps, or defaults when never saved.
+      responses:
+        "200":
+          description: Current triage filter settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboxTriageSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: SetInboxTriageSettings
+      summary: Save owner filter settings for the secretary triage Go pre-check; only the owner
+      description: Issue #1814. Validates regex patterns and numeric bounds before saving.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InboxTriageSettingsInput" }
+      responses:
+        "200":
+          description: Saved triage filter settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboxTriageSettings" }
+        default: { $ref: "#/components/responses/Error" }
+  /inbox/settings/migrate:
+    post:
+      operationId: MigrateInboxTriageFilters
+      summary: Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+      description: >-
+        Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into
+        inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InboxTriageMigrate" }
+      responses:
+        "200":
+          description: What was migrated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboxTriageMigrated" }
+        default: { $ref: "#/components/responses/Error" }
   /inbox/chat-sources/moves:
     post:
       operationId: MoveInboxDropChats
@@ -8602,7 +8750,7 @@ components:
       properties:
         name:
           type: string
-          enum: [claude, codex, omp, opencode]
+          enum: [claude, codex, omp, opencode, agy]
         fixed:
           type: string
           description: The version the owner fixed; absent for Automatic, the latest release.
@@ -10724,6 +10872,91 @@ components:
           format: date-time
           description: When the access token ends, when that is known; it is renewed before then.
         verification: { $ref: "#/components/schemas/AccountVerification" }
+        appeal_url:
+          type: string
+          description: >-
+            Google's link to appeal an account it suspended for its terms
+            (issue #1841), kept on the account and shown here; never written to
+            a log. Absent when Google suspended none, or named no link.
+        egress_node_id:
+          type: string
+          description: The node its requests leave through (issue #1825); absent when it leaves directly.
+        egress_pinned:
+          type: boolean
+          description: Whether the owner fixed that node by hand; automatic assignment never moves a pinned account.
+    GatewayEgress:
+      type: object
+      required: [providers, nodes]
+      properties:
+        providers:
+          type: array
+          description: One switch per provider, off until the owner turns it on.
+          items: { $ref: '#/components/schemas/GatewayEgressProvider' }
+        nodes:
+          type: array
+          description: Every node that still exists.
+          items: { $ref: '#/components/schemas/GatewayEgressNode' }
+    GatewayEgressProvider:
+      type: object
+      required: [provider, enabled]
+      properties:
+        provider: { type: string }
+        enabled:
+          type: boolean
+          description: Whether the provider's subscription accounts leave through the pool.
+        antigravity_mode:
+          type: string
+          enum: [agy, direct]
+          description: >-
+            For an Antigravity provider: agy, its turns run by the official agy CLI on the pool's nodes (the
+            default), or direct, the control plane's Cloud Code call (issue #1867). Absent for any other provider.
+    GatewayAntigravityModeChoice:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [agy, direct]
+    GatewayEgressNode:
+      type: object
+      required: [id, name, in_pool, active, connected, bound]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        in_pool:
+          type: boolean
+          description: Whether the owner left the node in the pool; every node is in it by default.
+        active:
+          type: boolean
+          description: Whether the node takes work (status active).
+        connected:
+          type: boolean
+          description: Whether the node was heard from recently.
+        bound:
+          type: integer
+          description: How many accounts are bound to it.
+    GatewayEgressSwitch:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    GatewayEgressBinding:
+      type: object
+      required: [node_id]
+      properties:
+        node_id:
+          type: string
+          description: The node to fix the account to; empty returns it to automatic assignment.
+    GatewayEgressTest:
+      type: object
+      required: [ip, elapsed_ms]
+      properties:
+        ip:
+          type: string
+          description: The public address the provider would see.
+        node_id: { type: string }
+        node: { type: string }
+        elapsed_ms: { type: integer }
     CoolingCode:
       type: string
       enum: [usage_limit, rate_limit, billing, auth, overloaded, unknown]
@@ -12031,6 +12264,9 @@ components:
             The file a script Routine runs, or a prompt Routine runs first as a
             check, under the Bot's routines directory.
         script_text: { type: string, description: What the script's file holds. }
+        builtin_check:
+          type: string
+          description: Built-in Go pre-run check key (e.g. inbox_triage) for a prompt Routine (issue #1814).
         every_minutes: { type: integer }
         cron: { type: string }
         timezone: { type: string }
@@ -12092,6 +12328,9 @@ components:
             {"wakeAgent": false}, the run ends succeeded with no chat;
             otherwise the Bot is woken with what it printed before the prompt.
         script_text: { type: string }
+        builtin_check:
+          type: string
+          description: Built-in Go pre-run check key (owner-only, mutually exclusive with script; issue #1814).
         every_minutes: { type: integer, minimum: 5, maximum: 1440 }
         cron:
           type: string
@@ -13988,6 +14227,58 @@ components:
           type: array
           description: The accounts whose chats could not be listed, with why.
           items: { type: string }
+    InboxTriageSettingsInput:
+      type: object
+      additionalProperties: false
+      required:
+        [first_look_back_minutes, no_reply, gmail_query, list_headers, per_source, lark_chats, lark_messages,
+         drop_lark_apps, lark_idle_stop, lark_search_pages, scan_messages, print_bytes, per_run, owner_names,
+         triage_decisions]
+      properties:
+        first_look_back_minutes: { type: integer, minimum: 1, maximum: 10080 }
+        no_reply:
+          type: array
+          items: { type: string }
+        gmail_query: { type: string }
+        list_headers:
+          type: array
+          items: { type: string }
+        per_source: { type: integer, minimum: 1, maximum: 5000 }
+        lark_chats: { type: integer, minimum: 1, maximum: 5000 }
+        lark_messages: { type: integer, minimum: 1, maximum: 50000 }
+        drop_lark_apps: { type: boolean }
+        lark_idle_stop: { type: integer, minimum: 1, maximum: 500 }
+        lark_search_pages: { type: integer, minimum: 1, maximum: 200 }
+        scan_messages: { type: integer, minimum: 1, maximum: 50000 }
+        print_bytes: { type: integer, minimum: 1000, maximum: 16000 }
+        per_run: { type: integer, minimum: 1, maximum: 100 }
+        owner_names:
+          type: array
+          items: { type: string }
+        triage_decisions: { type: boolean }
+    InboxTriageSettings:
+      allOf:
+        - $ref: "#/components/schemas/InboxTriageSettingsInput"
+        - type: object
+          properties:
+            updated_at: { type: string, format: date-time }
+    InboxTriageMigrate:
+      type: object
+      properties:
+        bot: { type: string, description: "The Bot's id, whose folder holds thu-ky/filters.json; the main Bot when left out." }
+    InboxTriageMigrated:
+      type: object
+      required: [settings, imported, unknown_keys, state_imported, drop_chats]
+      properties:
+        settings: { $ref: "#/components/schemas/InboxTriageSettings" }
+        imported:
+          type: array
+          items: { type: string }
+        unknown_keys:
+          type: array
+          items: { type: string }
+        state_imported: { type: boolean }
+        drop_chats: { $ref: "#/components/schemas/InboxChatMoved" }
     InboxNeedsYou:
       type: object
       required: [count]

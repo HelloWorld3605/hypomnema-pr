@@ -175,25 +175,25 @@ func TestTheCapIsOptionalAndStillHonoured(t *testing.T) {
 	ctx := t.Context()
 	n := w.sized("node_cap", 16, 32*gib)
 
-	_, err := w.s.SetNodeLimit(ctx, n.ID, 1)
+	_, err := w.s.UpdateNode(ctx, n.ID, NodeChange{MaxDispatches: new(1)})
 	require.NoError(t, err)
 
 	tasks := w.tasks(specs(3)...)
 	require.Len(t, w.schedule().Created, 1)
 	assert.Equal(t, []string{ReasonNodesFull, ReasonNodesFull}, waiting(w, w.run.ID, "b", "c"))
 
-	cleared, err := w.s.SetNodeLimit(ctx, n.ID, 0)
+	cleared, err := w.s.UpdateNode(ctx, n.ID, NodeChange{MaxDispatches: new(0)})
 	require.NoError(t, err)
 	assert.Equal(t, 0, cleared.MaxDispatches)
 
 	assert.Len(t, w.schedule().Created, 2, "the requests alone limit it")
 	assert.Empty(t, w.task(tasks[2].ID).WaitingReason)
 
-	_, err = w.s.SetNodeLimit(ctx, n.ID, -1)
+	_, err = w.s.UpdateNode(ctx, n.ID, NodeChange{MaxDispatches: new(-1)})
 	require.ErrorIs(t, err, ErrInvalid)
-	_, err = w.s.SetNodeLimit(ctx, n.ID, MaxDispatchesLimit+1)
+	_, err = w.s.UpdateNode(ctx, n.ID, NodeChange{MaxDispatches: new(MaxDispatchesLimit + 1)})
 	require.ErrorIs(t, err, ErrInvalid)
-	_, err = w.s.SetNodeLimit(ctx, "nod_missing", 2)
+	_, err = w.s.UpdateNode(ctx, "nod_missing", NodeChange{MaxDispatches: new(2)})
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -209,7 +209,7 @@ func TestANodeOfUnknownSizeTakesWorkOnlyUnderACap(t *testing.T) {
 	assert.Empty(t, w.schedule().Created)
 	assert.Equal(t, ReasonNoNodeFits, w.task(a.ID).WaitingReason)
 
-	_, err := w.s.SetNodeLimit(t.Context(), n.ID, 1)
+	_, err := w.s.UpdateNode(t.Context(), n.ID, NodeChange{MaxDispatches: new(1)})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"a": n.ID}, w.placed(w.schedule().Created))
 }
@@ -224,7 +224,9 @@ func TestAReserveShrinksAllocatable(t *testing.T) {
 	ctx := t.Context()
 	n := w.sized("node_reserved", 8, 8*gib)
 
-	got, err := w.s.SetNodeReserved(ctx, n.ID, Resources{CPUMillis: 1000, MemoryBytes: 2 * gib})
+	got, err := w.s.UpdateNode(ctx, n.ID, NodeChange{
+		ReservedCPUMillis: new(int64(1000)), ReservedMemoryBytes: new(2 * gib),
+	})
 	require.NoError(t, err)
 	assert.Equal(t, Resources{CPUMillis: 1000, MemoryBytes: 2 * gib}, got.Reserved)
 	assert.Equal(t, Resources{CPUMillis: 7000, MemoryBytes: 5 * gib}, got.Allocatable)
@@ -233,10 +235,12 @@ func TestAReserveShrinksAllocatable(t *testing.T) {
 	require.Len(t, w.schedule().Created, 1, "3 GiB of 5 fit, 6 do not")
 	assert.Equal(t, []string{ReasonNodesFull}, waiting(w, w.run.ID, "b"))
 
-	_, err = w.s.SetNodeReserved(ctx, n.ID, Resources{MemoryBytes: -1})
+	_, err = w.s.UpdateNode(ctx, n.ID, NodeChange{ReservedMemoryBytes: new(int64(-1))})
 	require.ErrorIs(t, err, ErrInvalid)
 
-	_, err = w.s.SetNodeReserved(ctx, n.ID, Resources{CPUMillis: 100_000, MemoryBytes: 100 * gib})
+	_, err = w.s.UpdateNode(ctx, n.ID, NodeChange{
+		ReservedCPUMillis: new(int64(100_000)), ReservedMemoryBytes: new(100 * gib),
+	})
 	require.NoError(t, err)
 	assert.Equal(t, Resources{}, w.nodeNow(n.ID).Allocatable, "never below 0")
 }
@@ -250,7 +254,9 @@ func TestAHugeReserveLeavesNoRoom(t *testing.T) {
 	w := newScoreWorld(t)
 	n := w.sized("node_huge_reserve", 8, 512<<20)
 
-	got, err := w.s.SetNodeReserved(t.Context(), n.ID, Resources{CPUMillis: math.MaxInt64, MemoryBytes: math.MaxInt64})
+	got, err := w.s.UpdateNode(t.Context(), n.ID, NodeChange{
+		ReservedCPUMillis: new(int64(math.MaxInt64)), ReservedMemoryBytes: new(int64(math.MaxInt64)),
+	})
 	require.NoError(t, err)
 	assert.Equal(t, Resources{}, got.Allocatable)
 
@@ -269,7 +275,9 @@ func TestAReservePartLeftOutIsKept(t *testing.T) {
 	ctx := t.Context()
 	n := w.sized("node_partial", 8, 8*gib)
 
-	_, err := w.s.SetNodeReserved(ctx, n.ID, Resources{CPUMillis: 500, MemoryBytes: 2 * gib})
+	_, err := w.s.UpdateNode(ctx, n.ID, NodeChange{
+		ReservedCPUMillis: new(int64(500)), ReservedMemoryBytes: new(2 * gib),
+	})
 	require.NoError(t, err)
 
 	read := w.nodeNow(n.ID)

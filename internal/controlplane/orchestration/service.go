@@ -27,13 +27,15 @@ import (
 
 // Service performs the named operations on the orchestration state.
 type Service struct {
-	db    *sql.DB
-	clock platform.Clock
-	newID func(prefix string) string
+	db     *sql.DB
+	readDB *sql.DB
+	clock  platform.Clock
+	newID  func(prefix string) string
 	// random returns a number in [0, 1) for the back-off jitter.
 	random func() float64
 	// notify wakes event readers after each commit.
-	notify *notifier
+	notify     *notifier
+	signalOrch func()
 	// botTokens are the keys of the pi processes running now (issue #260),
 	// kept in memory only.
 	botTokens *botTokens
@@ -88,6 +90,16 @@ func WithGatewayKeys(k GatewayKeys) ServiceOption {
 	return func(s *Service) { s.gatewayKeys = k }
 }
 
+// WithReadDB gives the Service a separate read-only pool for WAL concurrency
+// (issue #1895). Nil falls back to the writer database.
+func WithReadDB(db *sql.DB) ServiceOption {
+	return func(s *Service) {
+		if db != nil {
+			s.readDB = db
+		}
+	}
+}
+
 // ShareVault keeps a sealed copy of each share link's token, so the owner can read a link again while only its
 // SHA-256 finds it (issue #996), as an owner-made gateway key's value is kept (modelgateway key_values.go). The
 // control plane's wiring gives the vault's (vault.Copies): orchestration never imports the vault.
@@ -116,23 +128,25 @@ func (s *Service) WithShareVault(v ShareVault) *Service {
 // generator are passed in so tests control time and ids.
 func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opts ...ServiceOption) *Service {
 	s := &Service{
-		db: db, clock: clock, newID: newID, random: rand.Float64, notify: newNotifier(), botTokens: newBotTokens(),
-		shareViews: newShareViews(),
+		db: db, readDB: db, clock: clock, newID: newID, random: rand.Float64, notify: newNotifier(),
+		botTokens: newBotTokens(), shareViews: newShareViews(),
 	}
+	s.signalOrch = s.notify.signalFor(TopicOrchestration)
 	for _, o := range opts {
 		o(s)
 	}
 
-	s.users = userstore.New(s.db, s.clock, s.newID, s.notify.signal)
-	s.memories = memorystore.New(s.db, s.clock, s.notify.signal)
-	s.channels = channelstore.New(s.db, s.clock, s.notify.signal)
-	s.routines = routinestore.New(s.db, s.clock, s.newID, s.notify.signal)
-	s.meetings = meetingstore.New(s.db, s.clock, s.newID, s.notify.signal)
-	s.github = githubstore.New(s.db, s.clock, s.notify.signal)
-	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signal).WithWaker(inboxWaker{s}).
-		WithMainBot(DefaultBotID)
-	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signal).WithPlacement(profilePlacement{s})
-	s.alerting = alertingstore.New(s.db, s.clock, s.newID, s.notify.signal)
+	s.users = userstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicUsers)).WithReadDB(s.readDB)
+	s.memories = memorystore.New(s.db, s.clock, s.notify.signalFor(TopicMemories)).WithReadDB(s.readDB)
+	s.channels = channelstore.New(s.db, s.clock, s.notify.signalFor(TopicChannels)).WithReadDB(s.readDB)
+	s.routines = routinestore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicRoutines)).WithReadDB(s.readDB)
+	s.meetings = meetingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicMeetings)).WithReadDB(s.readDB)
+	s.github = githubstore.New(s.db, s.clock, s.notify.signalFor(TopicGitHub)).WithReadDB(s.readDB)
+	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicInbox)).WithReadDB(s.readDB).
+		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID)
+	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicProfiles)).WithReadDB(s.readDB).
+		WithPlacement(profilePlacement{s})
+	s.alerting = alertingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicAlerting)).WithReadDB(s.readDB)
 
 	return s
 }
@@ -175,16 +189,16 @@ func (s *Service) Inbox() *inboxstore.Store { return s.inbox }
 
 // write runs fn in one transaction and wakes event readers after the commit.
 func (s *Service) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
-	return storeutil.Write(ctx, s.db, s.clock, s.notify.signal, fn)
+	return storeutil.Write(ctx, s.db, s.clock, s.signalOrch, fn)
 }
 
 // writeTx is write for a step that another package's tables take part in.
 func (s *Service) writeTx(ctx context.Context, fn func(tx *sql.Tx, q *store.Queries, now int64) error) error {
-	return storeutil.WriteTx(ctx, s.db, s.clock, s.notify.signal, fn)
+	return storeutil.WriteTx(ctx, s.db, s.clock, s.signalOrch, fn)
 }
 
 func (s *Service) read() *store.Queries {
-	return store.New(s.db)
+	return store.New(s.readDB)
 }
 
 // CreateRun records a new objective from the owner or a coordinator.

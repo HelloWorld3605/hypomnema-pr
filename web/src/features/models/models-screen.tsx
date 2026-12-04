@@ -12,6 +12,7 @@ import {
   KeyRound,
   Mail,
   MonitorSmartphone,
+  Network,
   Play,
   Plug,
   Plus,
@@ -108,6 +109,12 @@ import { modelRowsOf, modelsText } from "./provider-models-state"
 import {
   useAccountLimits,
   useAccounts,
+  useBindAccountEgress,
+  useGatewayEgress,
+  useSetAntigravityMode,
+  useSetNodeEgress,
+  useSetProviderEgress,
+  useTestAccountEgress,
   useGatewayModels,
   useProviders,
   useRefreshAccounts,
@@ -194,6 +201,8 @@ export function ModelsScreen() {
               </ProviderList>
             </SettingsSection>
           )}
+
+          <EgressPool />
         </>
       )}
     </SettingsPage>
@@ -387,6 +396,8 @@ function SubscriptionRow({
         </span>
       </div>
       <ErrorAlert error={change.error} />
+      <EgressControl provider={provider} />
+      <AntigravityModeControl provider={provider} />
       {groups.map((group) => (
         <WorkspaceGroupBox key={group.workspace} group={group}>
           {group.accounts.map((account) => row(account))}
@@ -579,10 +590,12 @@ function AccountRow({
             </span>
           </ItemDescription>
           <OffNote account={account} />
+          <AccountEgress account={account} />
           {state?.action && account.cooling_until && (
             <RestAction action={state.action} until={account.cooling_until} />
           )}
           <VerificationNote account={account} />
+          <AppealNote account={account} />
           <LimitBars account={account} />
           <ErrorAlert error={change.error ?? move.error} />
         </ItemContent>
@@ -635,6 +648,171 @@ function AccountRow({
         </div>
       </Item>
     </div>
+  )
+}
+
+// EgressPool is the nodes the pool may use (issue #1825): a node the owner leaves out takes no provider's egress,
+// and its accounts are rebound to another.
+function EgressPool() {
+  const egress = useGatewayEgress()
+  const change = useSetNodeEgress()
+  const nodes = egress.data?.nodes ?? []
+
+  return (
+    <SettingsSection
+      id="egress-pool"
+      icon={Network}
+      title="Egress pool"
+      note="Machines a provider's requests may leave through. A node left out is passed over, and its accounts are rebound."
+    >
+      {nodes.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No machine is paired yet.</p>
+      ) : (
+        <ul className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
+          {nodes.map((node) => (
+            <li key={node.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-sm font-medium">{node.name}</span>
+                <span className="text-xs text-muted-foreground">
+                  {node.connected ? "Connected" : "Offline"} · {node.bound} accounts
+                </span>
+              </span>
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <label
+                  htmlFor={`egress-node-${node.id}`}
+                  className="inline-flex items-center gap-1"
+                >
+                  In pool
+                </label>
+                <Switch
+                  id={`egress-node-${node.id}`}
+                  size="sm"
+                  checked={node.in_pool}
+                  disabled={change.isPending}
+                  onCheckedChange={(next) => change.mutate({ nodeId: node.id, enabled: next })}
+                />
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ErrorAlert error={egress.error ?? change.error} />
+    </SettingsSection>
+  )
+}
+
+// EgressControl is one provider's egress-pool switch (issue #1825): off, its requests leave from the control plane;
+// on, each subscription account is bound to a node and leaves through it.
+function EgressControl({ provider }: { provider: Provider }) {
+  const egress = useGatewayEgress()
+  const change = useSetProviderEgress()
+  const enabled = egress.data?.providers.find((p) => p.provider === provider.name)?.enabled ?? false
+  const id = `egress-${provider.name}`
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+      data-testid="egress-control"
+    >
+      <label htmlFor={id} className="inline-flex items-center gap-1.5">
+        <Network className="size-3" aria-hidden />
+        Egress pool
+      </label>
+      <Switch
+        id={id}
+        size="sm"
+        checked={enabled}
+        disabled={change.isPending}
+        onCheckedChange={(next) => change.mutate({ provider: provider.name, enabled: next })}
+      />
+      <ErrorAlert error={change.error} />
+    </div>
+  )
+}
+
+// AntigravityModeControl is how an Antigravity provider's turns are served (issue #1867): by the official agy CLI on
+// the egress pool's nodes, the default, or by the control plane's direct call. Both use the same accounts, so the
+// switch needs no new sign-in. Other providers have no mode and show nothing.
+function AntigravityModeControl({ provider }: { provider: Provider }) {
+  const egress = useGatewayEgress()
+  const change = useSetAntigravityMode()
+  const mode = egress.data?.providers.find((p) => p.provider === provider.name)?.antigravity_mode
+
+  if (!mode) return null
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+      data-testid="antigravity-mode"
+    >
+      <label htmlFor={`antigravity-mode-${provider.name}`}>Served by</label>
+      <select
+        id={`antigravity-mode-${provider.name}`}
+        className="h-7 rounded-md border bg-transparent px-2 text-xs"
+        value={mode}
+        disabled={change.isPending}
+        onChange={(event) =>
+          change.mutate({
+            provider: provider.name,
+            mode: event.target.value === "direct" ? "direct" : "agy",
+          })
+        }
+      >
+        <option value="agy">agy on the nodes</option>
+        <option value="direct">Direct from the control plane</option>
+      </select>
+      <ErrorAlert error={change.error} />
+    </div>
+  )
+}
+
+// AccountEgress says where one account's requests leave and lets the owner test it or fix it to a node (issue #1825).
+// Automatic is the assignment the control plane makes: the node with the fewest accounts of the runtime.
+function AccountEgress({ account }: { account: Account }) {
+  const egress = useGatewayEgress()
+  const bind = useBindAccountEgress()
+  const test = useTestAccountEgress()
+  const nodes = egress.data?.nodes ?? []
+  const node = nodes.find((n) => n.id === account.egress_node_id)
+  const answer = test.data?.data
+
+  return (
+    <span
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
+      data-testid="account-egress"
+    >
+      <span className="inline-flex items-center gap-1">
+        <Network className="size-3" aria-hidden />
+        Egress: {node?.name ?? "direct"}
+        {account.egress_pinned && " (fixed)"}
+      </span>
+      <select
+        aria-label={`Egress node of ${account.label}`}
+        className="h-7 rounded-md border bg-transparent px-2 text-xs"
+        value={account.egress_node_id ?? ""}
+        disabled={bind.isPending}
+        onChange={(event) => bind.mutate({ accountId: account.id, nodeId: event.target.value })}
+      >
+        <option value="">Automatic</option>
+        {nodes
+          .filter((n) => n.in_pool && n.active)
+          .map((n) => (
+            <option key={n.id} value={n.id}>
+              {n.name}
+            </option>
+          ))}
+      </select>
+      <Button
+        variant="ghost"
+        size="xs"
+        disabled={test.isPending}
+        onClick={() => test.mutate(account.id)}
+      >
+        Test egress
+      </Button>
+      {answer && <span className="tabular-nums">IP {answer.ip}</span>}
+      <ErrorAlert error={bind.error ?? test.error} />
+    </span>
   )
 }
 
@@ -698,6 +876,51 @@ function VerificationNote({ account }: { account: Account }) {
       </span>
       {verification.url && <VerifyButton label={account.label} url={verification.url} />}
     </p>
+  )
+}
+
+// AppealNote is an account Google suspended for its terms (issue #1841): the link to appeal it is kept on the
+// account and shown here, never in a log, as OmniRoute keeps the extracted verification link on the connection
+// and CLIProxyAPI the appeal metadata on the quarantined credential.
+function AppealNote({ account }: { account: Account }) {
+  if (!account.appeal_url) return null
+
+  return (
+    <p
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+      data-testid="appeal"
+    >
+      <span>
+        <TriangleAlert
+          className="me-1 inline size-3 shrink-0 align-[-0.125rem] text-destructive"
+          aria-hidden
+        />
+        Google suspended it for its terms.
+      </span>
+      <AppealButton label={account.label} url={account.appeal_url} />
+    </p>
+  )
+}
+
+// AppealButton opens Google's appeal page in a new tab.
+function AppealButton({ label, url }: { label: string; url: string }) {
+  return (
+    <Button
+      variant="outline"
+      size="xs"
+      nativeButton={false}
+      render={
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer noopener"
+          aria-label={`Appeal ${label} to Google`}
+        />
+      }
+    >
+      <ExternalLink data-icon="inline-start" />
+      Appeal
+    </Button>
   )
 }
 
@@ -988,6 +1211,7 @@ function FreeProviderRow({ provider, gateway }: { provider: Provider; gateway: G
       <span className="text-xs text-muted-foreground">
         Free models, served by the gateway with no account and no key.
       </span>
+      <EgressControl provider={provider} />
       <ProviderModels provider={provider} rows={rows} />
     </ProviderRow>
   )

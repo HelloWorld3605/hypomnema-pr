@@ -1,5 +1,6 @@
 // Package agentcli keeps the node's own copies of the agent CLIs its workers run (issue #919): Claude Code, Codex,
-// omp and opencode; pi runs on the server and is not one of them. The control plane names one release of each for
+// omp and opencode, and agy, which serves the model gateway's Antigravity turns (issue #1867); pi runs on the server
+// and is not one of them. The control plane names one release of each for
 // the whole fleet, as it names an Integration's tool (nodeproto.Tool); the node installs it beside the versions it
 // has, checks it, and makes it the version new Dispatches use, without a restart. A worker that runs keeps the
 // version it started with, whose folder stays.
@@ -71,7 +72,11 @@ type cli struct {
 	acp bool
 }
 
-var kinds = map[string]cli{"claude": {}, "codex": {}, "omp": {acp: true}, "opencode": {acp: true}}
+var kinds = map[string]cli{
+	"claude": {}, "codex": {}, "omp": {acp: true}, "opencode": {acp: true},
+	// agy serves the model gateway's Antigravity turns, not workers (issue #1867).
+	"agy": {acp: true},
+}
 
 var versionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 

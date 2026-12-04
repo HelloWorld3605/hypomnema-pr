@@ -43,6 +43,35 @@ func adaptive(model string) bool {
 	return false
 }
 
+// samplingUnsupportedModels are the parts of a model's name that mark a Claude
+// model rejecting caller-selected sampling parameters (`temperature`, `top_p`),
+// returning HTTP 400 ("`temperature` is deprecated for this model.").
+// From pi (packages/ai/catalog/families/anthropic.ts TEMPERATURE_UNSUPPORTED)
+// and OpenClaw (packages/llm-core/src/model-contracts/anthropic.ts
+// requiresClaudeDefaultSampling / CLAUDE_SAMPLING_PARAMETERS): Opus 4.7/4.8/5.x,
+// Sonnet 5.x, Haiku 5.5, Fable 5.x, and Mythos 5.x; Opus 4.6, Sonnet 4.6,
+// Haiku 4.5, and older models still accept sampling parameters (issue #1914).
+var samplingUnsupportedModels = []string{
+	"haiku-5-5",
+	"sonnet-5",
+	"opus-4-7", "opus-4-8", "opus-5",
+	"fable-5", "mythos-5",
+}
+
+// supportsSampling reports whether a Claude model accepts caller-selected
+// sampling parameters (`temperature`, `top_p`), matching dashed or dotted names.
+func supportsSampling(model string) bool {
+	name := strings.ReplaceAll(strings.ToLower(model), ".", "-")
+
+	for _, part := range samplingUnsupportedModels {
+		if strings.Contains(name, part) {
+			return false
+		}
+	}
+
+	return true
+}
+
 // hasXHigh reports whether an adaptive model offers the xhigh effort: the 4.6
 // models lack it (9router-go thinking_levels.go levelClaudeNoXHigh).
 func hasXHigh(model string) bool {
@@ -94,9 +123,13 @@ func applyThinking(body item, model, effort string, outputConfig item, hasSampli
 	}
 
 	// A sampling setting and thinking cannot both stand: Anthropic wants
-	// temperature 1 and no top_p then.
+	// temperature 1 and no top_p on models that still accept sampling; models
+	// that deprecate sampling reject temperature outright (issue #1914).
 	if hasSampling {
-		body["temperature"] = 1.0
+		if supportsSampling(model) {
+			body["temperature"] = 1.0
+		}
+
 		delete(body, "top_p")
 	}
 }

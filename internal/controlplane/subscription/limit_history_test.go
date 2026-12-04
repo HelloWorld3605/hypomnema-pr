@@ -229,9 +229,10 @@ func startLimitHistory(t *testing.T, s *subscription.Service, write subscription
 	})
 }
 
-// Scenario (main CI, 2026-12-04, TestAClaudeWeekResetKeepsVendorPrecisionAcrossARestart): a reading queued just
-// before the control plane stops was dropped, so after the restart the used-up week was not known and a request
-// reached Anthropic. The recorder writes what is already queued before it stops.
+// Scenario (issues #1826, #1838, TestAClaudeWeekResetKeepsVendorPrecisionAcrossARestart): a reading already
+// in-flight or queued just before the control plane stops was dropped when shutdown canceled the recorder's
+// context, so after the restart the used-up week was not known and a request reached Anthropic. The recorder
+// finishes the in-flight reading and writes what is already queued before it stops.
 func TestLimitHistoryWritesQueuedReadingsWhenItStops(t *testing.T) {
 	w := newClaudeWorld(t)
 	w.loginN(1)
@@ -246,17 +247,18 @@ func TestLimitHistoryWritesQueuedReadingsWhenItStops(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
 	var mu sync.Mutex
-	var written []float64
-	write := func(_ context.Context, _, window string, usedPercent float64, _, _ time.Time) error {
+	var written []string
+	write := func(writeCtx context.Context, _, window string, usedPercent float64, _, _ time.Time) error {
 		once.Do(func() {
 			close(firstWrite)
 			<-release
 		})
-		if window == "5 hours" {
-			mu.Lock()
-			written = append(written, usedPercent)
-			mu.Unlock()
+		if err := writeCtx.Err(); err != nil {
+			return err
 		}
+		mu.Lock()
+		written = append(written, fmt.Sprintf("%s:%.0f", window, usedPercent))
+		mu.Unlock()
 
 		return nil
 	}
@@ -280,5 +282,6 @@ func TestLimitHistoryWritesQueuedReadingsWhenItStops(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Contains(t, written, 55.0, "the reading queued before the stop is written")
+	assert.Equal(t, []string{"5 hours:10", "week:10", "5 hours:55", "week:10"}, written,
+		"both the in-flight reading and the reading queued before the stop are written")
 }

@@ -300,16 +300,18 @@ func containsModel(body, model string) bool {
 }
 
 // Scenario: Google suspends the account for its terms, or has no capacity
-// for the model. A suspended account is taken out of use for a day, with
-// Google's reason and appeal link for the owner to read, and the request is
-// served by the model's next target. A model with no capacity makes nothing
-// wait: the next request goes to the backend again.
+// for the model. A suspended account is taken out of use until the owner turns
+// it on again (CLIProxyAPI keeps the credential disabled, issue #1841), with
+// its appeal link kept on it, and the request is served by the model's next
+// target. A model with no capacity makes nothing wait: the next request goes
+// to the backend again.
 func TestASuspendedAccountIsTakenOutOfUseAndNoCapacityIsNot(t *testing.T) {
 	t.Parallel()
 
 	suspended, _ := cloudCode(t, plain(http.StatusForbidden, `{"error":{"code":403,"status":"PERMISSION_DENIED",
 	  "message":"This service has been disabled in this account for violation of Terms of Service.","details":[
-	  {"reason":"TOS_VIOLATION","metadata":{"appeal_url":"https://support.google.com/appeal"}}]}}`))
+	  {"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION",
+	   "metadata":{"appeal_url":"https://forms.gle/appeal"}}]}}`))
 	account := &googleAccount{}
 	second, _ := provider(t, plain(http.StatusOK, answer))
 	g := newAntigravityGateway(t, suspended, account, second)
@@ -318,17 +320,25 @@ func TestASuspendedAccountIsTakenOutOfUseAndNoCapacityIsNot(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status)
 	assert.Equal(t, answer, body) //nolint:testifylint // byte for byte: the answer is passed on, not re-encoded
 
-	until, reason := account.parked()
-	assert.WithinDuration(t, time.Now().Add(24*time.Hour), until, time.Minute)
-	assert.Equal(t, modelgateway.CoolingAuth, account.lastCode(), "Google refuses the account itself")
-	assert.Contains(t, reason, "suspended by Google")
-	assert.Contains(t, reason, "https://support.google.com/appeal")
+	off, reasons := account.accountsRefused()
+	assert.Equal(t, []string{"acc_1"}, off, "the account is out of use until the owner turns it on")
+	require.Len(t, reasons, 1)
+	assert.Contains(t, reasons[0], "suspended by Google")
+	assert.NotContains(t, reasons[0], "forms.gle",
+		"the appeal link is kept on the account, never in the reason or a log")
+
+	until, _ := account.parked()
+	assert.True(t, until.IsZero(), "nothing rests it for a time: it is off")
+
+	appeal, kept := account.appeal("acc_1")
+	assert.True(t, kept, "the appeal link is kept on the account")
+	assert.Equal(t, "https://forms.gle/appeal", appeal)
 
 	alone := newAntigravityGateway(t, suspended, &googleAccount{})
 
 	status, _, body = alone.call(t, alone.key, askFlash+`}`)
-	assert.Equal(t, http.StatusTooManyRequests, status, "the only account rests: the gateway's own 429 (#1794)")
-	assert.Contains(t, body, `"cooling_code":"auth"`)
+	assert.Equal(t, http.StatusServiceUnavailable, status, "the only account is off")
+	assert.Contains(t, body, "account_suspended")
 
 	busy, got := cloudCode(t, plain(http.StatusServiceUnavailable, `{"error":{"code":503,"status":"UNAVAILABLE",
 	  "message":"No capacity available for model","details":[{"reason":"MODEL_CAPACITY_EXHAUSTED"}]}}`))
@@ -341,6 +351,94 @@ func TestASuspendedAccountIsTakenOutOfUseAndNoCapacityIsNot(t *testing.T) {
 	}
 
 	assert.Equal(t, 2, got.calls())
+}
+
+// Scenario (ported from CLIProxyAPI's untyped 403 TOS case, issue #1841): a legacy detail names TOS_VIOLATION with
+// no google.rpc.ErrorInfo type. The refusal stops the request without trying the next account, and nothing of the
+// account changes: no cooldown, no appeal link, and the error is not the gateway's tos_violation.
+func TestAnUntypedLegacyTermsRefusalChangesNothingOfTheAccount(t *testing.T) {
+	t.Parallel()
+
+	backend, got := cloudCode(t, plain(http.StatusForbidden, `{"error":{"code":403,"status":"PERMISSION_DENIED",
+	  "message":"This service has been disabled in this account for violation of Terms of Service.","details":[
+	  {"reason":"TOS_VIOLATION"}]}}`))
+	account := &googleAccount{accounts: accounts{ids: []string{"acc_1", "acc_2"}}}
+	g := newAntigravityGateway(t, backend, account)
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Contains(t, body, `"cooling_code":"unknown"`, "a verdict on the request, not the account")
+	assert.NotContains(t, body, "tos_violation")
+	assert.Equal(t, 1, got.calls(), "the next account is not tried")
+
+	account.mu.Lock()
+	cooled := account.cooled
+	account.mu.Unlock()
+	assert.Empty(t, cooled, "nothing of the account changes")
+
+	_, kept := account.appeal("acc_1")
+	assert.False(t, kept, "a legacy detail's metadata is not trusted")
+}
+
+// quotaNear is an account whose limits say a window of a model's group is nearly used up until a time (issue #1841).
+type quotaNear struct {
+	googleAccount
+
+	until time.Time
+	asked []string
+}
+
+func (a *quotaNear) QuotaCutoffUntil(_ context.Context, _, model string) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.asked = append(a.asked, model)
+
+	return a.until
+}
+
+// Scenario (issue #1841, OmniRoute's quota cutoff): Google refuses with a bare 429 and the account's limits say a
+// window of the model's group is nearly used up, so the model rests until that window resets rather than for the
+// short wait of a rate limit; it is not sent to the backend again meanwhile.
+func TestAnAccountNearItsQuotaCutoffRestsUntilTheWindowResets(t *testing.T) {
+	t.Parallel()
+
+	backend, got := cloudCode(t, plain(http.StatusTooManyRequests,
+		`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"You have exhausted your capacity on this model."}}`))
+	account := &quotaNear{until: time.Now().Add(3 * time.Hour).Truncate(time.Second)}
+	g := newAntigravityGateway(t, backend, account)
+
+	status, headers, body := g.call(t, g.key, askFlash+`}`)
+	assert.Equal(t, http.StatusTooManyRequests, status)
+	assert.Contains(t, body, "account_unavailable")
+	assert.Equal(t, []string{"gemini-3.8-flash-high"}, account.asked)
+
+	wait, err := strconv.Atoi(headers.Get("Retry-After"))
+	require.NoError(t, err)
+	assert.Greater(t, wait, 2*3600, "until the window resets")
+
+	status, _, _ = g.call(t, g.key, askFlash+`}`)
+	assert.Equal(t, http.StatusTooManyRequests, status)
+	assert.Equal(t, 1, got.calls(), "a model that waits until its window resets is not sent again")
+}
+
+// Scenario (ported from OmniRoute's antigravity429Guard.ts, issue #1841): a request spends two upstream 429s across
+// the accounts, then the refusal goes back to the caller instead of a third account being tried; the local answer
+// is a verdict on the request, so no account is cooled for it.
+func TestTwoUpstream429sEndTheRequestsFailover(t *testing.T) {
+	t.Parallel()
+
+	backend, got := cloudCode(t, plain(http.StatusTooManyRequests,
+		`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Resource has been exhausted (e.g. check quota)."}}`))
+	account := &googleAccount{accounts: accounts{ids: []string{"acc_1", "acc_2", "acc_3"}}}
+	g := newAntigravityGateway(t, backend, account)
+
+	status, headers, body := g.call(t, g.key, askFlash+`}`)
+	assert.Equal(t, http.StatusTooManyRequests, status)
+	assert.Contains(t, body, `"code":"antigravity_request_refused"`)
+	assert.Contains(t, body, `"cooling_code":"unknown"`)
+	assert.NotEmpty(t, headers.Get("Retry-After"))
+	assert.Equal(t, 2, got.calls(), "the third account is not tried")
 }
 
 // Scenario: an agent fires many requests at once. Three run under the

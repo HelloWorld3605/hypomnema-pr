@@ -21,20 +21,30 @@ import (
 // Store keeps the GitHub App's installations, deliveries and the CI waited for.
 type Store struct {
 	db     *sql.DB
+	readDB *sql.DB
 	clock  platform.Clock
 	signal func()
 }
 
 // New returns the Store over the orchestration database.
 func New(db *sql.DB, clock platform.Clock, signal func()) *Store {
-	return &Store{db: db, clock: clock, signal: signal}
+	return &Store{db: db, readDB: db, clock: clock, signal: signal}
+}
+
+// WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).
+func (s *Store) WithReadDB(db *sql.DB) *Store {
+	if db != nil {
+		s.readDB = db
+	}
+
+	return s
 }
 
 func (s *Store) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
 	return storeutil.Write(ctx, s.db, s.clock, s.signal, fn)
 }
 
-func (s *Store) read() *store.Queries { return store.New(s.db) }
+func (s *Store) read() *store.Queries { return store.New(s.readDB) }
 
 func nullString(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }
 

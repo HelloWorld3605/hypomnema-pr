@@ -93,15 +93,24 @@ func (a *App) mergeRecorded(ctx context.Context, repo, mergeCommit string) error
 		return err
 	}
 
-	var waits []orchestration.MergedCIWait
+	// Group by base branch so catchUp never mixes waiters on different bases that share a merge commit (issue #1788).
+	groups := map[string][]orchestration.MergedCIWait{}
+
+	var bases []string
 
 	for _, w := range all {
-		if w.MergeCommit == mergeCommit {
-			waits = append(waits, w)
+		if w.MergeCommit != mergeCommit {
+			continue
 		}
+
+		if groups[w.Base] == nil {
+			bases = append(bases, w.Base)
+		}
+
+		groups[w.Base] = append(groups[w.Base], w)
 	}
 
-	if len(waits) == 0 {
+	if len(bases) == 0 {
 		return nil
 	}
 
@@ -110,12 +119,21 @@ func (a *App) mergeRecorded(ctx context.Context, repo, mergeCommit string) error
 		return err
 	}
 
-	err = a.catchUp(ctx, at, token.Value, waits)
-	if err == nil {
+	var errs []error
+
+	for _, base := range bases {
+		waits := groups[base]
+
+		if err := a.catchUp(ctx, at, token.Value, waits); err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
 		a.noteMergeReads(waits)
 	}
 
-	return err
+	return errors.Join(errs...)
 }
 
 // ReadMergedCI reads once the CI after each merge an open Run waits on that was not read for its Task since the
@@ -135,10 +153,16 @@ func (a *App) ReadMergedCI(ctx context.Context) error {
 
 	a.keepMergeReads(all)
 
-	// The waits not read yet, by repository and merge commit, each read once.
-	groups := map[string][]orchestration.MergedCIWait{}
+	// The waits not read yet, by repository, merge commit, and base branch, each read once (issue #1788).
+	type mergeKey struct {
+		repo        string
+		mergeCommit string
+		base        string
+	}
 
-	var keys []string
+	groups := map[mergeKey][]orchestration.MergedCIWait{}
+
+	var keys []mergeKey
 
 	for _, w := range all {
 		repo, ok := RepositoryName(w.Repo.Path)
@@ -146,7 +170,7 @@ func (a *App) ReadMergedCI(ctx context.Context) error {
 			continue
 		}
 
-		k := repo + "@" + w.MergeCommit
+		k := mergeKey{repo: repo, mergeCommit: w.MergeCommit, base: w.Base}
 		if groups[k] == nil {
 			keys = append(keys, k)
 		}
