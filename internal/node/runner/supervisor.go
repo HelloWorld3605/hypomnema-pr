@@ -151,7 +151,14 @@ type Supervisor struct {
 	// temp directory and are counted with what it left (issue #1705, D4 and D5); nil: none is looked for, as a test
 	// whose workers share made-up ids with another test's needs.
 	Tagged func(ids map[string]bool) map[string][]int
-	Logger *slog.Logger
+	// Decoders make the transcript Decoder for each journal format so the Supervisor can observe
+	// normalized tool calls and results across every runtime for live tool-loop protection (issue #1989).
+	Decoders map[string]func() transcript.Decoder
+	// LoopGuard configures the per-turn tool-loop detector thresholds; zero values use reference defaults.
+	LoopGuard LoopGuardConfig
+	// OnLoopNotice is optionally called when the tool-loop guard emits a warn or halt ItemNotice.
+	OnLoopNotice func(dispatchID string, item nodeproto.Item)
+	Logger       *slog.Logger
 
 	mu   sync.Mutex
 	jobs map[string]*Worker
@@ -270,6 +277,14 @@ type Worker struct {
 	oomKills   int64
 	// uncontained says why an adopted worker could not be put in its scope; it was stopped for it.
 	uncontained string
+	// loopHalted holds the stop reason when the live tool-loop guard halted the worker (issue #1989).
+	loopHalted string
+	// loopMu guards loopGuard so journal reading and drainSteers (reset on steered message) serialize safely.
+	loopMu    sync.Mutex
+	loopGuard *LoopGuard
+	// decoder and onLine decode journal lines into normalized items for loopGuard on the tail goroutine.
+	decoder transcript.Decoder
+	onLine  func(ctx context.Context, w *Worker, line []byte)
 	// confirming says the worker's end waits for a confirmed exit record: its record is unconfirmed, or a stop of its
 	// shim was asked when it was found dead (N1 and C6 of the joint design for issues #1546 and #1548). The reader
 	// reports nothing until one is confirmed, and a stop asked again retries the kill.
@@ -592,6 +607,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 
 	w := &Worker{id: d.ID, dir: dir, socketDir: socketDir, pid: pid, r: r, turn: launch.Turn, offer: o}
 	w.startCause = cancelCause(ctx)
+	s.initLoopGuard(w, launch.Format)
 
 	err = waitSocket(ctx, socketDir)
 	if err == nil {
@@ -770,6 +786,7 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	}
 
 	w.pid = pid
+	s.initLoopGuard(w, transcript.FormatOf(dir))
 	s.watch(ctx, w)
 
 	return nil
@@ -1233,6 +1250,8 @@ func (s *Supervisor) drainSteers(id string, w *Worker) {
 
 		accepted, reason := steerer.Steer(ctx, w, m)
 		if accepted {
+			// Committed owner input resets the per-turn tool-loop streak (openclaw tool-repeat-guard.ts:7, 32-35).
+			w.resetLoopGuard()
 			w.Report(ctx, w.r.MessageAcked(ctx, nodeproto.MessageAck{MessageID: m.ID}))
 			continue
 		}
@@ -1721,6 +1740,9 @@ func readFrom(ctx context.Context, w *Worker, offset int64, batch bool) (int64, 
 		n += int64(len(line))
 
 		w.turn.Line(ctx, w, line)
+		if w.onLine != nil {
+			w.onLine(ctx, w, line)
+		}
 	}
 
 	return n, nil
@@ -1775,6 +1797,16 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 
 	if uncontained != "" && !stopping {
 		s.endedUncontained(ctx, w, started, uncontained, ex, res)
+
+		return
+	}
+
+	w.mu.Lock()
+	loopHalted := w.loopHalted
+	w.mu.Unlock()
+
+	if loopHalted != "" && !stopping {
+		s.endedForToolLoop(ctx, w, started, loopHalted, ex, res)
 
 		return
 	}
@@ -2057,6 +2089,111 @@ func (s *Supervisor) endedUncontained(ctx context.Context, w *Worker, started bo
 	w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
 		Class: "worker_error", Exit: ex, Usage: res.Usage,
 		Summary: "the worker could not be moved into " + nodeproto.WorkerSlice + ": " + why,
+	}))
+}
+
+// initLoopGuard attaches a per-turn LoopGuard and, when a transcript Decoder is registered for format,
+// wires journal-line observation onto w (issue #1989).
+func (s *Supervisor) initLoopGuard(w *Worker, format string) {
+	w.loopMu.Lock()
+	if w.loopGuard == nil {
+		w.loopGuard = NewLoopGuard(s.LoopGuard)
+	}
+	w.loopMu.Unlock()
+
+	if s.Decoders == nil || format == "" {
+		return
+	}
+	fn := s.Decoders[format]
+	if fn == nil {
+		return
+	}
+	w.decoder = fn()
+	w.onLine = s.observeJournalLine
+}
+
+// resetLoopGuard clears w's per-turn tool-loop state after a live steered message is accepted.
+func (w *Worker) resetLoopGuard() {
+	w.loopMu.Lock()
+	if w.loopGuard != nil {
+		w.loopGuard.Reset()
+	}
+	w.loopMu.Unlock()
+}
+
+// observeJournalLine decodes one journal line into normalized transcript items and feeds them to w's
+// per-turn LoopGuard (issue #1989).
+func (s *Supervisor) observeJournalLine(ctx context.Context, w *Worker, line []byte) {
+	if w.decoder == nil {
+		return
+	}
+
+	for _, item := range w.decoder.Line(line) {
+		w.loopMu.Lock()
+		guard := w.loopGuard
+		var decision LoopDecision
+		if guard != nil {
+			decision = guard.ObserveItem(item)
+		}
+		w.loopMu.Unlock()
+
+		switch decision.Action {
+		case LoopActionAllow:
+			continue
+		case LoopActionWarn:
+			if s.Logger != nil {
+				s.Logger.WarnContext(ctx, "detected a repetitive tool-call pattern",
+					slog.String("event", "node.tool_loop_warn"), slog.String("dispatch_id", w.id),
+					slog.String("code", decision.Code), slog.String("tool", decision.Tool),
+					slog.Int("count", decision.Count))
+			}
+			if s.OnLoopNotice != nil {
+				s.OnLoopNotice(w.id, decision.Notice())
+			}
+		case LoopActionHalt:
+			w.mu.Lock()
+			already := w.loopHalted != "" || w.stopping
+			if !already {
+				w.loopHalted = decision.Message
+			}
+			confirming := w.confirming
+			w.mu.Unlock()
+
+			if already {
+				return
+			}
+			if s.Logger != nil {
+				s.Logger.WarnContext(ctx, "stopping a worker caught in a tool-call loop",
+					slog.String("event", "node.tool_loop_halt"), slog.String("dispatch_id", w.id),
+					slog.String("code", decision.Code), slog.String("tool", decision.Tool),
+					slog.Int("count", decision.Count))
+			}
+			if s.OnLoopNotice != nil {
+				s.OnLoopNotice(w.id, decision.Notice())
+			}
+			if !confirming {
+				w.Report(ctx, s.stopShim(ctx, w, decision.Message))
+				w.confirm()
+			}
+			return
+		}
+	}
+}
+
+// endedForToolLoop reports a worker halted by the live tool-loop guard as worker_error with the
+// explicit loop reason (issue #1989), mirroring endedForMemory and endedUncontained.
+func (s *Supervisor) endedForToolLoop(ctx context.Context, w *Worker, started bool, why string, ex nodeproto.Exit,
+	res Result,
+) {
+	switch {
+	case !started:
+		w.Started(ctx, "")
+	case w.adopted:
+		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), ""))
+	}
+
+	w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
+		Class: "worker_error", Exit: ex, Usage: res.Usage, Summary: why,
 	}))
 }
 

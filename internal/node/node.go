@@ -281,12 +281,12 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		return err
 	}
 
+	decoders := map[string]func() transcript.Decoder{
+		claude.Format: claude.NewDecoder, codex.Format: codex.NewDecoder, acp.Format: acp.NewDecoder,
+	}
 	// Workers' transcripts go to the control plane beside their reports, whatever the runtime (issues #43, #157).
 	transcripts := &transcript.Forwarder{
-		Home: home, Logger: logger,
-		Decoders: map[string]func() transcript.Decoder{
-			claude.Format: claude.NewDecoder, codex.Format: codex.NewDecoder, acp.Format: acp.NewDecoder,
-		},
+		Home: home, Logger: logger, Decoders: decoders,
 	}
 
 	// Workers get their Dispatch's temp directory as /tmp where bubblewrap can make the namespace (issue #895);
@@ -317,7 +317,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	all := runners{
 		supervisor: &runner.Supervisor{
 			Home: home, SocketHome: socketHome, Exe: exe, URL: cfg.URL, Logger: logger, Isolation: isolation,
-			Memory: memory, Tagged: runner.TaggedProcesses,
+			Memory: memory, Tagged: runner.TaggedProcesses, Decoders: decoders,
 			Worktrees: worktree.Maker{Root: home, Logger: logger, GitTimeout: timeout, GitGrace: grace},
 		},
 		byRuntime: byRuntime, transcripts: transcripts, skills: skills.Cache{
