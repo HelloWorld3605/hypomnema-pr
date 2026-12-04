@@ -81,3 +81,56 @@ func TestAnAppIsKeptAsLongAsItsChat(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM mcp_app_pages`).Scan(&pages))
 	assert.Zero(t, pages)
 }
+
+// Scenario (#1772): the migration that keeps apps takes a chat message of kind mcp_app and keeps every message as it
+// was; going back removes the apps and their messages and leaves the others, and the kind is refused again.
+func TestTheMCPAppsMigrationGoesUpAndDown(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	version := migrationVersion(t, "_mcp_apps.sql")
+	db, p := databaseAt(t, version-1)
+	exec := func(stmt string) error {
+		_, err := db.ExecContext(ctx, stmt)
+
+		return err
+	}
+	appMessage := `INSERT INTO chat_messages (chat_id, role, kind, text, created_at)
+		VALUES ('cht_app', 'system', 'mcp_app', 'Weekly downloads', 3)`
+
+	require.NoError(t, exec(`INSERT INTO chats (id, title, bot_id, created_at, updated_at)
+		VALUES ('cht_app', '', 'coordinator', 1, 1)`))
+	require.NoError(t, exec(`INSERT INTO chat_messages (chat_id, role, kind, text, created_at)
+		VALUES ('cht_app', 'system', 'artifact', 'Sales', 2)`))
+	require.ErrorContains(t, exec(appMessage), "CHECK constraint failed")
+
+	_, err := p.UpTo(ctx, version)
+	require.NoError(t, err)
+	require.NoError(t, exec(appMessage))
+
+	kinds := func() []string {
+		rows, err := db.QueryContext(ctx, `SELECT kind FROM chat_messages WHERE chat_id = 'cht_app' ORDER BY seq`)
+		require.NoError(t, err)
+
+		defer func() { _ = rows.Close() }()
+
+		var out []string
+
+		for rows.Next() {
+			var k string
+			require.NoError(t, rows.Scan(&k))
+			out = append(out, k)
+		}
+
+		require.NoError(t, rows.Err())
+
+		return out
+	}
+	assert.Equal(t, []string{"artifact", "mcp_app"}, kinds())
+
+	_, err = p.DownTo(ctx, version-1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"artifact"}, kinds())
+	require.ErrorContains(t, exec(appMessage), "CHECK constraint failed")
+	require.Error(t, exec(`SELECT 1 FROM mcp_apps`), "its tables are gone")
+}
