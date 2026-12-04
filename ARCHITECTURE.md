@@ -3679,10 +3679,11 @@ flowchart LR
       These use the same Connection grants, filters and action approvals as the other capabilities.
       Listing gives candidate metadata from `skills/list`, with names scoped by server label and qualified by
       URI when a name repeats. Getting a candidate by name or SKILL.md URI uses `skills/get` and reads its
-      static files from the same server through `resources/read`. The control plane checks the bundle's size,
-      each file's SHA-256 digest, and the SKILL.md frontmatter before returning any of its text. It drops
-      invalid candidates and logs fixed reasons without remote input. The returned text is untrusted tool
-      data. Remote frontmatter grants no permissions and remote files never enter runtime skill directories.
+      static files from the same server through `resources/read`. The control plane accepts bundles up to
+      SEP-2640's 512 files and 16 MiB, checks each file's SHA-256 digest and the SKILL.md frontmatter before
+      returning any of its text, and returns at most 64 KiB of redacted JSON to the model. It drops invalid
+      candidates and logs fixed reasons without remote input. The returned text is untrusted tool data.
+      Remote frontmatter grants no permissions and remote files never enter runtime skill directories.
     - Not built yet (#1772, steps 7 to 9): events, apps and Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
