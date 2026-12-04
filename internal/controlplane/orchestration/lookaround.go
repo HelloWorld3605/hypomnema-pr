@@ -479,9 +479,16 @@ func (s *Service) EndLook(ctx context.Context, id string, end LookEnd) (LookEnde
 	return out, nil
 }
 
-// lookFailuresBefore counts the failed looks of the Bot before this one, back to its last success, and whether the
-// owner was told of them; held and interrupted looks are skipped.
+// lookFailuresBefore counts the failed looks of the Bot before this one, back to its last success or to when the owner
+// last turned its look on, and whether the owner was told of them; held and interrupted looks are skipped. Turning
+// it on starts a new streak, its notice included, as switching a paused Routine on leaves its failures and its last
+// alert at zero (routinestore switchRoutine, routinestore.go:993-1001).
 func lookFailuresBefore(ctx context.Context, q *store.Queries, this store.LookRun) (int, bool, error) {
+	setting, err := lookAroundTx(ctx, q, this.BotID)
+	if err != nil {
+		return 0, false, err
+	}
+
 	runs, err := q.ListLookRunsOfBot(ctx, store.ListLookRunsOfBotParams{BotID: this.BotID, Limit: LookStopAfter * 4})
 	if err != nil {
 		return 0, false, fmt.Errorf("reading the looks of bot %s: %w", this.BotID, err)
@@ -494,7 +501,7 @@ func lookFailuresBefore(ctx context.Context, q *store.Queries, this store.LookRu
 			continue
 		}
 
-		if r.State != LookFailed {
+		if r.State != LookFailed || time.UnixMilli(r.StartedAt).Before(setting.Since) {
 			break
 		}
 

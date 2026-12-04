@@ -2593,7 +2593,7 @@ flowchart LR
     a slot a restart cut twice is taken.
   - **Run** (`runner.go`), at most one per Bot (`look_runs`, one `running` per Bot), ten minutes at most (Orca's
     `LOOK_RUN_LIMIT_MS`). The control plane reads the facts itself (`orchestration/lookfacts.go`): open Runs whose
-    Tasks all ended and that had no event for an hour; the followed pull requests of open Runs, read at their host
+    Tasks all ended, that no review stall holds, and that had no event for an hour; the followed pull requests of open Runs, read at their host
     as the follower reads them, that conflict, have failed checks, were reviewed `incorrect` at their head, or are
     green an hour after their CI ended with no verdict, each only while no Task of the Run goes; questions to the
     owner open four hours; running Dispatches with no progress for two hours that wait on no question; Inbox items in
@@ -2609,10 +2609,14 @@ flowchart LR
     its why and the message the Bot is to be asked), so the evidence is the control plane's. They become `proposed`
     to-dos given to the owner, created by the Bot, of source kind `look` (its id the look). At most five a look; the
     same title (case and spaces ignored) still listed is kept with its id and age; one the owner dropped in the last
-    30 days is not suggested again; a look that succeeded closes the Bot's proposals it did not repeat.
+    30 days is not suggested again; a look that succeeded closes the Bot's proposals it did not repeat. A proposal
+    nobody touched for three days, which the Inbox hides as stale (`inboxstore.StaleAfter`), is not listed: the next
+    look closes it, never names it to the model, gives it no slot of the five, and adds it again, in sight, while it
+    still waits (Orca's `OPEN_FOR_MS`, `bot-look-around-state.ts:23,104-112`).
   - **Failures**: after two failures in a row the owner is told once through the Bot's Lark Channels (`TellOwner`),
     and after ten the look turns off with the reason, told too (Routines' `RoutineAlertAfter`, `RoutinePauseAfter`);
-    switching it on again clears it. Looks are kept seven days.
+    switching it on again clears it and starts a new streak, its notice included (a look started before then is no
+    failure in a row), as switching a paused Routine on leaves its failures at zero. Looks are kept seven days.
 - Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
   through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1,
   [research](docs/research/2026-12-02-alerting-detection-core.md)): the detection layer in code. A source looks at

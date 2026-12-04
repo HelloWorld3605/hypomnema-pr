@@ -6732,8 +6732,10 @@ type LookAroundEvery string
 // LookAroundChange defines model for LookAroundChange.
 type LookAroundChange struct {
 	Every *LookAroundChangeEvery `json:"every,omitempty"`
-	Focus *string                `json:"focus,omitempty"`
-	On    *bool                  `json:"on,omitempty"`
+
+	// Focus What to look for; at most 500 characters.
+	Focus *string `json:"focus,omitempty"`
+	On    *bool   `json:"on,omitempty"`
 
 	// Zone An IANA zone, such as Asia/Ho_Chi_Minh; empty for the control plane's.
 	Zone *string `json:"zone,omitempty"`

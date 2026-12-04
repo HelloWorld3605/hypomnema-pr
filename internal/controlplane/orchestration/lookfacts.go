@@ -222,8 +222,9 @@ func runBots(ctx context.Context, q *store.Queries) func(runID string) string {
 	}
 }
 
-// lookIdleRuns are the open Runs whose Tasks have all ended and that had no event for LookRunIdleAfter: what they
-// wait for is someone (an open pull request, a question, a review limit), else autofinish.go finished them.
+// lookIdleRuns are the open Runs whose Tasks have all ended, that no review stall holds, and that had no event for
+// LookRunIdleAfter: what they wait for is someone (an open pull request, a question), else autofinish.go finished
+// them.
 func (s *Service) lookIdleRuns(ctx context.Context, q *store.Queries, now int64, botOfRun func(string) string,
 ) ([]LookFact, error) {
 	ids, err := q.ListOpenRunIDs(ctx)
@@ -249,6 +250,17 @@ func (s *Service) lookIdleRuns(ctx context.Context, q *store.Queries, now int64,
 		}
 
 		if live := liveTasks(tasks); live > 0 {
+			continue
+		}
+
+		// A Run a review stall holds is the review stall's Inbox item, not an idle Run (issue #1811 Design 3, as
+		// autofinish.go's runSettled keeps such a Run open).
+		stall, err := activeReviewStall(ctx, q, id)
+		if err != nil {
+			return nil, err
+		}
+
+		if stall != nil {
 			continue
 		}
 

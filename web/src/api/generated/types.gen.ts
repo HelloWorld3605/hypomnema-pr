@@ -4739,6 +4739,9 @@ export type LookAround = {
 export type LookAroundChange = {
   on?: boolean;
   every?: '4h' | '2h';
+  /**
+   * What to look for; at most 500 characters.
+   */
   focus?: string;
   /**
    * An IANA zone, such as Asia/Ho_Chi_Minh; empty for the control plane's.

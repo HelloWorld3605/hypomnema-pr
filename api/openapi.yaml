@@ -12169,7 +12169,7 @@ components:
           type: string
           enum: ["4h", "2h"]
           x-enum-varnames: [LookChangeEvery4h, LookChangeEvery2h]
-        focus: { type: string, maxLength: 2000 }
+        focus: { type: string, maxLength: 500, description: What to look for; at most 500 characters. }
         zone:
           type: string
           maxLength: 64
