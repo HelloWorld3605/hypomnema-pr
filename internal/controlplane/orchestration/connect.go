@@ -359,9 +359,10 @@ type StopRequest struct {
 
 // Pending is what a connected node is to be told now.
 type Pending struct {
-	Offers  []Offer
-	Stops   []StopRequest
-	Answers []Question
+	Offers   []Offer
+	Stops    []StopRequest
+	Answers  []Question
+	Messages []DispatchMessage
 }
 
 // NodePending returns the node's queued Dispatches, the stops asked of it and
@@ -375,7 +376,7 @@ func (s *Service) NodePending(ctx context.Context, nodeID string) (Pending, erro
 		return Pending{}, fmt.Errorf("listing queued dispatches of %s: %w", nodeID, err)
 	}
 
-	out := Pending{Offers: []Offer{}, Stops: []StopRequest{}, Answers: []Question{}}
+	out := Pending{Offers: []Offer{}, Stops: []StopRequest{}, Answers: []Question{}, Messages: []DispatchMessage{}}
 
 	for _, d := range queued {
 		o, err := offerOf(ctx, q, d)
@@ -407,6 +408,15 @@ func (s *Service) NodePending(ctx context.Context, nodeID string) (Pending, erro
 		}
 
 		out.Answers = append(out.Answers, a)
+	}
+
+	msgs, err := q.ListUndeliveredMessagesOfNode(ctx, nodeID)
+	if err != nil {
+		return Pending{}, fmt.Errorf("listing messages for %s: %w", nodeID, err)
+	}
+
+	for _, row := range msgs {
+		out.Messages = append(out.Messages, dispatchMessageFromRow(row))
 	}
 
 	return out, nil

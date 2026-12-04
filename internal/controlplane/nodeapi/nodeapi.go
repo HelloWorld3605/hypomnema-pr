@@ -551,7 +551,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		os: n.System.OS, arch: n.System.Arch,
 		cancel:  cancel,
 		out:     make(chan nodeproto.Message, 64),
-		offered: map[string]bool{}, stopped: map[string]bool{}, answered: map[string]bool{},
+		offered: map[string]bool{}, stopped: map[string]bool{}, answered: map[string]bool{}, steered: map[string]bool{},
 		identityWaits: map[string]<-chan struct{}{}, identityDeadline: map[string]time.Time{},
 		identityRead: make(chan identityEnded),
 	}
@@ -611,6 +611,7 @@ type session struct {
 	offered  map[string]bool
 	stopped  map[string]bool
 	answered map[string]bool
+	steered  map[string]bool
 
 	// The offers held while their token's account is read (issue #991), by Dispatch: identityWaits the read each
 	// waits for, identityDeadline when its hold ends (identityWait after it was first held). identityRead says a
@@ -934,6 +935,18 @@ func (c *session) push(ctx context.Context) error {
 		}
 	}
 
+	for _, m := range p.Messages {
+		if c.steered[m.ID] {
+			continue
+		}
+
+		c.steered[m.ID] = true
+
+		if err := c.send(ctx, nodeproto.TypeSteer, steerMessageOf(m)); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -1078,7 +1091,7 @@ func (c *session) handle(ctx context.Context, msg nodeproto.Message) error {
 
 		return c.send(ctx, nodeproto.TypeItemsAck, c.srv.items(ctx, c.nodeID, b))
 	case nodeproto.TypeHeartbeatAck, nodeproto.TypeReportAck, nodeproto.TypeOffer, nodeproto.TypeStop,
-		nodeproto.TypeAnswer, nodeproto.TypeItemsAck, nodeproto.TypeError:
+		nodeproto.TypeAnswer, nodeproto.TypeSteer, nodeproto.TypeItemsAck, nodeproto.TypeError:
 		fallthrough
 	default:
 		return c.send(ctx, nodeproto.TypeError,

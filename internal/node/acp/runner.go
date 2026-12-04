@@ -54,6 +54,10 @@ const (
 	idNewSession = 4
 	// idSetModel is session/set_model, between the session and the prompt, for an agent that takes its model so.
 	idSetModel = 5
+	// idSteerBase is the first JSON-RPC request id for `_session/steering` (issue #688).
+	idSteerBase = 1000
+	// steerReplyWait bounds how long Steer waits for an ACP agent's `_session/steering` reply.
+	steerReplyWait = 5 * time.Second
 )
 
 // jsonRPCMethodNotFound is JSON-RPC's code for a method the agent does not have.
@@ -166,6 +170,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 	if json.Unmarshal(state, &s) == nil {
 		t.session, t.done, t.failure, t.answered, t.usage = s.Session, s.Done, s.Failure, s.Refused, s.Usage
 		t.signsIn = s.SignsIn
+		t.steeringSupported = s.SteeringSupported
 		t.text.WriteString(s.Text)
 	}
 
@@ -181,8 +186,9 @@ type saved struct {
 	Usage   *nodeproto.Usage `json:"usage,omitempty"`
 	// Refused is the words of the agent's error answer; SignsIn says the agent is agy, whose own fault lines say why
 	// a turn ended (issue #1956).
-	Refused string `json:"refused,omitempty"`
-	SignsIn bool   `json:"signs_in,omitempty"`
+	Refused           string `json:"refused,omitempty"`
+	SignsIn           bool   `json:"signs_in,omitempty"`
+	SteeringSupported bool   `json:"steering_supported,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -280,7 +286,17 @@ type turn struct {
 	done              bool
 	failure, answered string
 	usage             *nodeproto.Usage
+	steeringSupported bool
+	nextSteerID       int
+	steerWaiters      map[int]chan steerReply
 }
+
+type steerReply struct {
+	ok     bool
+	reason string
+}
+
+var _ runner.TurnSteerer = (*turn)(nil)
 
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 	var m message
@@ -297,6 +313,8 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 		t.update(ctx, w, m.Params)
 	case m.Method != "":
 		// Another request or notification of the agent's: the client offered nothing it could call.
+	case id >= idSteerBase:
+		t.steerAnswered(id, m)
 	case id == idSetModel && m.Error != nil && m.Error.Code == jsonRPCMethodNotFound:
 		// An older agy has no switch and serves its default (internal/node/agy selectModel).
 		t.sendPrompt(ctx, w)
@@ -327,6 +345,96 @@ func (t *turn) Interrupt() []byte {
 	return cancel
 }
 
+// Steer sends an ACP `_session/steering` request when the agent advertised
+// `_meta.steering.supported: true` in `initialize` (omp acp-agent.ts:157,1112-1114;
+// opencode cli/src/acp/agent.ts:120-127, turn.ts:447-466) and waits for its JSON-RPC
+// reply. Returns (false, reason) to trigger a steered restart fallback when unsupported,
+// when the turn already ended, or when the agent returns promptRequired/error (issue #688).
+func (t *turn) Steer(ctx context.Context, w *runner.Worker, m nodeproto.SteerMessage) (bool, string) {
+	t.mu.Lock()
+	if !t.steeringSupported {
+		t.mu.Unlock()
+		return false, "acp agent does not advertise _session/steering"
+	}
+	if t.done || t.session == "" {
+		t.mu.Unlock()
+		return false, "acp turn is not active"
+	}
+	if t.nextSteerID < idSteerBase {
+		t.nextSteerID = idSteerBase
+	}
+	reqID := t.nextSteerID
+	t.nextSteerID++
+	if t.steerWaiters == nil {
+		t.steerWaiters = map[int]chan steerReply{}
+	}
+	ch := make(chan steerReply, 1)
+	t.steerWaiters[reqID] = ch
+	session := t.session
+	t.mu.Unlock()
+
+	req := request(reqID, "_session/steering", map[string]any{
+		"sessionId": session,
+		"prompt":    []any{map[string]any{"type": "text", "text": m.Body}},
+	})
+	if err := w.Send(ctx, req); err != nil {
+		t.mu.Lock()
+		delete(t.steerWaiters, reqID)
+		t.mu.Unlock()
+		return false, err.Error()
+	}
+
+	timer := time.NewTimer(steerReplyWait)
+	defer timer.Stop()
+
+	select {
+	case rep := <-ch:
+		return rep.ok, rep.reason
+	case <-timer.C:
+		t.mu.Lock()
+		delete(t.steerWaiters, reqID)
+		t.mu.Unlock()
+		return false, "timed out waiting for _session/steering reply"
+	case <-ctx.Done():
+		t.mu.Lock()
+		delete(t.steerWaiters, reqID)
+		t.mu.Unlock()
+		return false, ctx.Err().Error()
+	}
+}
+
+func (t *turn) steerAnswered(id int, m message) {
+	t.mu.Lock()
+	ch := t.steerWaiters[id]
+	delete(t.steerWaiters, id)
+	t.mu.Unlock()
+	if ch == nil {
+		return
+	}
+
+	if m.Error != nil {
+		ch <- steerReply{ok: false, reason: strings.TrimSpace(m.Error.Message)}
+		return
+	}
+
+	var res struct {
+		Outcome string `json:"outcome"`
+		Reason  string `json:"reason"`
+	}
+	_ = json.Unmarshal(m.Result, &res)
+
+	if res.Outcome == "promptRequired" {
+		reason := res.Reason
+		if reason == "" {
+			reason = "promptRequired"
+		}
+		ch <- steerReply{ok: false, reason: reason}
+		return
+	}
+
+	ch <- steerReply{ok: true}
+}
+
 func (t *turn) Result() runner.Result {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -341,7 +449,7 @@ func (t *turn) State() []byte {
 	//nolint:errchkjson // Strings, a bool and numbers.
 	raw, _ := json.Marshal(saved{
 		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
-		Refused: t.answered, SignsIn: t.signsIn,
+		Refused: t.answered, SignsIn: t.signsIn, SteeringSupported: t.steeringSupported,
 	})
 
 	return raw
@@ -358,9 +466,18 @@ func (t *turn) openSession(ctx context.Context, w *runner.Worker, result json.Ra
 				Resume json.RawMessage `json:"resume"`
 			} `json:"sessionCapabilities"`
 		} `json:"agentCapabilities"`
+		Meta struct {
+			Steering struct {
+				Supported bool `json:"supported"`
+			} `json:"steering"`
+		} `json:"_meta"`
 	}
 
 	_ = json.Unmarshal(result, &caps)
+
+	t.mu.Lock()
+	t.steeringSupported = caps.Meta.Steering.Supported
+	t.mu.Unlock()
 
 	params := map[string]any{"cwd": t.cwd, "mcpServers": t.rt.tools(w.Dir())}
 	method := "session/new"
@@ -444,9 +561,20 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	if u := ended.Usage; u != nil {
 		t.usage = &nodeproto.Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
 	}
+	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
 
 	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
+}
+
+func (t *turn) failSteerWaitersLocked(reason string) {
+	for id, ch := range t.steerWaiters {
+		select {
+		case ch <- steerReply{ok: false, reason: reason}:
+		default:
+		}
+		delete(t.steerWaiters, id)
+	}
 }
 
 // refused handles an error answer. A session that cannot be resumed is opened
@@ -467,6 +595,7 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 	t.mu.Lock()
 	t.failure = strings.TrimSpace(text)
 	t.answered = t.failure
+	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
 
 	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))

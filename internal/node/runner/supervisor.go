@@ -104,6 +104,13 @@ type turnPoller interface {
 	Poll(ctx context.Context, w *Worker, caughtUp bool) (changed bool, killReason string)
 }
 
+// TurnSteerer is optionally implemented by a Turn whose CLI accepts mid-turn
+// messages over live stdin (issue #688). When ok is false, the Supervisor
+// sends a fallback MessageAck so the control plane triggers a steered restart.
+type TurnSteerer interface {
+	Steer(ctx context.Context, w *Worker, m nodeproto.SteerMessage) (ok bool, fallbackReason string)
+}
+
 // Result is what the CLI said of its turn.
 type Result struct {
 	// Done says the CLI ended the turn with its result.
@@ -277,6 +284,12 @@ type Worker struct {
 	// released says Release dropped this worker or found it still emptying after its end: no scope is killed for
 	// it after (issue #1734, I2). Written under killMu so a kill already being written finishes first.
 	released atomic.Bool
+	// steerMu guards steerQueue, steerDraining and steered so live steer messages are delivered in strict arrival
+	// FIFO order without blocking the daemon reader (issue #688).
+	steerMu       sync.Mutex
+	steerQueue    []nodeproto.SteerMessage
+	steerDraining bool
+	steered       map[string]bool
 }
 
 func (w *Worker) isConfirming() bool {
@@ -1148,6 +1161,85 @@ func (s *Supervisor) Answer(id string, q nodeproto.Question) {
 		w.Report(ctx, w.r.AnswerReceived(ctx, q.ID))
 
 		return
+	}
+}
+
+// Steer enqueues a live message for a running worker in strict arrival FIFO order
+// and drains it asynchronously, sending a durable MessageAck (or fallback ack when
+// the runtime cannot steer mid-turn). Redeliveries of an already-handled message
+// id are ignored (issue #688).
+func (s *Supervisor) Steer(id string, m nodeproto.SteerMessage) {
+	w := s.get(id)
+	if w == nil || m.ID == "" {
+		return
+	}
+
+	w.mu.Lock()
+	notReady := w.stopping || w.confirming
+	w.mu.Unlock()
+	if notReady {
+		return
+	}
+
+	w.steerMu.Lock()
+	if w.steered == nil {
+		w.steered = map[string]bool{}
+	}
+	if w.steered[m.ID] {
+		w.steerMu.Unlock()
+		return
+	}
+	w.steered[m.ID] = true
+	w.steerQueue = append(w.steerQueue, m)
+	startDrainer := !w.steerDraining
+	if startDrainer {
+		w.steerDraining = true
+	}
+	w.steerMu.Unlock()
+
+	if startDrainer {
+		go s.drainSteers(id, w)
+	}
+}
+
+func (s *Supervisor) drainSteers(id string, w *Worker) {
+	ctx := context.Background()
+
+	for {
+		w.steerMu.Lock()
+		if len(w.steerQueue) == 0 {
+			w.steerDraining = false
+			w.steerMu.Unlock()
+			return
+		}
+		m := w.steerQueue[0]
+		w.steerQueue = w.steerQueue[1:]
+		w.steerMu.Unlock()
+
+		if s.get(id) != w {
+			w.steerMu.Lock()
+			w.steerDraining = false
+			w.steerMu.Unlock()
+			return
+		}
+
+		steerer, ok := w.turn.(TurnSteerer)
+		if !ok {
+			w.Report(ctx, w.r.MessageAcked(ctx, nodeproto.MessageAck{
+				MessageID: m.ID, Fallback: true, Reason: "runtime does not support active steering",
+			}))
+			continue
+		}
+
+		accepted, reason := steerer.Steer(ctx, w, m)
+		if accepted {
+			w.Report(ctx, w.r.MessageAcked(ctx, nodeproto.MessageAck{MessageID: m.ID}))
+			continue
+		}
+
+		w.Report(ctx, w.r.MessageAcked(ctx, nodeproto.MessageAck{
+			MessageID: m.ID, Fallback: true, Reason: reason,
+		}))
 	}
 }
 

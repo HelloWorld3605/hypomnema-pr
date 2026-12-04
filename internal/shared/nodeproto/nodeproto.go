@@ -151,6 +151,7 @@ const (
 	TypeOffer        Type = "dispatch_offer"
 	TypeStop         Type = "stop"
 	TypeAnswer       Type = "answer"
+	TypeSteer        Type = "steer"
 	TypeItemsAck     Type = "transcript_items_ack"
 	TypeCleanupAck   Type = "cleanup_ack"
 	TypeError        Type = "error"
@@ -946,6 +947,7 @@ const (
 	ReportPublishedHead = "published_head"
 	ReportQuestion      = "question"
 	ReportAnswerAck     = "answer_ack"
+	ReportMessageAck    = "message_ack"
 	ReportFinished      = "finished"
 	ReportExited        = "exited"
 	ReportStopped       = "stopped"
@@ -1128,6 +1130,28 @@ type AnswerAck struct {
 	QuestionID string `json:"question_id"`
 }
 
+// SteerMessage is a live message sent to a running Dispatch (issue #688).
+// The node delivers messages to a worker in FIFO order by Seq and acknowledges
+// each with a ReportMessageAck report.
+type SteerMessage struct {
+	ID         string `json:"id"`
+	Seq        int64  `json:"seq"`
+	DispatchID string `json:"dispatch_id"`
+	SenderKind string `json:"sender_kind"`
+	SenderID   string `json:"sender_id,omitempty"`
+	Body       string `json:"body"`
+}
+
+// MessageAck is the payload of a message_ack report (issue #688).
+// Fallback says the runtime could not inject the message mid-turn (e.g. an ACP
+// CLI without _session/steering), so the control plane should fall back to
+// steered restart or follow-up.
+type MessageAck struct {
+	MessageID string `json:"message_id"`
+	Fallback  bool   `json:"fallback,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
 // Evidence is one piece of proof in a result, such as a pull request.
 type Evidence struct {
 	Kind string `json:"kind"`
@@ -1171,6 +1195,9 @@ type Finished struct {
 	// as Codex tells its ContextWindowExceeded apart (codex-rs/protocol/src/error.rs:146-149): resuming the session
 	// fails again, so the next Dispatch starts a new one.
 	ContextOverflow bool `json:"context_overflow,omitempty"`
+	// ResumeFailed says a resumed Dispatch failed before completing a turn, so
+	// the control plane closes the Conversation and falls back to hand-off (issue #688).
+	ResumeFailed bool `json:"resume_failed,omitempty"`
 	// CoolingCode is why a rate_limited worker's account cools, when the worker knows better than a rate limit
 	// (issue #1956): an agy worker whose account's quota is used up says usage_limit, one Google suspended for its
 	// terms of service says auth, as the gateway parks the account for the same words (#1867, #1862). Empty is
@@ -1229,9 +1256,10 @@ type Accepted struct {
 
 // Beat is the response to a heartbeat report.
 type Beat struct {
-	LeaseExpiresAt time.Time  `json:"lease_expires_at"`
-	StopRequested  bool       `json:"stop_requested"`
-	Answers        []Question `json:"answers"`
+	LeaseExpiresAt time.Time      `json:"lease_expires_at"`
+	StopRequested  bool           `json:"stop_requested"`
+	Answers        []Question     `json:"answers"`
+	Messages       []SteerMessage `json:"messages,omitempty"`
 }
 
 // Asked is the response to a question report.

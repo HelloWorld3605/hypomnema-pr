@@ -240,6 +240,9 @@ type Outcome struct {
 	// Conversation is closed so the next Dispatch starts a new session (issue #1052). Left out of the JSON when
 	// false, so a report hashes as before it (payloadHash) and a node's repeat across the upgrade matches its receipt.
 	ContextOverflow bool `json:",omitempty"`
+	// ResumeFailed: a resumed Dispatch failed before completing a turn, so the Conversation is closed and the next
+	// Dispatch falls back to the hand-off path without tripping the breaker (issue #688).
+	ResumeFailed bool `json:",omitempty"`
 }
 
 // Accepted is the reply to AcceptDispatch and ReattachDispatch.
@@ -260,6 +263,8 @@ type Beat struct {
 	StopRequested  bool      `json:"stop_requested"`
 	// Answers are answered questions the node has not acknowledged yet.
 	Answers []Question `json:"answers"`
+	// Messages are live steer messages the node has not acknowledged yet (issue #688).
+	Messages []DispatchMessage `json:"messages,omitempty"`
 }
 
 // EffectPhase is whether an outside effect is about to happen or has happened.

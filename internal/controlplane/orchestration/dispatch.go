@@ -107,6 +107,9 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		recovery = last.Recovery == 1
 		r.handoff = last.Handoff == 1
 	}
+	if last.ResumeFailed == 1 {
+		r.handoff = true
+	}
 
 	followUp, err := pendingFollowUp(ctx, q, task.ID)
 	if err != nil {
@@ -422,8 +425,21 @@ func (s *Service) Heartbeat(ctx context.Context, call NodeCall) (Beat, error) {
 			answers = append(answers, question)
 		}
 
+		var messages []DispatchMessage
+		if DispatchStatus(d.Status) == DispatchRunning {
+			msgRows, err := q.ListUndeliveredMessagesOfDispatch(ctx, nullString(d.ID))
+			if err != nil {
+				return Beat{}, fmt.Errorf("reading the messages for %s: %w", d.ID, err)
+			}
+
+			messages = make([]DispatchMessage, 0, len(msgRows))
+			for _, mr := range msgRows {
+				messages = append(messages, dispatchMessageFromRow(mr))
+			}
+		}
+
 		return Beat{
-			LeaseExpiresAt: millis(lease), Answers: answers,
+			LeaseExpiresAt: millis(lease), Answers: answers, Messages: messages,
 			// A stop that was not confirmed in time is asked again with every beat until it is (issue #1548; Omnara
 			// sends an accepted terminate the daemon has not applied again, machine_daemon_reconciliation_store.go:650-656).
 			StopRequested: DispatchStatus(d.Status) == DispatchStopping || DispatchStatus(d.Status) == DispatchStopUnknown,
@@ -645,6 +661,14 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return s.settleGated(ctx, q, now, d, o)
 		}
 
+		if o.ResumeFailed && o.Class == FailureWorkerError {
+			if err := q.MarkDispatchResumeFailed(ctx, store.MarkDispatchResumeFailedParams{Now: now, ID: d.ID}); err != nil {
+				return fmt.Errorf("marking resume failure on %s: %w", d.ID, err)
+			}
+
+			d.ResumeFailed = 1
+		}
+
 		if err := s.settle(ctx, q, now, d, to, o.Class, &o.Result, o.ResetsAt, true); err != nil {
 			return err
 		}
@@ -700,7 +724,12 @@ func (s *Service) settleGated(ctx context.Context, q *store.Queries, now int64, 
 		return err
 	}
 
-	return transitionTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedGate, "")
+	if err := transitionTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedGate, ""); err != nil {
+		return err
+	}
+
+	_, err = s.promoteMessagesToFollowUpTx(ctx, q, now, d)
+	return err
 }
 
 // ReattachDispatch is a node that came back (a laptop that slept) proving its
@@ -952,8 +981,30 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 ) error {
 	switch to {
 	case DispatchSucceeded:
-		return s.completeTask(ctx, q, now, d.TaskID, result.Summary)
+		if err := s.completeTask(ctx, q, now, d.TaskID, result.Summary); err != nil {
+			return err
+		}
+
+		// A message that arrived while the worker was finishing (or was queued with mode=follow_up) is promoted
+		// atomically to a follow-up so no message is lost (issue #688).
+		_, err := s.promoteMessagesToFollowUpTx(ctx, q, now, d)
+		return err
 	case DispatchCanceled:
+		if d.StopReason.String == StopReasonSteeredRestart {
+			promoted, err := s.promoteMessagesToFollowUpTx(ctx, q, now, d)
+			if err != nil {
+				return err
+			}
+
+			if promoted {
+				return nil
+			}
+		}
+
+		if err := q.SupersedePendingMessagesOfDispatch(ctx, nullString(d.ID)); err != nil {
+			return fmt.Errorf("superseding pending messages of %s: %w", d.ID, err)
+		}
+
 		return cancelNow(ctx, q, now, d.TaskID)
 	case DispatchGated:
 		// settleGated opens the Gate and blocks the Task.
@@ -963,6 +1014,15 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	case DispatchAbandoned:
 		return s.countFailure(ctx, q, now, d.TaskID, FailureLost)
 	case DispatchFailed:
+		if d.ResumeFailed == 1 && class == FailureWorkerError {
+			// A resumed session failed before completing a turn (e.g. codex exec resume): close the Conversation
+			// and fall back to the hand-off path in the same worktree without counting toward the breaker (issue #688).
+			if err := closeConversation(ctx, q, now, d.ConversationID, CloseInterrupted); err != nil {
+				return err
+			}
+
+			return transitionTask(ctx, q, now, d.TaskID, TaskReady, BlockedNone, "")
+		}
 	default:
 		return fmt.Errorf("%w: dispatch %s cannot settle as %s", ErrConflict, d.ID, to)
 	}

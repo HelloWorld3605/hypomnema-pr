@@ -146,6 +146,13 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 		}
 
 		return nil, svc.AckAnswer(ctx, call, p.QuestionID)
+	case nodeproto.ReportMessageAck:
+		p, err := decode[nodeproto.MessageAck](r.Payload)
+		if err != nil {
+			return nil, err
+		}
+
+		return nil, svc.AckMessage(ctx, call, p.MessageID, p.Fallback, p.Reason)
 	case nodeproto.ReportFinished:
 		p, err := decode[nodeproto.Finished](r.Payload)
 		if err != nil {
@@ -189,9 +196,21 @@ func optionsOf(given []nodeproto.Option) []orchestration.Option {
 	return out
 }
 
+func steerMessageOf(m orchestration.DispatchMessage) nodeproto.SteerMessage {
+	return nodeproto.SteerMessage{
+		ID:         m.ID,
+		Seq:        m.Seq,
+		DispatchID: m.DispatchID,
+		SenderKind: string(m.SenderKind),
+		SenderID:   m.SenderID,
+		Body:       m.Body,
+	}
+}
+
 func outcomeOf(f nodeproto.Finished) orchestration.Outcome {
 	out := orchestration.Outcome{
-		Class: orchestration.FailureClass(f.Class), ResetsAt: f.ResetsAt, ContextOverflow: f.ContextOverflow,
+		Class: orchestration.FailureClass(f.Class), ResetsAt: f.ResetsAt,
+		ContextOverflow: f.ContextOverflow, ResumeFailed: f.ResumeFailed,
 		Result: orchestration.Result{
 			Summary: f.Summary, CoolingCode: f.CoolingCode,
 			Exit: orchestration.Exit{

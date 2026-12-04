@@ -47,6 +47,15 @@ func (d *Daemon) handle(ctx context.Context, msg nodeproto.Message) error {
 		d.runner.Answer(q.DispatchID, q)
 
 		return nil
+	case nodeproto.TypeSteer:
+		var m nodeproto.SteerMessage
+		if err := json.Unmarshal(msg.Payload, &m); err != nil {
+			return fmt.Errorf("decoding a steer message: %w", err)
+		}
+
+		d.runner.Steer(m.DispatchID, m)
+
+		return nil
 	case nodeproto.TypeReportAck:
 		var ack nodeproto.ReportAck
 		if err := json.Unmarshal(msg.Payload, &ack); err != nil {
@@ -407,6 +416,10 @@ func (d *Daemon) beat(id string, raw json.RawMessage) {
 	for _, q := range b.Answers {
 		d.runner.Answer(id, q)
 	}
+
+	for _, m := range b.Messages {
+		d.runner.Steer(id, m)
+	}
 }
 
 // Worker is how a Runner reports what one worker does.
@@ -482,6 +495,13 @@ func (w *Worker) Withdraw(ctx context.Context, reportID string) error {
 // AnswerReceived acknowledges an answer the worker now has.
 func (w *Worker) AnswerReceived(ctx context.Context, questionID string) error {
 	_, err := w.report(ctx, nodeproto.ReportAnswerAck, nodeproto.AnswerAck{QuestionID: questionID})
+
+	return err
+}
+
+// MessageAcked acknowledges a live steer message (or reports a fallback when the runtime cannot steer mid-turn).
+func (w *Worker) MessageAcked(ctx context.Context, ack nodeproto.MessageAck) error {
+	_, err := w.report(ctx, nodeproto.ReportMessageAck, ack)
 
 	return err
 }
