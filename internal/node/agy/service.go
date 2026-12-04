@@ -86,6 +86,14 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 		return err
 	}
 
+	// The account's one worker first, then a place on the node: a turn waiting for its account takes no place
+	// another account's turn could use.
+	home, err := s.pool.claim(ctx, root)
+	if err != nil {
+		return err
+	}
+	defer home()
+
 	release, err := s.manager.Acquire(ctx)
 	if err != nil {
 		return err

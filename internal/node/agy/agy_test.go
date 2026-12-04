@@ -390,7 +390,7 @@ func TestServeCancelledKeepsTheWorker(t *testing.T) {
 	assert.Equal(t, 1, workers)
 }
 
-// Two turns of one account at once run on two workers.
+// Two turns of one account sent at once are both served, one after the other on the account's one worker.
 func TestServeRunsTwoTurnsOfOneAccountAtOnce(t *testing.T) {
 	s, log := newTestService(t, "echo")
 
@@ -410,7 +410,7 @@ func TestServeRunsTwoTurnsOfOneAccountAtOnce(t *testing.T) {
 
 	assert.Contains(t, got[0], "turn-0")
 	assert.Contains(t, got[1], "turn-1")
-	assert.LessOrEqual(t, strings.Count(readLog(t, log), "start acp"), 2)
+	assert.Equal(t, 1, strings.Count(readLog(t, log), "start acp"))
 }
 
 func TestLaunchIsolatesTheAccountsHome(t *testing.T) {
@@ -672,4 +672,147 @@ func newPipeClient(t *testing.T, reply func(id json.RawMessage, prompt string) s
 	})
 
 	return c
+}
+
+// Review of PR #1889: agy's "You have exhausted your capacity on this model." is Orca's quota notice
+// (antigravity-quota-notice.ts, QUOTA_NOTICE_LEAD). It is a quota failure the gateway rests the model on, never an
+// answer.
+func TestReviewAgyCapacityBanner(t *testing.T) {
+	for _, banner := range []string{
+		"⚠ You have exhausted your capacity on this model.",
+		"\n⚠ You have exhausted your quota on this model.\n",
+	} {
+		t.Run(strings.TrimSpace(banner), func(t *testing.T) {
+			s, _ := newTestService(t, "banner")
+			t.Setenv("FAKE_AGY_BANNER", banner)
+
+			events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+			require.Len(t, events, 1, "only the failure: %+v", events)
+			require.Equal(t, nodeproto.AgyFailed, events[0].Kind)
+			assert.Equal(t, nodeproto.AgyErrQuota, events[0].Error.Kind)
+			assert.Contains(t, events[0].Error.Message, "exhausted your")
+		})
+	}
+}
+
+// gatedTurn runs a turn of the account in the background; its events come on the channel when it ends.
+func gatedTurn(t *testing.T, s *Service, content string, started chan<- struct{}) <-chan []nodeproto.AgyEvent {
+	t.Helper()
+
+	done := make(chan []nodeproto.AgyEvent, 1)
+	req := turnRequest(chatBody(t, map[string]any{"role": "user", "content": content}))
+
+	go func() {
+		var events []nodeproto.AgyEvent
+
+		_ = s.Serve(t.Context(), req,
+			func(ev nodeproto.AgyEvent) error {
+				events = append(events, ev)
+
+				if started != nil && ev.Kind == nodeproto.AgyText {
+					close(started)
+					started = nil
+				}
+
+				return nil
+			})
+
+		done <- events
+	}()
+
+	return done
+}
+
+func waitTurn(t *testing.T, done <-chan []nodeproto.AgyEvent) []nodeproto.AgyEvent {
+	t.Helper()
+
+	select {
+	case events := <-done:
+		return events
+	case <-time.After(10 * time.Second):
+		t.Fatal("the turn did not end")
+
+		return nil
+	}
+}
+
+// Review of PR #1889: an account has one warm worker on a node (issue #1867's design, "one warm worker per account
+// home"). A second turn of the account waits for the first to end and runs on the same worker; it never starts a
+// second agy on the same home.
+func TestReviewOneWarmWorkerPerAccount(t *testing.T) {
+	s, log := newTestService(t, "gate")
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Setenv("FAKE_AGY_GATE", gate)
+
+	started := make(chan struct{})
+	first := gatedTurn(t, s, "first", started)
+	<-started
+
+	second := gatedTurn(t, s, "second", nil)
+
+	assert.Never(t, func() bool { return strings.Count(readLog(t, log), "start acp") > 1 }, 500*time.Millisecond,
+		10*time.Millisecond, "a second agy started on the account's home")
+
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+
+	assert.Equal(t, "working", texts(waitTurn(t, first)))
+	assert.Equal(t, "working", texts(waitTurn(t, second)))
+	assert.Equal(t, 1, strings.Count(readLog(t, log), "start acp"), "one agy process for the account")
+
+	s.pool.mu.Lock()
+	workers := len(s.pool.entries)
+	s.pool.mu.Unlock()
+	assert.Equal(t, 1, workers)
+}
+
+// Review of PR #1889: a turn of the account that fails while another of it runs never clears the credentials the
+// running one reads.
+func TestReviewFailedPeerKeepsActiveCredentials(t *testing.T) {
+	s, _ := newTestService(t, "gate")
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Setenv("FAKE_AGY_GATE", gate)
+
+	token := filepath.Join(s.Home, "acc_1", ".gemini", "antigravity-cli", "antigravity-oauth-token")
+
+	started := make(chan struct{})
+	first := gatedTurn(t, s, "first", started)
+	<-started
+
+	second := gatedTurn(t, s, "QUOTA", nil)
+
+	assert.Never(t, func() bool {
+		_, err := os.Stat(token)
+
+		return err != nil
+	}, 500*time.Millisecond, 10*time.Millisecond, "the running turn's token file was removed")
+
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+
+	assert.Equal(t, "working", texts(waitTurn(t, first)))
+
+	failed := waitTurn(t, second)
+	require.Len(t, failed, 1, "%+v", failed)
+	assert.Equal(t, nodeproto.AgyErrQuota, failed[0].Error.Kind)
+}
+
+// A turn of the account still running when another's wait ends answers busy, which the gateway passes over for
+// another node (agy_adapter.go, agyServe).
+func TestASecondTurnOfARunningAccountIsBusyAfterTheWait(t *testing.T) {
+	s, _ := newTestService(t, "gate")
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Setenv("FAKE_AGY_GATE", gate)
+
+	s.pool.wait = 100 * time.Millisecond
+
+	started := make(chan struct{})
+	first := gatedTurn(t, s, "first", started)
+	<-started
+
+	busy := waitTurn(t, gatedTurn(t, s, "second", nil))
+	require.Len(t, busy, 1, "%+v", busy)
+	assert.Equal(t, nodeproto.AgyErrBusy, busy[0].Error.Kind)
+
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+	assert.Equal(t, "working", texts(waitTurn(t, first)))
 }
