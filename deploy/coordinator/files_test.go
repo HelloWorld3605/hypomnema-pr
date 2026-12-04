@@ -38,3 +38,9 @@ func TestEveryBotsRulesKeepOnlyHowItWorksWithTheOwner(t *testing.T) {
 	assert.Contains(t, rules, "`hypomnema-coordinator` skill")
 	assert.Contains(t, rules, "\"Tools\" block", "it points to where the tools' guidance went")
 }
+
+func TestPiPinVersionReadsEmbeddedPackageJSON(t *testing.T) {
+	t.Parallel()
+
+	assert.Regexp(t, `^\d+\.\d+\.\d+$`, PiPinVersion())
+}

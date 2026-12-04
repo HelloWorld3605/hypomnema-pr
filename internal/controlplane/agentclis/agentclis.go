@@ -1,6 +1,6 @@
 // Package agentclis names the agent CLIs every node that keeps its own copies installs (issue #919): one release of
-// Claude Code, Codex, omp and opencode for the whole fleet, found by an hourly lookup of each vendor's latest stable
-// release, or the version the owner fixed. pi is not one of them: it runs on the server and keeps its own way.
+// Claude Code, Codex, omp, opencode and agy for the nodes, plus pi for the control plane's own host (issue #1813),
+// found by an hourly lookup of each vendor's latest stable release, or the version the owner fixed.
 //
 // The fleet's switch is off until the owner turns it on: until then every node is told what it was before, omp and
 // opencode at this release's pins (agenttool.Runtimes) and no Claude Code or Codex. A node that does not say it keeps
@@ -27,28 +27,33 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/deploy/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
-// The CLIs, as nodes name them. agy is the official Antigravity CLI, which runs the model gateway's Antigravity
-// turns on the nodes (issue #1867), not workers.
+// The CLIs managed by the fleet. Claude, Codex, omp, opencode and agy run on nodes (agy runs the model gateway's
+// Antigravity turns, issue #1867); pi runs the coordinator's Bots on the control plane's host (issue #1813).
 const (
 	Claude   = "claude"
 	Codex    = "codex"
 	Omp      = "omp"
 	Opencode = "opencode"
 	Agy      = "agy"
+	Pi       = "pi"
+
+	// hostSystem is the platform-independent file key for CLIs that run on the control plane host (pi).
+	hostSystem = "any"
 )
 
-// Names are the CLIs the fleet keeps, in the order a node is told them.
-func Names() []string { return []string{Claude, Codex, Omp, Opencode, Agy} }
+// Names are the CLIs the fleet keeps, in display order.
+func Names() []string { return []string{Claude, Codex, Omp, Opencode, Agy, Pi} }
 
 var (
 	// ErrInvalid is a choice this package refuses.
 	ErrInvalid = errors.New("invalid")
-	// ErrNotFound is a CLI that is not one of the four.
+	// ErrNotFound is a CLI that is not managed by the fleet.
 	ErrNotFound = errors.New("not found")
 )
 
@@ -146,7 +151,9 @@ func New(cfg Config) *Service {
 		s.logger = slog.New(slog.DiscardHandler)
 	}
 
-	s.lookups = map[string]lookup{Claude: s.claude, Codex: s.codex, Omp: s.omp, Opencode: s.opencode, Agy: s.agy}
+	s.lookups = map[string]lookup{
+		Claude: s.claude, Codex: s.codex, Omp: s.omp, Opencode: s.opencode, Agy: s.agy, Pi: s.pi,
+	}
 
 	return s
 }
@@ -195,8 +202,19 @@ type CLI struct {
 	Passed []string
 }
 
-// KeepPins records this release's own pins of omp and opencode as releases, so that the owner may fix a CLI at one
-// once a node used it. A pin already recorded is left as it is.
+// HostTarget is a host-local CLI's release that the control plane installs on its own machine (issue #1813).
+type HostTarget struct {
+	// On says the fleet's automatic updates are enabled; false keeps this release's pin.
+	On      bool
+	Version string
+	URL     string
+	SHA512  string
+	Size    int64
+	Retry   int
+}
+
+// KeepPins records this release's own pins of omp, opencode and pi as releases, so that the owner may fix a CLI at
+// one once a machine used it. A pin already recorded is left as it is.
 func (s *Service) KeepPins(ctx context.Context) error {
 	q := store.New(s.db)
 
@@ -216,6 +234,14 @@ func (s *Service) KeepPins(ctx context.Context) error {
 			Cli: d.Name, Version: d.Version, Files: string(raw), Now: s.now().UnixMilli(),
 		}); err != nil {
 			return fmt.Errorf("keeping the pin of %s: %w", d.Name, err)
+		}
+	}
+
+	if piVer := coordinator.PiPinVersion(); piVer != "" {
+		if err := q.KeepAgentCLIPin(ctx, store.KeepAgentCLIPinParams{
+			Cli: Pi, Version: piVer, Files: "{}", Now: s.now().UnixMilli(),
+		}); err != nil {
+			return fmt.Errorf("keeping the pin of %s: %w", Pi, err)
 		}
 	}
 
@@ -253,6 +279,10 @@ func (s *Service) Tools(ctx context.Context, os, arch string, managed bool) []no
 	out := make([]nodeproto.Tool, 0, len(targets))
 
 	for _, name := range Names() {
+		if name == Pi {
+			continue // pi runs on the control plane's host, never on a node (issue #1813).
+		}
+
 		i := slices.IndexFunc(targets, func(t store.AgentCLITargetsRow) bool { return t.Name == name })
 		if i < 0 {
 			continue
@@ -319,6 +349,53 @@ func targetTool(target store.AgentCLITargetsRow, system string) (nodeproto.Tool,
 		Name: target.Name, Version: target.Version.String, URL: f.URL, SHA256: f.SHA256, SHA512: f.SHA512,
 		Binary: f.Binary, Size: f.Size, Whole: f.Whole, Requires: f.Requires, Retry: int(target.Retry),
 	}, true
+}
+
+// PiTarget returns the pi release the control plane host should have installed (issue #1813).
+// When the fleet switch is off or before a lookup has answered, it returns this release's pinned version.
+func (s *Service) PiTarget(ctx context.Context) (HostTarget, error) {
+	q := store.New(s.db)
+
+	on, err := q.FleetOn(ctx)
+	if err != nil {
+		return HostTarget{}, fmt.Errorf("reading the fleet's switch: %w", err)
+	}
+
+	targets, err := q.AgentCLITargets(ctx)
+	if err != nil {
+		return HostTarget{}, fmt.Errorf("reading the agent CLIs' targets: %w", err)
+	}
+
+	pin := coordinator.PiPinVersion()
+
+	i := slices.IndexFunc(targets, func(t store.AgentCLITargetsRow) bool { return t.Name == Pi })
+	if i < 0 {
+		return HostTarget{On: on == 1, Version: pin}, nil
+	}
+
+	t := targets[i]
+	out := HostTarget{On: on == 1, Version: pin, Retry: int(t.Retry)}
+
+	if !out.On || !t.Version.Valid || !t.Files.Valid {
+		return out, nil
+	}
+
+	var files map[string]File
+	if err := json.Unmarshal([]byte(t.Files.String), &files); err != nil {
+		return HostTarget{}, fmt.Errorf("reading pi's release files: %w", err)
+	}
+
+	out.Version = t.Version.String
+	if f, ok := files[hostSystem]; ok {
+		out.URL, out.SHA512, out.Size = f.URL, f.SHA512, f.Size
+	}
+
+	return out, nil
+}
+
+// RecordHostPassed records that the control plane host successfully installed and verified a release of a host CLI.
+func (s *Service) RecordHostPassed(ctx context.Context, name, version string) {
+	s.Passed(ctx, []nodeproto.ToolState{{Name: name, Version: version}})
 }
 
 // Passed records the releases a node that keeps its own copies uses: each passed its checks there (the node's
@@ -507,6 +584,10 @@ func pinOf(name string) (string, map[string]int64) {
 		}
 
 		return d.Version, out
+	}
+
+	if name == Pi {
+		return coordinator.PiPinVersion(), nil
 	}
 
 	return "", nil
