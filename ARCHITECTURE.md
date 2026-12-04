@@ -8488,7 +8488,10 @@ Node (`internal/node`):
   one agy worker at a time on any node (`ListAccountsInWorkers` over the unsettled Dispatches), a Task finding none
   waits as for a cooling account, and the gateway's own Antigravity requests (direct, agy turns and images) leave that
   account alone meanwhile, refused as one at its limit of requests in flight (`modelgateway.AgyWorkers`); this is the
-  worker's side of #1959's one slot an account, built against today's `antigravity.enter`. The node writes the pair
+  worker's side of #1959's one slot an account, built against today's `antigravity.enter`. Before writing credentials
+  or starting `agy acp`, `Prepare` runs `agy --version` once offline (`agy.CheckWorkerVersion`) and refuses versions
+  below `1.5.15` (`agy.WorkerMinimumVersion`, Orca's `outdatedBelow` — older releases end turns while subagents run)
+  or unparseable versions with `agy.ErrBinary` (`start_failed`). The node writes the pair
   as agy's file token store into the Conversation's own home (`conversations/<conversation>/agy`, the gateway turns'
   `launchSpec` variables: `HOME`/`XDG_*` there, `SSH_CONNECTION`, no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`),
   where agy refreshes it for the worker's life; nothing goes back, and the control plane keeps refreshing its own pair.

@@ -52,8 +52,33 @@ func logLine(line string) {
 	}
 }
 
+func fakeVersion(mode string) string {
+	if v, ok := os.LookupEnv("FAKE_AGY_VERSION"); ok {
+		return v
+	}
+
+	if mode == "old" {
+		return "1.4.0"
+	}
+
+	return "1.5.23"
+}
+
 func main() {
 	mode := os.Getenv("FAKE_AGY_MODE")
+
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		version := fakeVersion(mode)
+		logLine("version " + version)
+
+		if os.Getenv("FAKE_AGY_VERSION_EXIT") != "" {
+			os.Exit(1)
+		}
+
+		fmt.Println(version)
+
+		return
+	}
 
 	if len(os.Args) > 1 && os.Args[1] == "-p" {
 		logLine("usage " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME"))
@@ -105,10 +130,7 @@ func main() {
 				select {}
 			}
 
-			version := "1.5.23"
-			if mode == "old" {
-				version = "1.4.0"
-			}
+			version := fakeVersion(mode)
 
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server",`+
 				`"version":%q},"agentCapabilities":{"loadSession":true}}}`, id, version)
