@@ -98,23 +98,42 @@ func (s *Service) RestoreLimitReadings(readings []LimitReading) {
 func (h *limitHistory) run(ctx context.Context, logger *slog.Logger, write LimitReadingWriter) {
 	var nextFailureLog, nextDropLog time.Time
 
+	store := func(ctx context.Context, reading limitReading) {
+		for _, w := range reading.windows {
+			// Each window has its own deadline, so a slow write does not skip the others.
+			writeCtx, cancel := context.WithTimeout(ctx, limitHistoryTimeout)
+			err := write(writeCtx, reading.accountID, w.Name, w.UsedPercent, w.ResetsAt, reading.readAt)
+			cancel()
+			if now := time.Now(); err != nil && ctx.Err() == nil && !now.Before(nextFailureLog) {
+				logger.WarnContext(ctx, "subscription limit history write failed",
+					slog.String("event", "subscription.limit_history_write_failed"),
+					slog.String("account", reading.accountID), slog.String("error", err.Error()))
+				nextFailureLog = now.Add(limitHistoryLogGap)
+			}
+		}
+	}
+
+	// Readings already queued when the recorder stops are written first: the last one before a restart is what the
+	// restarted control plane keeps of a used-up window (issue #1826). Each write keeps its own deadline.
+	defer func() {
+		final := context.WithoutCancel(ctx)
+
+		for {
+			select {
+			case reading := <-h.readings:
+				store(final, reading)
+			default:
+				return
+			}
+		}
+	}()
+
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return
 		case reading := <-h.readings:
-			for _, w := range reading.windows {
-				// Each window has its own deadline, so a slow write does not skip the others.
-				writeCtx, cancel := context.WithTimeout(ctx, limitHistoryTimeout)
-				err := write(writeCtx, reading.accountID, w.Name, w.UsedPercent, w.ResetsAt, reading.readAt)
-				cancel()
-				if now := time.Now(); err != nil && ctx.Err() == nil && !now.Before(nextFailureLog) {
-					logger.WarnContext(ctx, "subscription limit history write failed",
-						slog.String("event", "subscription.limit_history_write_failed"),
-						slog.String("account", reading.accountID), slog.String("error", err.Error()))
-					nextFailureLog = now.Add(limitHistoryLogGap)
-				}
-			}
+			store(ctx, reading)
 		case <-h.dropped:
 			if now := time.Now(); !now.Before(nextDropLog) {
 				logger.WarnContext(ctx, "subscription limit history queue full, readings dropped",

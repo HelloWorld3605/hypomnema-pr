@@ -41,6 +41,9 @@ func followPullRequests(ctx context.Context, svc *orchestration.Service, tokens 
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 
+	// Once at startup, for the Runs left open while the control plane was down (issue #1802), then every minute.
+	finishSettledRuns(ctx, svc, logger)
+
 	for {
 		found := false
 
@@ -67,10 +70,26 @@ func followPullRequests(ctx context.Context, svc *orchestration.Service, tokens 
 			continue
 		}
 
+		finishSettledRuns(ctx, svc, logger)
+
 		if err := svc.PostReviewStatuses(ctx, statuses); err != nil && ctx.Err() == nil {
 			logger.WarnContext(ctx, "posting the review statuses of pull requests",
 				slog.String("event", "controlplane.review_statuses_failed"), slog.String("error", err.Error()))
 		}
+	}
+}
+
+// finishSettledRuns finishes the open Runs whose Tasks and pull requests have ended (issue #1802).
+func finishSettledRuns(ctx context.Context, svc *orchestration.Service, logger *slog.Logger) {
+	done, err := svc.FinishSettledRuns(ctx)
+	if err != nil && ctx.Err() == nil {
+		logger.WarnContext(ctx, "finishing the runs that have ended",
+			slog.String("event", "controlplane.finish_runs_failed"), slog.String("error", err.Error()))
+	}
+
+	for _, id := range done {
+		logger.InfoContext(ctx, "finished a run whose tasks and pull requests have ended",
+			slog.String("event", "controlplane.run_finished_by_itself"), slog.String("run", id))
 	}
 }
 

@@ -452,6 +452,14 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 			err = a.closed(ctx, ev)
 		case ev.Action == "synchronize" || ev.Action == "reopened":
 			err = a.moved(ctx, ev)
+
+			// A reopened pull request is open again for the Runs that took it as closed (issue #1802).
+			if ev.Action == "reopened" {
+				_, reopenErr := a.svc.ReopenPullRequest(ctx, githost.Request{
+					Repo: githost.Repo{Host: githost.GitHubHost, Path: ev.Repo()}, Number: ev.PullRequest.Number,
+				})
+				err = errors.Join(err, reopenErr)
+			}
 		}
 	case "issue_comment", "pull_request_review_comment", "pull_request_review":
 		err = a.conversed(ctx, cred, ev)
