@@ -273,6 +273,34 @@ export type FollowUp = {
   created_at: string;
 };
 
+export type TaskMessageMode = 'auto' | 'steer' | 'follow_up' | 'restart';
+
+export type TaskMessageStatus = 'pending' | 'sent' | 'acked' | 'promoted_followup' | 'superseded';
+
+export type TaskMessageSenderKind = 'owner' | 'coordinator' | 'task';
+
+export type SendTaskMessageRequest = {
+  body: string;
+  mode?: TaskMessageMode;
+  client_msg_id?: string;
+};
+
+export type TaskMessage = {
+  seq: number;
+  id: string;
+  task_id: string;
+  dispatch_id?: string;
+  sender_kind: TaskMessageSenderKind;
+  sender_id?: string;
+  body: string;
+  mode: TaskMessageMode;
+  status: TaskMessageStatus;
+  client_msg_id?: string;
+  follow_up_id?: string;
+  created_at: string;
+  acked_at?: string;
+};
+
 export type TaskList = {
   data: Array<Task>;
 };
@@ -7930,6 +7958,33 @@ export type FollowUpTaskResponses = {
 };
 
 export type FollowUpTaskResponse = FollowUpTaskResponses[keyof FollowUpTaskResponses];
+
+export type SendTaskMessageData = {
+  body: SendTaskMessageRequest;
+  path: {
+    task_id: string;
+  };
+  query?: never;
+  url: '/tasks/{task_id}/messages';
+};
+
+export type SendTaskMessageErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SendTaskMessageError = SendTaskMessageErrors[keyof SendTaskMessageErrors];
+
+export type SendTaskMessageResponses = {
+  /**
+   * The durable message.
+   */
+  201: TaskMessage;
+};
+
+export type SendTaskMessageResponse = SendTaskMessageResponses[keyof SendTaskMessageResponses];
 
 export type ListDispatchItemsData = {
   body?: never;

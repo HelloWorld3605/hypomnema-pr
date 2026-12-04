@@ -259,6 +259,13 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   same worktree and branch, updates the same pull request, and finishes again; its end wakes you as before.
   `tasks show` lists the follow-ups. A follow-up is for a succeeded Task, or one blocked at a gate, whose gate it
   replaces (the gate is closed and the worker goes on with your note); a failed one is the `recovery` reference's.
+- To steer a running worker without waiting for it to finish (or send a message to a running, succeeded, or
+  gate-blocked Task), use:
+  ```text
+  hypomnema tasks send <task_id> --message-file <file> --json
+  ```
+  Pass `--mode steer`, `--mode follow_up`, or `--mode restart` when you do not want the default `auto` delivery
+  (live steer on runtimes that support it, steered restart otherwise, or immediate follow-up when already finished).
 - When the follow-up is refused (the worker's conversation was closed, its Run finished) or the Task failed or was
   canceled with its work on a pull request, create a Task with `"continues": "<task_id>"` and a spec that names
   what is left. It works on that Task's branch and pushes into it, so the same pull request takes the commits and
