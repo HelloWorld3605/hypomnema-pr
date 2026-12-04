@@ -2825,7 +2825,7 @@ export const setGatewayEgressProviderMutation = (options?: Partial<Options<SetGa
 /**
  * Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
  *
- * Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+ * Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
  */
 export const setGatewayAntigravityModeMutation = (options?: Partial<Options<SetGatewayAntigravityModeData>>): UseMutationOptions<SetGatewayAntigravityModeResponse, DefaultError, Options<SetGatewayAntigravityModeData>> => {
   const mutationOptions: UseMutationOptions<SetGatewayAntigravityModeResponse, DefaultError, Options<SetGatewayAntigravityModeData>> = {

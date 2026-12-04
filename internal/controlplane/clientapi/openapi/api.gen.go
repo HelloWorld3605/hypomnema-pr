@@ -13699,7 +13699,7 @@ type ClientInterface interface {
 
 	// SetGatewayAntigravityModeWithBody Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -13708,7 +13708,7 @@ type ClientInterface interface {
 
 	// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -19182,7 +19182,7 @@ func (c *Client) SetGatewayEgressProvider(ctx context.Context, provider string, 
 
 // SetGatewayAntigravityModeWithBody Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes any type of body and a specified content type.
 //
@@ -19201,7 +19201,7 @@ func (c *Client) SetGatewayAntigravityModeWithBody(ctx context.Context, provider
 
 // SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -42804,7 +42804,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetGatewayAntigravityModeWithBodyWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -42813,7 +42813,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetGatewayAntigravityModeWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 	//
-	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -64957,7 +64957,7 @@ func (c *ClientWithResponses) SetGatewayEgressProviderWithResponse(ctx context.C
 
 // SetGatewayAntigravityModeWithBodyWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -64972,7 +64972,7 @@ func (c *ClientWithResponses) SetGatewayAntigravityModeWithBodyWithResponse(ctx 
 
 // SetGatewayAntigravityModeWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
 //
-// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are connected and left in the pool, drained or not.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

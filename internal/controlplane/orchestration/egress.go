@@ -23,7 +23,7 @@ type EgressNode struct {
 	Name string
 	// InPool says the owner left it in the pool; it is in every node's pool by default.
 	InPool bool
-	// Active says the node takes work (status active); a drained or deleted node is not a candidate.
+	// Active says the node takes work (status active). A drained node still lends its address while it is Connected (issue #1945); a drained node that is offline is not a candidate.
 	Active bool
 	// Connected says it was heard from within NodeOfflineAfter.
 	Connected bool
@@ -162,7 +162,7 @@ func (s *Service) BindUnboundEgress(ctx context.Context, runtime string) error {
 
 	inPool := make([]EgressNode, 0, len(nodes))
 	for _, n := range nodes {
-		if n.InPool && n.Active {
+		if n.InPool && (n.Active || n.Connected) {
 			inPool = append(inPool, n)
 		}
 	}

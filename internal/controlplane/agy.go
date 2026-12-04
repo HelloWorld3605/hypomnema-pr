@@ -16,7 +16,7 @@ import (
 
 // Antigravity through the official agy CLI on the nodes (issue #1867), wired here: each provider's mode from
 // orchestration, the nodes that may run agy, the agy stream nodeapi holds, and the account's token pair from the
-// subscriptions. The nodes are the egress pool's: active, connected and left in the pool by the owner (issue #1825).
+// subscriptions. The nodes are the egress pool's: connected (drained or not, issue #1945) and left in the pool by the owner (issue #1825).
 
 // agyNodes is the gateway's side of the nodes.
 type agyNodes struct {
@@ -41,7 +41,7 @@ func (a agyNodes) Nodes(ctx context.Context) ([]string, error) {
 	out := make([]string, 0, len(nodes))
 
 	for _, n := range nodes {
-		if n.InPool && n.Active && a.nodes.Online(n.ID) {
+		if n.InPool && a.nodes.Online(n.ID) {
 			out = append(out, n.ID)
 		}
 	}

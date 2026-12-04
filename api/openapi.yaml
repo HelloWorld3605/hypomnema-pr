@@ -2731,7 +2731,7 @@ paths:
         (issue #1867); only the owner
       description: >-
         Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of
-        the egress pool that are active and connected.
+        the egress pool that are connected and left in the pool, drained or not.
       parameters:
         - name: provider
           in: path
