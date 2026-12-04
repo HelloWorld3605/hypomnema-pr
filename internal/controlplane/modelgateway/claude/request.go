@@ -37,9 +37,13 @@ type Options struct {
 	// Token is the account's access token, from which the stable device and
 	// account ids of metadata.user_id are derived.
 	Token string
+	// AccountID scopes the learned device profile and continuity.
+	AccountID string
 	// Session is the request's session, which keeps its prompt cache and is
 	// the session id of metadata.user_id; a value for a client that names none.
 	Session string
+	// Entrypoint is the Claude Code entrypoint the request presents ("cli").
+	Entrypoint string
 	// Plain leaves the disguise and the gateway's cache breakpoints out: the
 	// body is the translation alone, for a Messages API that is not a Claude
 	// subscription (OpenCode Go, issue #854).
@@ -54,6 +58,8 @@ type Request struct {
 	Names Names
 	// Session is the session the request carries.
 	Session string
+	// Wire is the header set and the continuity to commit after the answer.
+	Wire Wire
 }
 
 // Names maps a tool's name as sent to Anthropic to the name the client gave it.
@@ -152,25 +158,66 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 		return Request{Body: encoded, Names: names, Session: opt.Session}, nil
 	}
 
+	entrypoint := opt.Entrypoint
+	if entrypoint == "" {
+		entrypoint = "cli"
+	}
+
+	// The billing block and the continuity fields are computed over the body
+	// before the caller's system moves, as CLIProxyAPI plans them before
+	// cloaking.
+	plan := PlanBilling(accountScope(opt), opt.Session, body, true, entrypoint, nil, false)
+
 	// The disguise: the client's tools become Claude Code's, then the billing
 	// block and the fake user id go on, over the body as it then stands.
 	if !probe {
 		cloakTools(body, names)
 	}
 
-	caller := cloak(body, opt.Token, opt.Session)
+	caller := cloak(body, opt.Token, opt.Session, plan.Text)
+
+	if !IsProbeOrHelper(body) {
+		InjectDiagnostics(body, plan.Continuity.PreviousMessageID())
+	}
 
 	// The prompt-cache breakpoints go on last, over the final tools and system.
 	if !probe {
 		applyCache(body, caller)
 	}
 
-	encoded, err := json.Marshal(body)
+	unsigned, err := json.Marshal(body)
 	if err != nil {
 		return Request{}, fmt.Errorf("encoding the Messages request: %w", err)
 	}
 
-	return Request{Body: encoded, Names: names, Session: opt.Session}, nil
+	// A real Claude OAuth credential signs every request; the CCH changes only
+	// the five digits in the billing block.
+	signed, err := FinalizeCCH(unsigned, "")
+	if err != nil {
+		return Request{}, fmt.Errorf("signing the Messages request: %w", err)
+	}
+
+	return Request{
+		Body: signed, Names: names, Session: opt.Session,
+		Wire: BuildWire(WireOptions{
+			Kind: WireCloaked, AccountID: accountScope(opt), Session: opt.Session, Entrypoint: entrypoint,
+			Body: body, OAuth: true, Plan: plan,
+		}),
+	}, nil
+}
+
+// accountScope names the account a request runs under for continuity and the
+// device profile; the token stands in when no account id is given.
+func accountScope(opt Options) string {
+	if opt.AccountID != "" {
+		return opt.AccountID
+	}
+
+	if opt.Token != "" {
+		return "token:" + opt.Token
+	}
+
+	return ""
 }
 
 // SupportsJSONSchema identifies Anthropic model IDs with native structured outputs.
