@@ -228,6 +228,17 @@ func (s *Service) VideosKey(ctx context.Context) (string, error) {
 	return s.ownerKey(ctx, "videos", EndpointAudio)
 }
 
+// reachesAll says the key reaches every one of the endpoints.
+func reachesAll(k Key, endpoints []Endpoint) bool {
+	for _, e := range endpoints {
+		if !k.Reaches(e) {
+			return false
+		}
+	}
+
+	return true
+}
+
 // ownerKey is the id of the key the control plane's own calls of a kind are recorded on: the one named prefix (or
 // prefix-N) that still works, made the first time, reaching chat and the endpoints named, with no secret kept.
 func (s *Service) ownerKey(ctx context.Context, prefix string, endpoints ...Endpoint) (string, error) {
@@ -241,7 +252,7 @@ func (s *Service) ownerKey(ctx context.Context, prefix string, endpoints ...Endp
 	for _, k := range keys {
 		taken[k.Name] = true
 
-		if k.RevokedAt == nil && k.DispatchID == "" && k.ChatID == "" && k.Reaches(endpoint) &&
+		if k.RevokedAt == nil && k.DispatchID == "" && k.ChatID == "" && reachesAll(k, endpoints) &&
 			(k.Name == prefix || strings.HasPrefix(k.Name, prefix+"-")) {
 			return k.ID, nil
 		}
