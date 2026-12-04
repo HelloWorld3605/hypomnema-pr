@@ -203,7 +203,7 @@ func TestAChatIsAnsweredByAgyOnANode(t *testing.T) {
 	assert.Equal(t, "antigravity-subscription", u.Provider)
 	assert.Equal(t, "acc_1", u.AccountID)
 	assert.Equal(t, http.StatusOK, u.Status)
-	assert.True(t, u.Tokens.Estimated, "agy says no tokens: the gateway's estimate is all there is")
+	assert.Equal(t, modelgateway.Tokens{}, u.Tokens, "agy says no tokens: the request is recorded without them")
 
 	status, headers, body := g.call(t, g.key, askFlash+`}`)
 	require.Equal(t, http.StatusOK, status, body)
@@ -212,6 +212,30 @@ func TestAChatIsAnsweredByAgyOnANode(t *testing.T) {
 	assert.Contains(t, body, `"reasoning_content":"hmm"`)
 	assert.Contains(t, body, `"finish_reason":"stop"`)
 	assert.Equal(t, 0, cloud.calls())
+}
+
+// Review of PR #1889: agy reports no tokens, and issue #1867 records its requests without token counts. The gateway's
+// estimate from the bytes is not recorded for them, nor a cost priced from it, streamed, whole or through the
+// Messages translation.
+func TestReviewAgyUsageWithoutTokenCounts(t *testing.T) {
+	t.Parallel()
+
+	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(helloTurn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+	for _, ask := range []struct{ path, body string }{
+		{"/v1/chat/completions", askFlash + `}`},
+		{"/v1/chat/completions", askFlash + `,"stream":true}`},
+		{"/v1/messages", `{"model":"flash","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		status, _, body := g.send(t, ask.path, ask.body, "Authorization", "Bearer "+g.key)
+		require.Equal(t, http.StatusOK, status, body)
+
+		u := g.lastUsage(t)
+		assert.Equal(t, modelgateway.OutcomeOK, u.Outcome, ask.body)
+		assert.Equal(t, modelgateway.Tokens{}, u.Tokens, ask.body)
+		assert.Nil(t, u.CostMicros, ask.body)
+	}
 }
 
 // Scenario: agy calls one of the client's tools. The turn ends as OpenAI's tool call, streamed or whole.
