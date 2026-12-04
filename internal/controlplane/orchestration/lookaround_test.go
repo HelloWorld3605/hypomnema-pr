@@ -387,3 +387,92 @@ func TestNothingWaitingClosesTheProposalsAndAddsNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, items.Items)
 }
+
+// Review of PR #1882, round 1, P1: a look's suggestions the owner left untouched for inboxstore.StaleAfter are
+// hidden by the Inbox. They are no longer listed: the model is not told they are in his Inbox, they take no slot of
+// the cap, and one still true is added again, in sight; the hidden one closes (Orca's OPEN_FOR_MS of 3 days,
+// bot-look-around-state.ts:23,104-112: an open suggestion past its age is replaced).
+func TestStaleLookSuggestionsAreNotListedAndALaterOneReachesTheOwner(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	first := w.suggest(DefaultBotID, "lka_1", true, "A", "B", "C", "D", "E")
+	require.Len(t, first.Added, 5)
+
+	w.advance(inboxstore.StaleAfter + time.Hour)
+
+	listed, _, err := w.s.LookHistory(ctx, DefaultBotID)
+	require.NoError(t, err)
+	assert.Empty(t, listed, "the Inbox hides them: the model is not told they are still in it")
+
+	second := w.suggest(DefaultBotID, "lka_2", true, "F", "A", "B", "C", "D")
+	assert.Empty(t, second.Kept, "a hidden item is not kept")
+	assert.Len(t, second.Added, 5, "the new waiting item and the four still true, each in sight")
+	assert.ElementsMatch(t, first.Added, second.Closed, "the hidden ones close")
+
+	page, err := w.s.Inbox().List(ctx, inboxstore.Filter{States: []string{inboxstore.Proposed}}, "", 0)
+	require.NoError(t, err)
+
+	titles := []string{}
+	for _, item := range page.Items {
+		titles = append(titles, item.Title)
+	}
+
+	assert.ElementsMatch(t, []string{"F", "A", "B", "C", "D"}, titles, "the owner sees what waits now")
+}
+
+// Review of PR #1882, round 1, P2: the owner turning a look on again starts its failures in a row from nothing,
+// alert included.
+func TestTurningALookOnAgainStartsItsFailuresFromNothing(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	failed := LookEnd{State: LookFailed, Error: "the gateway serves no model of the explorer's chain"}
+
+	for range LookStopAfter {
+		w.endLook(w.look(DefaultBotID), failed)
+	}
+
+	setting, err := w.s.LookAround(t.Context(), DefaultBotID)
+	require.NoError(t, err)
+	require.False(t, setting.On, "stopped")
+
+	w.advance(time.Minute)
+
+	on := true
+	_, err = w.s.SetLookAround(t.Context(), DefaultBotID, LookAroundChange{On: &on})
+	require.NoError(t, err)
+
+	w.advance(time.Minute)
+
+	again := w.endLook(w.look(DefaultBotID), failed)
+	assert.Equal(t, 1, again.Failures)
+	assert.False(t, again.Stopped)
+
+	second := w.endLook(w.look(DefaultBotID), failed)
+	assert.Equal(t, 2, second.Failures)
+	assert.True(t, second.Alert, "the owner is told of the new streak")
+}
+
+// Review of PR #1882, round 1, P2: issue #1811 Design 3 reports Runs with no Task running "and no review stall": a
+// Run a review stall holds is the review stall's item, not an idle Run.
+func TestARunHeldByAReviewStallIsNoIdleRun(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	chat, err := w.s.CreateChat(t.Context(), "", "Review a PR")
+	require.NoError(t, err)
+	w.run, err = w.s.CreateRun(t.Context(), NewRun{Objective: "Review", CreatedBy: "pi", ChatID: chat.ID})
+	require.NoError(t, err)
+	review := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: reviewPR + "\n\nReview the change."})[0]
+	finishReview(w, review.ID, "**Verdict:** `incorrect`\nMergeable: MERGEABLE\nMerge state: BLOCKED\nChecks: FAILING\n"+
+		"Findings: test regression", nil)
+
+	w.advance(LookQuestionAfter)
+
+	facts, err := w.s.LookFacts(t.Context())
+	require.NoError(t, err)
+	assert.NotContains(t, factKinds(facts), "run:"+w.run.ID)
+}
