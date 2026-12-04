@@ -112,7 +112,7 @@ type NewApproval struct {
 	RunKey string
 	// AttemptID is the attempt at an Inbox to-do the request is made in (inboxstore's Work.Attempt), empty when
 	// none: the Approval records it, so the item waits only for what its own attempt asked
-	// (inboxstore.Store.LinkApproval), and the same request in another attempt is another Approval.
+	// (inboxstore.Store.LinkApprovalTx), and the same request in another attempt is another Approval.
 	AttemptID string
 	AskedBy   string
 	Title     string
@@ -404,9 +404,21 @@ func (s *Service) GetApproval(ctx context.Context, id string) (Approval, error) 
 
 // ListApprovals lists Approvals, the newest first.
 func (s *Service) ListApprovals(ctx context.Context, f ApprovalFilter) ([]Approval, error) {
-	rows, err := s.read().ListApprovals(ctx, store.ListApprovalsParams{
-		Status: string(f.Status), ChatID: f.ChatID, TaskID: f.TaskID, RoutineID: f.RoutineID, MaxRows: maxApprovals,
-	})
+	var (
+		rows []store.Approval
+		err  error
+	)
+
+	if f.Status == ApprovalPending {
+		rows, err = s.read().ListPendingApprovals(ctx, store.ListPendingApprovalsParams{
+			ChatID: f.ChatID, TaskID: f.TaskID, RoutineID: f.RoutineID, MaxRows: maxApprovals,
+		})
+	} else {
+		rows, err = s.read().ListApprovals(ctx, store.ListApprovalsParams{
+			Status: string(f.Status), ChatID: f.ChatID, TaskID: f.TaskID, RoutineID: f.RoutineID, MaxRows: maxApprovals,
+		})
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("listing approvals: %w", err)
 	}

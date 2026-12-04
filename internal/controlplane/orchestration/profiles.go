@@ -110,7 +110,8 @@ func (p profilePlacement) SetAvailability(ctx context.Context, profiles []profil
 				return notFound(err, "provider", pr.Provider)
 			}
 
-			gateway, accounts = profilestore.ThroughGateway(row.Kind), subscriptionAccounts[row.Kind]
+			accounts, _ = profilestore.SubscriptionRuntime(row.Kind)
+			gateway = profilestore.ThroughGateway(row.Kind)
 		}
 
 		a := pl.availability(pr.Runtime, gateway, accounts)
@@ -118,16 +119,6 @@ func (p profilePlacement) SetAvailability(ctx context.Context, profiles []profil
 	}
 
 	return nil
-}
-
-// subscriptionAccounts is the runtime of the accounts logged in on the control plane that each subscription runs
-// under, as the gateway's adapters ask for them (modelgateway codexRuntime, antigravityRuntime; TokenRuntime).
-var subscriptionAccounts = map[string]string{
-	profilestore.ProviderClaudeSubscription:      TokenRuntime,
-	profilestore.ProviderCodexSubscription:       "codex",
-	profilestore.ProviderAntigravitySubscription: "antigravity",
-	profilestore.ProviderOpenCodeGo:              OpenCodeGoRuntime,
-	profilestore.ProviderQoder:                   QoderRuntime,
 }
 
 // PiModel is a chat's model as pi names it: the gateway's name under PiProvider when the gateway serves it, as it
@@ -353,7 +344,8 @@ func resolveVersion(ctx context.Context, q *store.Queries, task store.Task, v st
 			return resolved{}, notFound(err, "provider", provider)
 		}
 
-		gateway, accounts = profilestore.ThroughGateway(row.Kind), subscriptionAccounts[row.Kind]
+		accounts, _ = profilestore.SubscriptionRuntime(row.Kind)
+		gateway = profilestore.ThroughGateway(row.Kind)
 		if model != "" {
 			model = profilestore.GatewayModelName(row.Kind, provider, model)
 		}

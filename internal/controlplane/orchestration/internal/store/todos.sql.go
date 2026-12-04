@@ -96,6 +96,81 @@ func (q *Queries) CountDuplicatesOf(ctx context.Context, id sql.NullString) (int
 	return count, err
 }
 
+const countOpenTodos = `-- name: CountOpenTodos :one
+SELECT count(*) FROM todos t
+WHERE t.state NOT IN ('done', 'dropped', 'duplicate')
+  AND (CAST(?1 AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_each(CAST(?2 AS TEXT))))
+  AND (CAST(?3 AS TEXT) = '' OR (t.assignee_kind = ?3 AND t.assignee = ?4))
+  AND (CAST(?5 AS TEXT) = '' OR t.source_kind = ?5)
+  AND (CAST(?6 AS TEXT) = ''
+    OR (CAST(?6 AS TEXT) = 'none' AND t.project_id IS NULL)
+    OR (CAST(?6 AS TEXT) = 'one' AND t.project_id = CAST(?7 AS TEXT)))
+  AND (CAST(?8 AS INTEGER) = 0 OR t.due_at >= CAST(?9 AS INTEGER))
+  AND (CAST(?10 AS INTEGER) = 0 OR t.due_at < CAST(?11 AS INTEGER))
+  AND (CAST(?12 AS INTEGER) = 1 OR t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?13 AS INTEGER))
+  AND (CAST(?14 AS INTEGER) = 1
+    OR NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(?15 AS INTEGER)))
+  AND (CAST(?16 AS INTEGER) = 0 OR (
+        NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(?15 AS INTEGER))
+    AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?13 AS INTEGER))
+    AND (t.state = 'proposed'
+      OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
+      OR (t.assignee_kind = 'me' AND t.draft <> '')
+      OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
+      OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?13 AS INTEGER)))))
+  AND (CAST(?17 AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
+        WHERE e.todo_id = t.id AND e.actor_kind = CAST(?17 AS TEXT) AND e.at >= CAST(?18 AS INTEGER)))
+`
+
+type CountOpenTodosParams struct {
+	AnyState     int64
+	States       string
+	AssigneeKind string
+	Assignee     string
+	SourceKind   string
+	ProjectKind  string
+	Project      string
+	HasDueFrom   int64
+	DueFrom      int64
+	HasDueTo     int64
+	DueTo        int64
+	WithSnoozed  int64
+	Now          int64
+	WithStale    int64
+	StaleBefore  int64
+	NeedsYou     int64
+	ChangedBy    string
+	ChangedSince int64
+}
+
+// Same as CountTodos for filters that exclude closed states, using the partial index todos_open_due (issue #1897).
+func (q *Queries) CountOpenTodos(ctx context.Context, arg CountOpenTodosParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOpenTodos,
+		arg.AnyState,
+		arg.States,
+		arg.AssigneeKind,
+		arg.Assignee,
+		arg.SourceKind,
+		arg.ProjectKind,
+		arg.Project,
+		arg.HasDueFrom,
+		arg.DueFrom,
+		arg.HasDueTo,
+		arg.DueTo,
+		arg.WithSnoozed,
+		arg.Now,
+		arg.WithStale,
+		arg.StaleBefore,
+		arg.NeedsYou,
+		arg.ChangedBy,
+		arg.ChangedSince,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOwnerAsks = `-- name: CountOwnerAsks :one
 SELECT CAST(
   (SELECT count(*) FROM approvals a
@@ -850,6 +925,175 @@ func (q *Queries) ListGitHubCallsToReply(ctx context.Context, lim int64) ([]Todo
 			&i.ClosedState,
 			&i.ClosedReason,
 			&i.ClosedEvidence,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenTodos = `-- name: ListOpenTodos :many
+SELECT t.id, t.revision, t.title, t.notes, t.done_when, t.draft, t.due_kind, t.due_date, t.due_zone, t.due_at, t.overdue_at, t.assignee_kind, t.assignee, t.state, t.snoozed_until, t.source_kind, t.source_id, t.source_account, t.source_quote, t.source_ref, t.created_by_kind, t.created_by, t.work_attempt, t.work_kind, t.work_id, t.work_bot, t.work_started_at, t.approval_id, t.done_by_kind, t.done_by, t.recorded_by_kind, t.recorded_by, t.closed_how, t.close_reason, t.evidence, t.closed_at, t.duplicate_of, t.idempotency_key, t.idempotency_hash, t.created_at, t.updated_at, t.why_open, t.chat_id, t.passed_by, t.priority, t.priority_reason, t.project_id, t.not_passed, CAST(COALESCE(s.long_report, '') AS TEXT) AS long_report,
+       CAST((t.state = 'open' AND t.assignee_kind = 'me' AND c.id IS NOT NULL) AS INTEGER) AS reply_to_coordinator
+FROM todos t LEFT JOIN review_stall_todos s ON s.todo_id = t.id
+LEFT JOIN runs r ON r.id = s.run_id AND r.status = 'open'
+LEFT JOIN chats c ON c.id = r.chat_id
+WHERE t.state NOT IN ('done', 'dropped', 'duplicate')
+  AND (CAST(?1 AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_each(CAST(?2 AS TEXT))))
+  AND (CAST(?3 AS TEXT) = '' OR (t.assignee_kind = ?3 AND t.assignee = ?4))
+  AND (CAST(?5 AS TEXT) = '' OR t.source_kind = ?5)
+  AND (CAST(?6 AS TEXT) = ''
+    OR (CAST(?6 AS TEXT) = 'none' AND t.project_id IS NULL)
+    OR (CAST(?6 AS TEXT) = 'one' AND t.project_id = CAST(?7 AS TEXT)))
+  AND (CAST(?8 AS INTEGER) = 0 OR t.due_at >= CAST(?9 AS INTEGER))
+  AND (CAST(?10 AS INTEGER) = 0 OR t.due_at < CAST(?11 AS INTEGER))
+  AND (CAST(?12 AS INTEGER) = 1 OR t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?13 AS INTEGER))
+  AND (CAST(?14 AS INTEGER) = 1
+    OR NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(?15 AS INTEGER)))
+  AND (CAST(?16 AS INTEGER) = 0 OR (
+        NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(?15 AS INTEGER))
+    AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?13 AS INTEGER))
+    AND (t.state = 'proposed'
+      OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
+      OR (t.assignee_kind = 'me' AND t.draft <> '')
+      OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
+      OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?13 AS INTEGER)))))
+  AND (CAST(?17 AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
+        WHERE e.todo_id = t.id AND e.actor_kind = CAST(?17 AS TEXT) AND e.at >= CAST(?18 AS INTEGER)))
+  AND (CAST(?19 AS INTEGER) = 0
+    OR coalesce(t.due_at, 9223372036854775807) > CAST(?20 AS INTEGER)
+    OR (coalesce(t.due_at, 9223372036854775807) = CAST(?20 AS INTEGER) AND t.created_at > ?21)
+    OR (coalesce(t.due_at, 9223372036854775807) = CAST(?20 AS INTEGER) AND t.created_at = ?21 AND t.id > ?22))
+ORDER BY coalesce(t.due_at, 9223372036854775807), t.created_at, t.id
+LIMIT ?23
+`
+
+type ListOpenTodosParams struct {
+	AnyState     int64
+	States       string
+	AssigneeKind string
+	Assignee     string
+	SourceKind   string
+	ProjectKind  string
+	Project      string
+	HasDueFrom   int64
+	DueFrom      int64
+	HasDueTo     int64
+	DueTo        int64
+	WithSnoozed  int64
+	Now          int64
+	WithStale    int64
+	StaleBefore  int64
+	NeedsYou     int64
+	ChangedBy    string
+	ChangedSince int64
+	HasCursor    int64
+	CursorDue    int64
+	CursorAt     int64
+	CursorID     string
+	Lim          int64
+}
+
+type ListOpenTodosRow struct {
+	Todo               Todo
+	LongReport         string
+	ReplyToCoordinator int64
+}
+
+// Same as ListTodos for filters that exclude closed states, so SQLite reads the partial index todos_open_due in
+// due order without scanning closed items or building a temp B-tree (issue #1897).
+func (q *Queries) ListOpenTodos(ctx context.Context, arg ListOpenTodosParams) ([]ListOpenTodosRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenTodos,
+		arg.AnyState,
+		arg.States,
+		arg.AssigneeKind,
+		arg.Assignee,
+		arg.SourceKind,
+		arg.ProjectKind,
+		arg.Project,
+		arg.HasDueFrom,
+		arg.DueFrom,
+		arg.HasDueTo,
+		arg.DueTo,
+		arg.WithSnoozed,
+		arg.Now,
+		arg.WithStale,
+		arg.StaleBefore,
+		arg.NeedsYou,
+		arg.ChangedBy,
+		arg.ChangedSince,
+		arg.HasCursor,
+		arg.CursorDue,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenTodosRow{}
+	for rows.Next() {
+		var i ListOpenTodosRow
+		if err := rows.Scan(
+			&i.Todo.ID,
+			&i.Todo.Revision,
+			&i.Todo.Title,
+			&i.Todo.Notes,
+			&i.Todo.DoneWhen,
+			&i.Todo.Draft,
+			&i.Todo.DueKind,
+			&i.Todo.DueDate,
+			&i.Todo.DueZone,
+			&i.Todo.DueAt,
+			&i.Todo.OverdueAt,
+			&i.Todo.AssigneeKind,
+			&i.Todo.Assignee,
+			&i.Todo.State,
+			&i.Todo.SnoozedUntil,
+			&i.Todo.SourceKind,
+			&i.Todo.SourceID,
+			&i.Todo.SourceAccount,
+			&i.Todo.SourceQuote,
+			&i.Todo.SourceRef,
+			&i.Todo.CreatedByKind,
+			&i.Todo.CreatedBy,
+			&i.Todo.WorkAttempt,
+			&i.Todo.WorkKind,
+			&i.Todo.WorkID,
+			&i.Todo.WorkBot,
+			&i.Todo.WorkStartedAt,
+			&i.Todo.ApprovalID,
+			&i.Todo.DoneByKind,
+			&i.Todo.DoneBy,
+			&i.Todo.RecordedByKind,
+			&i.Todo.RecordedBy,
+			&i.Todo.ClosedHow,
+			&i.Todo.CloseReason,
+			&i.Todo.Evidence,
+			&i.Todo.ClosedAt,
+			&i.Todo.DuplicateOf,
+			&i.Todo.IdempotencyKey,
+			&i.Todo.IdempotencyHash,
+			&i.Todo.CreatedAt,
+			&i.Todo.UpdatedAt,
+			&i.Todo.WhyOpen,
+			&i.Todo.ChatID,
+			&i.Todo.PassedBy,
+			&i.Todo.Priority,
+			&i.Todo.PriorityReason,
+			&i.Todo.ProjectID,
+			&i.Todo.NotPassed,
+			&i.LongReport,
+			&i.ReplyToCoordinator,
 		); err != nil {
 			return nil, err
 		}

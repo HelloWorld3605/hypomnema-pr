@@ -119,7 +119,7 @@ func TestWorktreeCleanupDoesNotRequireAShimForAnAcceptedDiskDecline(t *testing.T
 	require.NoError(t, w.s.ReportStarted(ctx, w.again(call), "pid:123", "session"))
 	require.NoError(t, w.finish(call, success("done")))
 	require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
-	approved, err := w.s.CheckWorktreeCleanup(ctx, w.node.ID, []nodeproto.WorktreePath{{
+	approved, _, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{{
 		RunID: w.run.ID, TaskID: task.ID, Path: path.Join("/srv/wt", w.run.ID, task.ID),
 	}})
 	require.NoError(t, err)
@@ -189,7 +189,7 @@ func TestWorktreeCleanupRequiresClosedRunAndSettledDispatches(t *testing.T) {
 	unknown.Path = path.Join("/srv/wt", unknown.RunID, unknown.TaskID)
 	check := func() []nodeproto.CleanupWorktree {
 		t.Helper()
-		approved, err := w.s.CheckWorktreeCleanup(ctx, w.node.ID, []nodeproto.WorktreePath{tree, unknown})
+		approved, _, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{tree, unknown})
 		require.NoError(t, err)
 		return approved
 	}

@@ -3660,6 +3660,10 @@ export type Account = {
   token_expires_at?: string;
   verification?: AccountVerification;
   /**
+   * Google's link to appeal an account it suspended for its terms (issue #1841), kept on the account and shown here; never written to a log. Absent when Google suspended none, or named no link.
+   */
+  appeal_url?: string;
+  /**
    * The node its requests leave through (issue
    */
   egress_node_id?: string;

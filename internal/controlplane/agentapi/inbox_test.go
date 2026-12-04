@@ -409,8 +409,8 @@ func TestABotPostsItsProgressInTheItemsThread(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = w.svc.Inbox().Hand(ctx, inboxstore.Change{Actor: owner, ID: td.ID, Revision: td.Revision}, bot.ID,
-		"Give it to a worker.")
+	_, err = w.svc.Inbox().HandWith(ctx, inboxstore.Change{Actor: owner, ID: td.ID, Revision: td.Revision}, bot.ID,
+		inboxstore.HandInput{Prompt: "Give it to a worker."})
 	require.NoError(t, err)
 
 	w.inbox(pi, agenttool.ToolInboxComment, map[string]any{"id": td.ID, "text": "Started: Run run_1 fixes it."})
@@ -453,7 +453,8 @@ func TestABotPostsTheWorksFilesAndArtifactsOnTheItem(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	td, err = w.svc.Inbox().Hand(ctx, inboxstore.Change{Actor: owner, ID: td.ID, Revision: td.Revision}, bot.ID, "")
+	td, err = w.svc.Inbox().HandWith(ctx, inboxstore.Change{Actor: owner, ID: td.ID, Revision: td.Revision},
+		bot.ID, inboxstore.HandInput{})
 	require.NoError(t, err)
 	require.NotEmpty(t, td.Chat)
 
@@ -560,7 +561,8 @@ func TestTheMainBotPassesAnItemWithTheUpdateTool(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = w.svc.Inbox().Hand(ctx, inboxstore.Change{Actor: owner, ID: td.ID, Revision: td.Revision}, main.ID, "")
+	_, err = w.svc.Inbox().HandWith(ctx, inboxstore.Change{Actor: owner, ID: td.ID, Revision: td.Revision},
+		main.ID, inboxstore.HandInput{})
 	require.NoError(t, err)
 
 	passed := w.inbox(mainPi, agenttool.ToolInboxUpdate, map[string]any{"id": td.ID, "pass_to": beyond.ID})

@@ -295,34 +295,6 @@ func CountTokensBetas(oauth bool) string {
 	return strings.Join(betas, ",")
 }
 
-// WithCountTokensOAuthBeta inserts the OAuth beta after claude-code-20250219.
-func WithCountTokensOAuthBeta(betas string) string {
-	parts := make([]string, 0, len(claudeCountTokensBetas)+1)
-	seen := make(map[string]bool)
-
-	for _, beta := range strings.Split(betas, ",") {
-		if beta = strings.TrimSpace(beta); beta != "" && !seen[beta] {
-			parts = append(parts, beta)
-			seen[beta] = true
-		}
-	}
-
-	if seen[claudeOAuthBeta] {
-		return strings.Join(parts, ",")
-	}
-
-	insertAt := 0
-	if len(parts) > 0 && parts[0] == claudeCodeBeta {
-		insertAt = 1
-	}
-
-	parts = append(parts, "")
-	copy(parts[insertAt+1:], parts[insertAt:])
-	parts[insertAt] = claudeOAuthBeta
-
-	return strings.Join(parts, ",")
-}
-
 // WithOAuthCredentialBetas restores the credential-scoped betas that describe
 // the selected upstream OAuth account rather than caller capability.
 func WithOAuthCredentialBetas(betas string, includeExtendedCacheTTL bool) string {
@@ -462,75 +434,6 @@ func MergePassthroughFirstPartyBetas(incoming, baseline string, includeExtendedC
 	return strings.Join(parts, ",")
 }
 
-// WithBetaInCanonicalOrder inserts beta at its canonical first-party position.
-func WithBetaInCanonicalOrder(existing, beta string) string {
-	beta = strings.TrimSpace(beta)
-	if beta == "" {
-		return existing
-	}
-
-	parts := make([]string, 0, 20)
-
-	for _, part := range strings.Split(existing, ",") {
-		if part = strings.TrimSpace(part); part != "" {
-			if part == beta {
-				return existing
-			}
-
-			parts = append(parts, part)
-		}
-	}
-
-	canonicalIdx := -1
-	for idx, known := range claudeFirstPartyBetaCanonicalOrder {
-		if known == beta {
-			canonicalIdx = idx
-
-			break
-		}
-	}
-
-	indexInParts := func(target string) int {
-		for idx, candidate := range parts {
-			if candidate == target {
-				return idx
-			}
-		}
-
-		return -1
-	}
-
-	if canonicalIdx < 0 {
-		return strings.Join(append(parts, beta), ",")
-	}
-
-	insertAt := len(parts)
-	placed := false
-
-	for j := canonicalIdx - 1; j >= 0; j-- {
-		if pos := indexInParts(claudeFirstPartyBetaCanonicalOrder[j]); pos >= 0 {
-			insertAt = pos + 1
-			placed = true
-
-			break
-		}
-	}
-
-	if !placed {
-		for j := canonicalIdx + 1; j < len(claudeFirstPartyBetaCanonicalOrder); j++ {
-			if pos := indexInParts(claudeFirstPartyBetaCanonicalOrder[j]); pos >= 0 {
-				insertAt = pos
-
-				break
-			}
-		}
-	}
-
-	parts = slices.Insert(parts, insertAt, beta)
-
-	return strings.Join(parts, ",")
-}
-
 // WithoutBeta removes one beta from a comma-separated list.
 func WithoutBeta(betas, remove string) string {
 	parts := strings.Split(betas, ",")
@@ -563,29 +466,6 @@ func WithBetaAppended(betas, beta string) string {
 	}
 
 	return betas + "," + beta
-}
-
-// WithExtendedCacheTTLBeta appends the extended-cache beta unless present.
-func WithExtendedCacheTTLBeta(betas string) string {
-	return withBetaAtEnd(betas, claudeExtendedCacheTTLBeta)
-}
-
-func withBetaAtEnd(betas, add string) string {
-	parts := make([]string, 0, 16)
-	seen := make(map[string]bool)
-
-	for _, beta := range strings.Split(betas, ",") {
-		if beta = strings.TrimSpace(beta); beta != "" && !seen[beta] {
-			parts = append(parts, beta)
-			seen[beta] = true
-		}
-	}
-
-	if !seen[add] {
-		parts = append(parts, add)
-	}
-
-	return strings.Join(parts, ",")
 }
 
 // WithAdvisorToolBeta ensures the advisor beta sits before advanced-tool-use
@@ -830,17 +710,11 @@ func requestSupportsEffort(body item) bool {
 	return thinkingType != "disabled"
 }
 
-// RequestSupportsEffort is exported for the header pipeline.
-func RequestSupportsEffort(body item) bool { return requestSupportsEffort(body) }
-
 func thinkingDisplayUpdates(body item) bool {
 	display := stringAt(body, "thinking", "display")
 
 	return strings.EqualFold(strings.TrimSpace(display), "updates")
 }
-
-// ThinkingDisplaySet reports whether the request carries a thinking.display.
-func ThinkingDisplaySet(body item) bool { return thinkingDisplaySet(body) }
 
 func thinkingDisplaySet(body item) bool {
 	display, ok := at(body, "thinking", "display").(string)

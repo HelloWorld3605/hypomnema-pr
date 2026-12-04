@@ -17,13 +17,14 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 )
 
-// Issue #1550, part 2: a Bot's streamed attempt that another follows waits two minutes for its first event, then
-// moves on; the last attempt is never cut, and nothing changes model once an event reached the client. Each test runs
-// in a synctest bubble, whose clock moves only when every goroutine waits, so the two minutes take no time.
+// Issues #1550 (part 2) and #1916: any streamed attempt that another target or fallback follows waits one minute for
+// its first event, then moves on; the last attempt is never cut, and nothing changes model once an event reached the
+// client. Each test runs in a synctest bubble, whose clock moves only when every goroutine waits, so the minute takes
+// no time.
 
 const (
 	askPrimaryStream = `{"model":"primary","stream":true,"messages":[]}`
-	firstEventLimit  = 2 * time.Minute
+	firstEventLimit  = time.Minute
 )
 
 // whole is a stream with an answer and its end.
@@ -144,13 +145,13 @@ func TestBotMissedFirstEventIsTheRecordedOutcomeWhenNothingElseAnswers(t *testin
 
 		status, _, body := g.call(t, key, askPrimaryStream)
 		assert.Equal(t, http.StatusBadGateway, status, body)
-		assert.Contains(t, body, "no first event for 2m")
+		assert.Contains(t, body, "no first event for 1m")
 
 		usage := g.lastUsage(t)
 		assert.Equal(t, "primary", usage.Model)
 		assert.Equal(t, "p1", usage.Provider)
 		assert.Equal(t, modelgateway.OutcomeTransportError, usage.Outcome)
-		assert.Equal(t, `provider of model "primary": no first event for 2m`, usage.Error)
+		assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.Error)
 		assert.Equal(t, 2, usage.Attempts)
 	})
 }
@@ -419,7 +420,7 @@ func TestReviewUsageKeepsDeadlineAfterSuccessfulFallback(t *testing.T) {
 		assert.Equal(t, 2, usage.Attempts)
 		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
 		assert.Empty(t, usage.Error)
-		assert.Equal(t, `provider of model "primary": no first event for 2m`, usage.MovedOnReason)
+		assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.MovedOnReason)
 	})
 }
 
@@ -433,7 +434,7 @@ func TestRoundTwoUsageRetainsPrimaryDeadlineAcrossTwoFallbacks(t *testing.T) {
 	}{
 		{"backup misses too", func(t *testing.T) http.HandlerFunc {
 			return silentAfter(t, make(chan struct{}))
-		}, `provider of model "backup": no first event for 2m`},
+		}, `provider of model "backup": no first event for 1m`},
 		{"backup closes the connection", func(*testing.T) http.HandlerFunc {
 			return func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
 		}, `provider of model "backup": connection closed`},
@@ -455,8 +456,236 @@ func TestRoundTwoUsageRetainsPrimaryDeadlineAcrossTwoFallbacks(t *testing.T) {
 				assert.Equal(t, "last", usage.Model)
 				assert.Equal(t, 3, usage.Attempts)
 				assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
-				assert.Equal(t, `provider of model "primary": no first event for 2m; `+tc.reason, usage.MovedOnReason)
+				assert.Equal(t, `provider of model "primary": no first event for 1m; `+tc.reason, usage.MovedOnReason)
 			})
 		})
 	}
+}
+
+// Issue #1916: a worker/external key on a multi-target model gets the first-event deadline on non-last targets so a
+// stalled upstream fails over to the next target instead of hanging until responseHeaderTimeout.
+func TestWorkerKeyWithSecondTargetMovesOnAtFirstEventDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		canceled := make(chan struct{})
+		var secondCalls atomic.Int32
+		multiTarget := "name: primary\ntargets:\n  - {provider: p1, model: up-1}\n  - {provider: p2, model: up-2}\n"
+		g, _ := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
+			"p1": silentAfter(t, canceled, frameComment),
+			"p2": answersAfter(0, &secondCalls),
+		}), multiTarget)
+
+		_, workerKey, err := g.svc.AddKey(t.Context(), "worker", []string{"primary"}, nil)
+		require.NoError(t, err)
+
+		start := time.Now()
+		status, _, body := g.call(t, workerKey, askPrimaryStream)
+		assert.Equal(t, firstEventLimit, time.Since(start))
+		require.Equal(t, http.StatusOK, status, body)
+		assert.Equal(t, strings.Join(whole, ""), body)
+		assert.EqualValues(t, 1, secondCalls.Load())
+
+		synctest.Wait()
+		select {
+		case <-canceled:
+		default:
+			t.Fatal("the first target was not canceled upstream")
+		}
+
+		usage := g.lastUsage(t)
+		assert.Equal(t, "primary", usage.Model)
+		assert.Equal(t, "p2", usage.Provider)
+		assert.Equal(t, 2, usage.Attempts)
+		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+		assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.MovedOnReason)
+	})
+}
+
+// Issue #1916: /v1/responses and /v1/messages streamed requests with a second target fail over at the first-event
+// deadline instead of hanging.
+func TestResponsesAndMessagesMoveOnAtFirstEventDeadline(t *testing.T) {
+	t.Run("responses", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			canceled := make(chan struct{})
+			var secondCalls atomic.Int32
+			multiTarget := "name: primary\ntargets:\n  - {provider: p1, model: up-1}\n  - {provider: p2, model: up-2}\n"
+			g, _ := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
+				"p1": silentAfter(t, canceled, frameComment),
+				"p2": answersAfter(0, &secondCalls),
+			}), multiTarget)
+
+			_, workerKey, err := g.svc.AddKey(t.Context(), "worker", []string{"primary"}, nil)
+			require.NoError(t, err)
+
+			start := time.Now()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses",
+				strings.NewReader(`{"model":"primary","input":"hi"}`))
+			req.Header.Set("Authorization", "Bearer "+workerKey)
+			rec := httptest.NewRecorder()
+			g.mux.ServeHTTP(rec, req)
+
+			assert.Equal(t, firstEventLimit, time.Since(start))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), "response.completed")
+			assert.EqualValues(t, 1, secondCalls.Load())
+
+			synctest.Wait()
+			select {
+			case <-canceled:
+			default:
+				t.Fatal("the first target was not canceled upstream")
+			}
+
+			usage := g.lastUsage(t)
+			assert.Equal(t, "p2", usage.Provider)
+			assert.Equal(t, 2, usage.Attempts)
+			assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+			assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.MovedOnReason)
+		})
+	})
+
+	t.Run("messages", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			canceled := make(chan struct{})
+			var secondCalls atomic.Int32
+			multiTarget := "name: primary\ntargets:\n  - {provider: p1, model: up-1}\n  - {provider: p2, model: up-2}\n"
+			g, _ := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
+				"p1": silentAfter(t, canceled, frameComment),
+				"p2": answersAfter(0, &secondCalls),
+			}), multiTarget)
+
+			_, workerKey, err := g.svc.AddKey(t.Context(), "worker", []string{"primary"}, nil)
+			require.NoError(t, err)
+
+			start := time.Now()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages",
+				strings.NewReader(`{"model":"primary","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`))
+			req.Header.Set("Authorization", "Bearer "+workerKey)
+			rec := httptest.NewRecorder()
+			g.mux.ServeHTTP(rec, req)
+
+			assert.Equal(t, firstEventLimit, time.Since(start))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), "message_stop")
+			assert.EqualValues(t, 1, secondCalls.Load())
+
+			synctest.Wait()
+			select {
+			case <-canceled:
+			default:
+				t.Fatal("the first target was not canceled upstream")
+			}
+
+			usage := g.lastUsage(t)
+			assert.Equal(t, "p2", usage.Provider)
+			assert.Equal(t, 2, usage.Attempts)
+			assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+			assert.Equal(t, `provider of model "primary": no first event for 1m`, usage.MovedOnReason)
+		})
+	})
+}
+
+// Issue #1916: Codex upstream_truncated (200 SSE closed with no output) stops cycling accounts after 2 accounts so the
+// gateway fails over to the next target or fallback model instead of walking the entire account pool.
+func TestCodexUpstreamTruncatedCapsAccountCycling(t *testing.T) {
+	t.Run("fails over to bot fallback after two accounts", func(t *testing.T) {
+		var codexCalls, backupCalls atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/responses" {
+				codexCalls.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				// Stream closes with no chunks -> upstream_truncated.
+				return
+			}
+			backupCalls.Add(1)
+			stream(whole...)(w, r)
+		}))
+		t.Cleanup(upstream.Close)
+
+		g := newCodexGatewayWithConfig(t, upstream, modelgateway.Config{
+			Subscriptions: &accounts{ids: []string{"acc_1", "acc_2", "acc_3", "acc_4"}},
+			ChatFallbacks: func(context.Context, string, string) ([]string, error) { return []string{"backup"}, nil },
+		}, upstream)
+
+		_, err := g.svc.ApplyModel(t.Context(),
+			"name: primary\ntargets: [{provider: codex-subscription, model: gpt-6-luna}]\n")
+		require.NoError(t, err)
+		_, err = g.svc.ApplyModel(t.Context(), "name: backup\ntargets: [{provider: p0, model: up}]\n")
+		require.NoError(t, err)
+
+		g.chat(t, "chat_bot", "")
+		_, key, err := g.svc.AddChatKey(t.Context(), "chat_bot", "", "primary")
+		require.NoError(t, err)
+
+		status, _, body := g.call(t, key, `{"model":"primary","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		require.Equal(t, http.StatusOK, status, body)
+		assert.Equal(t, strings.Join(whole, ""), body)
+		assert.EqualValues(t, 2, codexCalls.Load(), "must stop cycling Codex accounts after 2 upstream_truncated attempts")
+		assert.EqualValues(t, 1, backupCalls.Load(), "must fail over to the fallback model")
+
+		usage := g.lastUsage(t)
+		assert.Equal(t, "backup", usage.Model)
+		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+		assert.Equal(t, 2, usage.Attempts)
+	})
+
+	t.Run("stops after two accounts when no fallback exists", func(t *testing.T) {
+		var codexCalls atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			codexCalls.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(upstream.Close)
+
+		g := newCodexGatewayWithConfig(t, upstream, modelgateway.Config{
+			Subscriptions: &accounts{ids: []string{"acc_1", "acc_2", "acc_3", "acc_4"}},
+		}, upstream)
+
+		_, err := g.svc.ApplyModel(t.Context(),
+			"name: primary\ntargets: [{provider: codex-subscription, model: gpt-6-luna}]\n")
+		require.NoError(t, err)
+
+		_, key, err := g.svc.AddKey(t.Context(), "worker", []string{"primary"}, nil)
+		require.NoError(t, err)
+
+		status, _, body := g.call(t, key, `{"model":"primary","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		assert.Equal(t, http.StatusBadGateway, status, body)
+		assert.Contains(t, body, "upstream_truncated")
+		assert.EqualValues(t, 2, codexCalls.Load(), "must cap upstream_truncated cycling at 2 accounts")
+	})
+
+	t.Run("rate limit does not consume truncated cap", func(t *testing.T) {
+		var codexCalls atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch codexCalls.Add(1) {
+			case 1:
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, `{"error":{"type":"rate_limit_error","message":"slow down"}}`)
+			case 2:
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+			default:
+				stream(helloEvents...)(w, r)
+			}
+		}))
+		t.Cleanup(upstream.Close)
+
+		g := newCodexGatewayWithConfig(t, upstream, modelgateway.Config{
+			Subscriptions: &accounts{ids: []string{"acc_1", "acc_2", "acc_3"}},
+		}, upstream)
+
+		_, err := g.svc.ApplyModel(t.Context(),
+			"name: primary\ntargets: [{provider: codex-subscription, model: gpt-6-luna}]\n")
+		require.NoError(t, err)
+
+		_, key, err := g.svc.AddKey(t.Context(), "worker", []string{"primary"}, nil)
+		require.NoError(t, err)
+
+		status, _, body := g.call(t, key, `{"model":"primary","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		require.Equal(t, http.StatusOK, status, body)
+		assert.Contains(t, body, "hel")
+		assert.EqualValues(t, 3, codexCalls.Load(), "429 + 1 truncated should still try the 3rd account")
+	})
 }

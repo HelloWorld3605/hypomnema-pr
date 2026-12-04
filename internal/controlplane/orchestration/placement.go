@@ -844,6 +844,11 @@ func (p *placement) accountOut(a store.Account) Account {
 	}
 
 	out.Verification = verificationFromRow(a)
+	// The link Google gave is one fact on the account; an active verification mark owns it, and a link with no
+	// mark is the appeal of an account Google suspended (issue #1841).
+	if !a.VerifyAskedAt.Valid {
+		out.AppealURL = a.VerifyUrl.String
+	}
 	out.OffCode, out.OffReason, out.OffAt = a.OffCode.String, a.OffReason.String, optionalTime(a.OffAt)
 
 	if until, ok := p.cooling[[2]string{a.Runtime, a.ID}]; ok {

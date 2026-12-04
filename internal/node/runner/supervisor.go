@@ -1582,7 +1582,22 @@ func shimGone(w *Worker) (bool, string) {
 // readFrom hands every complete line after offset to the turn and returns
 // how many bytes it consumed; a released worker's turn is handed no more.
 func readFrom(ctx context.Context, w *Worker, offset int64, batch bool) (int64, error) {
-	f, err := os.Open(filepath.Join(w.dir, shim.JournalFile))
+	path := filepath.Join(w.dir, shim.JournalFile)
+
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+
+	if err != nil {
+		return 0, err
+	}
+
+	if info.Size() <= offset {
+		return 0, nil
+	}
+
+	f, err := os.Open(path) //nolint:gosec // the runner's own directory
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
@@ -1977,8 +1992,25 @@ func withOOM(oom, said string) string {
 	return oom + "\n\n" + said
 }
 
+const maxStderrBytes = 64 << 10
+
 func stderr(dir string) string {
-	raw, _ := os.ReadFile(filepath.Join(dir, shim.StderrFile)) //nolint:gosec // the runner's own directory
+	f, err := os.Open(filepath.Join(dir, shim.StderrFile)) //nolint:gosec // the runner's own directory
+	if err != nil {
+		return ""
+	}
+	defer f.Close() //nolint:errcheck // read only
+
+	if info, err := f.Stat(); err == nil && info.Size() > maxStderrBytes {
+		if _, err := f.Seek(info.Size()-maxStderrBytes, io.SeekStart); err != nil {
+			return ""
+		}
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(f, maxStderrBytes))
+	if err != nil {
+		return ""
+	}
 
 	return string(raw)
 }

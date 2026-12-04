@@ -34,10 +34,6 @@ VALUES (@id, @task_id, @conversation_id, @node_id, 'queued', @recovery, @gate_qu
         @model, @effort, @profile_version_id, @fallback_for, @fallback_until, @handoff, @cpu_millis, @memory_bytes,
         @now, @now, @role_chain, @chain_entry);
 
--- name: CountFallbacksOfTask :one
--- The Dispatches of a Task that ran under a backup of its profile: a Task is handed off once.
-SELECT count(*) FROM dispatches WHERE task_id = @task_id AND fallback_for IS NOT NULL AND declined_low_disk = 0;
-
 -- name: PreviousDispatchOfTask :one
 -- The Dispatch of a Task before this one: the worker a hand-off takes over from.
 SELECT p.* FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id

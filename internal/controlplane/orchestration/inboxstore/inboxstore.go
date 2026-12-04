@@ -1173,7 +1173,7 @@ func (s *Store) List(ctx context.Context, f Filter, cursor string, limit int) (P
 		return Page{}, fmt.Errorf("%w: a page holds 1 to %d to-dos", storeerr.ErrInvalid, MaxPage)
 	}
 
-	cnt, err := s.filterParams(f)
+	cnt, openOnly, err := s.filterParams(f)
 	if err != nil {
 		return Page{}, err
 	}
@@ -1203,12 +1203,28 @@ func (s *Store) List(ctx context.Context, f Filter, cursor string, limit int) (P
 	// The page, its total and the owner's or the Bots' changes are read together, so the total counts the items the
 	// page shows.
 	err = s.snapshot(ctx, func(q *store.Queries) error {
-		if rows, err = q.ListTodos(ctx, p); err != nil {
-			return fmt.Errorf("listing the to-dos: %w", err)
-		}
+		if openOnly {
+			openRows, listErr := q.ListOpenTodos(ctx, store.ListOpenTodosParams(p))
+			if listErr != nil {
+				return fmt.Errorf("listing the to-dos: %w", listErr)
+			}
 
-		if total, err = q.CountTodos(ctx, cnt); err != nil {
-			return fmt.Errorf("counting the to-dos: %w", err)
+			rows = make([]store.ListTodosRow, len(openRows))
+			for i, r := range openRows {
+				rows[i] = store.ListTodosRow(r)
+			}
+
+			if total, err = q.CountOpenTodos(ctx, store.CountOpenTodosParams(cnt)); err != nil {
+				return fmt.Errorf("counting the to-dos: %w", err)
+			}
+		} else {
+			if rows, err = q.ListTodos(ctx, p); err != nil {
+				return fmt.Errorf("listing the to-dos: %w", err)
+			}
+
+			if total, err = q.CountTodos(ctx, cnt); err != nil {
+				return fmt.Errorf("counting the to-dos: %w", err)
+			}
 		}
 
 		if cnt.ChangedBy == "" {
@@ -1262,7 +1278,7 @@ func (s *Store) List(ctx context.Context, f Filter, cursor string, limit int) (P
 // or in review with a pending Approval, or his own and overdue, or his own with a reply drafted for him to send
 // (issue #1004), or his own "log in again" item (issue #1093). List's NeedsYou filter is the same predicate.
 func (s *Store) NeedsYou(ctx context.Context, now time.Time) (int, error) {
-	n, err := s.read().CountTodos(ctx, store.CountTodosParams{
+	n, err := s.read().CountOpenTodos(ctx, store.CountOpenTodosParams{
 		AnyState: 1, Now: now.UnixMilli(), NeedsYou: 1, StaleBefore: now.Add(-StaleAfter).UnixMilli(),
 	})
 	if err != nil {
@@ -1272,7 +1288,7 @@ func (s *Store) NeedsYou(ctx context.Context, now time.Time) (int, error) {
 	return int(n), nil
 }
 
-func (s *Store) filterParams(f Filter) (store.CountTodosParams, error) {
+func (s *Store) filterParams(f Filter) (store.CountTodosParams, bool, error) {
 	now := s.clock.Now()
 	p := store.CountTodosParams{Now: now.UnixMilli(), States: "[]", StaleBefore: now.Add(-StaleAfter).UnixMilli()}
 
@@ -1282,7 +1298,7 @@ func (s *Store) filterParams(f Filter) (store.CountTodosParams, error) {
 	}
 
 	if !f.OwnerChangedSince.IsZero() && !f.BotChangedSince.IsZero() {
-		return p, fmt.Errorf("%w: the owner's changes or the Bots', not both", storeerr.ErrInvalid)
+		return p, false, fmt.Errorf("%w: the owner's changes or the Bots', not both", storeerr.ErrInvalid)
 	}
 
 	changed := !since.IsZero()
@@ -1296,22 +1312,27 @@ func (s *Store) filterParams(f Filter) (store.CountTodosParams, error) {
 		p.AnyState = 1
 	}
 
+	hasClosed := false
 	for _, st := range states {
 		if !slices.Contains([]string{Proposed, Open, Doing, Review, Done, Dropped, Duplicate}, st) {
-			return p, fmt.Errorf("%w: unknown state %q", storeerr.ErrInvalid, st)
+			return p, false, fmt.Errorf("%w: unknown state %q", storeerr.ErrInvalid, st)
+		}
+
+		if st == Done || st == Dropped || st == Duplicate {
+			hasClosed = true
 		}
 	}
 
 	b, err := json.Marshal(states)
 	if err != nil {
-		return p, fmt.Errorf("listing the states: %w", err)
+		return p, false, fmt.Errorf("listing the states: %w", err)
 	}
 
 	p.States = string(b)
 
 	if f.Assignee != nil {
 		if !slices.Contains([]string{Me, Person, ABot, Unknown}, f.Assignee.Kind) {
-			return p, fmt.Errorf("%w: unknown assignee %q", storeerr.ErrInvalid, f.Assignee.Kind)
+			return p, false, fmt.Errorf("%w: unknown assignee %q", storeerr.ErrInvalid, f.Assignee.Kind)
 		}
 
 		p.AssigneeKind, p.Assignee = f.Assignee.Kind, f.Assignee.Name
@@ -1352,7 +1373,9 @@ func (s *Store) filterParams(f Filter) (store.CountTodosParams, error) {
 		p.ChangedBy, p.ChangedSince, p.WithSnoozed, p.WithStale = by, since.UnixMilli(), 1, 1
 	}
 
-	return p, nil
+	openOnly := p.NeedsYou == 1 || (p.AnyState == 0 && !hasClosed)
+
+	return p, openOnly, nil
 }
 
 // noDue orders the items without a due after every other, as the queries' coalesce does.

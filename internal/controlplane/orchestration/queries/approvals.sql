@@ -17,6 +17,16 @@ WHERE (CAST(@status AS TEXT) = '' OR status = @status)
 ORDER BY created_at DESC, id DESC
 LIMIT @max_rows;
 
+-- name: ListPendingApprovals :many
+-- Pending Approvals, the newest first, using the partial index approvals_pending (issue #1897).
+SELECT * FROM approvals
+WHERE status = 'pending'
+  AND (CAST(@chat_id AS TEXT) = '' OR chat_id = @chat_id)
+  AND (CAST(@task_id AS TEXT) = '' OR task_id = @task_id)
+  AND (CAST(@routine_id AS TEXT) = '' OR routine_id = @routine_id)
+ORDER BY created_at DESC, id DESC
+LIMIT @max_rows;
+
 -- name: ListApprovalsByMatch :many
 -- The Approvals of one decoded request, the newest first: the caller picks the one of its own Run or chat.
 SELECT * FROM approvals

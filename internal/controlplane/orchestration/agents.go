@@ -398,14 +398,3 @@ func (s *Service) DispatchesWithAgentSessions(ctx context.Context) ([]string, er
 
 	return ids, nil
 }
-
-// ChatConnections returns the Connections of an Integration the coordinator
-// may use in chats, oldest first.
-func (s *Service) ChatConnections(ctx context.Context, integration string) ([]Connection, error) {
-	all, err := s.ConnectionsOf(ctx, integration)
-	if err != nil {
-		return nil, err
-	}
-
-	return slices.DeleteFunc(all, func(c Connection) bool { return !c.Chats }), nil
-}

@@ -269,7 +269,7 @@ func (s *Store) Accept(ctx context.Context, c Change) (Todo, error) {
 }
 
 // Start puts the Bot assigned on an open to-do, in a new attempt in w (its chat or a Run). Only an open item starts:
-// an item in review leaves it only by its Approval's answer (ApprovalApproved, ApprovalEnded). The attempt gets its
+// an item in review leaves it only by its Approval's answer (ApprovalAnsweredTx). The attempt gets its
 // own id (Work.Attempt), as Hermes binds a worker's session to its task, run and claim, not to the chat
 // (gateway/session_kanban.py): the Bot's later writes carry it and so does an Approval it asks, so several items
 // may be worked on in one chat or Run, each waiting only for its own Approval.
@@ -300,14 +300,6 @@ func (s *Store) Start(ctx context.Context, c Change, w Work) (Todo, error) {
 
 			return nil, nil
 		})
-}
-
-// LinkApproval puts a doing to-do in review while the pending Approval approvalID, asked by its attempt, waits for
-// the owner; the system does it. An item has one pending Approval: a second is refused, and so is one its current
-// attempt did not ask (the Approval's AttemptID is another or none): another item's in the same chat or Run, an
-// earlier attempt's at this item, or one asked outside any attempt. The chat or Run is only where the attempt works.
-func (s *Store) LinkApproval(ctx context.Context, c Change, approvalID string) (Todo, error) {
-	return s.change(ctx, c, EventLinkedApproval, linkApproval(ctx, approvalID))
 }
 
 func linkApproval(ctx context.Context, approvalID string) applyFunc {
@@ -342,12 +334,6 @@ func linkApproval(ctx context.Context, approvalID string) applyFunc {
 	}
 }
 
-// ApprovalApproved puts a to-do in review back to doing once the owner approved its Approval: the attempt goes on
-// (the service proxy continues a call on approval).
-func (s *Store) ApprovalApproved(ctx context.Context, c Change) (Todo, error) {
-	return s.change(ctx, c, EventState, approved(ctx))
-}
-
 func approved(ctx context.Context) applyFunc {
 	return func(q *store.Queries, cur store.Todo, next *store.Todo, _ int64) (map[string]any, error) {
 		if err := decided(ctx, q, cur, "approved"); err != nil {
@@ -358,16 +344,6 @@ func approved(ctx context.Context) applyFunc {
 
 		return nil, nil
 	}
-}
-
-// ApprovalEnded opens a to-do in review again once its Approval was rejected or expired; the attempt is cleared and
-// the reason recorded.
-func (s *Store) ApprovalEnded(ctx context.Context, c Change, reason string) (Todo, error) {
-	if err := checkReason(reason, true); err != nil {
-		return Todo{}, err
-	}
-
-	return s.change(ctx, c, EventState, ended(ctx, reason))
 }
 
 func ended(ctx context.Context, reason string) applyFunc {

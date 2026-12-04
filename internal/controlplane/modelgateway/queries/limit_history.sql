@@ -30,15 +30,14 @@ WHERE rowid IN (
 );
 
 -- name: LatestSubscriptionLimitReadings :many
-SELECT account_id, window_name, used_percent, resets_at, read_at
-FROM subscription_limit_readings AS r
-WHERE rowid = (
-    SELECT rowid
+WITH ranked AS (
+    SELECT account_id, window_name, used_percent, resets_at, read_at,
+           ROW_NUMBER() OVER (PARTITION BY account_id, window_name ORDER BY read_at DESC, rowid DESC) AS rn
     FROM subscription_limit_readings
-    WHERE account_id = r.account_id AND window_name = r.window_name
-    ORDER BY read_at DESC, rowid DESC
-    LIMIT 1
 )
+SELECT account_id, window_name, used_percent, resets_at, read_at
+FROM ranked
+WHERE rn = 1
 ORDER BY account_id, window_name;
 
 -- name: DeleteSubscriptionLimitReadingsBefore :execrows

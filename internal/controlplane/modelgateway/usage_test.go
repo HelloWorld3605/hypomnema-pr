@@ -58,7 +58,7 @@ func TestReviewMovesOnClippingHidesFirstEventDeadline(t *testing.T) {
 		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
 		assert.Equal(
 			t,
-			`provider of model "primary": connection closed ×11; provider of model "primary": no first event for 2m`,
+			`provider of model "primary": connection closed ×11; provider of model "primary": no first event for 1m`,
 			usage.MovedOnReason,
 		)
 		assert.LessOrEqual(t, utf8.RuneCountInString(usage.MovedOnReason), 500)
@@ -91,7 +91,7 @@ func TestMovedOnReasonKeepsFirstEventDeadlineWhenDistinctReasonsExceedLimit(t *t
 		assert.Equal(t, "last", usage.Model)
 		assert.Equal(t, 14, usage.Attempts)
 		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
-		assert.Contains(t, usage.MovedOnReason, `provider of model "deadline-model": no first event for 2m`)
+		assert.Contains(t, usage.MovedOnReason, `provider of model "deadline-model": no first event for 1m`)
 		assert.Contains(t, usage.MovedOnReason, `provider of model "primary": connection closed`)
 		assert.LessOrEqual(t, utf8.RuneCountInString(usage.MovedOnReason), 500)
 	})

@@ -68,21 +68,30 @@ type AgyCredentials interface {
 	AgyCredentials(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error)
 }
 
-// agyState is what the gateway keeps of the nodes while it runs: the turns each runs, and the nodes without agy.
+// agyState is what the gateway keeps of the nodes while it runs: the turns each runs, the accounts it runs them
+// for, and the nodes without agy.
 type agyState struct {
 	nodes AgyNodes
 
-	mu      sync.Mutex
-	load    map[string]int
-	missing map[string]time.Time
+	mu   sync.Mutex
+	load map[string]int
+	// accounts counts each node's turns by account: a node runs one worker an account, so a turn of an account the
+	// node already runs waits there (internal/node/agy's Pool).
+	accounts map[agyTurnOf]int
+	missing  map[string]time.Time
 }
+
+// agyTurnOf is an account on a node.
+type agyTurnOf struct{ node, account string }
 
 func newAgyState(nodes AgyNodes) *agyState {
 	if nodes == nil {
 		return nil
 	}
 
-	return &agyState{nodes: nodes, load: map[string]int{}, missing: map[string]time.Time{}}
+	return &agyState{
+		nodes: nodes, load: map[string]int{}, accounts: map[agyTurnOf]int{}, missing: map[string]time.Time{},
+	}
 }
 
 // usesAgy says a provider's turns go to agy on the nodes.
@@ -102,8 +111,9 @@ func (s *Server) usesAgy(ctx context.Context, provider string) bool {
 	return mode == AntigravityAgy
 }
 
-// order is the nodes to try, those with the most free places first; a node known to lack agy is left out.
-func (a *agyState) order(nodes []string, now time.Time) []string {
+// order is the nodes to try for an account: those not running it first, as there its turn does not wait for its
+// one worker, then those with the most free places; a node known to lack agy is left out.
+func (a *agyState) order(nodes []string, account string, now time.Time) []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -119,25 +129,39 @@ func (a *agyState) order(nodes []string, now time.Time) []string {
 	}
 
 	slices.SortStableFunc(out, func(x, y string) int {
+		if bx, by := a.accounts[agyTurnOf{x, account}] > 0, a.accounts[agyTurnOf{y, account}] > 0; bx != by {
+			if bx {
+				return 1
+			}
+
+			return -1
+		}
+
 		return min(a.load[x], agyNodeSlots) - min(a.load[y], agyNodeSlots)
 	})
 
 	return out
 }
 
-func (a *agyState) enter(node string) {
+func (a *agyState) enter(node, account string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	a.load[node]++
+	a.accounts[agyTurnOf{node, account}]++
 }
 
-func (a *agyState) leave(node string) {
+func (a *agyState) leave(node, account string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	if a.load[node]--; a.load[node] <= 0 {
 		delete(a.load, node)
+	}
+
+	of := agyTurnOf{node, account}
+	if a.accounts[of]--; a.accounts[of] <= 0 {
+		delete(a.accounts, of)
 	}
 }
 
@@ -151,6 +175,9 @@ func (a *agyState) lacks(node string, until time.Time) {
 // agyAttempt serves a request under one account with agy on a node. A token agy refuses is refreshed once and the
 // turn sent again, as the direct path does with a 401.
 func (s *Server) agyAttempt(ctx context.Context, call chatCall, token AccountToken) (*http.Response, error) {
+	// agy reports no tokens: the request is recorded without them (issue #1867).
+	noteUntokened(ctx)
+
 	now := s.svc.clock.Now()
 	model := call.upstream.Model
 	accountID := token.AccountID
@@ -240,13 +267,13 @@ func (s *Server) agyServe(
 
 	var busy *nodeproto.AgyError
 
-	for _, node := range s.agy.order(nodes, s.svc.clock.Now()) {
+	for _, node := range s.agy.order(nodes, token.AccountID, s.svc.clock.Now()) {
 		// The node's place is taken while it is asked, so that a turn opened meanwhile goes to another.
-		s.agy.enter(node)
+		s.agy.enter(node, token.AccountID)
 
 		stream, first, err := s.agyOpen(ctx, node, req)
 		if err != nil {
-			s.agy.leave(node)
+			s.agy.leave(node, token.AccountID)
 
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
@@ -259,7 +286,7 @@ func (s *Server) agyServe(
 		}
 
 		if first.Kind == nodeproto.AgyFailed && first.Error != nil {
-			s.agy.leave(node)
+			s.agy.leave(node, token.AccountID)
 
 			switch first.Error.Kind {
 			case nodeproto.AgyErrUnavailable:
@@ -382,7 +409,7 @@ func (s *Server) agyAnswer(
 		failed: func() bool { return t.failure != nil },
 		release: func() {
 			stream.Close()
-			s.agy.leave(node)
+			s.agy.leave(node, token.AccountID)
 			release()
 		},
 		opened:    func() { s.accountState.served(token.AccountID) },
@@ -432,6 +459,14 @@ func (s *Server) agyRefused(ctx context.Context, token AccountToken, model strin
 	case nodeproto.AgyErrNoModel:
 		// The account's agy does not list the model: nothing of the account rests, the next one is tried.
 		return openAIError(failure.Status, typeInvalidRequest, failure.Code, failure.Message, 0)
+	case nodeproto.AgyErrPolicy:
+		// agy reports a ban in words, with no typed TOS_VIOLATION detail and no appeal link: the account rests a day,
+		// as before issue #1841 took a typed one off until the owner turns it on (antigravitySuspended).
+		s.antigravityPark(ctx, token, s.svc.clock.Now().Add(antigravitySuspended),
+			"suspended by Google for its terms of service", failure)
+
+		return openAIError(http.StatusServiceUnavailable, typeServer, "account_suspended",
+			"Google has suspended the Antigravity account", 0)
 	}
 
 	return s.antigravityRefused(ctx, token, model, failure)

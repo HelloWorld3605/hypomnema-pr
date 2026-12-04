@@ -227,7 +227,7 @@ SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effo
     JOIN dispatches d ON d.task_id = t.id
     JOIN dispatch_effects e ON e.dispatch_id = d.id
 WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.ref = CAST(?1 AS TEXT) AND e.payload = CAST(?2 AS TEXT)
-ORDER BY e.updated_at DESC, d.id DESC
+ORDER BY e.updated_at DESC, e.dispatch_id DESC
 LIMIT 1
 `
 

@@ -78,10 +78,10 @@ func TestReviewApprovalDoesNotIdentifyReplyAuthor(t *testing.T) {
 	}
 
 	doing := w.handedTo(t, w.teamAsk(t, inboxstore.Open))
-	review, err := w.inbox.LinkApproval(ctx, by(system, doing), w.approval(t, "apr_ack", "pending", doing))
+	review, err := w.linkApproval(ctx, doing.ID, w.approval(t, "apr_ack", "pending", doing), doing.Work.Attempt)
 	require.NoError(t, err)
 	w.decide(t, review.ApprovalID, "approved")
-	again, err := w.inbox.ApprovalApproved(ctx, by(system, review))
+	again, err := w.approvalAnswered(ctx, review.ID, review.ApprovalID, true, "")
 	require.NoError(t, err)
 
 	// "mine" is the owner's own answer, sent from his account in the group after the approval (teamMessages).
@@ -131,7 +131,8 @@ func TestReviewOwnerReplyWithOwnerFileURL(t *testing.T) {
 	}
 
 	doing := w.handedTo(t, w.threadAsk(t))
-	his, err := w.inbox.Comment(ctx, owner, doing.ID, "Anh gửi rồi: https://drive.example.com/q3-dashboards.xlsx")
+	his, err := w.inbox.CommentWith(ctx, owner, doing.ID,
+		"Anh gửi rồi: https://drive.example.com/q3-dashboards.xlsx", inboxstore.Attached{})
 	require.NoError(t, err)
 	doing.Revision = his.Revision
 
