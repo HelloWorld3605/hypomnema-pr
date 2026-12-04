@@ -150,3 +150,29 @@ export function costText(cost: number | undefined) {
     maximumSignificantDigits: 3,
   }).format(cost)
 }
+
+// paidTryNote warns before Try can reach a paid model in the order (issue #1762): "will" when no free model is
+// ready ahead of a ready paid model, "may" when a reachable paid model sits later in the fallback chain.
+export function paidTryNote(
+  links: DecisionModelLink[] | undefined,
+): { kind: "will" | "may"; text: string } | undefined {
+  if (!links || links.length === 0) return undefined
+
+  const firstReady = links.find((l) => l.state === "ready")
+  if (firstReady && !firstReady.free) {
+    return {
+      kind: "will",
+      text: `Will ask paid ${firstReady.model_name ?? firstReady.model} (no free model is ready).`,
+    }
+  }
+
+  const paid = links.find((l) => !l.free && (l.state === "ready" || l.state === "resting"))
+  if (paid) {
+    return {
+      kind: "may",
+      text: `May fall back to paid ${paid.model_name ?? paid.model} if earlier free models cannot answer.`,
+    }
+  }
+
+  return undefined
+}

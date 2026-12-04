@@ -235,7 +235,7 @@ func (s *Service) ownerKey(ctx context.Context, prefix string, endpoint Endpoint
 	for _, k := range keys {
 		taken[k.Name] = true
 
-		if k.RevokedAt == nil && k.DispatchID == "" && k.ChatID == "" &&
+		if k.RevokedAt == nil && k.DispatchID == "" && k.ChatID == "" && k.Reaches(endpoint) &&
 			(k.Name == prefix || strings.HasPrefix(k.Name, prefix+"-")) {
 			return k.ID, nil
 		}

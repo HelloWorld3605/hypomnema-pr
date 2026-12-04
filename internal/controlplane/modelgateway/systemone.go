@@ -736,7 +736,7 @@ func (s *Server) decisionRefused(
 	usedUp := code == CoolingUsageLimit
 
 	if free && !ownersToFix(code) {
-		s.restFreeModel(ctx, token, target.name, resp.StatusCode, usedUp, reset, code)
+		s.restFreeModel(ctx, token, target.name, resp.StatusCode, usedUp, reset, code, providerMessage(body))
 	} else {
 		s.cool(ctx, target.p.runtime, token, resp.StatusCode, usedUp, reset, code, providerMessage(body))
 	}

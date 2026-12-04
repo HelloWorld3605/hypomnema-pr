@@ -433,7 +433,7 @@ func (s *Server) openCodeCool(
 	}
 
 	if s.svc.openCodeFree(ctx, p, model) && !ownersToFix(code) {
-		return s.restFreeModel(ctx, token, model, status, usedUp, reset, code)
+		return s.restFreeModel(ctx, token, model, status, usedUp, reset, code, message)
 	}
 
 	if usedUp && reset.After(now) {
@@ -451,7 +451,8 @@ func (s *Server) openCodeCool(
 // (openCodeCool, cool): until the reset Go names for a used-up limit, else as coolingUntil says. A refusal that costs
 // a key nothing, such as one of the request's content, rests nothing (issue #1413).
 func (s *Server) restFreeModel(
-	ctx context.Context, token AccountToken, model string, status int, usedUp bool, reset time.Time, code CoolingCode,
+	ctx context.Context, token AccountToken, model string, status int, usedUp bool, reset time.Time,
+	code CoolingCode, reason string,
 ) time.Time {
 	until, ok := reset, usedUp && reset.After(s.svc.clock.Now())
 	if !ok {
@@ -462,7 +463,7 @@ func (s *Server) restFreeModel(
 		return reset
 	}
 
-	s.accountState.rest(token.AccountID, model, until, code)
+	s.accountState.rest(token.AccountID, model, until, code, reason)
 	s.logger.WarnContext(ctx, "a model of an account rests",
 		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
 		slog.String("model", model), slog.Time("until", until), slog.String("code", string(code)))

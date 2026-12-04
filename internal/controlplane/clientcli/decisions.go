@@ -42,6 +42,8 @@ func (e *env) printDecisions(d *openapi.Decisions) {
 		accounts := "no key needed"
 
 		switch {
+		case m.State == openapi.DecisionModelLinkStateUnavailable:
+			accounts = "-"
 		case m.Accounts == nil:
 		case *m.Accounts == 1:
 			accounts = "1 account"
