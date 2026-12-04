@@ -273,17 +273,43 @@ const held = {
   created_at: ago(60),
 }
 
-// What the fake server was sent: the answers to questions, decisions on held requests, and live messages.
-type Sent = { answers: unknown[]; decisions: unknown[]; messages: unknown[] }
+// What the fake server was sent: the answers to questions, decisions on held requests, live messages, and rewinds.
+type Sent = { answers: unknown[]; decisions: unknown[]; messages: unknown[]; rewinds: unknown[] }
 
 async function fakeServer(
   page: Page,
-  start: { bots?: object[]; held?: boolean; waiting?: boolean } = {},
+  start: { bots?: object[]; held?: boolean; waiting?: boolean; checkpoints?: boolean } = {},
 ): Promise<Sent> {
-  const sent: Sent = { answers: [], decisions: [], messages: [] }
+  const sent: Sent = { answers: [], decisions: [], messages: [], rewinds: [] }
   let pending = start.held ? [held] : []
   const liveNotices: object[] = []
   let nextSeq = transcript.length + 1
+  let task4Checkpoints = start.checkpoints
+    ? [
+        {
+          id: 1,
+          task_id: "tsk_4",
+          dispatch_id: "dsp_4",
+          phase: "pre",
+          ref_name: "refs/hypomnema/checkpoints/tsk_4/dsp_4/pre",
+          commit_oid: "11111111aaaa",
+          head_oid: "00000000aaaa",
+          status: "ready",
+          created_at: ago(7300),
+        },
+        {
+          id: 2,
+          task_id: "tsk_4",
+          dispatch_id: "dsp_4",
+          phase: "post",
+          ref_name: "refs/hypomnema/checkpoints/tsk_4/dsp_4/post",
+          commit_oid: "22222222bbbb",
+          head_oid: "00000000bbbb",
+          status: "ready",
+          created_at: ago(7200),
+        },
+      ]
+    : []
 
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url())
@@ -351,6 +377,43 @@ async function fakeServer(
       }
       case "/runs":
         return json({ data: runs })
+      case "/tasks/tsk_4/checkpoints":
+        return json({ data: task4Checkpoints })
+      case "/tasks/tsk_4/checkpoints/2/diff":
+        return json({
+          from_checkpoint_id: 1,
+          to_checkpoint_id: 2,
+          patch: "diff --git a/summary.md b/summary.md\n+Weekly usage report\n",
+          truncated: false,
+          files: [{ path: "summary.md", additions: 1, deletions: 0, binary: false }],
+        })
+      case "/tasks/tsk_4/rewind": {
+        const body = route.request().postDataJSON() as { checkpoint_id: number }
+        sent.rewinds.push(body)
+        const target =
+          task4Checkpoints.find((c) => c.id === body.checkpoint_id) ?? task4Checkpoints[0]
+        const undoCheckpoint = {
+          id: Math.max(...task4Checkpoints.map((c) => c.id)) + 1,
+          task_id: "tsk_4",
+          dispatch_id: "dsp_4",
+          phase: "pre_rewind",
+          ref_name: `refs/hypomnema/checkpoints/tsk_4/rwd_${sent.rewinds.length}/pre-rewind`,
+          commit_oid: "99999999cccc",
+          head_oid: target.head_oid,
+          status: "ready",
+          created_at: new Date().toISOString(),
+        }
+        task4Checkpoints = [
+          ...task4Checkpoints.map((c) => (c.id > target.id ? { ...c, status: "stale" } : c)),
+          undoCheckpoint,
+        ]
+        return json({
+          task_id: "tsk_4",
+          target_checkpoint: target,
+          undo_checkpoint: undoCheckpoint,
+          already_pushed: true,
+        })
+      }
       case "/dispatches/dsp_1/items":
         if (url.searchParams.has("before")) return json({ data: transcript, has_more: false })
         if (liveNotices.length > 0) {
@@ -361,9 +424,14 @@ async function fakeServer(
           return json({ data: liveNotices.splice(0), has_more: false })
         }
         return json({ data: [], has_more: false })
+      case "/dispatches/dsp_4/items":
+        return json({ data: [], has_more: false })
       case "/events/stream":
         return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
       default:
+        if (/^\/tasks\/[^/]+\/checkpoints$/.test(path)) {
+          return json({ data: [] })
+        }
         return json({ code: "not_found", message: "not found" }, 404)
     }
   })
@@ -633,4 +701,45 @@ test("the owner sends a live message to a running worker and sees it in the tran
   await expect(input).toHaveValue("")
   await expect(panel.getByText("Queued for worker")).toBeVisible()
   await expect(panel.getByRole("note")).toContainText("Focus on the /health handler tests first")
+})
+
+// Scenario (issue #1980): on desktop and phone, the owner inspects turn checkpoints, previews a diff,
+// rewinds a settled Task's worktree with confirmation (seeing the already_pushed notice), and undoes the rewind.
+test("the owner inspects checkpoints, previews diff, rewinds and undoes", async ({ page }) => {
+  const sent = await fakeServer(page, { checkpoints: true })
+  await page.goto("/team?task=tsk_4")
+
+  const panel = page.getByRole("dialog")
+  const section = panel.getByRole("region", { name: "Checkpoints" })
+  await expect(section.getByText(/#1 · Before turn/)).toBeVisible()
+  await expect(section.getByText(/#2 · After turn/)).toBeVisible()
+
+  // Preview diff on checkpoint #2.
+  await section.getByRole("button", { name: "Diff" }).nth(1).click()
+  await expect(section.getByText("summary.md", { exact: true })).toBeVisible()
+  await expect(section.getByText("+Weekly usage report")).toBeVisible()
+
+  // Rewind to checkpoint #1 via confirmation dialog.
+  await section.getByRole("button", { name: "Rewind to here" }).first().click()
+  const confirmDialog = page.getByRole("alertdialog")
+  await expect(confirmDialog).toContainText("Rewind worktree to checkpoint #1?")
+  await confirmDialog.getByRole("button", { name: "Rewind worktree" }).click()
+
+  await expect.poll(() => sent.rewinds.length).toBe(1)
+  expect(sent.rewinds[0]).toEqual({ checkpoint_id: 1 })
+  await expect(section).toContainText("Rewound worktree to checkpoint #1")
+  await expect(section).toContainText("HEAD and commit history were preserved without a force-push")
+
+  // Undo rewind using the newly captured ready pre_rewind checkpoint (#3).
+  await section.getByRole("button", { name: "Undo rewind" }).click()
+  const undoDialog = page.getByRole("alertdialog")
+  await expect(undoDialog).toContainText("Undo rewind using checkpoint #3?")
+  await undoDialog.getByRole("button", { name: "Undo rewind" }).click()
+
+  await expect.poll(() => sent.rewinds.length).toBe(2)
+  expect(sent.rewinds[1]).toEqual({ checkpoint_id: 3 })
+
+  expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+    true,
+  )
 })
