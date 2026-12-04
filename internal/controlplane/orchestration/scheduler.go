@@ -303,7 +303,8 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		if spec == nil {
 			// An entry whose Dispatch failed lately is not placed again by a Task no backup took: it waits there, as it
 			// does for a cooling account (issue #1997).
-			if p.failedEntryUntil(r) == 0 {
+			pinned := task.Runtime.Valid || task.Model.Valid
+			if pinned || p.failedEntryUntil(r) == 0 {
 				spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), recentExpiries)
 				if err != nil {
 					return err
