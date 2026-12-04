@@ -1,4 +1,23 @@
-import type { GatewayKey, GatewayTool } from "@/api/generated/types.gen"
+import type { GatewayKey, GatewayModel, GatewayTool } from "@/api/generated/types.gen"
+import { modelName } from "@/lib/model-name"
+
+// connectModelNames indexes the vendor display names from the gateway's model list by model id (issue #1759),
+// matching pickGroups (gateway-keys-state.ts) and modelTitle (model-choices.ts).
+export function connectModelNames(
+  models: Pick<GatewayModel, "name" | "display_name">[],
+): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const model of models) {
+    if (model.display_name) names.set(model.name, model.display_name)
+  }
+  return names
+}
+
+// connectModelLabel is what Connect a tool's model picker shows for a model id: its vendor display name when the
+// gateway gives one (Qoder's display_name, issue #1750), else modelName(id).
+export function connectModelLabel(id: string, displayNames: ReadonlyMap<string, string>): string {
+  return displayNames.get(id) ?? modelName(id)
+}
 
 // connectKeys are the keys Connect a tool offers (issue #907): the owner's keys whose value is stored (issue #887),
 // which a file can hold, by name; and the key the page was opened for from its row on Gateway keys, even without
