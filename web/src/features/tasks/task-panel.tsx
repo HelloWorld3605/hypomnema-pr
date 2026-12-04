@@ -1,7 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog"
 import { useMutation } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ArrowDown, ExternalLink, X } from "lucide-react"
+import { ArrowDown, X } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
@@ -20,6 +20,7 @@ import { PendingApprovals } from "@/features/approvals/approval-card"
 import { ConfirmAction } from "@/features/runs/run-actions"
 import { QuestionForm } from "@/features/questions/question-form"
 import { workUsage } from "@/features/models/usage-state"
+import { PullRequestBadge } from "@/features/work/pull-request-badge"
 import { useRun, useTask, useWork } from "@/features/work/use-work"
 import { chainWaits, waitingText } from "@/features/work/waiting"
 import {
@@ -129,17 +130,7 @@ function PanelBody({ taskId }: { taskId: string }) {
             {(dispatch?.model || task.model) && <Chip>{dispatch?.model || task.model}</Chip>}
             <Chip>{task.profile}</Chip>
             {task.kind && <Chip>{task.kind}</Chip>}
-            {pr && (
-              <a
-                href={pr.url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-6 items-center gap-1 rounded-md bg-foreground/5 px-2 text-done hover:underline"
-              >
-                {pr.label}
-                <ExternalLink className="size-3" aria-hidden />
-              </a>
-            )}
+            {pr && <PullRequestBadge pr={pr} />}
           </div>
 
           {/* Why each model of its chain cannot run now, the one it waits on included (issue #1424), one wrapped line

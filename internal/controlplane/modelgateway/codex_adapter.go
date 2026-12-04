@@ -340,11 +340,12 @@ func (s *Server) codexRefused(
 	failure := codex.ParseFailure(resp.StatusCode, body)
 	s.codexCool(ctx, token, model, failure)
 
-	// A used-up window that names no reset is read now, throttled, so the next
-	// request is not spent on an account still out (issue #1826): 9router-go
-	// refreshes the Codex quota from wham/usage when the 429 carries no reset
-	// (internal/handlers/chat/fallback.go:1624-1626, codex_quota.go:191-230).
-	if failure.UsageLimit() && !failure.WindowReset {
+	// A used-up window that names no future reset is read now, throttled, so
+	// the next request is not spent on an account still out (issues #1826,
+	// #1835): 9router-go refreshes the Codex quota from wham/usage when the
+	// 429 carries no reset (internal/handlers/chat/fallback.go:1624-1626,
+	// codex_quota.go:191-230).
+	if codexNeedsLimitRefresh(failure, s.svc.clock.Now()) {
 		s.refreshLimits(ctx, token.AccountID)
 	}
 
@@ -511,6 +512,13 @@ func codexCode(failure *codex.Failure) CoolingCode {
 	return classifyFailure(failure.Status, []string{failure.Type, failure.Code}, failure.Message)
 }
 
+// codexNeedsLimitRefresh reports whether a Codex usage-limit refusal lacked a
+// future window reset, so limits should be refreshed to learn the exact reset
+// (issues #1826, #1835).
+func codexNeedsLimitRefresh(failure *codex.Failure, now time.Time) bool {
+	return failure.UsageLimit() && (!failure.WindowReset || !failure.ResetsAt.After(now))
+}
+
 // codexAnswer turns the backend's event stream into the answer.
 func (s *Server) codexAnswer(
 	ctx context.Context, call chatCall, token AccountToken, built codex.Request, resp *http.Response,
@@ -537,6 +545,9 @@ func (s *Server) codexAnswer(
 
 			if rest {
 				s.codexCool(ctx, token, call.upstream.Model, failure)
+				if codexNeedsLimitRefresh(failure, s.svc.clock.Now()) {
+					s.refreshLimits(ctx, token.AccountID)
+				}
 			}
 			// Read only when the refusal is the answer, before any output.
 			noteStreamRefusal(ctx, failure.Text())

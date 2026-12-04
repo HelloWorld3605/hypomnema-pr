@@ -35,7 +35,6 @@ import { Route as SettingsGeneralRouteImport } from './routes/settings.general'
 import { Route as SettingsImagesRouteImport } from './routes/settings.images'
 import { Route as SettingsIntegrationsRouteImport } from './routes/settings.integrations'
 import { Route as SettingsMachinesRouteImport } from './routes/settings.machines'
-import { Route as SettingsModelsRouteImport } from './routes/settings.models'
 import { Route as SettingsMuseRouteImport } from './routes/settings.muse'
 import { Route as SettingsRepositoriesRouteImport } from './routes/settings.repositories'
 import { Route as SettingsSharedLinksRouteImport } from './routes/settings.shared-links'
@@ -47,6 +46,8 @@ import { Route as MachinesNodeIdTerminalRouteImport } from './routes/machines_.$
 import { Route as SettingsAgentsIndexRouteImport } from './routes/settings.agents.index'
 import { Route as SettingsAgentsNameRouteImport } from './routes/settings.agents.$name'
 import { Route as SettingsAgentsNewRouteImport } from './routes/settings.agents.new'
+import { Route as SettingsModelsIndexRouteImport } from './routes/settings.models.index'
+import { Route as SettingsModelsProviderRouteImport } from './routes/settings.models.$provider'
 import { Route as SettingsSkillsIndexRouteImport } from './routes/settings.skills.index'
 import { Route as SettingsSkillsNameRouteImport } from './routes/settings.skills.$name'
 import { Route as StudioTakesTakeIdRouteImport } from './routes/studio_.takes.$takeId'
@@ -182,11 +183,6 @@ const SettingsMachinesRoute = SettingsMachinesRouteImport.update({
   path: '/settings/machines',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsModelsRoute = SettingsModelsRouteImport.update({
-  id: '/settings/models',
-  path: '/settings/models',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SettingsMuseRoute = SettingsMuseRouteImport.update({
   id: '/settings/muse',
   path: '/settings/muse',
@@ -242,6 +238,16 @@ const SettingsAgentsNewRoute = SettingsAgentsNewRouteImport.update({
   path: '/settings/agents/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsModelsIndexRoute = SettingsModelsIndexRouteImport.update({
+  id: '/settings/models/',
+  path: '/settings/models/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsModelsProviderRoute = SettingsModelsProviderRouteImport.update({
+  id: '/settings/models/$provider',
+  path: '/settings/models/$provider',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsSkillsIndexRoute = SettingsSkillsIndexRouteImport.update({
   id: '/settings/skills/',
   path: '/settings/skills/',
@@ -288,7 +294,6 @@ export interface FileRoutesByFullPath {
   '/settings/images': typeof SettingsImagesRoute
   '/settings/integrations': typeof SettingsIntegrationsRoute
   '/settings/machines': typeof SettingsMachinesRoute
-  '/settings/models': typeof SettingsModelsRoute
   '/settings/muse': typeof SettingsMuseRoute
   '/settings/repositories': typeof SettingsRepositoriesRoute
   '/settings/shared-links': typeof SettingsSharedLinksRoute
@@ -301,10 +306,12 @@ export interface FileRoutesByFullPath {
   '/machines/$nodeId/terminal': typeof MachinesNodeIdTerminalRoute
   '/settings/agents/$name': typeof SettingsAgentsNameRoute
   '/settings/agents/new': typeof SettingsAgentsNewRoute
+  '/settings/models/$provider': typeof SettingsModelsProviderRoute
   '/settings/skills/$name': typeof SettingsSkillsNameRoute
   '/studio/takes/$takeId': typeof StudioTakesTakeIdRoute
   '/studio/videos/$videoId': typeof StudioVideosVideoIdRoute
   '/settings/agents/': typeof SettingsAgentsIndexRoute
+  '/settings/models/': typeof SettingsModelsIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -332,7 +339,6 @@ export interface FileRoutesByTo {
   '/settings/images': typeof SettingsImagesRoute
   '/settings/integrations': typeof SettingsIntegrationsRoute
   '/settings/machines': typeof SettingsMachinesRoute
-  '/settings/models': typeof SettingsModelsRoute
   '/settings/muse': typeof SettingsMuseRoute
   '/settings/repositories': typeof SettingsRepositoriesRoute
   '/settings/shared-links': typeof SettingsSharedLinksRoute
@@ -345,10 +351,12 @@ export interface FileRoutesByTo {
   '/machines/$nodeId/terminal': typeof MachinesNodeIdTerminalRoute
   '/settings/agents/$name': typeof SettingsAgentsNameRoute
   '/settings/agents/new': typeof SettingsAgentsNewRoute
+  '/settings/models/$provider': typeof SettingsModelsProviderRoute
   '/settings/skills/$name': typeof SettingsSkillsNameRoute
   '/studio/takes/$takeId': typeof StudioTakesTakeIdRoute
   '/studio/videos/$videoId': typeof StudioVideosVideoIdRoute
   '/settings/agents': typeof SettingsAgentsIndexRoute
+  '/settings/models': typeof SettingsModelsIndexRoute
   '/settings/skills': typeof SettingsSkillsIndexRoute
 }
 export interface FileRoutesById {
@@ -377,7 +385,6 @@ export interface FileRoutesById {
   '/settings/images': typeof SettingsImagesRoute
   '/settings/integrations': typeof SettingsIntegrationsRoute
   '/settings/machines': typeof SettingsMachinesRoute
-  '/settings/models': typeof SettingsModelsRoute
   '/settings/muse': typeof SettingsMuseRoute
   '/settings/repositories': typeof SettingsRepositoriesRoute
   '/settings/shared-links': typeof SettingsSharedLinksRoute
@@ -390,10 +397,12 @@ export interface FileRoutesById {
   '/machines_/$nodeId/terminal': typeof MachinesNodeIdTerminalRoute
   '/settings/agents/$name': typeof SettingsAgentsNameRoute
   '/settings/agents/new': typeof SettingsAgentsNewRoute
+  '/settings/models/$provider': typeof SettingsModelsProviderRoute
   '/settings/skills/$name': typeof SettingsSkillsNameRoute
   '/studio_/takes/$takeId': typeof StudioTakesTakeIdRoute
   '/studio_/videos/$videoId': typeof StudioVideosVideoIdRoute
   '/settings/agents/': typeof SettingsAgentsIndexRoute
+  '/settings/models/': typeof SettingsModelsIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
 }
 export interface FileRouteTypes {
@@ -423,7 +432,6 @@ export interface FileRouteTypes {
     | '/settings/images'
     | '/settings/integrations'
     | '/settings/machines'
-    | '/settings/models'
     | '/settings/muse'
     | '/settings/repositories'
     | '/settings/shared-links'
@@ -436,10 +444,12 @@ export interface FileRouteTypes {
     | '/machines/$nodeId/terminal'
     | '/settings/agents/$name'
     | '/settings/agents/new'
+    | '/settings/models/$provider'
     | '/settings/skills/$name'
     | '/studio/takes/$takeId'
     | '/studio/videos/$videoId'
     | '/settings/agents/'
+    | '/settings/models/'
     | '/settings/skills/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -467,7 +477,6 @@ export interface FileRouteTypes {
     | '/settings/images'
     | '/settings/integrations'
     | '/settings/machines'
-    | '/settings/models'
     | '/settings/muse'
     | '/settings/repositories'
     | '/settings/shared-links'
@@ -480,10 +489,12 @@ export interface FileRouteTypes {
     | '/machines/$nodeId/terminal'
     | '/settings/agents/$name'
     | '/settings/agents/new'
+    | '/settings/models/$provider'
     | '/settings/skills/$name'
     | '/studio/takes/$takeId'
     | '/studio/videos/$videoId'
     | '/settings/agents'
+    | '/settings/models'
     | '/settings/skills'
   id:
     | '__root__'
@@ -511,7 +522,6 @@ export interface FileRouteTypes {
     | '/settings/images'
     | '/settings/integrations'
     | '/settings/machines'
-    | '/settings/models'
     | '/settings/muse'
     | '/settings/repositories'
     | '/settings/shared-links'
@@ -524,10 +534,12 @@ export interface FileRouteTypes {
     | '/machines_/$nodeId/terminal'
     | '/settings/agents/$name'
     | '/settings/agents/new'
+    | '/settings/models/$provider'
     | '/settings/skills/$name'
     | '/studio_/takes/$takeId'
     | '/studio_/videos/$videoId'
     | '/settings/agents/'
+    | '/settings/models/'
     | '/settings/skills/'
   fileRoutesById: FileRoutesById
 }
@@ -556,7 +568,6 @@ export interface RootRouteChildren {
   SettingsImagesRoute: typeof SettingsImagesRoute
   SettingsIntegrationsRoute: typeof SettingsIntegrationsRoute
   SettingsMachinesRoute: typeof SettingsMachinesRoute
-  SettingsModelsRoute: typeof SettingsModelsRoute
   SettingsMuseRoute: typeof SettingsMuseRoute
   SettingsRepositoriesRoute: typeof SettingsRepositoriesRoute
   SettingsSharedLinksRoute: typeof SettingsSharedLinksRoute
@@ -569,10 +580,12 @@ export interface RootRouteChildren {
   MachinesNodeIdTerminalRoute: typeof MachinesNodeIdTerminalRoute
   SettingsAgentsNameRoute: typeof SettingsAgentsNameRoute
   SettingsAgentsNewRoute: typeof SettingsAgentsNewRoute
+  SettingsModelsProviderRoute: typeof SettingsModelsProviderRoute
   SettingsSkillsNameRoute: typeof SettingsSkillsNameRoute
   StudioTakesTakeIdRoute: typeof StudioTakesTakeIdRoute
   StudioVideosVideoIdRoute: typeof StudioVideosVideoIdRoute
   SettingsAgentsIndexRoute: typeof SettingsAgentsIndexRoute
+  SettingsModelsIndexRoute: typeof SettingsModelsIndexRoute
   SettingsSkillsIndexRoute: typeof SettingsSkillsIndexRoute
 }
 
@@ -760,13 +773,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsMachinesRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/settings/models': {
-      id: '/settings/models'
-      path: '/settings/models'
-      fullPath: '/settings/models'
-      preLoaderRoute: typeof SettingsModelsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/settings/muse': {
       id: '/settings/muse'
       path: '/settings/muse'
@@ -844,6 +850,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsAgentsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings/models/': {
+      id: '/settings/models/'
+      path: '/settings/models'
+      fullPath: '/settings/models/'
+      preLoaderRoute: typeof SettingsModelsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/models/$provider': {
+      id: '/settings/models/$provider'
+      path: '/settings/models/$provider'
+      fullPath: '/settings/models/$provider'
+      preLoaderRoute: typeof SettingsModelsProviderRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/skills/': {
       id: '/settings/skills/'
       path: '/settings/skills'
@@ -900,7 +920,6 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsImagesRoute: SettingsImagesRoute,
   SettingsIntegrationsRoute: SettingsIntegrationsRoute,
   SettingsMachinesRoute: SettingsMachinesRoute,
-  SettingsModelsRoute: SettingsModelsRoute,
   SettingsMuseRoute: SettingsMuseRoute,
   SettingsRepositoriesRoute: SettingsRepositoriesRoute,
   SettingsSharedLinksRoute: SettingsSharedLinksRoute,
@@ -913,10 +932,12 @@ const rootRouteChildren: RootRouteChildren = {
   MachinesNodeIdTerminalRoute: MachinesNodeIdTerminalRoute,
   SettingsAgentsNameRoute: SettingsAgentsNameRoute,
   SettingsAgentsNewRoute: SettingsAgentsNewRoute,
+  SettingsModelsProviderRoute: SettingsModelsProviderRoute,
   SettingsSkillsNameRoute: SettingsSkillsNameRoute,
   StudioTakesTakeIdRoute: StudioTakesTakeIdRoute,
   StudioVideosVideoIdRoute: StudioVideosVideoIdRoute,
   SettingsAgentsIndexRoute: SettingsAgentsIndexRoute,
+  SettingsModelsIndexRoute: SettingsModelsIndexRoute,
   SettingsSkillsIndexRoute: SettingsSkillsIndexRoute,
 }
 export const routeTree = rootRouteImport

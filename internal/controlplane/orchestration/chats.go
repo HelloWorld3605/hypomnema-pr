@@ -85,6 +85,8 @@ type Chat struct {
 	Choice ChatModel
 	// Usage is how full its context window is, nil before pi first reported it (issue #384).
 	Usage *ContextUsage
+	// LastTurnAt is when the chat's last model turn settled, nil before any turn settled (issue #1928).
+	LastTurnAt *time.Time
 	// LastLine is the first line of its latest message of the owner or its Bot, read in a list only (issue #471).
 	LastLine string
 	// Routine says the chat was opened for a Routine's run, and Channel that it is a Lark chat: a person's or a
@@ -129,6 +131,39 @@ func CompactReserve(window int64) int64 {
 	}
 
 	return reserve
+}
+
+// ChatIdleState reports how long a chat has been idle since its last model turn settled and its last measured context
+// size (issue #1928), using the service's clock.
+type ChatIdleState struct {
+	Idle          time.Duration
+	LastTurnAt    int64
+	ContextTokens int64
+	HasLastTurn   bool
+	HasTokens     bool
+}
+
+// ChatIdleState returns how long ago chatID's last model turn settled and its stored context token count, using the
+// service's clock so callers need no wall clock (issue #1928).
+func (s *Service) ChatIdleState(ctx context.Context, chatID string) (ChatIdleState, error) {
+	row, err := s.read().GetChat(ctx, chatID)
+	if err != nil {
+		return ChatIdleState{}, notFound(err, "chat", chatID)
+	}
+
+	var st ChatIdleState
+	if row.LastTurnAt.Valid {
+		st.HasLastTurn = true
+		st.LastTurnAt = row.LastTurnAt.Int64
+		st.Idle = s.clock.Now().Sub(time.UnixMilli(row.LastTurnAt.Int64))
+	}
+
+	if row.ContextTokens.Valid {
+		st.HasTokens = true
+		st.ContextTokens = row.ContextTokens.Int64
+	}
+
+	return st, nil
 }
 
 // SetChatContextUsage keeps pi's last report of the chat's context window (issue #384). The chat's updated_at stays:
@@ -736,12 +771,18 @@ func pageLimit(limit int) int {
 }
 
 func chatFromRow(r store.Chat) Chat {
-	return Chat{
+	c := Chat{
 		ID: r.ID, Title: r.Title, Bot: r.BotID,
 		Choice:    ChatModel{Provider: r.Provider.String, Model: r.Model.String, Effort: r.Effort.String},
 		Usage:     usageFromRow(r),
 		CreatedAt: millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt),
 	}
+	if r.LastTurnAt.Valid {
+		t := millis(r.LastTurnAt.Int64)
+		c.LastTurnAt = &t
+	}
+
+	return c
 }
 
 func usageFromRow(r store.Chat) *ContextUsage {

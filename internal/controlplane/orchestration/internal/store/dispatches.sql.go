@@ -1476,6 +1476,36 @@ func (q *Queries) RenewLease(ctx context.Context, arg RenewLeaseParams) (int64, 
 	return result.RowsAffected()
 }
 
+const replaceUsageCooldown = `-- name: ReplaceUsageCooldown :execrows
+UPDATE account_cooldowns
+SET until = ?1, reason = ?2, revision = revision + 1
+WHERE runtime = ?3 AND account_ref = ?4 AND code = 'usage_limit' AND until > ?5
+`
+
+type ReplaceUsageCooldownParams struct {
+	Until      int64
+	Reason     string
+	Runtime    string
+	AccountRef string
+	Now        int64
+}
+
+// Replaces an active usage_limit cooldown with a named window reset (issue #1835).
+// Cooldowns of other kinds (rate_limit, auth, billing, overloaded, unknown) stay untouched.
+func (q *Queries) ReplaceUsageCooldown(ctx context.Context, arg ReplaceUsageCooldownParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, replaceUsageCooldown,
+		arg.Until,
+		arg.Reason,
+		arg.Runtime,
+		arg.AccountRef,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const requestStop = `-- name: RequestStop :execrows
 UPDATE dispatches SET updated_at = ?1, status = 'stopping', stop_requested_at = ?1
 WHERE id = ?2 AND status IN ('starting', 'running')

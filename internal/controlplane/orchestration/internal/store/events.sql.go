@@ -589,15 +589,70 @@ func (q *Queries) PullRequestLatestState(ctx context.Context, arg PullRequestLat
 }
 
 const pullRequestLookupOf = `-- name: PullRequestLookupOf :one
-SELECT dispatch_id, url, since FROM pull_request_lookups WHERE dispatch_id = ?1
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at FROM pull_request_lookups WHERE dispatch_id = ?1
 `
 
 // The pull request found on a Dispatch's Task's branch, and when it was first looked up (issue #1168).
 func (q *Queries) PullRequestLookupOf(ctx context.Context, dispatchID string) (PullRequestLookup, error) {
 	row := q.db.QueryRowContext(ctx, pullRequestLookupOf, dispatchID)
 	var i PullRequestLookup
-	err := row.Scan(&i.DispatchID, &i.Url, &i.Since)
+	err := row.Scan(
+		&i.DispatchID,
+		&i.Url,
+		&i.Since,
+		&i.State,
+		&i.Checks,
+		&i.ReviewDecision,
+		&i.ReadAt,
+	)
 	return i, err
+}
+
+const pullRequestLookupsOfDispatches = `-- name: PullRequestLookupsOfDispatches :many
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at FROM pull_request_lookups
+WHERE dispatch_id IN (/*SLICE:dispatch_ids*/?) AND url <> '' AND state <> ''
+`
+
+// Batch reads the pull request states of the latest Dispatches on a board (issue #1887).
+func (q *Queries) PullRequestLookupsOfDispatches(ctx context.Context, dispatchIds []string) ([]PullRequestLookup, error) {
+	query := pullRequestLookupsOfDispatches
+	var queryParams []interface{}
+	if len(dispatchIds) > 0 {
+		for _, v := range dispatchIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:dispatch_ids*/?", strings.Repeat(",?", len(dispatchIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:dispatch_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PullRequestLookup{}
+	for rows.Next() {
+		var i PullRequestLookup
+		if err := rows.Scan(
+			&i.DispatchID,
+			&i.Url,
+			&i.Since,
+			&i.State,
+			&i.Checks,
+			&i.ReviewDecision,
+			&i.ReadAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pullRequestStatesOf = `-- name: PullRequestStatesOf :many
@@ -665,6 +720,42 @@ func (q *Queries) PullRequestURLsOfRun(ctx context.Context, runID string) ([]str
 		return nil, err
 	}
 	return items, nil
+}
+
+const recordPullRequestState = `-- name: RecordPullRequestState :exec
+INSERT INTO pull_request_lookups (dispatch_id, url, since, state, checks, review_decision, read_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+ON CONFLICT (dispatch_id) DO UPDATE SET
+    url = CASE WHEN excluded.url <> '' THEN excluded.url ELSE pull_request_lookups.url END,
+    state = excluded.state,
+    checks = CASE WHEN excluded.checks <> '' THEN excluded.checks ELSE pull_request_lookups.checks END,
+    review_decision = CASE WHEN excluded.checks <> '' THEN excluded.review_decision ELSE pull_request_lookups.review_decision END,
+    read_at = excluded.read_at
+`
+
+type RecordPullRequestStateParams struct {
+	DispatchID     string
+	Url            string
+	Now            int64
+	State          string
+	Checks         string
+	ReviewDecision string
+	ReadAt         sql.NullInt64
+}
+
+// Stores the last read state of a Dispatch's pull request (issue #1887). Keeps since on conflict and preserves
+// prior checks/review_decision when a partial update (such as a GitHub App closed/merged webhook) passes ”.
+func (q *Queries) RecordPullRequestState(ctx context.Context, arg RecordPullRequestStateParams) error {
+	_, err := q.db.ExecContext(ctx, recordPullRequestState,
+		arg.DispatchID,
+		arg.Url,
+		arg.Now,
+		arg.State,
+		arg.Checks,
+		arg.ReviewDecision,
+		arg.ReadAt,
+	)
+	return err
 }
 
 const reviewEscalationOf = `-- name: ReviewEscalationOf :one

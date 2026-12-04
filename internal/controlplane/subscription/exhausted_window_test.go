@@ -121,3 +121,122 @@ func TestAUsedUpWeekRestsACodexAccountUntilItResets(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, a.ID, token.AccountID)
 }
+
+// Scenario (issue #1835): a live Limits call that started before a header was
+// noted, but whose vendor response arrived after the header, must outrank the
+// older header. Conversely, a header noted after the vendor answered must win.
+func TestOverlappingLimitsAnswerRanksByObservationTime(t *testing.T) {
+	t.Parallel()
+
+	w := newClaudeWorld(t)
+	ids := w.loginN(1)
+	id := ids[0]
+
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	w.oauth.answerUsage(func(rw http.ResponseWriter, _ *http.Request) {
+		close(inFlight)
+		<-release
+		_, _ = rw.Write([]byte(`{"five_hour":{"utilization":10},"seven_day":{"utilization":10}}`))
+	})
+
+	type res struct {
+		limits subscription.Limits
+		err    error
+	}
+	done := make(chan res, 1)
+	go func() {
+		l, err := w.subs.Limits(t.Context(), id, true)
+		done <- res{l, err}
+	}()
+
+	<-inFlight
+	w.clock.advance(time.Second)
+	headerAt := w.clock.Now()
+	w.subs.NoteAnswer("claude", id, claudeWindows(headerAt, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+
+	w.clock.advance(time.Second)
+	answerAt := w.clock.Now()
+	close(release)
+
+	got := <-done
+	require.NoError(t, got.err)
+	assert.Equal(t, answerAt, got.limits.ReadAt, "ReadAt must record when the vendor answered")
+	assert.Equal(t, id, w.account(""), "the newer Limits answer must outrank the older exhausted header")
+
+	// Now a newer header arrives after Limits answered: it must block the account.
+	w.clock.advance(time.Second)
+	newerHeaderAt := w.clock.Now()
+	w.subs.NoteAnswer("claude", id, claudeWindows(newerHeaderAt, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+
+	_, err := w.subs.Token(t.Context(), "claude", "")
+	var cooling *subscription.CoolingError
+	require.ErrorAs(t, err, &cooling)
+	assert.Equal(t, newerHeaderAt.Add(4*24*time.Hour), cooling.Until)
+}
+
+// Scenario (issue #1835): when a resetless refusal sets a 1-hour usage_limit
+// fallback cooldown and RefreshLimits learns an earlier exact window reset
+// (e.g. 10 minutes), the stored usage_limit cooldown is shortened to that exact
+// reset so the account does not cool for 50 minutes past reset. Non-usage
+// cooldowns (such as auth or rate_limit) stay untouched.
+func TestRefreshLimitsReplacesUsageFallbackCooldownWithExactReset(t *testing.T) {
+	t.Parallel()
+
+	w := newClaudeWorld(t)
+	ids := w.loginN(2)
+	usageID, authID := ids[0], ids[1]
+	now := w.clock.Now()
+	exactReset := now.Add(10 * time.Minute).Truncate(time.Second)
+
+	w.oauth.answerUsage(func(rw http.ResponseWriter, _ *http.Request) {
+		_, _ = rw.Write([]byte(`{"five_hour":{"utilization":100,"resets_at":"` +
+			exactReset.UTC().Format(time.RFC3339) + `"},"seven_day":{"utilization":20}}`))
+	})
+
+	require.NoError(t, w.orch.CoolAccount(t.Context(), "claude", usageID, now.Add(time.Hour),
+		"usage_limit", "rate limit exceeded"))
+	require.NoError(t, w.orch.CoolAccount(t.Context(), "claude", authID, now.Add(time.Hour),
+		"auth", "token refused"))
+
+	require.NoError(t, w.subs.RefreshLimits(t.Context(), usageID))
+	require.NoError(t, w.subs.RefreshLimits(t.Context(), authID))
+
+	cd, ok, err := w.orch.AccountCooldown(t.Context(), "claude", usageID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, exactReset, cd.Until, "usage_limit fallback must be shortened to the exact window reset")
+	assert.Contains(t, cd.Reason, "5-hour")
+
+	authCD, ok, err := w.orch.AccountCooldown(t.Context(), "claude", authID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, now.Add(time.Hour), authCD.Until, "auth cooldown must not be shortened by RefreshLimits")
+	assert.Equal(t, "auth", authCD.Code)
+
+	w.clock.advance(11 * time.Minute)
+	assert.Equal(t, usageID, w.account(""), "after the exact reset passes, the account serves again")
+}
+
+// Scenario (issue #1835): when the stored usage_limit cooldown already ends at
+// the exact weekly reset, the Models card displays the weekly window reason
+// rather than a generic refusal message.
+func TestModelsCardShowsWeeklyReasonWhenStoredCooldownMatchesReset(t *testing.T) {
+	t.Parallel()
+
+	w := newClaudeWorld(t)
+	ids := w.loginN(1)
+	now := w.clock.Now()
+	weekReset := now.Add(4 * 24 * time.Hour).Truncate(time.Second)
+
+	require.NoError(t, w.orch.CoolAccount(t.Context(), "claude", ids[0], weekReset,
+		"usage_limit", "This request would exceed your account's rate limit"))
+	w.subs.NoteAnswer("claude", ids[0], claudeWindows(now, 0.2, 2*time.Hour, 1, weekReset.Sub(now)))
+
+	got, err := w.subs.Get(t.Context(), ids[0])
+	require.NoError(t, err)
+	require.NotNil(t, got.CoolingUntil)
+	assert.Equal(t, weekReset, *got.CoolingUntil)
+	assert.Equal(t, "usage_limit", got.CoolingCode)
+	assert.Equal(t, "The weekly usage window is used up.", got.CoolingReason)
+}

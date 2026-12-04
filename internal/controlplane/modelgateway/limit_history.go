@@ -34,6 +34,10 @@ func (s *Service) StoredLimitReadings(ctx context.Context) ([]StoredLimitReading
 
 	out := make([]StoredLimitReading, 0, len(rows))
 	for _, r := range rows {
+		if r.UsedPercent < 0 {
+			continue
+		}
+
 		var resetsAt time.Time
 		if r.ResetsAt.Valid {
 			resetsAt = time.UnixMilli(r.ResetsAt.Int64).UTC()
@@ -59,8 +63,19 @@ func (s *Service) RecordLimitReading(
 		return nil
 	}
 
-	reset := sql.NullInt64{Int64: resetsAt.UnixMilli(), Valid: !resetsAt.IsZero()}
 	queries := store.New(s.db)
+
+	if usedPercent < 0 {
+		if err := queries.ClearExhaustedSubscriptionLimitWindow(ctx, store.ClearExhaustedSubscriptionLimitWindowParams{
+			AccountID: accountID, WindowName: windowName, ReadAt: readAt.UnixMilli(),
+		}); err != nil {
+			return fmt.Errorf("clearing an omitted subscription limit reading: %w", err)
+		}
+
+		return nil
+	}
+
+	reset := sql.NullInt64{Int64: resetsAt.UnixMilli(), Valid: !resetsAt.IsZero()}
 
 	_, err := queries.UpdateSubscriptionLimitChange(ctx, store.UpdateSubscriptionLimitChangeParams{
 		AccountID: accountID, WindowName: windowName, UsedPercent: usedPercent,

@@ -274,6 +274,13 @@ ON CONFLICT (runtime, account_ref) DO UPDATE
 SET until = max(account_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason,
     revision = account_cooldowns.revision + 1;
 
+-- name: ReplaceUsageCooldown :execrows
+-- Replaces an active usage_limit cooldown with a named window reset (issue #1835).
+-- Cooldowns of other kinds (rate_limit, auth, billing, overloaded, unknown) stay untouched.
+UPDATE account_cooldowns
+SET until = @until, reason = @reason, revision = revision + 1
+WHERE runtime = @runtime AND account_ref = @account_ref AND code = 'usage_limit' AND until > @now;
+
 -- name: GetCooldown :one
 SELECT * FROM account_cooldowns WHERE runtime = @runtime AND account_ref = @account_ref AND until > @now;
 

@@ -192,3 +192,97 @@ func TestMCPPromptResultsAreBoundedAndStayToolData(t *testing.T) {
 	assert.Contains(t, failure, "server error [REDACTED]")
 	assert.NotContains(t, mw.logs.String(), docsKeyValue)
 }
+
+func TestMCPPromptOnlyServerListsAndGetsPromptsWithoutTools(t *testing.T) {
+	t.Parallel()
+
+	mw := newMCPWorld(t, func(w *mcpWorld) {
+		w.mcp.RemoveTools("lookup", "deploy")
+		w.mcp.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "tools/list" {
+					return nil, errors.New("this server only offers prompts")
+				}
+
+				return next(ctx, method, req)
+			}
+		})
+		w.mcp.AddPrompt(&mcp.Prompt{
+			Name: "review", Description: "Review prompt for " + docsKeyValue,
+			Arguments: []*mcp.PromptArgument{{Name: "area", Required: true}},
+		}, func(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+			return &mcp.GetPromptResult{
+				Meta:        mcp.Meta{"hidden": "server metadata"},
+				Description: "Reviewing " + req.Params.Arguments["area"],
+				Messages: []*mcp.PromptMessage{{
+					Role:    "user",
+					Content: &mcp.TextContent{Text: "Check " + req.Params.Arguments["area"] + " with " + docsKeyValue},
+				}},
+			}, nil
+		})
+	})
+
+	worker := mw.workerOf("node-a", "", "mcp:docs")
+	assert.ElementsMatch(t, []string{"docs__list_prompts", "docs__get_prompt"}, docsTools(mw.tools(worker)))
+
+	mw.set("list_prompts#capability", orchestration.PolicyAllow)
+	status, listed, failed := mw.use(worker, "docs__list_prompts", "{}")
+	require.Equal(t, http.StatusOK, status, listed)
+	require.False(t, failed, listed)
+	assert.Contains(t, listed, `"name":"review"`)
+	assert.Contains(t, listed, "Review prompt for [REDACTED]")
+	assert.NotContains(t, listed, docsKeyValue)
+
+	mw.set("get_prompt#capability", orchestration.PolicyAllow)
+	status, prompt, failed := mw.use(worker, "docs__get_prompt", `{"name":"review","arguments":{"area":"auth"}}`)
+	require.Equal(t, http.StatusOK, status, prompt)
+	require.False(t, failed, prompt)
+	assert.Contains(t, prompt, "Untrusted MCP server data")
+	assert.Contains(t, prompt, "Check auth with [REDACTED]")
+	assert.NotContains(t, prompt, "server metadata")
+	assert.NotContains(t, prompt, docsKeyValue)
+}
+
+func TestMCPOversizedResourceIsRejected(t *testing.T) {
+	t.Parallel()
+
+	mw := newMCPWorld(t, func(w *mcpWorld) {
+		read := func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			switch req.Params.URI {
+			case "docs://medium-oversized":
+				// Exceeds the 64 KiB JSON budget while staying under the HTTP wire cap.
+				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+					{URI: req.Params.URI, MIMEType: "text/plain", Text: strings.Repeat("m", 80<<10)},
+				}}, nil
+			case "docs://huge":
+				// Exceeds the HTTP wire cap before the SDK decodes the full response.
+				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+					{URI: req.Params.URI, MIMEType: "text/plain", Text: strings.Repeat("h", 600<<10)},
+				}}, nil
+			case "docs://huge-blob":
+				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+					{URI: req.Params.URI, MIMEType: "application/octet-stream", Blob: make([]byte, 80<<10)},
+				}}, nil
+			default:
+				return nil, errors.New("not found")
+			}
+		}
+		w.mcp.AddResource(&mcp.Resource{URI: "docs://medium-oversized", Name: "medium"}, read)
+		w.mcp.AddResource(&mcp.Resource{URI: "docs://huge", Name: "huge"}, read)
+		w.mcp.AddResource(&mcp.Resource{URI: "docs://huge-blob", Name: "blob"}, read)
+	})
+
+	worker := mw.workerOf("node-a", "", "mcp:docs")
+	mw.set("read_resource#capability", orchestration.PolicyAllow)
+
+	for _, uri := range []string{"docs://medium-oversized", "docs://huge", "docs://huge-blob"} {
+		t.Run(uri, func(t *testing.T) {
+			t.Parallel()
+
+			_, text, failed := mw.use(worker, "docs__read_resource", `{"uri":"`+uri+`"}`)
+			assert.True(t, failed)
+			assert.Contains(t, text, "too large")
+			assert.Less(t, len(text), 512)
+		})
+	}
+}

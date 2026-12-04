@@ -423,7 +423,7 @@ func (q *Queries) DetachRunsFromChat(ctx context.Context, chatID string) error {
 }
 
 const getChat = `-- name: GetChat :one
-SELECT id, title, created_at, updated_at, bot_id, channel_group, provider, model, effort, context_tokens, context_window, context_percent, turn_started_at, turn_token, turn_attempts, turn_cut_at FROM chats WHERE id = ?1
+SELECT id, title, created_at, updated_at, bot_id, channel_group, provider, model, effort, context_tokens, context_window, context_percent, turn_started_at, turn_token, turn_attempts, turn_cut_at, last_turn_at FROM chats WHERE id = ?1
 `
 
 func (q *Queries) GetChat(ctx context.Context, id string) (Chat, error) {
@@ -446,6 +446,7 @@ func (q *Queries) GetChat(ctx context.Context, id string) (Chat, error) {
 		&i.TurnToken,
 		&i.TurnAttempts,
 		&i.TurnCutAt,
+		&i.LastTurnAt,
 	)
 	return i, err
 }
@@ -1146,7 +1147,7 @@ func (q *Queries) ListChatQueue(ctx context.Context, chatID string) ([]ChatQueue
 }
 
 const listChats = `-- name: ListChats :many
-SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, chats.channel_group, chats.provider, chats.model, chats.effort, chats.context_tokens, chats.context_window, chats.context_percent, chats.turn_started_at, chats.turn_token, chats.turn_attempts, chats.turn_cut_at,
+SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, chats.channel_group, chats.provider, chats.model, chats.effort, chats.context_tokens, chats.context_window, chats.context_percent, chats.turn_started_at, chats.turn_token, chats.turn_attempts, chats.turn_cut_at, chats.last_turn_at,
        CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = chats.id)
            OR EXISTS (
                SELECT 1 FROM chat_messages m
@@ -1246,6 +1247,7 @@ func (q *Queries) ListChats(ctx context.Context, arg ListChatsParams) ([]ListCha
 			&i.Chat.TurnToken,
 			&i.Chat.TurnAttempts,
 			&i.Chat.TurnCutAt,
+			&i.Chat.LastTurnAt,
 			&i.Routine,
 			&i.Channel,
 			&i.LastText,
@@ -1401,19 +1403,21 @@ func (q *Queries) SetChatModel(ctx context.Context, arg SetChatModelParams) erro
 }
 
 const settleChatTurn = `-- name: SettleChatTurn :exec
-UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0, turn_cut_at = NULL
-WHERE id = ?1 AND turn_token = ?2
+UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0, turn_cut_at = NULL, last_turn_at = ?1
+WHERE id = ?2 AND turn_token = ?3
 `
 
 type SettleChatTurnParams struct {
+	Now   sql.NullInt64
 	ID    string
 	Token sql.NullString
 }
 
-// The turn of the pi process the token names ended: no mark, no attempts. A newer turn's mark, of another pi
-// process, stays (Hermes's compare-and-swap clear).
+// The turn of the pi process the token names ended: no mark, no attempts, and last_turn_at records when the model
+// turn finished (issue #1928; separate from updated_at, which advances on incoming user messages before deliver runs).
+// A newer turn's mark, of another pi process, stays (Hermes's compare-and-swap clear).
 func (q *Queries) SettleChatTurn(ctx context.Context, arg SettleChatTurnParams) error {
-	_, err := q.db.ExecContext(ctx, settleChatTurn, arg.ID, arg.Token)
+	_, err := q.db.ExecContext(ctx, settleChatTurn, arg.Now, arg.ID, arg.Token)
 	return err
 }
 

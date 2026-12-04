@@ -49,12 +49,14 @@ func (s *Service) MarkChatTurn(ctx context.Context, chatID, token string) error 
 	return nil
 }
 
-// SettleChatTurn clears the chat's mark when it is the turn of the pi process token names: that turn ended. A
-// newer turn's mark, of another pi, stays, as Hermes clears a turn marker by compare-and-swap
-// (gateway/session_lifecycle.py clear_active_turn_marker).
+// SettleChatTurn clears the chat's mark when it is the turn of the pi process token names: that turn ended, and
+// last_turn_at records when it settled (issue #1928). A newer turn's mark, of another pi, stays, as Hermes clears a
+// turn marker by compare-and-swap (gateway/session_lifecycle.py clear_active_turn_marker).
 func (s *Service) SettleChatTurn(ctx context.Context, chatID, token string) error {
-	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
-		return q.SettleChatTurn(ctx, store.SettleChatTurnParams{ID: chatID, Token: nullString(token)})
+	if err := s.write(ctx, func(q *store.Queries, now int64) error {
+		return q.SettleChatTurn(ctx, store.SettleChatTurnParams{
+			ID: chatID, Token: nullString(token), Now: sql.NullInt64{Int64: now, Valid: true},
+		})
 	}); err != nil {
 		return fmt.Errorf("clearing the turn mark of chat %s: %w", chatID, err)
 	}
