@@ -199,6 +199,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.signsIn = s.SignsIn
 		t.resuming = s.Resuming
 		t.replyNotice = s.ReplyNotice
+		t.fault = s.Fault
 		t.steeringSupported = s.SteeringSupported
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
@@ -221,11 +222,12 @@ type saved struct {
 	Failure string           `json:"failure,omitempty"`
 	Usage   *nodeproto.Usage `json:"usage,omitempty"`
 	// Refused is the words of the agent's error answer; SignsIn says the agent is agy, whose own fault lines say why
-	// a turn ended (issue #1956).
+	// a turn ended (issue #1956). Fault is a classified fault notice seen in an agy reply chunk (issue #2023).
 	Refused            string              `json:"refused,omitempty"`
 	SignsIn            bool                `json:"signs_in,omitempty"`
 	Resuming           bool                `json:"resuming,omitempty"`
 	ReplyNotice        string              `json:"reply_notice,omitempty"`
+	Fault              *nodeproto.AgyError `json:"fault,omitempty"`
 	SteeringSupported  bool                `json:"steering_supported,omitempty"`
 	StartupStep        string              `json:"startup_step,omitempty"`
 	StartupBy          time.Time           `json:"startup_by,omitzero"`
@@ -329,9 +331,11 @@ type turn struct {
 	permissionDeadline time.Duration
 
 	mu sync.Mutex
-	// session is the agent's session id; text is the agent's last message.
+	// session is the agent's session id; text is the agent's last message; fault is the classified agy fault notice
+	// observed in a reply chunk since the last tool call (issue #2023, gap 4).
 	session string
 	text    strings.Builder
+	fault   *nodeproto.AgyError
 	// done says a turn completed; failure is what the CLI said when one did not, and answered the words of its error
 	// answer among it.
 	done              bool
@@ -537,7 +541,7 @@ func (t *turn) State() []byte {
 	raw, _ := json.Marshal(saved{
 		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
 		Refused: t.answered, SignsIn: t.signsIn, Resuming: t.resuming || t.resume != "",
-		ReplyNotice: t.replyNotice, SteeringSupported: t.steeringSupported,
+		ReplyNotice: t.replyNotice, Fault: t.fault, SteeringSupported: t.steeringSupported,
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
 	})
@@ -738,7 +742,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	t.mu.Lock()
-	if t.signsIn && ended.StopReason == "end_turn" && t.failure == "" && !finished && !t.turnWorked {
+	if t.signsIn && ended.StopReason == "end_turn" && t.failure == "" && t.fault == nil && !finished && !t.turnWorked {
 		whole := strings.TrimSpace(t.text.String() + finalText)
 		if agy.IsDeferredStatus(whole) {
 			if t.nudges < agy.MaxDeferredStatusNudges && t.session != "" {
@@ -898,7 +902,8 @@ func (t *turn) permit(ctx context.Context, w *runner.Worker, m message) {
 }
 
 // update keeps the agent's last message, which is where omp says what went
-// wrong with the model.
+// wrong with the model, and classifies each agy reply chunk on its own
+// against the shared notice rules (issue #2023, gap 4; Orca's acpReplyNoticeFailure).
 func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMessage) {
 	var u struct {
 		Update struct {
@@ -916,17 +921,29 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 	switch u.Update.Kind {
 	case "agent_message_chunk":
 		chunk := u.Update.Content.Text
-		t.text.WriteString(chunk)
-		if t.signsIn && strings.TrimSpace(chunk) != "" {
-			if agy.IsSessionFailureNotice(chunk) {
-				t.replyNotice = strings.TrimSpace(chunk)
-			} else {
-				t.replyNotice = ""
+		if t.signsIn {
+			if strings.TrimSpace(chunk) != "" {
+				if agy.IsSessionFailureNotice(chunk) {
+					t.replyNotice = strings.TrimSpace(chunk)
+				} else {
+					t.replyNotice = ""
+				}
+			}
+
+			if fault := agy.ChunkFailure(chunk); fault != nil {
+				if t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed {
+					t.fault = fault
+				}
+
+				break
 			}
 		}
+
+		t.text.WriteString(chunk)
 	case "tool_call":
 		t.text.Reset() // What was said before a tool was called is not the last word.
 		t.replyNotice = ""
+		t.fault = nil
 		t.turnWorked = true
 	case "tool_call_update":
 		t.turnWorked = true
@@ -941,13 +958,13 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	t.mu.Lock()
 	failure, used, said := t.failure, t.usage, strings.TrimSpace(t.text.String())
-	refused, signsIn := t.answered, t.signsIn
+	refused, signsIn, fault := t.answered, t.signsIn, t.fault
 	resuming := t.resuming || t.resume != ""
 	replyNotice := t.replyNotice
 	t.mu.Unlock()
 
 	if signsIn {
-		return t.agyOutcome(ex, failure, refused, said, replyNotice, resuming)
+		return t.agyOutcome(ex, failure, refused, said, replyNotice, resuming, fault)
 	}
 
 	if failure == "" {
@@ -973,13 +990,14 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	return f
 }
 
-// agyOutcome is an agy worker that exited without calling finish (issue #1956). agy says a used-up quota, a refused
-// sign-in or a banned account in a line after "⚠" and ends the turn as any other, so its own fault lines are read, as
-// the gateway reads them for its agy turns (#1867, #1862): a quota or a ban ends the Dispatch rate_limited with the
-// cooling code the gateway parks the account with, so that its chain moves on; a refused sign-in needs one. Anything
-// else is the worker's failure: the model's own words are never read for a limit.
-func (t *turn) agyOutcome(ex nodeproto.Exit, failure, refused, said, replyNotice string,
-	resuming bool,
+// agyOutcome is an agy worker that exited without calling finish (issue #1956, #2023). agy reports a used-up quota,
+// a refused sign-in, a banned account or a vendor fault line as a reply chunk and ends the turn as any other, so each
+// chunk is read against the shared notice rules, as the gateway reads them for its agy turns (#1867, #1862): a quota
+// or a ban ends the Dispatch rate_limited with the cooling code the gateway parks the account with, so that its chain
+// moves on; a refused sign-in needs one. Anything else is the worker's failure: the model's own words are never read
+// for a limit.
+func (t *turn) agyOutcome(
+	ex nodeproto.Exit, failure, refused, said, replyNotice string, resuming bool, chunkFault *nodeproto.AgyError,
 ) nodeproto.Finished {
 	if failure == "" {
 		failure = runner.FirstLine(said)
@@ -987,7 +1005,17 @@ func (t *turn) agyOutcome(ex nodeproto.Exit, failure, refused, said, replyNotice
 
 	f := nodeproto.Finished{Summary: failure, Exit: ex}
 
-	fault := agy.WorkerFailure(refused, said)
+	var fault *nodeproto.AgyError
+
+	switch {
+	case refused != "":
+		fault = agy.WorkerFailure(refused, "")
+	case chunkFault != nil:
+		fault = chunkFault
+	default:
+		fault = agy.WorkerFailure("", said)
+	}
+
 	if fault == nil {
 		f.Class, f.Summary = "worker_error", strings.TrimSpace("stopped without finish: "+failure)
 		markAgySessionSignals(&f, refused, said, replyNotice, resuming)

@@ -8507,8 +8507,11 @@ Node (`internal/node`):
   URL/network target, and `think`) are auto-answered with `allow_once` alone (never `allow_always`). Every other
   permission or choice is raised through the worker's bridge question path to the coordinator (or owner) and canceled
   with `session/cancel` and a recorded failure reason if refused or unanswered within 165 s (`agyPermissionDeadline`,
-  omp). agy reports no tokens: the Dispatch records none. A worker that ends
-  without `finish` is read by agy's own fault lines (`agy.WorkerFailure`, the gateway turns' classifier): a used-up
+  omp). agy reports no tokens: the Dispatch records none. Each `agent_message_chunk` is classified on its own as it
+  arrives (`agy.ChunkFailure`, reusing the gateway's quota/provider-failure `"⚠"` rules, anchored single-line `"⚠"`
+  account/auth/ban banners, plus Orca's and Hermes's anchored non-`"⚠"` vendor notices, bounded by 2048-byte and
+  whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`
+  uses that chunk fault or falls back to `agy.WorkerFailure` on the joined text since the last tool call: a used-up
   quota ends it `rate_limited` with the cooling code `usage_limit` until the reset agy names (else 30 minutes), a ban
   `rate_limited` with `auth` for a day, as the gateway parks an account for the same words, so its chain moves on; the
   cooldown is the account's (runtime `antigravity`), which the gateway rests too. A refused sign-in is `needs_auth`;

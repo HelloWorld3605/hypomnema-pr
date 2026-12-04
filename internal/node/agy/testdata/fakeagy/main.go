@@ -281,6 +281,13 @@ func end(id, stop string) {
 	write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q}}`, id, stop)
 }
 
+func fakeChunks() []string {
+	var chunks []string
+	_ = json.Unmarshal([]byte(os.Getenv("FAKE_AGY_CHUNKS")), &chunks)
+
+	return chunks
+}
+
 func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cancelled chan struct{}) {
 	switch mode {
 	case "permission":
@@ -358,6 +365,24 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 	case "prompt-error":
 		write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":%q}}`,
 			id, os.Getenv("FAKE_AGY_PROMPT_ERROR"))
+	case "chunks":
+		for _, text := range fakeChunks() {
+			chunk(sid, "agent_message_chunk", text)
+		}
+
+		end(id, "end_turn")
+	case "worker-chunks":
+		for _, text := range fakeChunks() {
+			chunk(sid, "agent_message_chunk", text)
+		}
+
+		if err := bridge.Finish(toolsDir, bridge.Final{
+			Summary: "added the button", Evidence: []nodeproto.Evidence{{Kind: "pull_request", Ref: "o/r#7"}},
+		}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
+		end(id, "end_turn")
 	case "status":
 		if strings.Contains(text, "Continue and finish") {
 			chunk(sid, "agent_message_chunk", "the real answer")
