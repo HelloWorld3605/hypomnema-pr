@@ -2699,6 +2699,31 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/providers/{provider}/antigravity-mode:
+    put:
+      operationId: SetGatewayAntigravityMode
+      summary: >-
+        Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call
+        (issue #1867); only the owner
+      description: >-
+        Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of
+        the egress pool that are active and connected.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayAntigravityModeChoice' }
+      responses:
+        '200':
+          description: The pool after the change, with each Antigravity provider's mode.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
   /gateway/egress/nodes/{node_id}:
     put:
       operationId: SetGatewayEgressNode
@@ -8678,7 +8703,7 @@ components:
       properties:
         name:
           type: string
-          enum: [claude, codex, omp, opencode]
+          enum: [claude, codex, omp, opencode, agy]
         fixed:
           type: string
           description: The version the owner fixed; absent for Automatic, the latest release.
@@ -10826,6 +10851,19 @@ components:
         enabled:
           type: boolean
           description: Whether the provider's subscription accounts leave through the pool.
+        antigravity_mode:
+          type: string
+          enum: [agy, direct]
+          description: >-
+            For an Antigravity provider: agy, its turns run by the official agy CLI on the pool's nodes (the
+            default), or direct, the control plane's Cloud Code call (issue #1867). Absent for any other provider.
+    GatewayAntigravityModeChoice:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [agy, direct]
     GatewayEgressNode:
       type: object
       required: [id, name, in_pool, active, connected, bound]

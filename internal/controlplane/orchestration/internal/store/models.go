@@ -552,6 +552,12 @@ type Event struct {
 	CreatedAt  int64
 }
 
+type GatewayAntigravityMode struct {
+	Provider  string
+	Mode      string
+	UpdatedAt int64
+}
+
 type GatewayAudioProvider struct {
 	Provider    string
 	Off         int64
