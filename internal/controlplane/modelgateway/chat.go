@@ -376,7 +376,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	record := Usage{KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started}
 	serving, served := withServed(withKey(r, key))
 	s.serveChat(w, serving, req, model, key, &record, served)
-	record.AccountID = served.id
+	served.fill(&record)
 	record.Duration = s.svc.clock.Now().Sub(started)
 
 	// The client may be gone by now; the record is kept all the same.

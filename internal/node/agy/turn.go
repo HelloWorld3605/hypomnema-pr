@@ -436,12 +436,36 @@ var (
 	blankLine = regexp.MustCompile(`\r?\n[ \t]*\r?\n`)
 )
 
+// Orca's quota notice: agy's own lead after "⚠", on one line no longer than a notice (antigravity-quota-notice.ts,
+// QUOTA_NOTICE_LEAD and MAX_NOTICE_LENGTH). Only these leads are agy's; other warning prose naming a quota is the
+// model's.
+var quotaNoticeLead = regexp.MustCompile(`^\x{26a0} (?:Individual quota reached|You have exhausted your ` +
+	`(?:quota|capacity) on this model)\b`)
+
+const maxNoticeLength = 2048
+
+// isQuotaNotice says text is wholly agy's notice that the account or model ran out of quota (Orca's
+// isAntigravityQuotaNotice).
+func isQuotaNotice(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
+	t := strings.TrimSpace(text)
+
+	return !strings.Contains(t, "\n") && quotaNoticeLead.MatchString(t)
+}
+
 // isAgentDiagnostic says a whole turn's text is one of agy's fault lines rather than the model's answer: "⚠" and a
-// marker (9router-go), or a provider failure notice (Orca).
+// marker (9router-go), or a quota or provider failure notice (Orca).
 func isAgentDiagnostic(text string) bool {
 	t := strings.TrimSpace(text)
 	if !strings.HasPrefix(t, "⚠") {
 		return false
+	}
+
+	if isQuotaNotice(text) {
+		return true
 	}
 
 	lower := strings.ToLower(t)
@@ -466,7 +490,12 @@ func isAgentDiagnosticPrefix(buf string) bool {
 		return strings.HasPrefix("⚠", t)
 	}
 
-	return len(t) <= 512 && !strings.Contains(strings.Trim(buf, " \t\r\n"), "\n")
+	if strings.Contains(strings.Trim(buf, " \t\r\n"), "\n") {
+		return false
+	}
+
+	// A quota notice is held whole, up to its own bound (Orca's MAX_NOTICE_LENGTH).
+	return len(t) <= 512 || isQuotaNotice(t)
 }
 
 func stopReasonError(stop string) error {

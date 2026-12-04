@@ -475,6 +475,26 @@ func TestNoNodeForAgyIsA503ThatRestsNothing(t *testing.T) {
 	assert.True(t, until.IsZero())
 }
 
+// Scenario (issue #1867, agy the default mode): no node runs agy. The 503 "no node can run agy" is an overload the
+// gateway moves on from: the model's next target answers, and the control plane never calls Cloud Code itself.
+func TestNoNodeForAgyMovesOnToTheModelsNextTarget(t *testing.T) {
+	t.Parallel()
+
+	backend, cloud := cloudCode(t, stream(geminiEvents...))
+	second, got := provider(t, plain(http.StatusOK, answer))
+	g := newAntigravityGatewayWithConfig(t, backend,
+		modelgateway.Config{Subscriptions: &agyAccount{}, Agy: &agyNodes{}}, second)
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, answer, body) //nolint:testifylint // byte for byte: the next target's answer is passed on
+	assert.Equal(t, 1, got.calls())
+	assert.Equal(t, 0, cloud.calls(), "never the direct path in agy's place")
+
+	u := g.lastUsage(t)
+	assert.Equal(t, modelgateway.CoolingOverloaded, u.CoolingCode, "the record says why the request moved on")
+}
+
 // Scenario: the owner switches the provider back to direct. The same account, with no new sign-in, is served by the
 // Cloud Code call, and no node is asked; switched to agy again, the node serves.
 func TestSwitchingBetweenAgyAndDirectNeedsNoNewSignIn(t *testing.T) {

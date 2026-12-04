@@ -153,6 +153,7 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 	record := Usage{KeyID: key.ID, Model: model.Name, Stream: true, started: started}
 	serving, served := withServed(withKey(r, key))
 	s.serveResponses(w, serving, raw, session, model, &record, served)
+	served.fill(&record)
 	s.noteOverflow(r.Context(), key, model, run, record)
 
 	if record.Attempts == 0 {
@@ -162,7 +163,6 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record.AccountID = served.id
 	record.Duration = s.svc.clock.Now().Sub(started)
 
 	// The client may be gone by now; the record is kept all the same.

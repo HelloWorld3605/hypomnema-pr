@@ -389,7 +389,7 @@ func TestServeCancelledKeepsTheWorker(t *testing.T) {
 	assert.Equal(t, 1, workers)
 }
 
-// Two turns of one account at once run on two workers.
+// Two turns of one account sent at once are both served, one after the other on the account's one worker.
 func TestServeRunsTwoTurnsOfOneAccountAtOnce(t *testing.T) {
 	s, log := newTestService(t, "echo")
 
@@ -409,7 +409,7 @@ func TestServeRunsTwoTurnsOfOneAccountAtOnce(t *testing.T) {
 
 	assert.Contains(t, got[0], "turn-0")
 	assert.Contains(t, got[1], "turn-1")
-	assert.LessOrEqual(t, strings.Count(readLog(t, log), "start acp"), 2)
+	assert.Equal(t, 1, strings.Count(readLog(t, log), "start acp"))
 }
 
 func TestLaunchIsolatesTheAccountsHome(t *testing.T) {
@@ -700,11 +700,12 @@ func gatedTurn(t *testing.T, s *Service, content string, started chan<- struct{}
 	t.Helper()
 
 	done := make(chan []nodeproto.AgyEvent, 1)
+	req := turnRequest(chatBody(t, map[string]any{"role": "user", "content": content}))
 
 	go func() {
 		var events []nodeproto.AgyEvent
 
-		_ = s.Serve(t.Context(), turnRequest(chatBody(t, map[string]any{"role": "user", "content": content})),
+		_ = s.Serve(t.Context(), req,
 			func(ev nodeproto.AgyEvent) error {
 				events = append(events, ev)
 
@@ -792,4 +793,25 @@ func TestReviewFailedPeerKeepsActiveCredentials(t *testing.T) {
 	failed := waitTurn(t, second)
 	require.Len(t, failed, 1, "%+v", failed)
 	assert.Equal(t, nodeproto.AgyErrQuota, failed[0].Error.Kind)
+}
+
+// A turn of the account still running when another's wait ends answers busy, which the gateway passes over for
+// another node (agy_adapter.go, agyServe).
+func TestASecondTurnOfARunningAccountIsBusyAfterTheWait(t *testing.T) {
+	s, _ := newTestService(t, "gate")
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Setenv("FAKE_AGY_GATE", gate)
+
+	s.pool.wait = 100 * time.Millisecond
+
+	started := make(chan struct{})
+	first := gatedTurn(t, s, "first", started)
+	<-started
+
+	busy := waitTurn(t, gatedTurn(t, s, "second", nil))
+	require.Len(t, busy, 1, "%+v", busy)
+	assert.Equal(t, nodeproto.AgyErrBusy, busy[0].Error.Kind)
+
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+	assert.Equal(t, "working", texts(waitTurn(t, first)))
 }

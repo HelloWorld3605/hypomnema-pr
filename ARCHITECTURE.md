@@ -4631,26 +4631,28 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   (`gateway_antigravity_modes`): `agy`, the default with no row (owner, 2026-12-04), or `direct`, the Cloud Code call
   above. Both use the same accounts, their tokens, their order and their waits, so switching needs no new sign-in. On
   agy the gateway picks the account as before, refreshes its token when it ends within 30 minutes
-  (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is active and connected, the
-  one running the fewest turns first (four places each): it asks on the node's socket (`agy_open`), the node presents
+  (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is active and connected, one
+  not running the account first, then the one running the fewest turns (four places each): it asks on the node's socket (`agy_open`), the node presents
   `/node/v1/agy?stream=`, reads one `AgyRequest` (the client's OpenAI chat body, the model, the token pair) and writes
   `AgyEvent`s (text, thinking, tool call, done or error). One account may run on several nodes at once (owner,
   2026-12-04: no reference does). The node (`internal/node/agy`) writes the pair as agy's file token store into the
   account's own home (`<node home>/agy/<account>`, `HOME`/`XDG_*` there, `SSH_CONNECTION` set to force the file store,
   no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, every `GOOGLE_*`, `GEMINI_API_KEY` and `AGY_ACP_*` removed), keeps
   one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --dangerously-skip-permissions` worker per account
-  home (at most four, idle 5 minutes, handshake 30 s, 32 waiters for 30 s; a changed token pair replaces the worker),
+  home (at most four, idle 5 minutes, handshake 30 s, 32 waiters for 30 s; a changed token pair replaces the worker;
+  a second turn of the account waits up to 30 s for its worker, then answers busy, which the gateway passes over),
   refuses an agy older than 1.5.5 (Orca), and runs `initialize`, `session/new` with the client's tools on a loopback MCP
   bridge, `session/set_model` (agy ignores `session/new`'s model) and `session/prompt`, folding the conversation into
   one labelled prompt after a gateway preamble; a call of one of the client's tools ends the turn as OpenAI's
   `tool_calls` and cancels the prompt, and the tool's result sent back is given to agy by name. agy reports faults as
   `⚠` text then `end_turn`: the leading text is held until real output, and a fault line is classified (auth, quota
   with its "Resets in", ban or licence, refusal, unknown model, stall after two nudges for a "checking in the
-  background" line). The gateway maps them to the direct path's handling: a quota waits for the reset (or 30 minutes),
+  background" line); Orca's quota notices ("Individual quota reached", "You have exhausted your quota/capacity on this
+  model") are quota failures. The gateway maps them to the direct path's handling: a quota waits for the reset (or 30 minutes),
   a ban takes the account out of use for 24 hours, a refused token is refreshed once and the turn sent again, then the
   account rests for a new sign-in; a refusal and an unknown model rest nothing. A failure before the first event is a
   status the gateway fails over on, never a 200. A node without agy is left out for 10 minutes; with no node the answer
-  is a 503 and nothing rests. agy reports no token usage: the request is recorded with the gateway's estimate. Text
+  is a 503 and nothing rests. agy reports no token usage: the request is recorded without token counts or a cost, not with the gateway's estimate. Text
   only: images are not sent. On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
   on a node (never `--disable-slash-commands`), its groups' 5-hour and weekly buckets read as the direct summary's.
   The control plane still logs accounts in, refreshes them and reads their model lists through Cloud Code. `agy` is one
