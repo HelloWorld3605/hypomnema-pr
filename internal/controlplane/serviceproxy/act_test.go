@@ -143,7 +143,7 @@ func TestAPreapprovedSendSkipsAskingButNotNever(t *testing.T) {
 	send := func() error {
 		return w.proxy.Judge(ctx, serviceproxy.Act{
 			Caller:      serviceproxy.Caller{Name: "routine rtn_1 of bot b1", Bot: "b1"},
-			Integration: serviceproxy.WhatsAppID, Label: "main", Action: "whatsapp.send", Subject: "SecondBite",
+			Integration: serviceproxy.WhatsAppID, Label: "main", Action: "whatsapp.send", Subject: "120363000000000001@g.us",
 			Fields: []orchestration.Field{{Label: "Text", Value: "12 đơn"}}, Hash: "h-stats", Preapproved: true,
 		})
 	}

@@ -15,6 +15,7 @@ import { FixButton, StatusMark } from "./parts"
 import { errorText } from "@/lib/server-error"
 import {
   deliverWords,
+  deliveryWords,
   kindLine,
   lastWhen,
   lasted,
@@ -247,15 +248,8 @@ function Facts({ routine }: { routine: Routine }) {
       "Results",
       routine.access === "read" ? (
         "Each run’s chat only"
-      ) : routine.deliver ? (
-        <span key="results" data-testid="routine-deliver">
-          Sent to {deliverWords(routine.deliver)} by itself
-          <span className="block text-xs text-muted-foreground">
-            {routine.deliver_approved
-              ? "As you set it, without asking each time. One not sent is told in its chat."
-              : "Not sent: it changed since you set it. Set it again to send."}
-          </span>
-        </span>
+      ) : routine.deliver?.length ? (
+        <Destinations key="results" routine={routine} />
       ) : routine.chat_id && routine.announce ? (
         <Link
           key="results"
@@ -290,6 +284,41 @@ function Facts({ routine }: { routine: Routine }) {
         </div>
       ))}
     </dl>
+  )
+}
+
+// Destinations are where a script Routine sends by itself (issue #1890), each with how its last delivery went.
+function Destinations({ routine }: { routine: Routine }) {
+  const last = routine.last_deliveries ?? []
+
+  return (
+    <span data-testid="routine-deliver" className="block">
+      Sent by itself to
+      <ul className="mt-0.5 flex flex-col gap-0.5">
+        {(routine.deliver ?? []).map((to) => {
+          const outcome = last.find((d) => d.to === to)
+          const words = outcome && deliveryWords[outcome.delivery]
+
+          return (
+            <li key={to} data-testid="routine-target" className="wrap-anywhere">
+              {deliverWords(to)}
+              {words && (
+                <span className="block text-xs text-muted-foreground">
+                  <span className={cn("font-semibold", markTone[words.mark])}>{words.mark}</span>{" "}
+                  Last: {words.text}
+                  {outcome.error ? `: ${outcome.error}` : ""}
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      <span className="block text-xs text-muted-foreground">
+        {routine.deliver_approved
+          ? "As you set it, without asking each time. One not sent is told in its chat."
+          : "Not sent: it changed since you set it. Set it again to send."}
+      </span>
+    </span>
   )
 }
 

@@ -5077,13 +5077,21 @@ export type Routine = {
    */
   announce: boolean;
   /**
-   * Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890): <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+   * Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
    */
-  deliver?: string;
+  deliver?: Array<string>;
   /**
-   * The owner's approval of the destination holds: what the Routine runs, and when, has not changed since he set it. When false, nothing is delivered until he sets it again.
+   * The owner's approval of the destinations holds: he set exactly this list, and what the Routine runs, and when, has not changed since. When false, nothing is delivered until he sets it again.
    */
   deliver_approved?: boolean;
+  /**
+   * Each destination's last outcome: how the newest run that delivered, or tried to, went to each; absent before one has.
+   */
+  last_deliveries?: Array<RoutineDelivery>;
+  /**
+   * The run last_deliveries are of.
+   */
+  last_delivery_run_id?: string;
   next_run_at?: string;
   /**
    * The runs that failed in a row.
@@ -5156,9 +5164,9 @@ export type RoutineSettings = {
    */
   announce?: boolean;
   /**
-   * Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside Hypomnema, whatsapp:<label>:<chat id>, which is his standing approval of what it sends there; none delivers nowhere. Absent keeps what the Routine has.
+   * Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside Hypomnema, each whatsapp:<label>:<chat id> or zalo:<label>:<group id>, in order; an item may join several with commas. Setting it is his standing approval of what the Routine sends to exactly that list, as the Routine is now. An empty list, or none alone, delivers nowhere. Absent keeps what the Routine has.
    */
-  deliver?: string;
+  deliver?: Array<string>;
   /**
    * The Routine whose run asks, when one does; it is refused.
    */
@@ -5221,17 +5229,55 @@ export type RoutineRun = {
    */
   chat_id?: string;
   /**
-   * How the output went to the Routine's destination outside Hypomnema; absent when it delivers nowhere. unknown is a send whose answer was lost: it may be in the chat. empty is an output with nothing to send.
+   * How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its answer was lost: it may be in the chat), empty when the output had nothing to send.
    */
   delivery?: 'delivered' | 'not_delivered' | 'unknown' | 'empty';
   /**
-   * The destination it was for: whatsapp:<label>:<chat id>.
+   * How the output went to each destination, in the Routine's order.
    */
-  delivery_to?: string;
+  deliveries?: Array<RoutineDelivery>;
+};
+
+export type RoutineDelivery = {
+  /**
+   * The destination: <integration>:<label>:<chat id>.
+   */
+  to: string;
+  /**
+   * How the output went there.
+   */
+  delivery: 'delivered' | 'not_delivered' | 'unknown' | 'empty';
   /**
    * Why it was not delivered, or why it is unknown.
    */
-  delivery_error?: string;
+  error?: string;
+};
+
+export type RoutineAttachment = {
+  /**
+   * The run's key, which its launcher was given.
+   */
+  key: string;
+  /**
+   * The run's output directory, as the script saw it.
+   */
+  dir: string;
+  /**
+   * The file's name in it.
+   */
+  name?: string;
+  /**
+   * The file, at most 50 MiB.
+   */
+  file?: string;
+  /**
+   * The file's size in bytes.
+   */
+  size?: number;
+  /**
+   * Why the launcher gives no file, such as a link that leads outside the directory.
+   */
+  refusal?: string;
 };
 
 export type RoutineRunList = {
@@ -14549,6 +14595,33 @@ export type LaunchRoutineScriptResponses = {
 };
 
 export type LaunchRoutineScriptResponse = LaunchRoutineScriptResponses[keyof LaunchRoutineScriptResponses];
+
+export type AttachRoutineFileData = {
+  body: RoutineAttachment;
+  path: {
+    routine_id: string;
+  };
+  query?: never;
+  url: '/routines/{routine_id}/attachment';
+};
+
+export type AttachRoutineFileErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AttachRoutineFileError = AttachRoutineFileErrors[keyof AttachRoutineFileErrors];
+
+export type AttachRoutineFileResponses = {
+  /**
+   * Kept for the run's delivery.
+   */
+  204: void;
+};
+
+export type AttachRoutineFileResponse = AttachRoutineFileResponses[keyof AttachRoutineFileResponses];
 
 export type PauseRoutineData = {
   body?: never;

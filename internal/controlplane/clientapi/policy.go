@@ -189,7 +189,8 @@ var policies = map[string]policy{
 
 	// Routines (issue #211). Every token reads them. A Bot, with its pi's token, makes or changes one of its own
 	// from its chat and runs it once; a Routine's script's token does neither (routines.go). The launcher, with
-	// the coordinator's token, is given a run's script once. The rest is the owner's.
+	// the coordinator's token, is given a run's script once and gives the file the run left (issue #1890). The rest is
+	// the owner's.
 	"ListRoutines":           {},
 	"GetRoutine":             {},
 	"ListRoutineRuns":        {},
@@ -198,6 +199,7 @@ var policies = map[string]policy{
 	"PatchRoutine":           {scope: scopeOwner},
 	"RunRoutine":             {},
 	"LaunchRoutineScript":    {},
+	"AttachRoutineFile":      {long: true},
 	"UndoRoutine":            {scope: scopeOwner},
 	"DeleteRoutine":          {scope: scopeOwner},
 	"PauseRoutine":           {scope: scopeOwner},

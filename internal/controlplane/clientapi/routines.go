@@ -10,6 +10,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 )
 
 // Routines (issue #211): work a Bot does on a schedule. Every token reads
@@ -28,6 +29,8 @@ type Routines interface {
 	Remove(ctx context.Context, id string) error
 	// Undo undoes a Bot's last change; removed says the Routine is gone.
 	Undo(ctx context.Context, id string) (r routinestore.Routine, removed bool, err error)
+	// Attach keeps the file the launcher of a live run gives for its delivery.
+	Attach(ctx context.Context, routineID, key string, a routines.Attachment) error
 }
 
 // WithRoutines sets what runs the Routines.
@@ -43,13 +46,34 @@ func toRoutineRun(r routinestore.RoutineRun) openapi.RoutineRun {
 	out := openapi.RoutineRun{
 		Id: r.ID, RoutineId: r.RoutineID, StartedBy: openapi.RoutineRunStartedBy(r.StartedBy),
 		State: openapi.RoutineRunState(r.State), StartedAt: r.StartedAt, EndedAt: r.EndedAt, ExitCode: r.ExitCode,
-		Output: r.Output, Error: r.Error, ChatId: opt(r.ChatID), DeliveryTo: opt(r.DeliveryTo),
-		DeliveryError: opt(r.DeliveryError),
+		Output: r.Output, Error: r.Error, ChatId: opt(r.ChatID),
 	}
 
 	if r.Delivery != "" {
 		delivery := openapi.RoutineRunDelivery(r.Delivery)
 		out.Delivery = &delivery
+	}
+
+	if len(r.Deliveries) > 0 {
+		deliveries := toRoutineDeliveries(r.Deliveries)
+		out.Deliveries = &deliveries
+	}
+
+	return out
+}
+
+// toRoutineDeliveries is how a run went to each destination; a send that has not ended yet is unknown so far.
+func toRoutineDeliveries(ds []routinestore.Delivery) []openapi.RoutineDelivery {
+	out := make([]openapi.RoutineDelivery, len(ds))
+
+	for i, d := range ds {
+		out[i] = openapi.RoutineDelivery{
+			To: d.To, Delivery: openapi.RoutineDeliveryDelivery(d.Delivery), Error: opt(d.Error),
+		}
+
+		if d.Delivery == "" {
+			out[i].Delivery, out[i].Error = openapi.RoutineDeliveryDeliveryUnknown, opt("being sent")
+		}
 	}
 
 	return out
@@ -78,7 +102,18 @@ func (s *Server) routine(ctx context.Context, r routinestore.Routine) (openapi.R
 	}
 
 	if !r.Deliver.None() {
-		out.Deliver, out.DeliverApproved = opt(r.Deliver.String()), &r.DeliverApproved
+		deliver := r.Deliver.Strings()
+		out.Deliver, out.DeliverApproved = &deliver, &r.DeliverApproved
+
+		runID, _, last, err := s.svc.Routines().LastDeliveries(ctx, r.ID)
+		if err != nil {
+			return openapi.Routine{}, err
+		}
+
+		if len(last) > 0 {
+			deliveries := toRoutineDeliveries(last)
+			out.LastDeliveries, out.LastDeliveryRunId = &deliveries, &runID
+		}
 	}
 
 	runs, err := s.svc.Routines().ListRoutineRuns(ctx, r.ID, 1)
@@ -167,7 +202,7 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 		return nil, fmt.Errorf("%w: routine access is full or read", orchestration.ErrInvalid)
 	}
 
-	deliver, err := s.routineDestination(ctx, tok, b.Deliver)
+	deliver, err := s.routineDestinations(ctx, tok, b.Deliver)
 	if err != nil {
 		return nil, err
 	}
@@ -202,12 +237,12 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 	return openapi.PutRoutine200JSONResponse(shown), nil
 }
 
-// routineDestination reads the destination a request sets: only the owner's token sets one, since setting it is his
-// standing approval of what the Routine sends there (issue #1890; OpenClaw takes delivery fields from the job's
-// trusted creator, src/cron/delivery-defaults.ts L24-31). A Bot's, a coordinator's and a worker's are refused. It
-// names a Connection the owner has. nil keeps what the Routine has.
-func (s *Server) routineDestination(ctx context.Context, tok orchestration.Token, raw *string,
-) (*routinestore.Destination, error) {
+// routineDestinations reads the list of destinations a request sets: only the owner's token sets one, since setting
+// it is his standing approval of what the Routine sends to exactly that list (issue #1890; OpenClaw takes delivery
+// fields from the job's trusted creator, src/cron/delivery-defaults.ts L24-31). A Bot's, a coordinator's and a
+// worker's are refused. Each names a Connection the owner has. nil keeps what the Routine has.
+func (s *Server) routineDestinations(ctx context.Context, tok orchestration.Token, raw *[]string,
+) (*routinestore.Destinations, error) {
 	if raw == nil {
 		return nil, nil //nolint:nilnil // No destination asked is an answer: the Routine keeps its own.
 	}
@@ -216,18 +251,18 @@ func (s *Server) routineDestination(ctx context.Context, tok orchestration.Token
 		return nil, fmt.Errorf("%w: only the owner sets where a routine delivers", errForbidden)
 	}
 
-	to, err := routinestore.ParseDestination(*raw)
+	list, err := routinestore.ParseDestinations(*raw...)
 	if err != nil {
 		return nil, err
 	}
 
-	if !to.None() {
+	for _, to := range list {
 		if _, err := s.svc.ConnectionOf(ctx, to.Integration, to.Label); err != nil {
 			return nil, err
 		}
 	}
 
-	return &to, nil
+	return &list, nil
 }
 
 func (s *Server) PatchRoutine(ctx context.Context, req openapi.PatchRoutineRequestObject,
@@ -294,6 +329,48 @@ func (s *Server) LaunchRoutineScript(ctx context.Context, req openapi.LaunchRout
 		Script: launch.Script, ScriptText: launch.Text, TimeoutSeconds: int(launch.Timeout.Seconds()), Key: launch.Key,
 		Resumed: &launch.Resumed,
 	}, nil
+}
+
+// AttachRoutineFile keeps the file a script run's launcher found in the run's output directory once the script ended,
+// or why it gives none, for the run's delivery (issue #1890, row 8). Only the launcher gives it, outside the box,
+// with the coordinator's own token, as it starts the script (LaunchRoutineScript); the run is the one whose key it
+// presents.
+func (s *Server) AttachRoutineFile(ctx context.Context, req openapi.AttachRoutineFileRequestObject,
+) (openapi.AttachRoutineFileResponseObject, error) {
+	if principal(ctx).Kind != bearertoken.Coordinator {
+		return nil, fmt.Errorf("%w: only the launcher, with the coordinator's token, gives a run's file",
+			errForbidden)
+	}
+
+	if s.routines == nil {
+		return nil, errNoRoutines
+	}
+
+	b := req.Body
+	a := routines.Attachment{Dir: b.Dir, Name: val(b.Name), Size: val(b.Size), Refusal: val(b.Refusal)}
+
+	if b.File != nil {
+		a.Data, a.Size = *b.File, int64(len(*b.File))
+	}
+
+	switch {
+	case a.Refusal == "" && (a.Name == "" || a.Data == nil):
+		return nil, fmt.Errorf("%w: give the file with its name, or why there is none", orchestration.ErrInvalid)
+	case len(a.Data) > routinestore.MaxAttachmentBytes:
+		return nil, fmt.Errorf("%w: a run's file is at most %d MiB", orchestration.ErrInvalid,
+			routinestore.MaxAttachmentBytes>>20)
+	}
+
+	if err := s.routines.Attach(ctx, req.RoutineId, b.Key, a); err != nil {
+		return nil, err
+	}
+
+	// Which run was given a file, and how large, never the file.
+	s.logger.InfoContext(ctx, "a routine's run was given its file", slog.String("event", "routines.attached"),
+		slog.String("routine", req.RoutineId), slog.String("name", a.Name), slog.Int64("size", a.Size),
+		slog.String("refusal", a.Refusal))
+
+	return openapi.AttachRoutineFile204Response{}, nil
 }
 
 // DeleteRoutine removes a Routine and stops its live run.

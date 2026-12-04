@@ -10,7 +10,15 @@ import { cn } from "@/lib/utils"
 import { RoutineForm } from "./routine-form"
 import { errorText } from "@/lib/server-error"
 import { RoutineDestination } from "./parts"
-import { lastWhen, routineStatus, statusLine, capital } from "./routines-state"
+import {
+  capital,
+  deliverWords,
+  deliveryWords,
+  lastWhen,
+  missed,
+  routineStatus,
+  statusLine,
+} from "./routines-state"
 import { useRoutine, useRoutineRuns, useSwitch, useUndo } from "./use-routines"
 
 // The cards a Routine has in a chat (issue #211), adapted from OpenMausBot (Apache License 2.0, Copyright 2026
@@ -187,13 +195,17 @@ export function RunCard({
           <time dateTime={at} className="mt-0.5 block text-xs text-muted-foreground">
             {capital(lastWhen(at))}
           </time>
-          {run?.delivery_error && (
-            <p className="mt-1.5 text-[13px] wrap-anywhere text-muted-foreground">
-              {run.delivery_error}
-              {run.delivery === "unknown" && (
-                <span className="block">Look in that chat before sending it again.</span>
-              )}
-            </p>
+          {run && missed(run).length > 0 && (
+            <div className="mt-1.5 text-[13px] wrap-anywhere text-muted-foreground">
+              <ul>
+                {missed(run).map((d) => (
+                  <li key={d.to}>
+                    {deliveryWords[d.delivery].text} to {deliverWords(d.to)}: {d.error}
+                  </li>
+                ))}
+              </ul>
+              {run.delivery === "unknown" && <p>Look in that chat before sending it again.</p>}
+            </div>
           )}
           {said && (
             <p className="mt-1.5 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
@@ -208,7 +220,10 @@ export function RunCard({
               <p className="mt-2 leading-relaxed whitespace-pre-wrap">{said}</p>
             </details>
           )}
-          {paths.length > 0 && <ReplyFiles chat={run?.chat_id || chat} paths={paths} />}
+          {/* A delivered run's file was in its output directory, which went with the run (issue #1890). */}
+          {paths.length > 0 && !run?.deliveries?.length && (
+            <ReplyFiles chat={run?.chat_id || chat} paths={paths} />
+          )}
         </div>
         {run?.chat_id && (
           <Link

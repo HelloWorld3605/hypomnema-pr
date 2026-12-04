@@ -67,9 +67,10 @@ const (
 	AccessRead = "read"
 )
 
-// The delivery of a run to its Routine's destination outside Hypomnema (issue #1890), as OpenClaw records an
+// The delivery of a run to its Routine's destinations outside Hypomnema (issue #1890), as OpenClaw records an
 // announce's (docs/automation/cron-jobs/delivery.md: Delivered, Not delivered, Unknown, and an empty output whose
-// send is suppressed with deliverySuppressionReason "empty"). A run of a Routine that delivers nowhere records none.
+// send is suppressed with deliverySuppressionReason "empty"), for each destination and for the run as a whole. A run
+// of a Routine that delivers nowhere records none.
 const (
 	DeliveryDelivered    = "delivered"
 	DeliveryNotDelivered = "not_delivered"
@@ -80,14 +81,20 @@ const (
 // DeliverNone is what the owner gives to deliver nowhere.
 const DeliverNone = "none"
 
-// DeliverIntegrations are the Integrations a Routine delivers to: WhatsApp alone for now (issue #1890, "Left out":
-// Zalo, Telegram and Lark take the same field later).
-var DeliverIntegrations = []string{"whatsapp"}
+// DeliverIntegrations are the Integrations a Routine delivers to: WhatsApp (issue #1890) and Zalo (its row 7), each
+// through the owner's own account.
+var DeliverIntegrations = []string{"whatsapp", "zalo"}
 
 // MaxDeliveredText bounds what a run delivers, in characters: Hermes's WhatsApp limit
 // (gateway/platforms/whatsapp_common.py L57-58, MAX_MESSAGE_LENGTH 4096, "practical UX limit, not the ~65K protocol
 // max"). A longer output is not delivered, rather than cut or split.
 const MaxDeliveredText = 4096
+
+// MaxAttachmentBytes bounds the one file a script run delivers (issue #1890, row 8): the largest a destination
+// takes, OpenClaw's outbound cap for WhatsApp media (extensions/whatsapp/src/accounts.ts L48,
+// DEFAULT_WHATSAPP_MEDIA_MAX_MB 50) and Hypomnema's Zalo file bound (messaging/zalo/media.go, maxFileBytes 50 MiB,
+// after zaloclaw). A larger file is not given to the control plane, and its run says so.
+const MaxAttachmentBytes = 50 << 20
 
 // Destination is a chat outside Hypomnema a script Routine's output is delivered to (issue #1890), through the
 // owner's Connection named by Integration and Label: OpenClaw's delivery.channel, accountId and to
@@ -125,9 +132,11 @@ func ParseDestination(s string) (Destination, error) {
 		return Destination{}, fmt.Errorf("%w: a routine delivers to %s:<label>:<chat id>, or none",
 			storeerr.ErrInvalid, strings.Join(DeliverIntegrations, ", "))
 	case d.Label == "" || d.Chat == "" || len(d.Label) > 64 || len(d.Chat) > 128 ||
-		strings.ContainsFunc(d.Label+d.Chat, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }):
+		strings.ContainsFunc(d.Label+d.Chat, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || r == ','
+		}):
 		return Destination{}, fmt.Errorf("%w: a destination is <integration>:<label>:<chat id>, such as "+
-			"whatsapp:main:120363000000000000@g.us", storeerr.ErrInvalid)
+			"whatsapp:main:120363000000000000@g.us or zalo:main:<group id>", storeerr.ErrInvalid)
 	}
 
 	return d, nil
@@ -143,6 +152,158 @@ func destinationOf(s string) Destination {
 	label, chat, _ := strings.Cut(rest, ":")
 
 	return Destination{Integration: integration, Label: label, Chat: chat}
+}
+
+// Destinations is a Routine's list of destinations, in the owner's order (issue #1890, row 6): Hermes's deliver,
+// which names several targets, each resolved and sent to (cron/scheduler_delivery.py, _resolve_delivery_targets).
+// Empty is none.
+type Destinations []Destination
+
+// None says the Routine delivers nowhere outside.
+func (l Destinations) None() bool { return len(l) == 0 }
+
+// String is the list as it is kept and as the owner writes it, the destinations joined by commas; empty for none.
+func (l Destinations) String() string {
+	out := make([]string, len(l))
+	for i, d := range l {
+		out[i] = d.String()
+	}
+
+	return strings.Join(out, ",")
+}
+
+// Strings is each destination as the owner writes it.
+func (l Destinations) Strings() []string {
+	out := make([]string, len(l))
+	for i, d := range l {
+		out[i] = d.String()
+	}
+
+	return out
+}
+
+// ParseDestinations reads the owner's list: each item one destination or several joined by commas, as a repeated
+// --deliver flag and a comma-separated one give it. "none" alone, or nothing, is none. A destination named twice is
+// kept once, at its first place, as Hermes dedups its targets by platform and chat
+// (cron/scheduler_delivery.py, _resolve_delivery_targets).
+func ParseDestinations(items ...string) (Destinations, error) {
+	var parts []string
+
+	for _, item := range items {
+		for part := range strings.SplitSeq(item, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				parts = append(parts, part)
+			}
+		}
+	}
+
+	if len(parts) == 1 && parts[0] == DeliverNone {
+		return Destinations{}, nil
+	}
+
+	out := Destinations{}
+
+	for _, part := range parts {
+		if part == DeliverNone {
+			return nil, fmt.Errorf("%w: none stands alone: it stops a routine delivering anywhere",
+				storeerr.ErrInvalid)
+		}
+
+		d, err := ParseDestination(part)
+		if err != nil {
+			return nil, err
+		}
+
+		if !slices.ContainsFunc(out, func(o Destination) bool {
+			return o.Integration == d.Integration && o.Chat == d.Chat
+		}) {
+			out = append(out, d)
+		}
+	}
+
+	return out, nil
+}
+
+// destinationsOf splits a list that was checked when it was kept.
+func destinationsOf(s string) Destinations {
+	out := Destinations{}
+
+	for part := range strings.SplitSeq(s, ",") {
+		if part != "" {
+			out = append(out, destinationOf(part))
+		}
+	}
+
+	return out
+}
+
+// Delivery is how a run's output went to one destination: To as the owner wrote it, and Delivery, which is empty
+// while its send has not ended, with the error of one not delivered or unknown.
+type Delivery struct {
+	To       string `json:"to"`
+	Delivery string `json:"delivery"`
+	Error    string `json:"error,omitempty"`
+}
+
+// DeliveryOfAll is a run's delivery as a whole, from each destination's: not delivered when one was not, so that a
+// destination that failed counts as a failed run as the one destination did; else unknown when one may or may not
+// have been, which is neither a failure nor a recovery (OpenClaw, delivery.md); else delivered when one was; else
+// empty. A send that never ended (a restart) is unknown.
+func DeliveryOfAll(ds []Delivery) string {
+	if len(ds) == 0 {
+		return ""
+	}
+
+	has := func(state string) bool {
+		return slices.ContainsFunc(ds, func(d Delivery) bool { return d.Delivery == state })
+	}
+
+	switch {
+	case has(DeliveryNotDelivered):
+		return DeliveryNotDelivered
+	case has(DeliveryUnknown) || has(""):
+		return DeliveryUnknown
+	case has(DeliveryDelivered):
+		return DeliveryDelivered
+	}
+
+	return DeliveryEmpty
+}
+
+// DeliveryFailure says why the destinations that were not delivered, or whose delivery is unknown, were not, one
+// "to: why" each, joined by "; ".
+func DeliveryFailure(ds []Delivery) string {
+	var out []string
+
+	for _, d := range ds {
+		if d.Delivery == DeliveryNotDelivered || d.Delivery == DeliveryUnknown {
+			out = append(out, d.To+": "+d.Error)
+		}
+	}
+
+	return strings.Join(out, "; ")
+}
+
+func deliveriesJSON(ds []Delivery) (string, error) {
+	if len(ds) == 0 {
+		return "", nil
+	}
+
+	raw, err := json.Marshal(ds)
+	if err != nil {
+		return "", fmt.Errorf("keeping a run's deliveries: %w", err)
+	}
+
+	return string(raw), nil
+}
+
+func deliveriesOf(raw string) []Delivery {
+	var out []Delivery
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &out)
+	}
+
+	return out
 }
 
 // DeliverableText is what a run's output delivers: the output trimmed, or why it is not delivered. Empty text with
@@ -285,11 +446,11 @@ type Routine struct {
 	// when Announce is set.
 	ChatID   string
 	Announce bool
-	// Deliver is where a script Routine's output goes outside Hypomnema, the owner's choice (issue #1890); a
+	// Deliver is where a script Routine's output goes outside Hypomnema, the owner's list (issue #1890); a
 	// delivered output is not told in ChatID too (OpenClaw, docs/automation/cron-jobs/delivery.md L44).
 	// DeliverApproved says the owner's approval of it holds: he set it at the Routine's revision, and nothing it
 	// runs, or when, changed since (as a RoutineGrant).
-	Deliver         Destination
+	Deliver         Destinations
 	DeliverApproved bool
 	// NextRunAt is nil for a Routine that does not run.
 	NextRunAt *time.Time
@@ -336,12 +497,11 @@ type RoutineRun struct {
 	// ResumesRunID is the run a restart of the control plane cut that this run catches up, and is told of (issue
 	// #1170); empty for any other run.
 	ResumesRunID string
-	// Delivery is how the run's output went to its Routine's destination (DeliveryDelivered and the others), to
-	// DeliveryTo, with the error of one not delivered or unknown. A live run's DeliveryTo is set before the
+	// Delivery is how the run's output went to its Routine's destinations as a whole (DeliveryDelivered and the
+	// others, DeliveryOfAll), and Deliveries how it went to each. A live run's Deliveries are kept before the sends
 	// send starts so that restart recovery can recognize an unconfirmed send.
-	Delivery      string
-	DeliveryTo    string
-	DeliveryError string
+	Delivery   string
+	Deliveries []Delivery
 }
 
 // RoutineSpec is what a Routine is made or changed with.
@@ -361,9 +521,9 @@ type RoutineSpec struct {
 	Summary        string      `json:"summary,omitempty"`
 	ChatID         string      `json:"chat_id,omitempty"`
 	Announce       bool        `json:"announce"`
-	// Deliver is a new destination, the owner's alone; nil keeps the one the Routine has, as a Bot's change and an
-	// undo do. It is never in an undo's record.
-	Deliver *Destination `json:"-"`
+	// Deliver is a new list of destinations, the owner's alone; nil keeps the one the Routine has, as a Bot's change
+	// and an undo do. It is never in an undo's record.
+	Deliver *Destinations `json:"-"`
 }
 
 // RoutineAuthor is who makes or changes a Routine.
@@ -412,12 +572,11 @@ type RunResult struct {
 	// Interrupted says the run was ended by a restart of the control plane:
 	// it is recorded as failed and is no failure of the Routine.
 	Interrupted bool
-	// Delivery, DeliveryTo and DeliveryError record how a succeeded run's output went to its Routine's destination
-	// (issue #1890). Not delivered counts as a failure of the Routine, as a failed run does; unknown is neither a
+	// Delivery and Deliveries record how a succeeded run's output went to its Routine's destinations, as a whole
+	// (DeliveryOfAll) and to each (issue #1890). Not delivered counts as a failure of the Routine, as a failed run does; unknown is neither a
 	// failure nor a recovery (OpenClaw, delivery.md: "unknown delivery outcomes do not establish recovery").
-	Delivery      string
-	DeliveryTo    string
-	DeliveryError string
+	Delivery   string
+	Deliveries []Delivery
 }
 
 // Settled is what a run's end did to its Routine.
@@ -509,7 +668,7 @@ func routineFromRow(r store.Routine) Routine {
 		Failures: int(r.Failures), Skipped: int(r.Skipped), LastSkippedAt: storeutil.OptionalMillis(r.LastSkippedAt),
 		CreatedBy: r.CreatedBy, CanUndo: undoOf(r) != nil, ResumeRunID: r.ResumeRunID.String,
 		CreatedAt: storeutil.Millis(r.CreatedAt), UpdatedAt: storeutil.Millis(r.UpdatedAt),
-		Deliver: destinationOf(r.Deliver), DeliverApproved: r.Deliver != "" && r.DeliverRevision == r.Revision,
+		Deliver: destinationsOf(r.Deliver), DeliverApproved: r.Deliver != "" && r.DeliverRevision == r.Revision,
 	}
 }
 
@@ -544,7 +703,7 @@ func routineRunFromRow(r store.RoutineRun) RoutineRun {
 		Output: r.Output, Error: r.Error, ChatID: r.ChatID.String, Access: r.Access,
 		Prompt: r.Prompt, Script: r.Script, ScriptText: r.ScriptText, BuiltinCheck: r.BuiltinCheck,
 		Timeout: time.Duration(r.TimeoutSeconds) * time.Second, ResumesRunID: r.ResumesRunID.String,
-		Delivery: r.Delivery, DeliveryTo: r.DeliveryTo, DeliveryError: r.DeliveryError,
+		Delivery: r.Delivery, Deliveries: deliveriesOf(r.Deliveries),
 	}
 
 	if r.ExitCode.Valid {
@@ -839,7 +998,7 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 				n.Access = AccessFull
 			}
 
-			if err := deliversScript(n, Destination{}); err != nil {
+			if err := deliversScript(n, nil); err != nil {
 				return err
 			}
 
@@ -861,7 +1020,7 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 			}
 		}
 
-		if err := deliversScript(n, destinationOf(row.Deliver)); err != nil {
+		if err := deliversScript(n, destinationsOf(row.Deliver)); err != nil {
 			return err
 		}
 
@@ -901,8 +1060,8 @@ func (s *Store) SetRoutineAccess(ctx context.Context, id, access string) (Routin
 
 // deliversScript refuses a destination outside Hypomnema for a Routine that is not a script alone: only what a
 // script printed is delivered, never words a model wrote (issue #1890; OpenClaw's command and script jobs announce
-// their output). had is the destination the Routine has, which a spec without one keeps.
-func deliversScript(n RoutineSpec, had Destination) error {
+// their output). had is the list the Routine has, which a spec without one keeps.
+func deliversScript(n RoutineSpec, had Destinations) error {
 	to := had
 	if n.Deliver != nil {
 		to = *n.Deliver
@@ -993,8 +1152,8 @@ func insertRoutine(ctx context.Context, q *store.Queries, now int64, id string, 
 	})
 }
 
-// deliverOf is a spec's destination as it is kept; none when it names none.
-func deliverOf(d *Destination) string {
+// deliverOf is a spec's list as it is kept; none when it names none.
+func deliverOf(d *Destinations) string {
 	if d == nil {
 		return ""
 	}
@@ -1038,8 +1197,9 @@ func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 		}
 	}
 
-	// The owner's destination is his approval of the Routine as it is after this change. A change without one keeps
-	// the destination and the revision it was approved at: a new revision leaves that approval stale (issue #1890).
+	// The owner's list is his approval of the Routine as it is after this change, and of exactly that list. A change
+	// without one keeps the list and the revision it was approved at: a new revision leaves that approval stale
+	// (issue #1890).
 	if n.Deliver != nil {
 		p.Deliver, p.DeliverRevision = n.Deliver.String(), p.Revision
 		if n.Deliver.None() {
@@ -1552,31 +1712,81 @@ func CheckRunResult(r RunResult) error {
 	return nil
 }
 
-// BeginDelivery records the script's result before sending and checks that the approved route still matches.
-// Recovery settles a send with no recorded receipt as unknown, as Hermes does for a claimed send
+// BeginDelivery records the script's result and the sends it is about to make, result.Deliveries with no outcome
+// yet, before any reaches its service, while deliver, the list the run read, is still the one the owner approved for
+// the Routine at approvedRevision: a list changed since in any way (a destination added, removed or moved) refuses
+// it. A restart then reads a send that has no outcome as unknown, as Hermes recovers a claimed send
 // (cron/delivery_queue.py).
-func (s *Store) BeginDelivery(ctx context.Context, runID string, approvedRevision int, result RunResult) error {
+func (s *Store) BeginDelivery(ctx context.Context, runID string, approvedRevision int, deliver Destinations,
+	result RunResult,
+) error {
+	deliveries, err := deliveriesJSON(result.Deliveries)
+	if err != nil {
+		return err
+	}
+
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
 		n, err := q.BeginRoutineDelivery(ctx, store.BeginRoutineDeliveryParams{
-			ID: runID, ApprovedRevision: int64(approvedRevision),
-			DeliveryTo: result.DeliveryTo, Output: KeptOutput(result.Output), ExitCode: nullCode(result.ExitCode),
+			ID: runID, ApprovedRevision: int64(approvedRevision), Deliver: deliver.String(), Deliveries: deliveries,
+			Output: KeptOutput(result.Output), ExitCode: nullCode(result.ExitCode),
 		})
 		if err != nil {
 			return fmt.Errorf("recording the delivery attempt: %w", err)
 		}
 
 		if n != 1 {
-			return fmt.Errorf("%w: the run or approved destination changed before delivery", storeerr.ErrConflict)
+			return fmt.Errorf("%w: the run, or the destinations the owner approved, changed before delivery",
+				storeerr.ErrConflict)
 		}
 
 		return nil
 	})
 }
 
+// RecordDeliveries keeps the outcome of each send of a live run so far.
+func (s *Store) RecordDeliveries(ctx context.Context, runID string, ds []Delivery) error {
+	deliveries, err := deliveriesJSON(ds)
+	if err != nil {
+		return err
+	}
+
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		if _, err := q.RecordRoutineDeliveries(ctx, store.RecordRoutineDeliveriesParams{
+			ID: runID, Deliveries: deliveries,
+		}); err != nil {
+			return fmt.Errorf("recording run %s's deliveries: %w", runID, err)
+		}
+
+		return nil
+	})
+}
+
+// LastDeliveries is each destination's last outcome: the deliveries of the newest ended run of the Routine that
+// delivered or tried to, with that run's id and start; none when no run has.
+func (s *Store) LastDeliveries(ctx context.Context, routineID string) (runID string, at time.Time, ds []Delivery,
+	err error,
+) {
+	row, err := s.read().LastRoutineDeliveries(ctx, routineID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", time.Time{}, nil, nil
+	}
+
+	if err != nil {
+		return "", time.Time{}, nil, fmt.Errorf("reading routine %s's last deliveries: %w", routineID, err)
+	}
+
+	return row.ID, storeutil.Millis(row.StartedAt), deliveriesOf(row.Deliveries), nil
+}
+
 // EndRunTx ends a run with the caller's queries. A run ends once: ending it
 // again is a conflict. The caller then refuses what the run still asked the
 // owner and applies the end to the Routine with SettleRunTx.
 func EndRunTx(ctx context.Context, q *store.Queries, now int64, runID string, r RunResult) error {
+	deliveries, err := deliveriesJSON(r.Deliveries)
+	if err != nil {
+		return err
+	}
+
 	if _, err := q.GetRoutineRun(ctx, runID); err != nil {
 		return storeutil.NotFound(err, "routine run", runID)
 	}
@@ -1584,7 +1794,7 @@ func EndRunTx(ctx context.Context, q *store.Queries, now int64, runID string, r 
 	n, err := q.FinishRoutineRun(ctx, store.FinishRoutineRunParams{
 		ID: runID, State: string(r.State), Now: sql.NullInt64{Int64: now, Valid: true},
 		ExitCode: nullCode(r.ExitCode), Output: KeptOutput(r.Output), Error: r.Error,
-		Delivery: r.Delivery, DeliveryTo: r.DeliveryTo, DeliveryError: r.DeliveryError,
+		Delivery: r.Delivery, Deliveries: deliveries,
 	})
 	if err != nil {
 		return fmt.Errorf("ending run %s: %w", runID, err)
@@ -1692,7 +1902,7 @@ func settleRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 		if p.Failures >= RoutinePauseAfter && on {
 			p.State, p.NextRunAt, out.Paused = string(RoutinePaused), sql.NullInt64{}, true
 			p.PausedReason = fmt.Sprintf("paused after %d failed runs in a row; the last: %s", p.Failures,
-				firstLine(cmp.Or(r.Error, r.DeliveryError)))
+				firstLine(cmp.Or(r.Error, DeliveryFailure(r.Deliveries))))
 		}
 	}
 
@@ -1786,6 +1996,21 @@ func (s *Store) RevokeRoutineGrant(ctx context.Context, routineID, integration, 
 	}
 
 	return nil
+}
+
+// LiveRunOfKey is the live run of the Routine whose launcher was given key: what that launcher gives for the run is
+// the run's. A key of no live run of the Routine is not found.
+func (s *Store) LiveRunOfKey(ctx context.Context, routineID, key string) (string, error) {
+	routine, run, err := askerRun(s.read().LiveRoutineRunOfKey(ctx, nullString(bearertoken.Hash(key))))
+	if err != nil {
+		return "", err
+	}
+
+	if key == "" || run == "" || routine != routineID {
+		return "", fmt.Errorf("%w: routine %s has no live run with that key", storeerr.ErrNotFound, routineID)
+	}
+
+	return run, nil
 }
 
 // RunOfKeyHashTx identifies the live Routine run whose launcher claimed the key.

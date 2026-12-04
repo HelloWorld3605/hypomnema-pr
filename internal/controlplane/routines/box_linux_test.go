@@ -105,6 +105,16 @@ if [ "$1 $2 $3" = "bots show `+orchestration.DefaultBotID+`" ]; then
 ' "$3"
   exit 0
 fi
+if [ "$1 $2 $4 $6" = "routines attach --run-file --from" ]; then
+  {
+    echo "routine=$3"
+    echo "key=$(cat "$5")"
+    echo "from=$7"
+    for f in "$7"/*; do echo "file=$(basename "$f"):$(cat "$f")"; done
+  } > '`+filepath.Join(root, "attached")+`'
+  echo "said nothing to the run's output"
+  exit 0
+fi
 [ "$1 $2 $4 $6" = "routines script --bot --into" ] || exit 9
 dir=$7
 mkdir -p "$dir"
@@ -354,4 +364,44 @@ func TestARoutinesScriptDoesNotRunWithoutItsTokenOrItsBox(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, stderr, "bubblewrap is not installed")
 	assert.Empty(t, seen["ran"], "the script did not run outside a box")
+}
+
+// Scenario (issue #1890, row 8): a script leaves the one file its run delivers in the run's output directory, named
+// to it by HYPOMNEMA_ROUTINE_OUTPUT, which it writes in its box while the rest of the run's folder stays read-only.
+// Once it succeeded, the launcher gives that directory to `hypomnema routines attach` with the run's key, outside
+// the box, and nothing that command says reaches the script's output. A script that fails gives no file.
+func TestARoutinesScriptLeavesItsFileInTheRunsOutputDirectory(t *testing.T) {
+	t.Parallel()
+	needBox(t)
+
+	script := `#!/bin/sh
+echo "Hôm qua: 12 đơn" > "$HYPOMNEMA_ROUTINE_OUTPUT/report.csv"
+if (echo x > "$HYPOMNEMA_ROUTINE_OUTPUT/../beside") 2> /dev/null; then echo run=writable; else echo run=read-only; fi
+echo "out=$HYPOMNEMA_ROUTINE_OUTPUT"
+echo "MEDIA:report.csv"
+exit ${FAIL:-0}
+`
+
+	w := newBoxWorld(t, bwrapPath, script)
+
+	cmd := w.command(t)
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	require.NoError(t, held(t, cmd, "hyp_bot_v1_run\n"), errOut.String())
+
+	dir := filepath.Join(w.home, "run", boxRoutine, "out")
+	assert.Contains(t, out.String(), "run=read-only", "only the output directory is the script's to write")
+	assert.Contains(t, out.String(), "out="+dir)
+	assert.NotContains(t, out.String(), "said nothing", "the attach command's words are not the run's output")
+
+	attached, err := os.ReadFile(filepath.Join(w.root, "attached")) //nolint:gosec // A path of the test's own.
+	require.NoError(t, err)
+	assert.Equal(t, "routine="+boxRoutine+"\nkey=key-of-"+boxRoutine+"-for-"+orchestration.DefaultBotID+
+		"\nfrom="+dir+"\nfile=report.csv:Hôm qua: 12 đơn\n", string(attached))
+	assert.NoDirExists(t, filepath.Join(w.home, "run", boxRoutine), "the run's folder and its file are gone")
+
+	failed := newBoxWorld(t, bwrapPath, strings.Replace(script, "${FAIL:-0}", "4", 1))
+	_, stderr, err := failed.run(t, "hyp_bot_v1_run\n")
+	require.Error(t, err, stderr)
+	assert.NoFileExists(t, filepath.Join(failed.root, "attached"), "a script that failed delivers nothing")
 }

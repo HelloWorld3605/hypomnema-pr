@@ -25,6 +25,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -75,7 +76,10 @@ type Store interface {
 // Routines is what the runner keeps of the Routines alone
 // (orchestration.Service.Routines(), issue #404).
 type Routines interface {
-	BeginDelivery(ctx context.Context, runID string, approvedRevision int, result routinestore.RunResult) error
+	BeginDelivery(ctx context.Context, runID string, approvedRevision int, deliver routinestore.Destinations,
+		result routinestore.RunResult) error
+	RecordDeliveries(ctx context.Context, runID string, ds []routinestore.Delivery) error
+	LiveRunOfKey(ctx context.Context, routineID, key string) (string, error)
 	GetRoutine(ctx context.Context, id string) (routinestore.Routine, error)
 	DeleteRoutine(ctx context.Context, id string) (*routinestore.RoutineRun, error)
 	UndoRoutine(ctx context.Context, id string) (routinestore.Routine, bool, *routinestore.RoutineRun, error)
@@ -100,11 +104,13 @@ type Owner interface {
 	TellOwner(ctx context.Context, bot, chatID, title, text string)
 }
 
-// Deliverer sends a script run's output to its Routine's destination outside Hypomnema (issue #1890). An error that
+// Deliverer sends a script run's output, and the file it names, to one of its Routine's destinations outside
+// Hypomnema (issue #1890). An error that
 // is a *serviceproxy.RefusedError, or any other, records the run not delivered; one that wraps messaging.ErrMaybeSent
 // records it unknown.
 type Deliverer interface {
-	Deliver(ctx context.Context, routine routinestore.Routine, runID, text string) error
+	Deliver(ctx context.Context, routine routinestore.Routine, to routinestore.Destination, runID, text string,
+		file *Attachment) error
 }
 
 // Exec runs a command until it ends, or until ctx ends, which stops it,
@@ -168,7 +174,10 @@ type Runner struct {
 	// scripts are the runs whose script is running now, by run id, each with
 	// what stops it.
 	scripts map[string]context.CancelFunc
-	wg      sync.WaitGroup
+	// attachments are the files the launchers of live runs gave, by run id (Attach), each taken when its run is
+	// delivered or ends.
+	attachments map[string]Attachment
+	wg          sync.WaitGroup
 }
 
 // New returns a Runner; Run starts it.
@@ -189,7 +198,10 @@ func New(store Store, routines Routines, cfg Config) *Runner {
 		cfg.After = time.After
 	}
 
-	return &Runner{store: store, routines: routines, cfg: cfg, scripts: map[string]context.CancelFunc{}}
+	return &Runner{
+		store: store, routines: routines, cfg: cfg, scripts: map[string]context.CancelFunc{},
+		attachments: map[string]Attachment{},
+	}
 }
 
 // run is the real Exec. The launcher is not signaled: it runs as another
@@ -321,11 +333,19 @@ func (r *Runner) Interrupted(ctx context.Context) {
 	}
 
 	for _, l := range live {
-		if l.Run.DeliveryTo != "" {
+		if len(l.Run.Deliveries) > 0 {
+			// The script ended and its sends began: each that has no outcome may or may not have reached its chat.
+			ds := slices.Clone(l.Run.Deliveries)
+			for i := range ds {
+				if ds[i].Delivery == "" {
+					ds[i].Delivery = routinestore.DeliveryUnknown
+					ds[i].Error = "the control plane restarted before the delivery outcome was recorded"
+				}
+			}
+
 			r.finish(ctx, l.Run.ID, routinestore.RunResult{
 				State: routinestore.RunSucceeded, ExitCode: l.Run.ExitCode, Output: l.Run.Output,
-				Delivery: routinestore.DeliveryUnknown, DeliveryTo: l.Run.DeliveryTo,
-				DeliveryError: "the control plane restarted before the delivery outcome was recorded",
+				Delivery: routinestore.DeliveryOfAll(ds), Deliveries: ds,
 			})
 
 			continue
@@ -571,6 +591,8 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 
 	argv := append(append([]string{}, r.cfg.Command...), s.Routine.Bot, s.Routine.ID)
 	output, code, err := r.cfg.Exec(ctx, argv, token)
+	// The launcher gives the file the script left before it ends (Attach).
+	upload := r.takeAttachment(s.Run.ID)
 
 	result := routinestore.RunResult{State: routinestore.RunSucceeded, ExitCode: &code, Output: output}
 
@@ -599,17 +621,21 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 	}
 
 	// A check that woke nobody ends here, succeeded, with what it printed kept on the run and told nowhere (finish).
-	r.finish(record, s.Run.ID, r.deliver(record, s, result))
+	r.finish(record, s.Run.ID, r.deliver(record, s, result, upload))
 }
 
-// deliver sends what a script Routine's run printed to the Routine's destination outside Hypomnema, when it has one,
-// and records how that went on the result (issue #1890, after OpenClaw's announce of a script job's output,
-// docs/automation/cron-jobs/delivery.md). Only a script Routine's succeeded run is delivered: a prompt Routine's
-// words are a model's, and its check prints for its Bot. The destination is the Routine's as it is now; the owner's
-// approval of it holds for the Routine as he set it, so a run of a script changed since, or a Routine changed since,
-// is not delivered and says why. An empty output sends nothing; a send the service proxy refuses, the owner's never
-// among them, is not delivered; one whose answer was lost is unknown.
+// deliver sends what a script Routine's run printed to each of the Routine's destinations outside Hypomnema, when it
+// has any, and records how that went on the result, for each destination and as a whole (issue #1890, after
+// OpenClaw's announce of a script job's output, docs/automation/cron-jobs/delivery.md, and Hermes's several targets,
+// cron/scheduler_delivery.py, each sent to and reported on its own). Only a script Routine's succeeded run is
+// delivered: a prompt Routine's words are a model's, and its check prints for its Bot. The destinations are the
+// Routine's as they are now; the owner's approval of them holds for the Routine as he set it and for exactly that
+// list, so a run of a script changed since, or of a Routine changed since, delivers nowhere and says why for each.
+// An output with nothing in it sends nothing; a file the output names (MEDIA:<path>) goes with the text; a send the
+// service proxy refuses, the owner's never among them, is not delivered; one whose answer was lost is unknown. One
+// destination that fails does not stop the others.
 func (r *Runner) deliver(ctx context.Context, s routinestore.StartedRun, result routinestore.RunResult,
+	upload *Attachment,
 ) routinestore.RunResult {
 	if result.State != routinestore.RunSucceeded || s.Run.Prompt != "" {
 		return result
@@ -621,8 +647,14 @@ func (r *Runner) deliver(ctx context.Context, s routinestore.StartedRun, result 
 		return result
 	}
 
-	result.DeliveryTo = now.Deliver.String()
-	text, refusal := routinestore.DeliverableText(result.Output)
+	said, paths := splitMedia(result.Output)
+	text, refusal := routinestore.DeliverableText(said)
+	file, fileRefused := attached(paths, upload)
+
+	result.Deliveries = make([]routinestore.Delivery, len(now.Deliver))
+	for i, to := range now.Deliver {
+		result.Deliveries[i].To = to.String()
+	}
 
 	switch {
 	case !now.DeliverApproved || now.Kind != routinestore.RoutineScript || now.Script != s.Run.Script ||
@@ -631,34 +663,90 @@ func (r *Runner) deliver(ctx context.Context, s routinestore.StartedRun, result 
 			"`hypomnema routines set %s --bot %s --deliver %s`, or stops it with --deliver none", now.Name, now.Bot,
 			now.Deliver)
 	case refusal != "":
-	case text == "":
-		result.Delivery = routinestore.DeliveryEmpty
-
-		return result
+	case fileRefused != "":
+		refusal = fileRefused
+	case text == "" && file == nil:
+		return settleAll(result, routinestore.DeliveryEmpty, "")
 	case r.cfg.Deliver == nil:
 		refusal = "this control plane delivers nothing outside Hypomnema"
 	}
 
 	if refusal != "" {
-		result.Delivery, result.DeliveryError = routinestore.DeliveryNotDelivered, refusal
-
-		return result
+		return settleAll(result, routinestore.DeliveryNotDelivered, refusal)
 	}
 
-	if err := r.routines.BeginDelivery(ctx, s.Run.ID, now.Revision, result); err != nil {
-		result.Delivery, result.DeliveryError = routinestore.DeliveryNotDelivered, err.Error()
-
-		return result
+	if err := r.routines.BeginDelivery(ctx, s.Run.ID, now.Revision, now.Deliver, result); err != nil {
+		return settleAll(result, routinestore.DeliveryNotDelivered, err.Error())
 	}
 
-	sending, cancel := context.WithTimeout(ctx, deliverTimeout)
-	defer cancel()
+	for i, to := range now.Deliver {
+		d := &result.Deliveries[i]
 
-	result.Delivery, result.DeliveryError = deliveryOf(r.cfg.Deliver.Deliver(sending, now, s.Run.ID, text))
+		if why := fileRefusal(to, file); why != "" {
+			d.Delivery, d.Error = routinestore.DeliveryNotDelivered, why
+		} else {
+			sending, cancel := context.WithTimeout(ctx, deliverTimeout)
+			d.Delivery, d.Error = deliveryOf(r.cfg.Deliver.Deliver(sending, now, to, s.Run.ID, text, file))
+			cancel()
+		}
 
-	r.cfg.Logger.InfoContext(ctx, "a routine's delivery ended", slog.String("event", "routines.delivery_ended"),
-		slog.String("routine", now.ID), slog.String("run", s.Run.ID), slog.String("to", result.DeliveryTo),
-		slog.String("delivery", result.Delivery), slog.String("error", result.DeliveryError))
+		r.cfg.Logger.InfoContext(ctx, "a routine's delivery ended", slog.String("event", "routines.delivery_ended"),
+			slog.String("routine", now.ID), slog.String("run", s.Run.ID), slog.String("to", d.To),
+			slog.String("delivery", d.Delivery), slog.String("error", d.Error))
+
+		if err := r.routines.RecordDeliveries(ctx, s.Run.ID, result.Deliveries); err != nil {
+			r.failed(ctx, "recording a routine's delivery", s.Run.ID, err)
+		}
+	}
+
+	result.Delivery = routinestore.DeliveryOfAll(result.Deliveries)
+
+	return result
+}
+
+// Attach keeps the file the launcher of a Routine's live run found in the run's output directory once its script
+// ended, or why it gave none (issue #1890, row 8), for the run's delivery; key is the run's, which the launcher was
+// given. A run takes one: a second is refused.
+func (r *Runner) Attach(ctx context.Context, routineID, key string, a Attachment) error {
+	runID, err := r.routines.LiveRunOfKey(ctx, routineID, key)
+	if err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, ok := r.attachments[runID]; ok {
+		return fmt.Errorf("%w: run %s was given its file already; a run delivers one", orchestration.ErrConflict, runID)
+	}
+
+	r.attachments[runID] = a
+
+	return nil
+}
+
+// takeAttachment is the file a run's launcher gave, nil when it gave none, which is no longer kept.
+func (r *Runner) takeAttachment(runID string) *Attachment {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	a, ok := r.attachments[runID]
+	if !ok {
+		return nil
+	}
+
+	delete(r.attachments, runID)
+
+	return &a
+}
+
+// settleAll gives every destination of a run the same outcome.
+func settleAll(result routinestore.RunResult, delivery, why string) routinestore.RunResult {
+	for i := range result.Deliveries {
+		result.Deliveries[i].Delivery, result.Deliveries[i].Error = delivery, why
+	}
+
+	result.Delivery = routinestore.DeliveryOfAll(result.Deliveries)
 
 	return result
 }
@@ -874,6 +962,9 @@ func (r *Runner) lastWord(ctx context.Context, chatID string) (answer, failure s
 
 // finish ends a run and tells whoever its end concerns.
 func (r *Runner) finish(ctx context.Context, runID string, result routinestore.RunResult) {
+	// A file given for a run that was not delivered is not kept past its end.
+	r.takeAttachment(runID)
+
 	settled, err := r.store.FinishRoutineRun(ctx, runID, result)
 	if err != nil {
 		// A run of a Routine that was removed meanwhile ends into nothing.
@@ -908,13 +999,13 @@ func (r *Runner) finish(ctx context.Context, runID string, result routinestore.R
 	switch {
 	case run.Delivery == routinestore.DeliveryNotDelivered:
 		r.tellOwner(ctx, routine, "A routine's output was not delivered", fmt.Sprintf("Routine %q ran (%s), but what "+
-			"it printed was not delivered to %s: %s\n\n%s", routine.Name, run.ID, run.DeliveryTo, run.DeliveryError, out),
-			run.ID)
+			"it printed was not delivered to each of its destinations:\n%s\n\n%s", routine.Name, run.ID,
+			deliveryLines(run.Deliveries), out), run.ID)
 	case run.Delivery == routinestore.DeliveryUnknown:
 		r.tellOwner(ctx, routine, "A routine's delivery is unknown", fmt.Sprintf("Routine %q ran (%s); whether what "+
-			"it printed reached %s is unknown: %s. Look in that chat before sending it again.\n\n%s", routine.Name,
-			run.ID, run.DeliveryTo, run.DeliveryError, out), run.ID)
-	case run.DeliveryTo != "":
+			"it printed reached each of its destinations is unknown:\n%s\nLook in that chat before sending it "+
+			"again.\n\n%s", routine.Name, run.ID, deliveryLines(run.Deliveries), out), run.ID)
+	case len(run.Deliveries) > 0:
 	case run.State == routinestore.RunSucceeded && routine.Announce && out != "" && !quiet:
 		r.tell(ctx, routine.ChatID, fmt.Sprintf("Routine %q ran (%s):\n\n%s", routine.Name, run.ID, out),
 			routine.ID, run.ID)
@@ -929,8 +1020,22 @@ func (r *Runner) finish(ctx context.Context, runID string, result routinestore.R
 	case settled.Alert:
 		r.alert(ctx, routine, "A routine keeps failing", fmt.Sprintf("Routine %q of %s failed %d times in a row. "+
 			"The last: %s\n\nRead it with `hypomnema routines show %s`.", routine.Name, r.botName(ctx, routine.Bot),
-			routine.Failures, cmp.Or(run.Error, run.DeliveryError), routine.ID))
+			routine.Failures, cmp.Or(run.Error, routinestore.DeliveryFailure(run.Deliveries)), routine.ID))
 	}
+}
+
+// deliveryLines says how a run went to each destination, one line each.
+func deliveryLines(ds []routinestore.Delivery) string {
+	lines := make([]string, len(ds))
+
+	for i, d := range ds {
+		lines[i] = "- " + d.To + ": " + strings.ReplaceAll(d.Delivery, "_", " ")
+		if d.Error != "" {
+			lines[i] += ": " + d.Error
+		}
+	}
+
+	return strings.Join(lines, "\n")
 }
 
 // botName is what the owner is told a Bot is called: its name, read when told since it may change (issue #466),

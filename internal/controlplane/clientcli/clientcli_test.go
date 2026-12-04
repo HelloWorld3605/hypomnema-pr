@@ -45,6 +45,8 @@ type world struct {
 	coordinatorSecret string
 	// messageReads counts the pages of chat messages the CLI read.
 	messageReads *atomic.Int64
+	// runner stands in for the runner of the Routines, in a world that has one.
+	runner *startsRuns
 }
 
 const testChatCoordinator = "cli-chat-coordinator"

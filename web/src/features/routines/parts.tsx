@@ -66,12 +66,12 @@ export function FixButton({
   )
 }
 
-export function RoutineDestination({ to, className }: { to?: string; className?: string }) {
-  if (!to) return null
+export function RoutineDestination({ to, className }: { to?: string[]; className?: string }) {
+  if (!to?.length) return null
 
   return (
     <span className={cn("block wrap-anywhere text-muted-foreground", className)}>
-      Destination: {deliverWords(to)}
+      {to.length === 1 ? "Destination" : "Destinations"}: {to.map(deliverWords).join(", ")}
     </span>
   )
 }

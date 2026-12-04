@@ -157,20 +157,32 @@ SELECT * FROM routine_runs WHERE key_hash = @key_hash AND state IN ('running', '
 UPDATE routine_runs SET key_hash = @key_hash WHERE id = @id AND state = 'running' AND key_hash IS NULL;
 
 -- name: BeginRoutineDelivery :execrows
--- Keep the completed script's result and the authorized route before the send can reach the provider.
+-- Keep the completed script's result and the sends it is about to make, one per destination with no outcome yet,
+-- before any reaches its service, while the list the run read is still the one the owner approved for the Routine as
+-- it is.
 UPDATE routine_runs
-SET delivery_to = @delivery_to, output = @output, exit_code = @exit_code
-WHERE routine_runs.id = @id AND routine_runs.state = 'running' AND routine_runs.delivery_to = ''
+SET deliveries = @deliveries, output = @output, exit_code = @exit_code
+WHERE routine_runs.id = @id AND routine_runs.state = 'running' AND routine_runs.deliveries = ''
   AND EXISTS (
     SELECT 1 FROM routines AS r
     WHERE r.id = routine_runs.routine_id AND r.revision = @approved_revision
-      AND r.deliver_revision = r.revision AND r.deliver = @delivery_to
+      AND r.deliver_revision = r.revision AND r.deliver = @deliver
   );
+
+-- name: RecordRoutineDeliveries :execrows
+-- The outcome of each send so far, as each ends, while the run goes on.
+UPDATE routine_runs SET deliveries = @deliveries WHERE id = @id AND state = 'running' AND deliveries != '';
+
+-- name: LastRoutineDeliveries :one
+-- The newest run of a Routine that delivered, or tried to: each destination's last outcome.
+SELECT id, started_at, deliveries FROM routine_runs
+WHERE routine_id = @routine_id AND deliveries != '' AND state NOT IN ('running', 'waiting')
+ORDER BY started_at DESC, id DESC LIMIT 1;
 
 -- name: FinishRoutineRun :execrows
 -- A run ends once: only one that is still going or waiting.
 UPDATE routine_runs SET state = @state, ended_at = @now, exit_code = @exit_code, output = @output, error = @error,
-    delivery = @delivery, delivery_to = @delivery_to, delivery_error = @delivery_error
+    delivery = @delivery, deliveries = @deliveries
 WHERE id = @id AND state IN ('running', 'waiting');
 
 -- name: WaitRoutineRun :execrows

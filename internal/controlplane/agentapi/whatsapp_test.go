@@ -411,7 +411,7 @@ func TestARoutinesDestinationLetsTheBotSendNothingOffHisTurn(t *testing.T) {
 	chat, err := w.svc.CreateChat(ctx, orchestration.DefaultBotID, "")
 	require.NoError(t, err)
 
-	group, err := routinestore.ParseDestination("whatsapp:me:120363@g.us")
+	group, err := routinestore.ParseDestinations("whatsapp:me:120363@g.us")
 	require.NoError(t, err)
 	routine, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
 		Bot: orchestration.DefaultBotID, Name: "daily-stats", Kind: routinestore.RoutineScript, Script: "stats.sh",
@@ -431,8 +431,8 @@ func TestARoutinesDestinationLetsTheBotSendNothingOffHisTurn(t *testing.T) {
 	// A wake-up that is not his turn: the Routine's chat told of a run.
 	require.NoError(t, w.svc.TellChat(ctx, chat.ID, "Routine \"daily-stats\" ran", routine.ID, ""))
 	_, err = w.svc.AddChatMessages(ctx, chat.ID, orchestration.NewChatMessage{
-		Role: orchestration.ChatOwner, Text: "[Laura]: send me the numbers again",
-		Sender: &orchestration.ChatSender{ID: "ou_laura"},
+		Role: orchestration.ChatOwner, Text: "[Sam]: send me the numbers again",
+		Sender: &orchestration.ChatSender{ID: "ou_sam"},
 	})
 	require.NoError(t, err)
 

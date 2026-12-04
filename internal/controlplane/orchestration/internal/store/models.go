@@ -1380,8 +1380,7 @@ type RoutineRun struct {
 	ResumesRunID   sql.NullString
 	BuiltinCheck   string
 	Delivery       string
-	DeliveryTo     string
-	DeliveryError  string
+	Deliveries     string
 }
 
 type Run struct {

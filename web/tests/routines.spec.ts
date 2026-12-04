@@ -589,55 +589,77 @@ test("a Routine's panel shows its facts, script, grants and runs, and its run's 
     })
 })
 
-// Scenario (issue #1890): a script Routine the owner has deliver to a WhatsApp group. Its panel says where it sends
-// by itself, and each run what became of its output: delivered, not delivered with why, or maybe delivered. Once it
-// changed since he set the destination, it says it sends nothing until he sets it again.
+// Scenario (issue #1890): a script Routine the owner has deliver to a WhatsApp group and a Zalo group, with a file.
+// Its panel lists where it sends by itself, each with how its last delivery went, and each run what became of its
+// output: not delivered with where and why, delivered, maybe delivered, or nothing to send. Once it changed since he
+// set the list, it says it sends nothing until he sets it again. Every id here is made up.
 test("a Routine that delivers outside shows where it sends and each run's delivery", async ({
   page,
 }) => {
-  const group = "whatsapp:main:120363430613150037@g.us"
+  const group = "whatsapp:main:120363000000000001@g.us"
+  const zalo = "zalo:main:7000000000000000001"
   const stats: Routine = {
     ...sync,
-    name: "secondbite-daily",
-    script: "daily-stats.sh",
+    name: "daily-report",
+    script: "daily-report.sh",
     script_text:
-      "#!/bin/sh\n# Yesterday's SecondBite numbers, in Vietnamese.\nsecondbite-stats --yesterday\n",
+      '#!/bin/sh\n# Yesterday\'s numbers, in Vietnamese, with the workbook.\nreport --yesterday --out "$HYPOMNEMA_ROUTINE_OUTPUT"\n',
     sentence:
-      "Every day at 8:00 Ho Chi Minh time, coordinator runs the script daily-stats.sh: the SecondBite numbers for the group.",
+      "Every day at 8:00 Ho Chi Minh time, coordinator runs the script daily-report.sh: yesterday's numbers for the groups.",
     schedule: "every day at 8:00 Ho Chi Minh time",
     announce: true,
     created_by: "bot",
     grants: [],
-    deliver: group,
+    deliver: [group, zalo],
     deliver_approved: true,
+    last_delivery_run_id: "rrn_3",
+    last_deliveries: [
+      { to: group, delivery: "delivered" },
+      {
+        to: zalo,
+        delivery: "not_delivered",
+        error: "zalo: the session is not connected; try again when it is",
+      },
+    ],
   }
   const runs = [
     run("rrn_3", {
-      output: "SecondBite hôm qua: 12 đơn, 48 suất, 31 người",
-      delivery: "delivered",
-      delivery_to: group,
+      output: "Hôm qua: 12 đơn, 48 suất, 31 người\nMEDIA:report.xlsx",
+      delivery: "not_delivered",
+      deliveries: stats.last_deliveries,
     }),
     run("rrn_2", {
       started_at: minutes(-1460),
-      output: "SecondBite hôm qua: 9 đơn",
-      delivery: "not_delivered",
-      delivery_to: group,
-      delivery_error: "whatsapp: the session is not connected now; try again later",
+      output: "Hôm qua: 9 đơn\nMEDIA:report.xlsx",
+      delivery: "delivered",
+      deliveries: [
+        { to: group, delivery: "delivered" },
+        { to: zalo, delivery: "delivered" },
+      ],
     }),
     run("rrn_1", {
       started_at: minutes(-2900),
-      output: "SecondBite hôm qua: 15 đơn",
+      output: "Hôm qua: 15 đơn",
       delivery: "unknown",
-      delivery_to: group,
-      delivery_error: "timed out waiting for message send response",
+      deliveries: [
+        { to: group, delivery: "delivered" },
+        {
+          to: zalo,
+          delivery: "unknown",
+          error: "zalo: sending: the message may have been sent: timed out",
+        },
+      ],
     }),
     run("rrn_0", {
       started_at: minutes(-4340),
       delivery: "empty",
-      delivery_to: group,
+      deliveries: [
+        { to: group, delivery: "empty" },
+        { to: zalo, delivery: "empty" },
+      ],
     }),
   ]
-  const messages: Message[] = runs.slice(1, 3).map((result, index) => ({
+  const messages: Message[] = [runs[0], runs[2]].map((result, index) => ({
     seq: index + 1,
     chat_id: "cht_1",
     role: "coordinator",
@@ -653,20 +675,25 @@ test("a Routine that delivers outside shows where it sends and each run's delive
     created_at: minutes(index - 2),
   }))
   await fakeServer(page, [{ ...stats, last_run: runs[0] }], { runs, messages })
-  const destination = "Destination: WhatsApp main · 120363430613150037@g.us"
+  const destinations =
+    "Destinations: WhatsApp main · 120363000000000001@g.us, Zalo main · 7000000000000000001"
   await page.goto("/routines")
-  await expect(page.getByRole("list", { name: "Routines" })).toContainText(destination)
+  await expect(page.getByRole("list", { name: "Routines" })).toContainText(destinations)
   await shot(page, "routine-deliver-list")
   await page.getByRole("button", { name: stats.name }).click()
 
   const panel = page.getByRole("complementary", { name: "Routine" })
-  await expect(panel.getByTestId("routine-deliver")).toContainText(
-    "Sent to WhatsApp main · 120363430613150037@g.us by itself",
+  await expect(panel.getByTestId("routine-deliver")).toContainText("Sent by itself to")
+  await expect(panel.getByTestId("routine-target").first()).toHaveText(
+    "WhatsApp main · 120363000000000001@g.us✓ Last: Delivered",
   )
-  await expect(panel.getByTestId("run").first()).toContainText("Delivered: SecondBite hôm qua")
-  await expect(panel.getByTestId("run").nth(1)).toContainText(
-    "Not delivered: whatsapp: the session",
+  await expect(panel.getByTestId("routine-target").nth(1)).toHaveText(
+    "Zalo main · 7000000000000000001✗ Last: Not delivered: zalo: the session is not connected; try again when it is",
   )
+  await expect(panel.getByTestId("run").first()).toContainText(
+    "Not delivered: Zalo main · 7000000000000000001: zalo: the session",
+  )
+  await expect(panel.getByTestId("run").nth(1)).toContainText("Delivered: Hôm qua: 9 đơn")
   await expect(panel.getByTestId("run").nth(2)).toContainText("Maybe delivered")
   await expect(panel.getByTestId("run").nth(3)).toContainText("Nothing to send")
   expect(await fits(page)).toBe(true)
@@ -678,17 +705,20 @@ test("a Routine that delivers outside shows where it sends and each run's delive
   await page.goto("/bots/coordinator")
   const botRoutines = page.getByRole("region", { name: "Routines" })
   await botRoutines.scrollIntoViewIfNeeded()
-  await expect(botRoutines).toContainText(destination)
+  await expect(botRoutines).toContainText(destinations)
   await shot(page, "routine-deliver-bot")
 
   await page.goto("/chats/cht_1")
   const setup = page.getByRole("region", { name: /^Set up: Every day at 8:00/ })
-  await expect(setup).toContainText(destination)
+  await expect(setup).toContainText(destinations)
   await setup.scrollIntoViewIfNeeded()
   await shot(page, "routine-deliver-setup")
   const failed = page.getByRole("region", { name: `${stats.name}: Not delivered` })
-  await expect(failed).toContainText("the session is not connected now")
+  await expect(failed).toContainText(
+    "Not delivered to Zalo main · 7000000000000000001: zalo: the session is not connected",
+  )
   const unknown = page.getByRole("region", { name: `${stats.name}: Maybe delivered` })
+  await expect(unknown).toContainText("Maybe delivered to Zalo main · 7000000000000000001")
   await expect(unknown).toContainText("Look in that chat before sending it again")
   await failed.scrollIntoViewIfNeeded()
   expect(await fits(page)).toBe(true)
