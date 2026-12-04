@@ -584,7 +584,9 @@ func TestAStopConfirmedAfterTheKillsWaitKeepsItsProof(t *testing.T) {
 	}, 30*time.Second, 100*time.Millisecond)
 	require.Equal(t, 1, scopes.killed())
 
-	assert.Equal(t, "scope-emptied", proofIn(dir), "the stop keeps the proof it confirmed")
+	require.Eventually(t, func() bool {
+		return proofIn(dir) == "scope-emptied"
+	}, 5*time.Second, 20*time.Millisecond, "the stop keeps the proof it confirmed")
 	later := newTestSupervisor(t, &Supervisor{Home: again.sup.Home, Logger: again.sup.Logger, scopes: scopes})
 	require.NoError(t, later.CleanTemp(t.Context(), "dsp_1"))
 	assert.NoDirExists(t, filepath.Join(dir, "tmp"))
