@@ -369,7 +369,10 @@ How the references keep a UI consistent is in
 - **One source per topic.** Two skills that cover the same topic are never installed together, because when they
   disagree an agent cannot tell which to follow. Before adding a skill, check the installed list for the same topic.
 - **The repository wins.** When a skill says otherwise than these documents, the documents apply; the conflict is noted
-  in `.claude/skills/SOURCES.md`.
+  in `.agents/skills/SOURCES.md`.
+- **One copy for every agent.** Skills live in `.agents/skills/`, the folder Codex and OpenCode read;
+  `.claude/skills` is a symlink to it for Claude Code, as dify and companion do. A Windows checkout needs
+  `git config core.symlinks true` (and Developer Mode) to get the link instead of a text file.
 - Vendored skills are copied unchanged with their source, commit and license in `SOURCES.md`, and updated by copying
   again. A skill for a library this project does not use is not installed.
 - No maintained skill exists for sqlc, goose, oapi-codegen, `coder/websocket` or the MCP Go SDK; when one is needed, a

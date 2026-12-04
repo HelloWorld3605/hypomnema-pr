@@ -1,6 +1,7 @@
 package clientapi
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -11,11 +12,16 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinatorsync"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
+
+type stubCoordinatorSync struct{ st *coordinatorsync.Status }
+
+func (s stubCoordinatorSync) Status(context.Context) *coordinatorsync.Status { return s.st }
 
 // The Machines page's agent CLIs (issue #919): only the owner reads and changes them. The switch is off after the
 // migration and the owner turns it on; omp and opencode are named at this release's pins until a lookup finds a
@@ -33,7 +39,14 @@ func TestTheOwnerSeesAndSetsTheFleetsAgentCLIs(t *testing.T) {
 
 	clis := agentclis.New(agentclis.Config{DB: db})
 	require.NoError(t, clis.KeepPins(ctx))
-	w.srv.WithAgentCLIs(clis)
+	w.srv.WithAgentCLIs(clis).WithCoordinatorSync(stubCoordinatorSync{st: &coordinatorsync.Status{
+		PiInstalled:    "1.5.2",
+		PiWanted:       "1.8.0",
+		PiError:        "npm ci failed",
+		PiTries:        1,
+		OutOfDateFiles: []string{"/usr/local/bin/hypomnema-pi"},
+		FixCommand:     "sudo /usr/local/bin/hypomnema update coordinator --user dat --home /home/dat/hypomnema-cp",
+	}})
 
 	owner, _ := w.token("web", bearertoken.Owner)
 	pi, _ := w.token("pi", bearertoken.Coordinator)
@@ -46,11 +59,20 @@ func TestTheOwnerSeesAndSetsTheFleetsAgentCLIs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, listed.StatusCode(), string(listed.Body))
 	assert.False(t, listed.JSON200.On, "off until the owner turns it on")
-	require.Len(t, listed.JSON200.Clis, 4)
+	require.Len(t, listed.JSON200.Clis, 6)
 	assert.Equal(t, openapi.AgentCLIName("claude"), listed.JSON200.Clis[0].Name)
 	assert.Nil(t, listed.JSON200.Clis[0].Target, "no Claude Code is named while off")
 	assert.Equal(t, "18.18.6", val(listed.JSON200.Clis[2].Target), "omp stays at the pin")
 	assert.Empty(t, listed.JSON200.Clis[2].Downloads, "nothing is downloaded while off")
+	assert.Equal(t, openapi.AgentCLIName("pi"), listed.JSON200.Clis[5].Name)
+	assert.NotEmpty(t, val(listed.JSON200.Clis[5].Target), "pi stays at the pin")
+	require.NotNil(t, listed.JSON200.Coordinator)
+	assert.Equal(t, "1.5.2", val(listed.JSON200.Coordinator.PiInstalled))
+	assert.Equal(t, "1.8.0", val(listed.JSON200.Coordinator.PiWanted))
+	assert.Equal(t, "npm ci failed", val(listed.JSON200.Coordinator.PiError))
+	assert.Equal(t, 1, val(listed.JSON200.Coordinator.PiTries))
+	assert.Equal(t, []string{"/usr/local/bin/hypomnema-pi"}, listed.JSON200.Coordinator.OutOfDateFiles)
+	assert.Contains(t, val(listed.JSON200.Coordinator.FixCommand), "update coordinator")
 
 	on, err := owner.SetAgentCLIUpdatesWithResponse(ctx, openapi.AgentCLIUpdates{On: true})
 	require.NoError(t, err)
@@ -71,7 +93,7 @@ func TestTheOwnerSeesAndSetsTheFleetsAgentCLIs(t *testing.T) {
 	assert.Equal(t, "18.18.6", val(fixed.JSON200.Clis[2].Fixed))
 	assert.Equal(t, []string{"18.18.6"}, fixed.JSON200.Clis[2].Passed)
 
-	unknown, err := owner.ChooseAgentCLIWithResponse(ctx, "pi", openapi.AgentCLIChoice{})
+	unknown, err := owner.ChooseAgentCLIWithResponse(ctx, "unknown-cli", openapi.AgentCLIChoice{})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, unknown.StatusCode())
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
@@ -25,9 +26,16 @@ func (s *Server) ListAccounts(ctx context.Context, _ openapi.ListAccountsRequest
 		return nil, err
 	}
 
+	bindings, err := s.svc.AllAccountEgress(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	out := openapi.ListAccounts200JSONResponse{Data: make([]openapi.Account, 0, len(accounts))}
 	for _, a := range accounts {
-		out.Data = append(out.Data, toAccount(a))
+		shown := toAccount(a)
+		applyAccountEgress(&shown, a.ID, bindings)
+		out.Data = append(out.Data, shown)
 	}
 
 	return out, nil
@@ -60,7 +68,15 @@ func (s *Server) account(ctx context.Context, id string) (openapi.Account, error
 
 	for _, a := range accounts {
 		if a.ID == id {
-			return toAccount(a), nil
+			shown := toAccount(a)
+			binding, err := s.svc.AccountEgress(ctx, id)
+			if err != nil {
+				return openapi.Account{}, err
+			}
+
+			setAccountEgress(&shown, binding)
+
+			return shown, nil
 		}
 	}
 
@@ -237,7 +253,7 @@ func toLimits(limits subscription.Limits) openapi.AccountLimits {
 
 	for _, w := range limits.Windows {
 		window := openapi.AccountLimitWindow{Name: w.Name, UsedPercent: float32(w.UsedPercent)}
-		if !w.ResetsAt.IsZero() {
+		if w.ResetsAt.After(time.Unix(0, 0)) {
 			window.ResetsAt = &w.ResetsAt
 		}
 
@@ -463,6 +479,11 @@ func toAccount(a subscription.Account) openapi.Account {
 
 	if a.CoolingUntil != nil && a.CoolingReason != "" {
 		out.CoolingReason = &a.CoolingReason
+	}
+
+	// Google's link to appeal an account it suspended for its terms (issue #1841), never a log line.
+	if a.AppealURL != "" {
+		out.AppealUrl = &a.AppealURL
 	}
 
 	// Taken out of use for a cause only the owner ends (issues #1414, #1763).

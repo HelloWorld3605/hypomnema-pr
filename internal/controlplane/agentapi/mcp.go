@@ -176,10 +176,31 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 		slog.String("agent", a.name), slog.String("connection", orchestration.Use(integration.MCPID, label)),
 		slog.String("tool", tool.Tool))
 
-	call := mcpclient.Call{Tool: tool.Tool, Arguments: canonical}
+	call := mcpclient.Call{Tool: tool.Tool, Operation: tool.Operation, Arguments: canonical}
+	if tool.Operation != "" {
+		// The approval may have waited while the owner took back this Connection.
+		may, err := s.May(ctx, r, integration.MCPID, label)
+		if err != nil {
+			s.fail(w, r, err)
+
+			return
+		}
+		if !may {
+			answerTool(w, "Refused: this agent may no longer use "+orchestration.Use(integration.MCPID, label), true)
+
+			return
+		}
+	}
 
 	for round := 0; ; round++ {
 		res, err := s.remote.CallMCP(ctx, label, call)
+		if len(res.SkillDiagnostics) > 0 {
+			s.logger.WarnContext(ctx, "MCP skills were dropped",
+				slog.String("event", "agentapi.mcp_skills_dropped"),
+				slog.String("connection", orchestration.Use(integration.MCPID, label)),
+				slog.Any("reasons", res.SkillDiagnostics))
+		}
+
 		if err != nil {
 			// The client's error holds no value of the server's headers (mcpclient's redaction).
 			s.logger.WarnContext(ctx, "an MCP server's tool could not be called",
@@ -280,9 +301,13 @@ func (s *Server) mcpInput(ctx context.Context, r *http.Request, a agent, label, 
 ) (mcp.InputResponseMap, string, error) {
 	answers := mcp.InputResponseMap{}
 
-	var fields []orchestration.Field
+	type item struct {
+		message string
+		url     string
+		answer  []byte
+	}
 
-	parts := []string{label, tool, string(arguments)}
+	items := make([]item, 0, len(input.Requests))
 
 	for _, id := range slices.Sorted(maps.Keys(input.Requests)) {
 		q := input.Requests[id]
@@ -298,13 +323,44 @@ func (s *Server) mcpInput(ctx context.Context, r *http.Request, a agent, label, 
 				q.Message, strings.Join(missing, ", ")), nil
 		}
 
-		fields = append(fields, orchestration.Field{Label: "Question", Value: q.Message})
-		if q.URL != "" {
-			fields = append(fields, orchestration.Field{Label: "Page to open", Value: q.URL})
+		var encoded []byte
+		if len(content) > 0 {
+			encoded, _ = json.Marshal(content) //nolint:errchkjson // decoded JSON values always encode
 		}
 
 		answers[id] = &mcp.ElicitResult{Action: "accept", Content: content}
-		parts = append(parts, id, q.Message, q.URL)
+		items = append(items, item{message: q.Message, url: q.URL, answer: encoded})
+	}
+
+	// Order by what the owner sees, not by the server's per-request id, so a retry after a hold expires matches the
+	// approved answer even when the server mints a new request id.
+	slices.SortFunc(items, func(a, b item) int {
+		if c := strings.Compare(a.message, b.message); c != 0 {
+			return c
+		}
+
+		if c := strings.Compare(a.url, b.url); c != 0 {
+			return c
+		}
+
+		return strings.Compare(string(a.answer), string(b.answer))
+	})
+
+	var fields []orchestration.Field
+
+	parts := []string{label, tool, string(arguments)}
+
+	for _, it := range items {
+		fields = append(fields, orchestration.Field{Label: "Question", Value: it.message})
+		if it.url != "" {
+			fields = append(fields, orchestration.Field{Label: "Page to open", Value: it.url})
+		}
+
+		if len(it.answer) > 0 {
+			fields = append(fields, orchestration.Field{Label: "Answer", Value: shown(it.answer)})
+		}
+
+		parts = append(parts, it.message, it.url, string(it.answer))
 	}
 
 	hash := sha256.Sum256([]byte(strings.Join(parts, "\x00")))

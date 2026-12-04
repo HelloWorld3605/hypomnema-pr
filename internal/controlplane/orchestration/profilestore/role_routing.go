@@ -116,9 +116,28 @@ func ModelVendor(runtime, model string) string {
 		return "zai"
 	case isTencentHy(model):
 		return "tencent"
-	default:
-		return ""
 	}
+
+	// The other families the gateway serves (hypomnema models list, issue #997), by the prefix their makers give them.
+	for prefix, vendor := range familyVendors {
+		if strings.HasPrefix(strings.ToLower(model), prefix) {
+			return vendor
+		}
+	}
+
+	return ""
+}
+
+// familyVendors maps a model family's name prefix to its maker (issue #997). No two prefixes overlap.
+var familyVendors = map[string]string{
+	"gemini-":   "google",
+	"qwen":      "alibaba",
+	"kimi-":     "moonshot",
+	"minimax-":  "minimax",
+	"mimo-":     "xiaomi",
+	"nemotron-": "nvidia",
+	"grok-":     "xai",
+	"longcat-":  "meituan",
 }
 
 // isTencentHy is whether a model name is one of Tencent's Hy models: hy3, hy4 or hy4-... (not hypernova-1).

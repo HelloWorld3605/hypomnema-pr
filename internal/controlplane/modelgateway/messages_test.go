@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -52,19 +53,21 @@ func (g chatGateway) send(t *testing.T, path, body string, headers ...string) (i
 func claudeCodeHeaders(key string) []string {
 	return []string{
 		"X-Api-Key", key,
-		"User-Agent", "claude-cli/2.1.300 (external, cli)",
+		"User-Agent", "claude-cli/2.1.321 (external, cli)",
 		"X-App", "cli",
 		"Anthropic-Version", "2023-06-01",
 		"Anthropic-Beta", "claude-code-20250219,interleaved-thinking-2025-05-14",
 		"X-Stainless-Lang", "js",
-		"X-Claude-Code-Session-Id", "sess-1",
+		"X-Claude-Code-Session-Id", uuid.NewString(),
 	}
 }
 
 const claudeCodeAsk = `{"model":"sol","max_tokens":32000,"stream":true,` +
 	`"system":[{"type":"text","text":"You are Claude Code, Anthropic's official CLI for Claude."}],` +
 	`"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"Bash","input_schema":{"type":"object"}}],` +
-	`"metadata":{"user_id":"user_abc_account_def_session_sess-1"}}`
+	`"metadata":{"user_id":"{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",` +
+	`\"account_uuid\":\"11111111-2222-4333-8444-555555555555\",` +
+	`\"session_id\":\"33333333-4444-4555-8666-777777777777\"}"}}`
 
 // Scenario: Claude Code, pointed at the gateway with a gateway key in
 // x-api-key, streams an answer from the owner's Claude subscription. Its body
@@ -87,18 +90,38 @@ func TestClaudeCodeIsServedFromTheClaudeSubscription(t *testing.T) {
 	sentHeaders, sent := got.last(t)
 	assert.Equal(t, "Bearer access-0", sentHeaders.Get("Authorization"))
 	assert.Empty(t, sentHeaders.Get("X-Api-Key"), "the gateway key never reaches Anthropic")
-	assert.Equal(t, "claude-cli/2.1.300 (external, cli)", sentHeaders.Get("User-Agent"))
+	assert.Equal(t, "claude-cli/2.1.321 (external, cli)", sentHeaders.Get("User-Agent"))
 	assert.Equal(t, "js", sentHeaders.Get("X-Stainless-Lang"))
-	assert.Equal(t, "sess-1", sentHeaders.Get("X-Claude-Code-Session-Id"))
-	assert.Equal(t, "claude-code-20250219,interleaved-thinking-2025-05-14,oauth-2025-04-20",
-		sentHeaders.Get("Anthropic-Beta"))
+	assert.NotEmpty(t, sentHeaders.Get("X-Claude-Code-Session-Id"))
+	for _, beta := range []string{
+		"claude-code-20250219", "oauth-2025-04-20", "interleaved-thinking-2025-05-14",
+		"tool-provenance-2026-10-26", "extended-cache-ttl-2025-04-11", "cache-diagnosis-2026-04-07",
+	} {
+		assert.Contains(t, sentHeaders.Get("Anthropic-Beta"), beta)
+	}
 
 	var want, request map[string]any
 	require.NoError(t, json.Unmarshal([]byte(claudeCodeAsk), &want))
 	require.NoError(t, json.Unmarshal([]byte(sent), &request))
 
 	want["model"] = "claude-sonnet-5-5"
-	assert.Equal(t, want, request, "only the model changed")
+	// A confirmed client keeps its body; the gateway completes the first-party
+	// turn fields and diagnostics it omitted when its base URL is the gateway.
+	assert.Equal(t, want["messages"], request["messages"])
+	assert.Equal(t, want["tools"], request["tools"])
+	assert.Equal(t, want["metadata"], request["metadata"])
+	assert.Equal(t, want["max_tokens"], request["max_tokens"])
+
+	system, ok := request["system"].([]any)
+	require.True(t, ok)
+	require.Len(t, system, 2)
+	billing, ok := system[0].(map[string]any)
+	require.True(t, ok)
+	assert.Contains(t, billing["text"], "x-anthropic-billing-header:")
+	assert.Regexp(t, ` cch=[0-9a-f]{5};`, billing["text"])
+	assert.Contains(t, billing["text"], "cc_turn_origin=human;")
+	assert.Contains(t, billing["text"], "cc_prompt_index=0; cc_turn_index=1;")
+	assert.Contains(t, request, "diagnostics")
 
 	usage := g.lastUsage(t)
 	assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)

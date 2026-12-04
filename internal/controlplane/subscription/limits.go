@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -186,6 +187,8 @@ type limitsEntry struct {
 // reading of the call, what the vendor said on the account's last answer is
 // given (NoteAnswer), as omp reads the limits from an answer's headers.
 func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, error) {
+	ctx = WithAccount(ctx, id)
+
 	a, err := s.Get(ctx, id)
 	if err != nil {
 		return Limits{}, err
@@ -288,11 +291,19 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 
 	s.markPlan(ctx, a, http.StatusOK)
 
-	limits := Limits{Windows: windows, ReadAt: now, Resets: resets}
+	limits := Limits{Windows: windows, ReadAt: readAt, Resets: resets}
+	var omitted []string
 	s.changeLimits(id, func(e *limitsEntry) {
-		e.limits, e.read, e.restUntil, e.refused, e.failedAs = limits, true, time.Time{}, nil, ""
+		prev := latestOf(*e)
+		if !e.read || !e.limits.ReadAt.After(limits.ReadAt) {
+			e.limits, e.read = limits, true
+		}
+		e.restUntil, e.refused, e.failedAs = time.Time{}, nil, ""
+		if !prev.ReadAt.After(readAt) {
+			omitted = omittedExhaustedWindows(prev.Windows, windows, readAt)
+		}
 	})
-	s.noteLimitReading(id, windows, readAt)
+	s.noteLimitReading(id, windows, omitted, readAt)
 
 	return limits, nil
 }
@@ -424,8 +435,17 @@ func (s *Service) NoteAnswer(runtime, accountID string, h http.Header) {
 	}
 
 	heard := Limits{Windows: windows, ReadAt: s.clock.Now()}
-	s.changeLimits(accountID, func(e *limitsEntry) { e.heard = heard })
-	s.noteLimitReading(accountID, windows, heard.ReadAt)
+	var omitted []string
+	s.changeLimits(accountID, func(e *limitsEntry) {
+		prev := latestOf(*e)
+		if !e.heard.ReadAt.After(heard.ReadAt) {
+			e.heard = heard
+		}
+		if !prev.ReadAt.After(heard.ReadAt) {
+			omitted = omittedExhaustedWindows(prev.Windows, windows, heard.ReadAt)
+		}
+	})
+	s.noteLimitReading(accountID, windows, omitted, heard.ReadAt)
 }
 
 // LimitsInHeaders implements LimitHeaders: Anthropic names each unified
@@ -453,6 +473,111 @@ func (c *Claude) LimitsInHeaders(h http.Header) []Window {
 	}
 
 	return windows
+}
+
+// exhaustedWindow is the used-up 5-hour or weekly window of an account's
+// latest reading whose reset is still ahead, the later window when both are;
+// zero when neither blocks. The reading is not required to be fresh: a window
+// at 100 % with a reset in the future is the vendor's own end of the window,
+// as 9router-go keeps its Codex and Antigravity quota caches until the reset
+// (internal/handlers/chat/codex_quota.go:88-95 `IsCodexConnectionExhausted`,
+// antigravity_quota.go:352-356 `quotaEntryExhausted`: remaining zero with a
+// reset still in the future). A window that is absent, names no reset, or
+// has passed its reset is not exhausted and blocks nothing (9router-go's
+// `HasSession`/`HasWeekly`, codex_quota.go:60-80).
+func (s *Service) exhaustedWindow(id string, now time.Time) (Window, bool) {
+	latest := s.latestLimits(id)
+
+	var (
+		window Window
+		found  bool
+	)
+
+	for _, w := range latest.Windows {
+		if w.Name != WindowFiveHours && w.Name != WindowWeek {
+			continue
+		}
+
+		if w.UsedPercent < 100 || !w.ResetsAt.After(now) {
+			continue
+		}
+
+		if !found || w.ResetsAt.After(window.ResetsAt) {
+			window, found = w, true
+		}
+	}
+
+	return window, found
+}
+
+// RefreshLimits reads an account's limits after a refusal that named no
+// window reset, so a used-up window is known before the next request is spent
+// on the account (issue #1826). It is the ordinary read, no fresher than
+// limitsKept and rested after the limits endpoint's own 429, as 9router-go's
+// RefreshCodexQuota is throttled by MinCodexQuotaRefreshInterval
+// (internal/handlers/chat/codex_quota.go:77-82, 191-230). When the fresh
+// reading names an exhausted window's reset, an active usage_limit cooldown is
+// updated to end at that reset so a shorter exact reset replaces a one-hour
+// fallback (issue #1835).
+func (s *Service) RefreshLimits(ctx context.Context, id string) error {
+	limits, err := s.Limits(ctx, id, false)
+	if err != nil || limits.Stale != nil {
+		return err
+	}
+
+	window, ok := s.exhaustedWindow(id, s.clock.Now())
+	if !ok {
+		return nil
+	}
+
+	a, err := s.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	if a.Runtime != claudeRuntime && a.Runtime != codexRuntime {
+		return nil
+	}
+
+	return s.accounts.ReplaceUsageCooldown(ctx, a.Runtime, a.ID, window.ResetsAt, exhaustedWindowReason(window.Name))
+}
+
+// latestOf returns the newer of an entry's limits reading and heard headers.
+func latestOf(entry limitsEntry) Limits {
+	latest := entry.heard
+	if entry.read && entry.limits.ReadAt.After(latest.ReadAt) {
+		latest = entry.limits
+	}
+
+	return latest
+}
+
+// omittedExhaustedWindows returns blocking window names (5-hour, weekly) that
+// were exhausted with a future reset in prev but are absent from next, so a
+// restart does not restore a stale exhausted window from an older read (issue #1835).
+func omittedExhaustedWindows(prev, next []Window, now time.Time) []string {
+	var omitted []string
+
+	for _, w := range prev {
+		if (w.Name != WindowFiveHours && w.Name != WindowWeek) || w.UsedPercent < 100 || !w.ResetsAt.After(now) {
+			continue
+		}
+
+		present := false
+		for _, n := range next {
+			if n.Name == w.Name {
+				present = true
+
+				break
+			}
+		}
+
+		if !present {
+			omitted = append(omitted, w.Name)
+		}
+	}
+
+	return omitted
 }
 
 // usableToken is an account's access token, refreshed first when it is about
@@ -767,15 +892,24 @@ func resetTime(raw json.RawMessage) time.Time {
 			return time.Time{}
 		}
 
+		// A reset given to the millisecond keeps it: the same window can be named as a whole Unix second in an
+		// answer's header and finer by the limits endpoint, and account selection rests until the finer one
+		// (issue #1826).
 		if n > 1e10 {
-			return time.UnixMilli(int64(n)).UTC()
+			return time.UnixMilli(int64(math.Round(n))).UTC()
 		}
 
-		return time.Unix(int64(n), 0).UTC()
+		return time.UnixMilli(int64(math.Round(n * 1000))).UTC()
 	}
 
+	return parseResetRFC3339(text)
+}
+
+// parseResetRFC3339 reads an RFC 3339 reset timestamp, treating empty, invalid, or non-positive Unix timestamps
+// (such as protobuf's zero Timestamp "1970-01-01T00:00:00Z") as absent (issue #1949).
+func parseResetRFC3339(text string) time.Time {
 	at, err := time.Parse(time.RFC3339, text)
-	if err != nil {
+	if err != nil || !at.After(time.Unix(0, 0)) {
 		return time.Time{}
 	}
 
@@ -788,6 +922,8 @@ func resetTime(raw json.RawMessage) time.Time {
 // accounts serve again is the owner's choice (EnableAccount), since the workspace may come back on terms that rule
 // out its earlier use (inferred, the issue's row 4). A reading is kept as any other.
 func (s *Service) CheckWorkspace(ctx context.Context, id string) (Limits, error) {
+	ctx = WithAccount(ctx, id)
+
 	a, err := s.Get(ctx, id)
 	if err != nil {
 		return Limits{}, err
@@ -818,12 +954,20 @@ func (s *Service) CheckWorkspace(ctx context.Context, id string) (Limits, error)
 		return entry.orElse(err, now)
 	}
 
-	s.noteLimitReading(id, windows, s.clock.Now())
-
-	limits := Limits{Windows: windows, ReadAt: now}
+	readAt := s.clock.Now()
+	limits := Limits{Windows: windows, ReadAt: readAt}
+	var omitted []string
 	s.changeLimits(id, func(e *limitsEntry) {
-		e.limits, e.read, e.restUntil, e.refused, e.failedAs = limits, true, time.Time{}, nil, ""
+		prev := latestOf(*e)
+		if !e.read || !e.limits.ReadAt.After(limits.ReadAt) {
+			e.limits, e.read = limits, true
+		}
+		e.restUntil, e.refused, e.failedAs = time.Time{}, nil, ""
+		if !prev.ReadAt.After(readAt) {
+			omitted = omittedExhaustedWindows(prev.Windows, windows, readAt)
+		}
 	})
+	s.noteLimitReading(id, windows, omitted, readAt)
 
 	return limits, nil
 }

@@ -437,7 +437,7 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 
 		var errs []error
 		for _, pr := range suite.PullRequests {
-			errs = append(errs, a.ciEnded(ctx, ev, pr.Number))
+			errs = append(errs, a.ciEnded(ctx, ev, pr.Number), a.reviewIfGreen(ctx, ev, pr.Number))
 		}
 
 		// A run on a push names no pull request: it may still be the CI an open Run waits for after its Task's pull
@@ -450,8 +450,23 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 		case ev.PullRequest == nil:
 		case ev.Action == "closed":
 			err = a.closed(ctx, ev)
-		case ev.Action == "synchronize" || ev.Action == "reopened":
-			err = a.moved(ctx, ev)
+		case ev.Action == "opened", ev.Action == "synchronize", ev.Action == "reopened":
+			pr := ev.PullRequest
+			r := githost.Request{Repo: githost.Repo{Host: Host, Path: ev.Repo()}, Number: pr.Number}
+
+			if pr.State == "open" {
+				err = a.svc.ObserveGitHubReviewHead(ctx, r, pr.Head.Ref, pr.Head.SHA)
+			}
+
+			if ev.Action != "opened" {
+				err = errors.Join(err, a.moved(ctx, ev))
+			}
+
+			// A reopened pull request is open again for the Runs that took it as closed (issue #1802).
+			if ev.Action == "reopened" {
+				_, reopenErr := a.svc.ReopenPullRequest(ctx, r)
+				err = errors.Join(err, reopenErr)
+			}
 		}
 	case "issue_comment", "pull_request_review_comment", "pull_request_review":
 		err = a.conversed(ctx, cred, ev)
@@ -479,6 +494,35 @@ func (a *App) ciEnded(ctx context.Context, ev Event, number int) error {
 	}
 
 	_, err = a.readCI(ctx, repo, number, token.Value)
+
+	return err
+}
+
+// reviewIfGreen starts the review of a followed pull request whose CI may have ended green at its head (issue
+// #1801): one read of GitHub's with the repository's token, only for a pull request the follower follows; the
+// minute's pass of the follower does the same when a delivery is lost.
+func (a *App) reviewIfGreen(ctx context.Context, ev Event, number int) error {
+	r := githost.Request{Repo: githost.Repo{Host: githost.GitHubHost, Path: ev.Repo()}, Number: number}
+
+	followed, err := a.svc.FollowsPullRequest(ctx, r)
+	if err != nil || !followed {
+		return err
+	}
+
+	token, ok, err := a.TokenFor(ctx, Host, r.Repo.Path)
+	if err != nil || !ok {
+		return err
+	}
+
+	_, err = a.svc.StartReviewOf(ctx, r, func(ctx context.Context) (githost.RequestState, error) {
+		st, err := githost.ReadRequest(ctx, a.client.HTTP, githost.GitHub, r, token.Value)
+		if err != nil {
+			// What GitHub answers may repeat the token: it never reaches a log.
+			return st, errors.New(strings.ReplaceAll(err.Error(), token.Value, "[token]"))
+		}
+
+		return st, nil
+	})
 
 	return err
 }

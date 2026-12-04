@@ -34,10 +34,6 @@ VALUES (@id, @task_id, @conversation_id, @node_id, 'queued', @recovery, @gate_qu
         @model, @effort, @profile_version_id, @fallback_for, @fallback_until, @handoff, @cpu_millis, @memory_bytes,
         @now, @now, @role_chain, @chain_entry);
 
--- name: CountFallbacksOfTask :one
--- The Dispatches of a Task that ran under a backup of its profile: a Task is handed off once.
-SELECT count(*) FROM dispatches WHERE task_id = @task_id AND fallback_for IS NOT NULL AND declined_low_disk = 0;
-
 -- name: PreviousDispatchOfTask :one
 -- The Dispatch of a Task before this one: the worker a hand-off takes over from.
 SELECT p.* FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
@@ -165,7 +161,7 @@ WHERE id = @id AND status IN (sqlc.slice('from_statuses'));
 -- name: Reattach :execrows
 UPDATE dispatches
 SET updated_at = @now, status = 'running', epoch = epoch + 1, unknown_cause = NULL,
-    lease_expires_at = CAST(@lease_expires_at AS INTEGER), progress_at = @now
+    lease_expires_at = CAST(@lease_expires_at AS INTEGER)
 WHERE id = @id AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = @epoch
   AND node_id = @node_id AND process_ref = CAST(@process_ref AS TEXT);
 
@@ -174,7 +170,7 @@ WHERE id = @id AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch
 -- round 1 of PR #1708): the Dispatch runs again at the epoch that reattach gave, with a lease, before the node is told.
 UPDATE dispatches
 SET updated_at = @now, status = 'running', unknown_cause = NULL,
-    lease_expires_at = CAST(@lease_expires_at AS INTEGER), progress_at = @now
+    lease_expires_at = CAST(@lease_expires_at AS INTEGER)
 WHERE id = @id AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = @epoch
   AND node_id = @node_id AND process_ref = CAST(@process_ref AS TEXT);
 
@@ -188,6 +184,17 @@ ORDER BY lease_expires_at;
 
 -- name: ListStopTimedOut :many
 SELECT id FROM dispatches WHERE status = 'stopping' AND stop_acked_at <= CAST(@acked_before AS INTEGER) ORDER BY stop_acked_at;
+
+-- name: ListUnknownTimedOut :many
+SELECT id FROM dispatches
+WHERE status = 'unknown' AND updated_at <= CAST(@updated_before AS INTEGER)
+ORDER BY updated_at;
+
+-- name: ListZombieNoProgress :many
+SELECT id FROM dispatches
+WHERE status = 'running' AND waiting_since IS NULL
+  AND progress_at <= CAST(@progress_before AS INTEGER)
+ORDER BY progress_at;
 
 -- name: MarkStalled :many
 UPDATE dispatches SET updated_at = @now, stalled_at = @now
@@ -267,6 +274,13 @@ ON CONFLICT (runtime, account_ref) DO UPDATE
 SET until = max(account_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason,
     revision = account_cooldowns.revision + 1;
 
+-- name: ReplaceUsageCooldown :execrows
+-- Replaces an active usage_limit cooldown with a named window reset (issue #1835).
+-- Cooldowns of other kinds (rate_limit, auth, billing, overloaded, unknown) stay untouched.
+UPDATE account_cooldowns
+SET until = @until, reason = @reason, revision = revision + 1
+WHERE runtime = @runtime AND account_ref = @account_ref AND code = 'usage_limit' AND until > @now;
+
 -- name: GetCooldown :one
 SELECT * FROM account_cooldowns WHERE runtime = @runtime AND account_ref = @account_ref AND until > @now;
 
@@ -296,3 +310,10 @@ UPDATE tasks SET not_before = NULL, updated_at = @now WHERE id = @id AND not_bef
 
 -- name: DeleteExpiredCooldowns :execrows
 DELETE FROM account_cooldowns WHERE until <= @now;
+
+-- name: PushedOtherHeadSince :one
+-- Whether a node reported pushing branch to a commit other than sha after since: what a read of its pull request
+-- found before then is no longer its head (issue #1801).
+SELECT CAST(count(*) AS INTEGER) AS n FROM dispatch_effects
+WHERE kind = 'git_push' AND phase = 'done' AND ref = CAST(@branch AS TEXT)
+  AND payload IS NOT NULL AND lower(CAST(payload AS TEXT)) <> CAST(@sha AS TEXT) AND created_at > @since;

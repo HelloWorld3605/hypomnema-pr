@@ -3,6 +3,7 @@ package alertingstore_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -541,4 +542,83 @@ func TestAnotherConnectionForgetsTheLastRead(t *testing.T) {
 	got, err = f.store.GetSource(ctx, "aws-cost")
 	require.NoError(t, err)
 	assert.Nil(t, got.LastCollectedAt, "it records nothing for the new Connection")
+}
+
+// Scenario: UpdateSource reads and writes a source's settings in one transaction, starts from zero settings when the
+// source does not exist yet, leaves the row untouched when fn returns an error, and serializes concurrent disjoint
+// updates so neither overwrites the other.
+func TestUpdateSourceReadsAndWritesAtomically(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	ctx := t.Context()
+
+	_, err := f.store.UpdateSource(ctx, "", func(cur alertingstore.SourceSettings) (alertingstore.SourceSettings, error) {
+		return cur, nil
+	})
+	require.ErrorIs(t, err, storeerr.ErrInvalid)
+
+	created, err := f.store.UpdateSource(ctx, "aws-cost", func(
+		cur alertingstore.SourceSettings,
+	) (alertingstore.SourceSettings, error) {
+		assert.Equal(t, alertingstore.SourceSettings{Name: "aws-cost"}, cur)
+		cur.Enabled = true
+		cur.Connection = "aws:main-read"
+
+		return cur, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, alertingstore.SourceSettings{
+		Name: "aws-cost", Enabled: true, Connection: "aws:main-read",
+	}, created.SourceSettings)
+
+	abortErr := errors.New("abort update")
+	_, err = f.store.UpdateSource(ctx, "aws-cost", func(
+		cur alertingstore.SourceSettings,
+	) (alertingstore.SourceSettings, error) {
+		cur.Connection = "aws:aborted"
+
+		return cur, abortErr
+	})
+	require.ErrorIs(t, err, abortErr)
+
+	var (
+		wg   sync.WaitGroup
+		errs = make(chan error, 2)
+	)
+
+	wg.Go(func() {
+		_, err := f.store.UpdateSource(ctx, "aws-cost", func(
+			cur alertingstore.SourceSettings,
+		) (alertingstore.SourceSettings, error) {
+			cur.Connection = "aws:other-read"
+
+			return cur, nil
+		})
+		errs <- err
+	})
+
+	wg.Go(func() {
+		_, err := f.store.UpdateSource(ctx, "aws-cost", func(
+			cur alertingstore.SourceSettings,
+		) (alertingstore.SourceSettings, error) {
+			cur.Bot = orchestration.DefaultBotID
+
+			return cur, nil
+		})
+		errs <- err
+	})
+
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	got, err := f.store.GetSource(ctx, "aws-cost")
+	require.NoError(t, err)
+	assert.Equal(t, alertingstore.SourceSettings{
+		Name: "aws-cost", Enabled: true, Connection: "aws:other-read", Bot: orchestration.DefaultBotID,
+	}, got.SourceSettings)
 }

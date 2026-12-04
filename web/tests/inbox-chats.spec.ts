@@ -192,6 +192,24 @@ async function serve(page: Page) {
         return json({ data: [], total: 0 })
       case "/inbox/needs-you":
         return json({ count: 0 })
+      case "/inbox/settings":
+        return json({
+          first_look_back_minutes: 60,
+          no_reply: ["no-?reply"],
+          gmail_query: "-category:promotions",
+          list_headers: ["List-Unsubscribe"],
+          per_source: 200,
+          lark_chats: 300,
+          lark_messages: 3000,
+          drop_lark_apps: true,
+          lark_idle_stop: 10,
+          lark_search_pages: 20,
+          scan_messages: 5000,
+          print_bytes: 14000,
+          per_run: 15,
+          owner_names: [],
+          triage_decisions: false,
+        })
       case "/tasks":
         return json({ data: [], runs: [], after: 0 })
       case "/events/stream":

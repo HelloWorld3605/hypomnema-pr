@@ -1394,7 +1394,12 @@ paths:
       description: >-
         Answers with a link the owner opens in a browser on any machine. After
         consent the browser ends on an address that does not load; that
-        address completes the sign-in. A label that exists is signed in again
+        address completes the sign-in. For a remote MCP server whose auth is
+        oauth (the Integration mcp, issue #1772), the link is its
+        authorization server's, the browser comes back to the control plane's
+        page, which only the owner's session opens, and completing waits for
+        that, for ten minutes; `client_id` and `client_secret` name a client
+        registered there by hand. A label that exists is signed in again
         and takes the new services. With `app`, the owner signs in to an app
         Integration (Lark) as himself through the app of that Connection: the
         answer has a `user_code` he enters on the page the link opens, and
@@ -1920,7 +1925,8 @@ paths:
         in: path
         required: true
         # An AWS action keeps the operation's own case and the service's hyphen: aws.ec2.RebootInstances.
-        schema: { type: string, pattern: "^[a-z][A-Za-z0-9_.-]{0,100}$" }
+        # MCP capability IDs end in #capability. kin-openapi's router validates the escaped path (%23).
+        schema: { type: string, pattern: "^[a-z][A-Za-z0-9_.-]{0,100}((#|%23)capability)?$" }
     put:
       operationId: SetConnectionAction
       summary: Set the answer of one action of a Connection; only the owner
@@ -2689,6 +2695,107 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayModel" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/egress:
+    get:
+      operationId: GetGatewayEgress
+      summary: The node egress pool's switches, nodes and account bindings (issue #1825); only the owner
+      responses:
+        '200':
+          description: The pool.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/providers/{provider}:
+    put:
+      operationId: SetGatewayEgressProvider
+      summary: Turn one provider's egress pool on or off (issue #1825); only the owner
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayEgressSwitch' }
+      responses:
+        '200':
+          description: The pool after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/providers/{provider}/antigravity-mode:
+    put:
+      operationId: SetGatewayAntigravityMode
+      summary: >-
+        Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call
+        (issue #1867); only the owner
+      description: >-
+        Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of
+        the egress pool that are active and connected.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayAntigravityModeChoice' }
+      responses:
+        '200':
+          description: The pool after the change, with each Antigravity provider's mode.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/nodes/{node_id}:
+    put:
+      operationId: SetGatewayEgressNode
+      summary: Leave one node in or out of the egress pool (issue #1825); only the owner
+      parameters:
+        - $ref: '#/components/parameters/NodeID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayEgressSwitch' }
+      responses:
+        '200':
+          description: The pool after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/accounts/{account_id}:
+    put:
+      operationId: BindAccountEgress
+      summary: Fix the node one account leaves through, or return it to automatic (issue #1825); only the owner
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayEgressBinding' }
+      responses:
+        '200':
+          description: The account after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+  /gateway/egress/accounts/{account_id}/test:
+    post:
+      operationId: TestAccountEgress
+      summary: The address a provider would see for this account, asked through its node (issue #1825); only the owner
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      responses:
+        '200':
+          description: The address, its node, and how long it took.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgressTest' }
   /gateway/keys:
     get:
       operationId: ListGatewayKeys
@@ -3896,6 +4003,57 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Bot" }
+        default: { $ref: "#/components/responses/Error" }
+  /bots/{bot_id}/look-around:
+    parameters:
+      - $ref: "#/components/parameters/BotID"
+    get:
+      operationId: GetBotLookAround
+      summary: A Bot's Look around, its next look and its last looks
+      description: >-
+        Look around (issue #1811): a few times a day, from 8 AM to 8 PM in its zone, the Bot reads what waits on the
+        owner and suggests up to five next steps as proposed items of his Inbox. A Bot whose setting was never changed
+        has the default: on for the main Bot, off for the others.
+      responses:
+        "200":
+          description: The setting, when the next look starts, and the last looks, the newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LookAround" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: SetBotLookAround
+      summary: Change a Bot's Look around; only the owner
+      description: >-
+        Only what the body names changes. Turning it on clears why the control plane turned it off and catches up no
+        slot from before.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LookAroundChange" }
+      responses:
+        "200":
+          description: The setting as kept.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LookAround" }
+        default: { $ref: "#/components/responses/Error" }
+  /bots/{bot_id}/look-around/looks:
+    parameters:
+      - $ref: "#/components/parameters/BotID"
+    post:
+      operationId: StartBotLook
+      summary: Look around now; only the owner
+      description: >-
+        Starts a look of the Bot at once, on or off, and answers while it runs; a look within an hour before a slot
+        stands in for it. A look of the Bot that runs is a conflict.
+      responses:
+        "202":
+          description: The look, running.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LookRun" }
         default: { $ref: "#/components/responses/Error" }
   /bots/{bot_id}/memory:
     parameters:
@@ -6253,6 +6411,53 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/InboxChatSourceList" }
         default: { $ref: "#/components/responses/Error" }
+  /inbox/settings:
+    get:
+      operationId: GetInboxTriageSettings
+      summary: Owner filter settings for the secretary triage Go pre-check; only the owner
+      description: Issue #1814. Returns the saved filter rules and caps, or defaults when never saved.
+      responses:
+        "200":
+          description: Current triage filter settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboxTriageSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: SetInboxTriageSettings
+      summary: Save owner filter settings for the secretary triage Go pre-check; only the owner
+      description: Issue #1814. Validates regex patterns and numeric bounds before saving.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InboxTriageSettingsInput" }
+      responses:
+        "200":
+          description: Saved triage filter settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboxTriageSettings" }
+        default: { $ref: "#/components/responses/Error" }
+  /inbox/settings/migrate:
+    post:
+      operationId: MigrateInboxTriageFilters
+      summary: Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+      description: >-
+        Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into
+        inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InboxTriageMigrate" }
+      responses:
+        "200":
+          description: What was migrated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboxTriageMigrated" }
+        default: { $ref: "#/components/responses/Error" }
   /inbox/chat-sources/moves:
     post:
       operationId: MoveInboxDropChats
@@ -7109,6 +7314,28 @@ components:
         pr_base:
           type: string
           description: The base of the pull request it opens when it is not the Run's base.
+    PullRequestStatus:
+      type: string
+      enum: [open, draft, merged, closed]
+      description: The pull request's state on its host (Orca HostedReviewState, t3code snapshot).
+    PullRequestChecks:
+      type: string
+      enum: [passing, failing, pending, none]
+      description: Rollup of the pull request head's checks.
+    PullRequestReviewDecision:
+      type: string
+      enum: [approved, changes_requested, review_required]
+      description: Review decision on the pull request, when the host reports one.
+    PullRequestState:
+      type: object
+      required: [url, status, checks]
+      properties:
+        url: { type: string, description: Canonical URL of the pull request on its host. }
+        number: { type: integer, description: Pull or merge request number on its host. }
+        status: { $ref: "#/components/schemas/PullRequestStatus" }
+        checks: { $ref: "#/components/schemas/PullRequestChecks" }
+        review_decision: { $ref: "#/components/schemas/PullRequestReviewDecision" }
+        read_at: { type: string, format: date-time, description: When the control plane last read this state from the host. }
     TaskDetail:
       allOf:
         - $ref: "#/components/schemas/Task"
@@ -7116,6 +7343,7 @@ components:
           properties:
             usage: { $ref: "#/components/schemas/WorkUsage" }
             latest_dispatch: { $ref: "#/components/schemas/Dispatch" }
+            pull_request: { $ref: "#/components/schemas/PullRequestState" }
             follow_ups:
               type: array
               description: More work asked of the Task's worker after it succeeded, oldest first.
@@ -7442,7 +7670,7 @@ components:
             run.created, run.finished, run.canceled, task.created, task.status,
             dispatch.created, dispatch.status, conversation.closed,
             question.opened, question.answered, question.forwarded,
-            question.canceled or escalation.
+            question.canceled, escalation or pull_request.state.
         run_id: { type: string }
         task_id: { type: string }
         dispatch_id: { type: string }
@@ -8616,13 +8844,43 @@ components:
         clis:
           type: array
           items: { $ref: "#/components/schemas/AgentCLI" }
+        coordinator:
+          $ref: "#/components/schemas/CoordinatorSyncStatus"
+          description: The control plane host's coordinator files and pi installation status, when configured.
+    CoordinatorSyncStatus:
+      type: object
+      required: [out_of_date_files]
+      properties:
+        pi_installed:
+          type: string
+          description: The pi version currently active on the control plane host.
+        pi_wanted:
+          type: string
+          description: The target pi version when it differs from pi_installed or its last install failed.
+        pi_error:
+          type: string
+          description: Why the last pi install failed; the host keeps pi_installed meanwhile.
+        pi_tries:
+          type: integer
+          description: How many automatic install attempts have failed for pi_wanted.
+        pi_retry_at:
+          type: string
+          format: date-time
+          description: When the host will automatically retry pi_wanted; absent when automatic retries stopped.
+        out_of_date_files:
+          type: array
+          items: { type: string }
+          description: Managed coordinator files on the host that differ from this release's embedded copies.
+        fix_command:
+          type: string
+          description: One-line sudo command to sync out-of-date coordinator files and pi on the host.
     AgentCLI:
       type: object
       required: [name, retry, downloads, passed]
       properties:
         name:
           type: string
-          enum: [claude, codex, omp, opencode]
+          enum: [claude, codex, omp, opencode, agy, pi]
         fixed:
           type: string
           description: The version the owner fixed; absent for Automatic, the latest release.
@@ -9023,8 +9281,8 @@ components:
             with its own id and secret; account is the service's address, a
             user name and a password; device is the owner's own messaging
             account (WhatsApp), linked by a QR code his phone scans; mcp is a
-            remote MCP server, its address and the headers it is sent with
-            (issue #1772).
+            remote MCP server, its address and the headers it is sent with,
+            or its OAuth sign-in (issue #1772).
         client_id:
           type: string
           description: >-
@@ -9434,9 +9692,19 @@ components:
         Connection's address. connected answered and listed its tools; needs_sign_in refused its credential
         (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken
         to, for the reason given.
-      required: [state, tools, headers, connect_timeout_seconds, call_timeout_seconds]
+      required: [state, tools, headers, auth, connect_timeout_seconds, call_timeout_seconds]
       properties:
         state: { type: string, enum: [connected, needs_sign_in, fetching_tools, error] }
+        auth:
+          type: string
+          enum: [none, headers, oauth]
+          description: >-
+            How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with
+            the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of
+            its authorization server.
+        issuer:
+          type: string
+          description: For OAuth, the authorization server whose sign-in it uses, once known.
         reason: { type: string, description: "Why it needs a sign-in or failed." }
         protocol: { type: string, description: "The MCP revision it spoke: 2026-07-28, or 2025-11-25 and older." }
         tools:
@@ -9527,6 +9795,14 @@ components:
           description: >-
             For an MCP server (issue #1772): the headers it is sent with, such as Authorization, kept in the vault.
             Absent keeps the ones the label has; an empty object clears them.
+        auth:
+          type: string
+          enum: [none, headers, oauth]
+          description: >-
+            For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers
+            sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started
+            with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new
+            server is headers when it is given some, else none.
         connect_timeout_seconds:
           type: integer
           minimum: 0
@@ -9892,6 +10168,20 @@ components:
             For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a
             service that also links by phone number (Telegram, issue #1184), asks for the number first, then the
             code sent to it.
+        client_id:
+          type: string
+          maxLength: 1024
+          description: >-
+            For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered
+            by hand at its authorization server, whose redirect URI is the control plane's
+            /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata
+            Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier
+            sign-in there. Kept in the vault under the authorization server's issuer.
+        client_secret:
+          type: string
+          maxLength: 1024
+          writeOnly: true
+          description: With client_id, the client's secret, for a confidential client. Kept in the vault, never answered.
         chats:
           type: boolean
           description: >-
@@ -10740,6 +11030,91 @@ components:
           format: date-time
           description: When the access token ends, when that is known; it is renewed before then.
         verification: { $ref: "#/components/schemas/AccountVerification" }
+        appeal_url:
+          type: string
+          description: >-
+            Google's link to appeal an account it suspended for its terms
+            (issue #1841), kept on the account and shown here; never written to
+            a log. Absent when Google suspended none, or named no link.
+        egress_node_id:
+          type: string
+          description: The node its requests leave through (issue #1825); absent when it leaves directly.
+        egress_pinned:
+          type: boolean
+          description: Whether the owner fixed that node by hand; automatic assignment never moves a pinned account.
+    GatewayEgress:
+      type: object
+      required: [providers, nodes]
+      properties:
+        providers:
+          type: array
+          description: One switch per provider, off until the owner turns it on.
+          items: { $ref: '#/components/schemas/GatewayEgressProvider' }
+        nodes:
+          type: array
+          description: Every node that still exists.
+          items: { $ref: '#/components/schemas/GatewayEgressNode' }
+    GatewayEgressProvider:
+      type: object
+      required: [provider, enabled]
+      properties:
+        provider: { type: string }
+        enabled:
+          type: boolean
+          description: Whether the provider's subscription accounts leave through the pool.
+        antigravity_mode:
+          type: string
+          enum: [agy, direct]
+          description: >-
+            For an Antigravity provider: agy, its turns run by the official agy CLI on the pool's nodes (the
+            default), or direct, the control plane's Cloud Code call (issue #1867). Absent for any other provider.
+    GatewayAntigravityModeChoice:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [agy, direct]
+    GatewayEgressNode:
+      type: object
+      required: [id, name, in_pool, active, connected, bound]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        in_pool:
+          type: boolean
+          description: Whether the owner left the node in the pool; every node is in it by default.
+        active:
+          type: boolean
+          description: Whether the node takes work (status active).
+        connected:
+          type: boolean
+          description: Whether the node was heard from recently.
+        bound:
+          type: integer
+          description: How many accounts are bound to it.
+    GatewayEgressSwitch:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    GatewayEgressBinding:
+      type: object
+      required: [node_id]
+      properties:
+        node_id:
+          type: string
+          description: The node to fix the account to; empty returns it to automatic assignment.
+    GatewayEgressTest:
+      type: object
+      required: [ip, elapsed_ms]
+      properties:
+        ip:
+          type: string
+          description: The public address the provider would see.
+        node_id: { type: string }
+        node: { type: string }
+        elapsed_ms: { type: integer }
     CoolingCode:
       type: string
       enum: [usage_limit, rate_limit, billing, auth, overloaded, unknown]
@@ -11907,6 +12282,84 @@ components:
             main Bot owns none. Set with PUT /bots/{bot_id}/repos.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    LookAround:
+      type: object
+      required: [bot_id, on, every, focus, zone, stored, looks]
+      properties:
+        bot_id: { type: string }
+        on: { type: boolean }
+        every:
+          type: string
+          enum: ["4h", "2h"]
+          x-enum-varnames: [LookEvery4h, LookEvery2h]
+          description: Every 4 hours (8, 12, 16 and 20 o'clock) or every 2 hours (8 to 20), in its zone.
+        focus:
+          type: string
+          description: What to look for, in the owner's words; empty is anything waiting on him.
+        zone:
+          type: string
+          description: The IANA zone of its hours; empty is the control plane's, which zone_used names.
+        zone_used:
+          type: string
+          description: The zone its hours are read in now.
+        since:
+          type: string
+          format: date-time
+          description: When it was last turned on; a slot before it is never caught up. Absent for the default.
+        stopped_reason:
+          type: string
+          description: Why the control plane turned it off after failures in a row; absent when it did not.
+        stored:
+          type: boolean
+          description: False while the setting was never changed, and so is the default.
+        next_look_at:
+          type: string
+          format: date-time
+          description: When the next look starts; absent while it is off.
+        looks:
+          type: array
+          items: { $ref: "#/components/schemas/LookRun" }
+          description: Its last looks, the newest first, at most 10.
+    LookAroundChange:
+      type: object
+      additionalProperties: false
+      properties:
+        on: { type: boolean }
+        every:
+          type: string
+          enum: ["4h", "2h"]
+          x-enum-varnames: [LookChangeEvery4h, LookChangeEvery2h]
+        focus: { type: string, maxLength: 500, description: What to look for; at most 500 characters. }
+        zone:
+          type: string
+          maxLength: 64
+          description: An IANA zone, such as Asia/Ho_Chi_Minh; empty for the control plane's.
+    LookRun:
+      type: object
+      required: [id, bot_id, started_by, state, facts, suggested, started_at]
+      properties:
+        id: { type: string }
+        bot_id: { type: string }
+        slot:
+          type: string
+          format: date-time
+          description: The slot it is the look of; absent for a look started by hand.
+        started_by: { type: string, enum: [schedule, manual], x-enum-varnames: [LookBySchedule, LookByHand] }
+        state:
+          type: string
+          enum: [running, succeeded, failed, held]
+          x-enum-varnames: [LookRunning, LookSucceeded, LookFailed, LookHeld]
+          description: >-
+            held: every model of the explorer's chain had used up its limit; no scheduled look starts before
+            held_until.
+        facts: { type: integer, description: How many things it found waiting. }
+        suggested: { type: integer, description: How many suggestions it added or kept in the Inbox. }
+        model: { type: string, description: The model that answered. }
+        error: { type: string }
+        held_until: { type: string, format: date-time }
+        interrupted: { type: boolean, description: The control plane stopped while it ran. }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
     BotRepos:
       type: object
       additionalProperties: false
@@ -12047,6 +12500,9 @@ components:
             The file a script Routine runs, or a prompt Routine runs first as a
             check, under the Bot's routines directory.
         script_text: { type: string, description: What the script's file holds. }
+        builtin_check:
+          type: string
+          description: Built-in Go pre-run check key (e.g. inbox_triage) for a prompt Routine (issue #1814).
         every_minutes: { type: integer }
         cron: { type: string }
         timezone: { type: string }
@@ -12108,6 +12564,9 @@ components:
             {"wakeAgent": false}, the run ends succeeded with no chat;
             otherwise the Bot is woken with what it printed before the prompt.
         script_text: { type: string }
+        builtin_check:
+          type: string
+          description: Built-in Go pre-run check key (owner-only, mutually exclusive with script; issue #1814).
         every_minutes: { type: integer, minimum: 5, maximum: 1440 }
         cron:
           type: string
@@ -13676,11 +14135,12 @@ components:
         Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or
         pull request by someone who may write to its repository, only the control plane makes one; account, a
         problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace
-        deactivated (issue #1414), id what it is about, only the control plane makes one.
-      enum: [owner, chat, routine, lark, zalo, whatsapp, telegram, gmail, meeting, github, account]
+        deactivated (issue #1414), id what it is about, only the control plane makes one; look, a next step a Bot's
+        Look around suggests (issue #1811), id the look, only the control plane makes one.
+      enum: [owner, chat, routine, lark, zalo, whatsapp, telegram, gmail, meeting, github, account, look]
       x-enum-varnames: [TodoSourceKindOwner, TodoSourceKindChat, TodoSourceKindRoutine, TodoSourceKindLark,
         TodoSourceKindZalo, TodoSourceKindWhatsapp, TodoSourceKindTelegram, TodoSourceKindGmail,
-        TodoSourceKindMeeting, TodoSourceKindGithub, TodoSourceKindAccount]
+        TodoSourceKindMeeting, TodoSourceKindGithub, TodoSourceKindAccount, TodoSourceKindLook]
     TodoSource:
       type: object
       required: [kind]
@@ -14004,6 +14464,58 @@ components:
           type: array
           description: The accounts whose chats could not be listed, with why.
           items: { type: string }
+    InboxTriageSettingsInput:
+      type: object
+      additionalProperties: false
+      required:
+        [first_look_back_minutes, no_reply, gmail_query, list_headers, per_source, lark_chats, lark_messages,
+         drop_lark_apps, lark_idle_stop, lark_search_pages, scan_messages, print_bytes, per_run, owner_names,
+         triage_decisions]
+      properties:
+        first_look_back_minutes: { type: integer, minimum: 1, maximum: 10080 }
+        no_reply:
+          type: array
+          items: { type: string }
+        gmail_query: { type: string }
+        list_headers:
+          type: array
+          items: { type: string }
+        per_source: { type: integer, minimum: 1, maximum: 5000 }
+        lark_chats: { type: integer, minimum: 1, maximum: 5000 }
+        lark_messages: { type: integer, minimum: 1, maximum: 50000 }
+        drop_lark_apps: { type: boolean }
+        lark_idle_stop: { type: integer, minimum: 1, maximum: 500 }
+        lark_search_pages: { type: integer, minimum: 1, maximum: 200 }
+        scan_messages: { type: integer, minimum: 1, maximum: 50000 }
+        print_bytes: { type: integer, minimum: 1000, maximum: 16000 }
+        per_run: { type: integer, minimum: 1, maximum: 100 }
+        owner_names:
+          type: array
+          items: { type: string }
+        triage_decisions: { type: boolean }
+    InboxTriageSettings:
+      allOf:
+        - $ref: "#/components/schemas/InboxTriageSettingsInput"
+        - type: object
+          properties:
+            updated_at: { type: string, format: date-time }
+    InboxTriageMigrate:
+      type: object
+      properties:
+        bot: { type: string, description: "The Bot's id, whose folder holds thu-ky/filters.json; the main Bot when left out." }
+    InboxTriageMigrated:
+      type: object
+      required: [settings, imported, unknown_keys, state_imported, drop_chats]
+      properties:
+        settings: { $ref: "#/components/schemas/InboxTriageSettings" }
+        imported:
+          type: array
+          items: { type: string }
+        unknown_keys:
+          type: array
+          items: { type: string }
+        state_imported: { type: boolean }
+        drop_chats: { $ref: "#/components/schemas/InboxChatMoved" }
     InboxNeedsYou:
       type: object
       required: [count]

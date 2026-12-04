@@ -98,7 +98,7 @@ func (s *DB) AddOffer(ctx context.Context, o nodeproto.Offer, accept nodeproto.R
 
 	err = s.tx(ctx, func(tx *sql.Tx, now int64) error {
 		res, err := tx.ExecContext(ctx, `INSERT INTO dispatches (id, state, offer, created_at, updated_at)
-			VALUES (?, 'offered', ?, ?, ?) ON CONFLICT (id) DO NOTHING`, o.DispatchID, string(offer), now, now)
+			VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`, o.DispatchID, string(StateOffered), string(offer), now, now)
 		if err != nil {
 			return fmt.Errorf("recording offer %s: %w", o.DispatchID, err)
 		}

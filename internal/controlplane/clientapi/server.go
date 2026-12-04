@@ -102,13 +102,19 @@ type Server struct {
 	listening ListeningSettings
 	// agentCLIs is the fleet's agent CLIs (issue #919); nil when none is wired.
 	agentCLIs AgentCLIs
+	// coordSync reports the control plane host's coordinator files and pi sync status (issue #1813); nil when unwired.
+	coordSync CoordinatorSync
 	// alerting is the alerting layer's sources and findings (issue #1757); nil when none is wired.
 	alerting Alerting
+	// lookAround starts the Bots' looks by hand and tells their next one (issue #1811); nil starts none.
+	lookAround LookAround
 	// images makes images and imageSettings are the Images page's (issue #431); nil when the control plane wired none.
 	images        Images
 	imageSettings ImageSettings
 	// decisions is the Decisions page's (issue #1751); nil when the control plane wired none.
 	decisions Decisions
+	// gatewayEgress tests an account's egress node for the Models page (issue #1825); nil when not wired.
+	gatewayEgress GatewayEgress
 	// muse is the Muse pool (muse.go, issue #782); nil when the control plane has none.
 	muse Muse
 	// audio hears and makes speech, audioSettings is the Audio page (issue #694); nil when the control plane wired none.
@@ -388,6 +394,9 @@ func (s *Server) Register(mux *http.ServeMux) error {
 
 	// The GitHub App's pages, in the owner's browser (issue #1262).
 	s.registerGitHubAppPages(mux)
+
+	// An MCP server's OAuth sign-in: the metadata document and the callback (issue #1772).
+	s.registerMCPOAuthPages(mux)
 
 	// The contract's JSON answers go gzipped to a client that accepts it (issue #1129): a long chat's newest page of
 	// history, mostly tool results, is five times smaller on the wire (218 KB to 41 KB), which a slow link takes

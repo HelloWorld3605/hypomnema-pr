@@ -89,6 +89,8 @@ type Antigravity struct {
 	clock    platform.Clock
 	identity *cloudcode.Identity
 	after    func(time.Duration) <-chan time.Time
+	// usage reads the quota on a node with agy when the provider is on agy (issue #1867); nil: always direct.
+	usage AgyUsage
 }
 
 // NewAntigravity returns the Vendor for Antigravity.
@@ -117,6 +119,9 @@ func NewAntigravity(opt AntigravityOptions, clock platform.Clock) *Antigravity {
 	}
 }
 
+// setTransport puts the vendor's calls behind the egress transport (issue #1825).
+func (a *Antigravity) setTransport(rt http.RoundTripper) { a.client.Transport = rt }
+
 // Runtime implements Vendor.
 func (a *Antigravity) Runtime() string { return antigravityRuntime }
 
@@ -129,7 +134,7 @@ func (a *Antigravity) RefreshSpacing() time.Duration { return 12 * time.Second }
 
 // Identify implements Vendor. A Google token set does not say whose it is:
 // the account keeps what its login found.
-func (a *Antigravity) Identify(vault.Payload) (Identity, error) {
+func (a *Antigravity) Identify(context.Context, vault.Payload) (Identity, error) {
 	return Identity{}, errors.New("an Antigravity token set names nobody")
 }
 
@@ -371,7 +376,7 @@ func (a *Antigravity) Models(ctx context.Context, token Token) ([]ServedModel, e
 				model.Remaining = *q.RemainingFraction
 			}
 
-			model.ResetsAt, _ = time.Parse(time.RFC3339, q.ResetTime)
+			model.ResetsAt = parseResetRFC3339(q.ResetTime)
 		}
 
 		models = append(models, model)
@@ -589,6 +594,7 @@ func (a *Antigravity) call(ctx context.Context, method, address string, token To
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	cloudcode.ScrubHeaders(req.Header)
 	if token.checkVerification != nil {
 		if err := token.checkVerification(ctx); err != nil {
 			return err
@@ -639,32 +645,50 @@ func (a *Antigravity) do(req *http.Request) (int, []byte, error) {
 
 // verificationOf reads a 403 that asks for the account to be verified (issue #822): a google.rpc.ErrorInfo whose
 // reason is VALIDATION_REQUIRED, with the link in its metadata, as CLIProxyAPI#6182 shows the body of
-// loadCodeAssist and of the quota calls. nil for any other answer.
+// loadCodeAssist and of the quota calls. The detail may sit under error, under response.error or at the top level,
+// as CLIProxyAPI reads all three (internal/auth/antigravity/google_error_info.go); only an official Google link is
+// kept. nil for any other answer.
 func verificationOf(body []byte) *VerificationError {
-	var parsed struct {
-		Error struct {
-			Message string `json:"message"`
-			Details []struct {
-				Reason   string            `json:"reason"`
-				Metadata map[string]string `json:"metadata"`
-			} `json:"details"`
-		} `json:"error"`
+	var envelope struct {
+		Error    googleEnvelope `json:"error"`
+		Response *struct {
+			Error googleEnvelope `json:"error"`
+		} `json:"response"`
+		Details []googleDetail `json:"details"`
 	}
 
-	_ = json.Unmarshal(body, &parsed) // A body that is not Google's error names no reason.
+	_ = json.Unmarshal(body, &envelope) // A body that is not Google's error names no reason.
 
-	for _, detail := range parsed.Error.Details {
+	err := envelope.Error
+	if err.Message == "" && len(err.Details) == 0 && envelope.Response != nil {
+		err = envelope.Response.Error
+	}
+
+	details := append(err.Details, envelope.Details...)
+
+	for _, detail := range details {
 		if detail.Reason == ReasonValidationRequired {
-			url := detail.Metadata["validation_url"]
+			url, _ := cloudcode.VerificationURL(detail.Metadata["validation_url"])
 			if url == "" {
-				url = detail.Metadata["validationUrl"]
+				url, _ = cloudcode.VerificationURL(detail.Metadata["validationUrl"])
 			}
 
-			return &VerificationError{Message: parsed.Error.Message, URL: url}
+			return &VerificationError{Message: err.Message, URL: url}
 		}
 	}
 
 	return nil
+}
+
+// googleEnvelope is the error object of a Google answer; googleDetail one of its details.
+type googleEnvelope struct {
+	Message string         `json:"message"`
+	Details []googleDetail `json:"details"`
+}
+
+type googleDetail struct {
+	Reason   string            `json:"reason"`
+	Metadata map[string]string `json:"metadata"`
 }
 
 // googleError turns a Google API error body into the shape statusError

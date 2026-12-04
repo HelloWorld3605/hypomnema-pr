@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/deploy/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis/internal/store"
 )
 
@@ -35,6 +36,7 @@ var (
 	// stable is a release's version: no alpha, beta or other prerelease (Orca's tag patterns, ^\d+\.\d+\.\d+$).
 	stable    = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 	sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	sha512Hex = regexp.MustCompile(`^[0-9a-f]{128}$`)
 	codexTag  = regexp.MustCompile(`^rust-v(\d+\.\d+\.\d+)$`)
 	ompTag    = regexp.MustCompile(`^v(\d+\.\d+\.\d+)$`)
 	// contentRange is a ranged answer's total for the first byte (Orca's /^bytes 0-0\/(\d+)$/).
@@ -440,6 +442,44 @@ func (s *Service) opencode(ctx context.Context) (Release, error) {
 	return Release{Version: latest.Version, Files: files}, nil
 }
 
+// pi looks up @earendil-works/pi-coding-agent's latest npm release with its SHA-512 integrity and tarball size
+// (issue #1813; after opencode above and Orca's grok-managed-runtime.ts and runtime-download-size.ts).
+// pi is a pure npm package targeting the control plane's host rather than per-platform node binaries.
+func (s *Service) pi(ctx context.Context) (Release, error) {
+	var pkg struct {
+		Version string `json:"version"`
+		Dist    struct {
+			Tarball   string `json:"tarball"`
+			Integrity string `json:"integrity"`
+		} `json:"dist"`
+	}
+
+	if err := s.getJSON(ctx, s.ends.NPM+"/"+coordinator.PiPackage+"/latest", &pkg); err != nil {
+		return Release{}, err
+	}
+
+	if !stable.MatchString(pkg.Version) {
+		return Release{}, fmt.Errorf("pi's latest release %q is not a stable version", pkg.Version)
+	}
+
+	sum, ok := npmSHA512(pkg.Dist.Integrity)
+	if !ok || !strings.HasPrefix(pkg.Dist.Tarball, s.ends.NPM+"/") {
+		return Release{}, fmt.Errorf("pi %s has no matching npm tarball and integrity", pkg.Version)
+	}
+
+	size, err := s.size(ctx, pkg.Dist.Tarball)
+	if err != nil {
+		return Release{}, err
+	}
+
+	return Release{
+		Version: pkg.Version,
+		Files: map[string]File{
+			hostSystem: {URL: pkg.Dist.Tarball, SHA512: sum, Binary: "pi", Size: size},
+		},
+	}, nil
+}
+
 // npmSHA512 is npm's `sha512-<base64>` integrity as hex, as a node takes it (Orca's npmSha512Hex).
 func npmSHA512(integrity string) (string, bool) {
 	b64, ok := strings.CutPrefix(integrity, "sha512-")
@@ -453,6 +493,84 @@ func npmSHA512(integrity string) (string, bool) {
 	}
 
 	return hex.EncodeToString(raw), true
+}
+
+// agyMinimum is the oldest agy that runs a chat on a home it is given (Orca's ANTIGRAVITY_HOST_ACP_MINIMUM_VERSION,
+// antigravity-host-acp.ts); an older latest release is not taken.
+var agyMinimum = [3]int{1, 5, 5}
+
+// agy looks up the Antigravity CLI's latest release as its installer does (https://antigravity.google/cli/install.sh,
+// read 2026-12-04): one manifest for each platform, {version, url, sha512}, the URL a .tar.gz whose `antigravity` is
+// the command. Every platform must name the same version. agy's own updater stays off on the nodes
+// (AGY_CLI_DISABLE_AUTO_UPDATE): the fleet names its version.
+func (s *Service) agy(ctx context.Context) (Release, error) {
+	var version string
+
+	files := map[string]File{}
+
+	for _, system := range []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"} {
+		platform := strings.ReplaceAll(system, "/", "_")
+
+		var manifest struct {
+			Version string `json:"version"`
+			URL     string `json:"url"`
+			SHA512  string `json:"sha512"`
+		}
+
+		if err := s.getJSON(ctx, s.ends.Agy+"/manifests/"+platform+".json", &manifest); err != nil {
+			return Release{}, err
+		}
+
+		if !stable.MatchString(manifest.Version) {
+			return Release{}, fmt.Errorf("agy's latest release %q for %s is not a stable version", manifest.Version,
+				platform)
+		}
+
+		if version == "" {
+			version = manifest.Version
+		} else if manifest.Version != version {
+			return Release{}, fmt.Errorf("agy's manifests name %s and %s", version, manifest.Version)
+		}
+
+		if !sha512Hex.MatchString(manifest.SHA512) || !strings.Contains(manifest.URL, ".tar.gz") {
+			return Release{}, fmt.Errorf("agy %s's manifest for %s has no .tar.gz and SHA-512", version, platform)
+		}
+
+		size, err := s.size(ctx, manifest.URL)
+		if err != nil {
+			return Release{}, err
+		}
+
+		files[system] = File{URL: manifest.URL, SHA512: manifest.SHA512, Binary: "antigravity", Size: size, Whole: true}
+	}
+
+	if !atLeast(version, agyMinimum) {
+		return Release{}, fmt.Errorf("agy %s is older than %d.%d.%d", version, agyMinimum[0], agyMinimum[1],
+			agyMinimum[2])
+	}
+
+	return Release{Version: version, Files: files}, nil
+}
+
+// atLeast says a stable version is minimum or later.
+func atLeast(version string, minimum [3]int) bool {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return false
+	}
+
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return false
+		}
+
+		if n != minimum[i] {
+			return n > minimum[i]
+		}
+	}
+
+	return true
 }
 
 // size is a file's size: the length its server gives a HEAD, else the total a ranged GET of its first byte reports,

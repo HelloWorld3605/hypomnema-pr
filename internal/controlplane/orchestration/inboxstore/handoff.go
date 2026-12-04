@@ -182,15 +182,11 @@ func commentTx(ctx context.Context, q *store.Queries, now int64, actor Actor, id
 	return addEvent(ctx, q, id, now, revision+1, actor, EventCommented, map[string]any{}, after)
 }
 
-// Comment adds a comment to an item's thread (issue #1111). The owner comments on any item, and his comment wakes
-// the Bot in the item's own chat when it has one (Orca mails the item's chat what its owner wrote); a Bot comments
-// on the items it added, is given or has the chat of, to say where its work is (Linear's agent activity). A comment
-// changes no field and needs no revision: it is added to the item as it is.
-func (s *Store) Comment(ctx context.Context, actor Actor, id, text string) (Todo, error) {
-	return s.CommentWith(ctx, actor, id, text, Attached{})
-}
-
-// CommentWith adds a comment with the owner's uploads (#1245) or a Bot's files and Artifacts (#1207).
+// CommentWith adds a comment to an item's thread (issue #1111) with optional owner uploads (#1245) or Bot files and
+// Artifacts (#1207). The owner comments on any item, and his comment wakes the Bot in the item's own chat when it has
+// one (Orca mails the item's chat what its owner wrote); a Bot comments on the items it added, is given or has the
+// chat of, to say where its work is (Linear's agent activity). A comment changes no field and needs no revision: it is
+// added to the item as it is.
 func (s *Store) CommentWith(ctx context.Context, actor Actor, id, text string, att Attached) (Todo, error) {
 	if err := checkActor(actor); err != nil {
 		return Todo{}, err
@@ -287,15 +283,6 @@ func (s *Store) CommentWith(ctx context.Context, actor Actor, id, text string, a
 	return got, nil
 }
 
-// Hand gives an item to a Bot with the owner's prompt (issue #1111): the owner does, for an item not closed, nor
-// another Bot's attempt's. A proposal handed over is accepted, as the owner chose it; a snoozed item is brought
-// back. The prompt is the item's first comment, and the Bot is woken with the item and the prompt in the item's own
-// chat, a new one when it has none with that Bot. Handing an item again to the Bot it is given to wakes it again
-// with the new prompt. The Bot decides what follows: it does the item itself, starts a Run, or asks the owner.
-func (s *Store) Hand(ctx context.Context, c Change, bot, prompt string) (Todo, error) {
-	return s.HandWith(ctx, c, bot, HandInput{Prompt: prompt})
-}
-
 // HandInput is the owner's prompt, its files and the chat id reserved for uploading those files.
 type HandInput struct {
 	Prompt      string
@@ -303,7 +290,12 @@ type HandInput struct {
 	Attachments []chatfile.Attachment
 }
 
-// HandWith hands an item to a Bot, keeping the prompt's uploaded files with it.
+// HandWith gives an item to a Bot with the owner's prompt and optional uploaded files (issue #1111): the owner does,
+// for an item not closed, nor another Bot's attempt's. A proposal handed over is accepted, as the owner chose it; a
+// snoozed item is brought back. The prompt is the item's first comment, and the Bot is woken with the item and the
+// prompt in the item's own chat, a new one when it has none with that Bot. Handing an item again to the Bot it is
+// given to wakes it again with the new prompt. The Bot decides what follows: it does the item itself, starts a Run,
+// or asks the owner.
 func (s *Store) HandWith(ctx context.Context, c Change, bot string, in HandInput) (Todo, error) {
 	if c.Actor.Kind != Owner {
 		return Todo{}, fmt.Errorf("%w: only the owner hands a to-do to a Bot", storeerr.ErrForbidden)

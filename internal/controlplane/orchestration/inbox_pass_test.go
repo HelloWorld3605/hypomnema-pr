@@ -54,8 +54,8 @@ func newPassWorld(t *testing.T) passWorld {
 	})
 	require.NoError(t, err)
 
-	item, err = w.s.Inbox().Hand(ctx, inboxstore.Change{Actor: inboxOwner, ID: item.ID, Revision: item.Revision},
-		DefaultBotID, "Do it")
+	item, err = w.s.Inbox().HandWith(ctx, inboxstore.Change{Actor: inboxOwner, ID: item.ID, Revision: item.Revision},
+		DefaultBotID, inboxstore.HandInput{Prompt: "Do it"})
 	require.NoError(t, err)
 
 	return passWorld{world: w, beyond: beyond, vmap: vmap, item: item}
@@ -167,8 +167,8 @@ func TestAProjectBotGivesAnItemBackOnlyToTheMainBotOrTheOwner(t *testing.T) {
 	assert.Equal(t, inboxstore.Assignee{Kind: inboxstore.Me}, mine.Assignee)
 	assert.Empty(t, mine.PassedBy, "an item back with the owner is nobody's through a Bot")
 
-	handed, err := w.s.Inbox().Hand(t.Context(),
-		inboxstore.Change{Actor: inboxOwner, ID: mine.ID, Revision: mine.Revision}, w.vmap.ID, "")
+	handed, err := w.s.Inbox().HandWith(t.Context(),
+		inboxstore.Change{Actor: inboxOwner, ID: mine.ID, Revision: mine.Revision}, w.vmap.ID, inboxstore.HandInput{})
 	require.NoError(t, err)
 	assert.Empty(t, handed.PassedBy, "the owner gives it himself")
 }

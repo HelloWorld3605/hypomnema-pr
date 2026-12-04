@@ -167,7 +167,8 @@ func TestReviewLimitReportsToTheOwnerInbox(t *testing.T) {
 				require.NoError(t, err)
 
 				const reply = "one more round, focused on retry"
-				commented, err := w.s.Inbox().Comment(ctx, inboxstore.Actor{Kind: inboxstore.Owner}, item.ID, reply)
+				commented, err := w.s.Inbox().CommentWith(ctx, inboxstore.Actor{Kind: inboxstore.Owner},
+					item.ID, reply, inboxstore.Attached{})
 				require.NoError(t, err)
 				require.Len(t, commented.Events, 3)
 				assert.Equal(t, coordinator, commented.Events[1].Actor)
@@ -204,9 +205,9 @@ func TestReviewLimitReportsToTheOwnerInbox(t *testing.T) {
 			case "finished":
 				require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
 			case "handed to Bot":
-				_, err := w.s.Inbox().Hand(ctx, inboxstore.Change{
+				_, err := w.s.Inbox().HandWith(ctx, inboxstore.Change{
 					Actor: inboxstore.Actor{Kind: inboxstore.Owner}, ID: item.ID, Revision: item.Revision,
-				}, chat.Bot, "Track this separately")
+				}, chat.Bot, inboxstore.HandInput{Prompt: "Track this separately"})
 				require.NoError(t, err)
 				require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
 			}

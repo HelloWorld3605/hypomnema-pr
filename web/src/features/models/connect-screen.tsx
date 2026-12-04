@@ -31,10 +31,9 @@ import { ModelMark } from "@/components/icons/model-mark"
 import { RuntimeMark } from "@/components/icons/runtime-mark"
 import { ErrorAlert } from "@/components/error-alert"
 import { SettingsPage } from "@/components/settings-page"
-import { modelName } from "@/lib/model-name"
 
-import { connectKeys, toolNote } from "./connect-state"
-import { useGatewayKeys } from "./use-models"
+import { connectKeys, connectModelLabel, connectModelNames, toolNote } from "./connect-state"
+import { useGatewayKeys, useGatewayModels } from "./use-models"
 
 // The tools the page connects, the four the owner named (2026-11-19), each with the mark its CLI has elsewhere
 // (runtime-mark.tsx) and a line on what it is, as 9router's CLI tools page lists a card per tool with its logo, name
@@ -75,8 +74,10 @@ const tools: { id: GatewayTool; runtime: string; name: string; description: stri
 // here: the page runs in a browser, away from the machine the tool runs on.
 export function ConnectScreen({ keyId }: { keyId?: string }) {
   const keys = useGatewayKeys()
+  const gatewayModels = useGatewayModels()
   const offered = connectKeys(keys.data?.data ?? [], keyId)
   const initialKey = offered.find((key) => key.id === keyId)?.id ?? null
+  const displayNames = connectModelNames(gatewayModels.data ?? [])
 
   return (
     <SettingsPage
@@ -108,7 +109,13 @@ export function ConnectScreen({ keyId }: { keyId?: string }) {
       )}
       {offered.length > 0 &&
         tools.map((tool) => (
-          <ToolCard key={tool.id} tool={tool} keys={offered} initialKey={initialKey} />
+          <ToolCard
+            key={tool.id}
+            tool={tool}
+            keys={offered}
+            initialKey={initialKey}
+            displayNames={displayNames}
+          />
         ))}
     </SettingsPage>
   )
@@ -118,10 +125,12 @@ function ToolCard({
   tool,
   keys,
   initialKey,
+  displayNames,
 }: {
   tool: (typeof tools)[number]
   keys: GatewayKey[]
   initialKey: string | null
+  displayNames: ReadonlyMap<string, string>
 }) {
   const id = useId()
   const [keyId, setKeyId] = useState(initialKey)
@@ -197,7 +206,9 @@ function ToolCard({
                         value ? (
                           <span className="flex min-w-0 items-center gap-2">
                             <ModelMark name={value} className="size-3.5 shrink-0" />
-                            <span className="truncate">{modelName(value)}</span>
+                            <span className="truncate">
+                              {connectModelLabel(value, displayNames)}
+                            </span>
                           </span>
                         ) : (
                           "No model"
@@ -206,12 +217,23 @@ function ToolCard({
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {(data?.models ?? []).map((m) => (
-                      <SelectItem key={m} value={m}>
-                        <ModelMark name={m} className="size-3.5 shrink-0" />
-                        {modelName(m)}
-                      </SelectItem>
-                    ))}
+                    {(data?.models ?? []).map((m) => {
+                      const label = connectModelLabel(m, displayNames)
+
+                      return (
+                        <SelectItem key={m} value={m}>
+                          <ModelMark name={m} className="size-3.5 shrink-0 self-center" />
+                          <span className="flex min-w-0 flex-col">
+                            <span className="truncate">{label}</span>
+                            {label !== m && (
+                              <span className="truncate font-mono text-xs text-muted-foreground">
+                                {m}
+                              </span>
+                            )}
+                          </span>
+                        </SelectItem>
+                      )
+                    })}
                   </SelectContent>
                 </Select>
               </Field>

@@ -54,7 +54,9 @@ func probe(ctx context.Context, name, version, cmd string) error {
 // updater off, as for a worker that runs a managed copy.
 func probeEnv(dir string) []string {
 	env := []string{"PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8", "PI_NO_PTY=1", "DISABLE_AUTOUPDATER=1",
-		"OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=1"}
+		"OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=1",
+		// agy's updater off, as Orca launches it (antigravity-usage-command.ts, ANTIGRAVITY_PROBE_ENV).
+		"AGY_CLI_DISABLE_AUTO_UPDATE=true"}
 
 	for variable, sub := range map[string]string{
 		"HOME": "home", "TMPDIR": "tmp", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data",

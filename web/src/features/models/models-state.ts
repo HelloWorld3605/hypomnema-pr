@@ -66,7 +66,19 @@ export function freeProvidersOf(providers: Provider[]): Provider[] {
 }
 
 // freeProviders are the names of the keyless free providers, as their vendors call them.
-export const freeProviders: Record<string, string> = { opencode_free: "OpenCode Free" }
+const freeProviders: Record<string, string> = { opencode_free: "OpenCode Free" }
+
+// providerDisplayName is a provider's name as shown on its card and detail page.
+export function providerDisplayName(provider: Provider) {
+  return subscriptions[provider.kind]?.name ?? freeProviders[provider.kind] ?? provider.name
+}
+
+// apiProviderState is an API provider's badge: whether its Vault key reference is set.
+export function apiProviderState(provider: Provider): { label: string; tone: Tone } {
+  return provider.api_key_ref
+    ? { label: "API key", tone: "outline" }
+    : { label: "No key", tone: "warning" }
+}
 
 export type Tone = "success" | "warning" | "destructive" | "outline"
 
@@ -82,6 +94,18 @@ export function until(iso: string, now = Date.now()) {
   const sameDay = new Date(now).toDateString() === at.toDateString()
 
   return sameDay ? clock.format(at) : `${day.format(at)}, ${clock.format(at)}`
+}
+
+// resetLabel formats a limit window's reset time, returning "" when absent, invalid, or at/before Unix epoch 0
+// (e.g. "1970-01-01T00:00:00Z" from a vendor's zero timestamp, issue #1949).
+export function resetLabel(iso: string | number | null | undefined, now = Date.now()) {
+  if (iso == null || iso === "") return ""
+
+  const at = new Date(iso)
+  const ms = at.getTime()
+  if (!Number.isFinite(ms) || ms <= 0) return ""
+
+  return `resets ${until(at.toISOString(), now)}`
 }
 
 // Why an account rests, in words (issue #1305): the code the server gives, the provider's own words staying for the

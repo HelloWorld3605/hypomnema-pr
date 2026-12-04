@@ -28,4 +28,19 @@ What is ported from it here, rewritten to fit Hypomnema (issue #1736, Qoder):
 - internal/controlplane/orchestration/migrations/*_qoder_provider.sql: the provider's first models, from
   internal/providers/registry_models.go.
 
+What is ported from it for issue #1867 (Antigravity through the official agy CLI), from
+https://github.com/luqman-v1/9router-go at d3ca164c72e29cf07980e2d01aa0d9767298c7f3:
+
+- internal/node/agy/client.go: the ACP client, from internal/acp/agy/client.go.
+- internal/node/agy/credentials.go: the agy home and its file token store, from internal/acp/agy/credentials.go and
+  internal/atomicfile.
+- internal/node/agy/pool.go and manager.go: the warm pool and the bounded workers, from internal/acp/agy/pool.go and
+  manager.go.
+- internal/node/agy/mcp_bridge.go: the loopback MCP bridge, from internal/acp/agy/mcp_bridge.go.
+- internal/node/agy/translate.go: the folded prompt, the updates and the tool helpers, from internal/acp/agy/translate.go
+  and internal/proxy/executor/agy_acp.go (seedToolResults).
+- internal/node/agy/turn.go: the turn, the fault lines, the nudges and the launch, from internal/acp/agy/turn.go.
+- internal/node/agy/agy_test.go and testdata/fakeagy: the test cases and the scripted agy, from internal/acp/agy/*_test.go.
+- internal/controlplane/modelgateway/agy_adapter.go: the chunks and the statuses, from internal/proxy/executor/agy_acp.go.
+
 Files changed by Hypomnema are Hypomnema's; the notice above says what each was ported from.

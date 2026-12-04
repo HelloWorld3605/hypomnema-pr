@@ -21,8 +21,13 @@ import (
 // underAccounts on the request's context, as 9router-go's tracker takes the
 // connection that served (usagetracker/tracker.go). refusal is what the
 // backend of that attempt said when it refused inside a stream it had answered
-// 200 to, before any output (issue #1135).
-type served struct{ id, refusal string }
+// 200 to, before any output (issue #1135). untokened says the attempt was run
+// by agy on a node, which reports no tokens: the request is recorded without
+// token counts (issue #1867), not with the gateway's estimate from the bytes.
+type served struct {
+	id, refusal string
+	untokened   bool
+}
 
 type servedKey struct{}
 
@@ -37,7 +42,26 @@ func withServed(r *http.Request) (*http.Request, *served) {
 // subscription, so an earlier target's account is not kept.
 func noteServed(ctx context.Context, id string) {
 	if s, ok := ctx.Value(servedKey{}).(*served); ok {
-		s.id, s.refusal = id, ""
+		s.id, s.refusal, s.untokened = id, "", false
+	}
+}
+
+// noteUntokened notes that the attempt's backend reports no tokens: agy on a
+// node (issue #1867).
+func noteUntokened(ctx context.Context) {
+	if s, ok := ctx.Value(servedKey{}).(*served); ok {
+		s.untokened = true
+	}
+}
+
+// fill puts the last attempt's account on the record, and drops the token
+// counts, estimated or not, of a request whose backend reports none, so that
+// no cost is priced from them.
+func (s *served) fill(record *Usage) {
+	record.AccountID = s.id
+
+	if s.untokened {
+		record.Tokens = Tokens{}
 	}
 }
 
@@ -215,7 +239,7 @@ func (s *Service) Usage(ctx context.Context, period string, offset time.Duration
 	last := now.Add(offset).Truncate(p.Bucket).Add(-offset)
 	origin := last.Add(-time.Duration(count-1) * p.Bucket)
 
-	q := store.New(s.db)
+	q := s.read()
 	report := UsageReport{Since: origin, Until: now, Bucket: p.Bucket}
 
 	totals, err := q.UsageTotals(ctx, origin.UnixMilli())
@@ -396,7 +420,7 @@ func (s *Service) UsageRequests(
 		limit = 50
 	}
 
-	rows, err := store.New(s.db).ListUsageRequests(ctx, store.ListUsageRequestsParams{
+	rows, err := s.read().ListUsageRequests(ctx, store.ListUsageRequestsParams{
 		Since: s.clock.Now().Add(-p.Span).UnixMilli(), FailedOnly: flag(failedOnly),
 		RowLimit: int64(limit + 1), RowOffset: int64(max(offset, 0)),
 	})

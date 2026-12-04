@@ -71,6 +71,9 @@ func NewClaude(opt ClaudeOptions, clock platform.Clock) *Claude {
 	}
 }
 
+// setTransport puts the vendor's calls behind the egress transport (issue #1825).
+func (c *Claude) setTransport(rt http.RoundTripper) { c.client.Transport = rt }
+
 // Runtime implements Vendor.
 func (c *Claude) Runtime() string { return claudeRuntime }
 
@@ -285,7 +288,7 @@ func (c *Claude) refreshTokens(ctx context.Context, refreshToken string) (claude
 
 // Identify implements Vendor. A Claude OAuth token is opaque, so who it
 // belongs to is not in it: the login's recorded identity is kept.
-func (c *Claude) Identify(vault.Payload) (Identity, error) {
+func (c *Claude) Identify(context.Context, vault.Payload) (Identity, error) {
 	return Identity{}, errors.New("a Claude token names nobody; the login recorded whose it is")
 }
 

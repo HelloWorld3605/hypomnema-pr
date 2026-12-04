@@ -6,6 +6,7 @@ import type {
   Bot,
   BotVersion,
   SetupChange as Change,
+  LookAround,
   ChatMessage as Message,
 } from "../src/api/generated/types.gen.js"
 import { fullToolAccess, toolFamilies } from "./fixtures/tools.js"
@@ -13,6 +14,7 @@ import { fullToolAccess, toolFamilies } from "./fixtures/tools.js"
 // The Bots pages and the Bot of a chat, built, against a fake client API, on a phone and a desktop.
 
 const hours = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString()
+const inHours = (n: number) => new Date(Date.now() + n * 3_600_000).toISOString()
 
 // Each Bot has a main chat (issue #471), so the start screen's New chat makes another: POST /chats.
 const bot = (name: string, m: Partial<Bot> = {}): Bot => ({
@@ -150,12 +152,14 @@ async function fakeServer(
     integrations?: object[]
     notes?: Record<string, string>
     versions?: Record<string, BotVersion[]>
+    looks?: Record<string, Partial<LookAround>>
   } = {},
 ) {
   let bots = start
   let chat: object | null = opts.chat ?? null
   let changes = opts.changes ?? []
   const notes = new Map(Object.entries(opts.notes ?? {}))
+  const looks = new Map<string, LookAround>()
   const calls: { call: string; body: unknown }[] = []
 
   await page.route("**/api/v1/**", async (route) => {
@@ -214,6 +218,52 @@ async function fakeServer(
       bots = bots.map((b) => (b.id === restore[1] ? stored : b))
 
       return json(stored)
+    }
+
+    // A Bot's Look around (issue #1811): on for the main Bot by default, off for the others; a change keeps what
+    // it does not name, and a look by hand runs.
+    const lookOf = /^\/bots\/([^/]+)\/look-around(\/looks)?$/.exec(path)
+    if (lookOf) {
+      const id = lookOf[1]!
+      const had: LookAround = {
+        bot_id: id,
+        on: id === "coordinator",
+        every: "4h",
+        focus: "",
+        zone: "",
+        zone_used: "UTC",
+        stored: false,
+        looks: [],
+        ...(id === "coordinator" ? { next_look_at: inHours(2) } : {}),
+        ...opts.looks?.[id],
+      }
+      if (request.method() === "PATCH") {
+        const change = request.postDataJSON() as Partial<LookAround>
+        const next = { ...(looks.get(id) ?? had), ...change, stored: true }
+        next.zone_used = next.zone || "UTC"
+        next.next_look_at = next.on ? inHours(1) : undefined
+        if (next.on) next.stopped_reason = undefined
+        looks.set(id, next)
+
+        return json(next)
+      }
+      const current = looks.get(id) ?? had
+      if (lookOf[2] && request.method() === "POST") {
+        const run = {
+          id: "lka_now",
+          bot_id: id,
+          started_by: "manual" as const,
+          state: "running" as const,
+          facts: 0,
+          suggested: 0,
+          started_at: hours(0),
+        }
+        looks.set(id, { ...current, looks: [run, ...current.looks] })
+
+        return json(run, 202)
+      }
+
+      return json(current)
     }
 
     // A Bot's repositories (issue #1334): acme/orbit is another Bot's, and a claim on it is refused.
@@ -1269,3 +1319,121 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByRole("option", { name: /Qwen3\.8-Max/ })).toBeVisible()
   })
 }
+
+// Scenario: issue #1811. The main Bot's Look around is on by default and says when it looks next and how its last
+// looks went; another Bot's is off. The owner switches it on, in his browser's zone, every 2 hours, with a focus,
+// and looks around now; a Bot whose look the control plane turned off says why.
+test("a Bot's Look around is switched on, set and run by hand", async ({ page }) => {
+  const researcher = bot("researcher", { instructions: "You find sources and say where they are." })
+  const stopped = bot("orbit")
+  const calls = await fakeServer(page, [coordinator, researcher, stopped], {
+    looks: {
+      coordinator: {
+        stored: true,
+        zone: "Asia/Ho_Chi_Minh",
+        zone_used: "Asia/Ho_Chi_Minh",
+        looks: [
+          {
+            id: "lka_3",
+            bot_id: "coordinator",
+            started_by: "schedule",
+            state: "succeeded",
+            facts: 4,
+            suggested: 3,
+            model: "claude-subscription/claude-sonnet-5-5",
+            started_at: hours(1),
+          },
+          {
+            id: "lka_2",
+            bot_id: "coordinator",
+            started_by: "schedule",
+            state: "held",
+            facts: 2,
+            suggested: 0,
+            started_at: hours(5),
+          },
+          {
+            id: "lka_1",
+            bot_id: "coordinator",
+            started_by: "schedule",
+            state: "succeeded",
+            facts: 0,
+            suggested: 0,
+            started_at: hours(9),
+          },
+        ],
+      },
+      orbit: {
+        stored: true,
+        stopped_reason:
+          "it failed 10 times in a row; the last: the gateway serves no model of the explorer's chain",
+      },
+    },
+  })
+
+  await page.goto("/bots/coordinator")
+  let section = page.getByRole("region", { name: "Look around" })
+  await section.scrollIntoViewIfNeeded()
+  await expect(section.getByRole("switch", { name: "Look around as coordinator" })).toBeChecked()
+  await expect(section).toContainText("Its hours are read in Asia/Ho_Chi_Minh.")
+  await expect(section).toContainText("Next look")
+  await expect(section.getByRole("list", { name: "Last looks" })).toContainText(
+    "found 4, suggested 3.",
+  )
+  await expect(section).toContainText(
+    "its models had used up their limit; it waits and catches up.",
+  )
+  await expect(section).toContainText("nothing waits on you.")
+  expect(await fits(page)).toBe(true)
+  await shot(page, "bot-look-around-main")
+
+  await page.goto("/bots/researcher")
+  section = page.getByRole("region", { name: "Look around" })
+  await section.scrollIntoViewIfNeeded()
+  const on = section.getByRole("switch", { name: "Look around as researcher" })
+  await expect(on).not.toBeChecked()
+  await expect(section).toContainText("Off: it looks only when you press Look now.")
+  await shot(page, "bot-look-around-off")
+
+  const zone = (await page.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone")) as string
+  await on.click()
+  await expect(on).toBeChecked()
+  await expect(section).toContainText(`Its hours are read in ${zone}.`)
+
+  await section.getByRole("combobox", { name: "How often" }).click()
+  await page.getByRole("option", { name: "Every 2 hours, 8 AM to 8 PM" }).click()
+  await section
+    .getByRole("textbox", { name: "What it looks for" })
+    .fill("Pull requests waiting on me")
+  await section.getByRole("button", { name: "Save" }).click()
+  await expect(section.getByRole("button", { name: "Save" })).toHaveCount(0)
+
+  await section.getByRole("button", { name: "Look now" }).click()
+  await expect(section.getByRole("list", { name: "Last looks" })).toContainText(
+    "Looking now (by hand",
+  )
+  await expect(on).toBeChecked()
+  await expect(section.getByRole("combobox", { name: "How often" })).toContainText(
+    "Every 2 hours, 8 AM to 8 PM",
+  )
+  await expect(section).toContainText("Next look")
+  await expect(section.getByRole("button", { name: "Look now" })).toBeDisabled()
+  await section.scrollIntoViewIfNeeded()
+  expect(await fits(page)).toBe(true)
+  await shot(page, "bot-look-around-on")
+
+  expect(calls.filter((c) => c.call.includes("look-around"))).toEqual([
+    { call: "PATCH /bots/researcher/look-around", body: { on: true, zone } },
+    { call: "PATCH /bots/researcher/look-around", body: { every: "2h" } },
+    { call: "PATCH /bots/researcher/look-around", body: { focus: "Pull requests waiting on me" } },
+    { call: "POST /bots/researcher/look-around/looks", body: null },
+  ])
+
+  await page.goto("/bots/orbit")
+  section = page.getByRole("region", { name: "Look around" })
+  await section.scrollIntoViewIfNeeded()
+  await expect(section).toContainText(
+    "The control plane turned it off: it failed 10 times in a row; the last: the gateway serves no model of the explorer's chain.",
+  )
+  await shot(page, "bot-look-around-stopped")
+})

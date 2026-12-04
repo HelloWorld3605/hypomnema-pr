@@ -11,7 +11,7 @@ import {
   Timer,
   type LucideIcon,
 } from "lucide-react"
-import { useState, type DragEvent, type ReactNode } from "react"
+import { useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react"
 
 import "@/api/client"
 import { setDecisionOrder, tryDecision } from "@/api/generated/sdk.gen"
@@ -43,6 +43,7 @@ import {
   decisionState,
   exampleAsk,
   exampleState,
+  paidTryNote,
   percentText,
   usageText,
 } from "./decisions-state"
@@ -84,7 +85,7 @@ export function DecisionsScreen() {
         title="Example"
         note="What a tool sends with a gateway key that may make decisions. Try sends it with your session to the order above and shows the answer; it is recorded on the key named decisions."
       >
-        <ExampleCard />
+        <ExampleCard links={decisions.data?.models} />
       </SettingsSection>
     </SettingsPage>
   )
@@ -96,8 +97,8 @@ function useChange<T>(change: (input: T) => Promise<Decisions>, done: (input: T)
 
   return useMutation({
     mutationFn: change,
-    onSuccess: (decisions, input) => {
-      show(decisions)
+    onSuccess: async (decisions, input) => {
+      await show(decisions)
       said(done(input))
     },
   })
@@ -131,6 +132,12 @@ function ModelList({ links }: { links: DecisionModelLink[] }) {
     if (from && from !== to) reorder.mutate(moved(order, from, to))
   }
 
+  const moveTo = (from: string, toIndex: number) => {
+    if (reorder.isPending || toIndex < 0 || toIndex >= order.length) return
+    const to = order[toIndex]
+    if (to && to !== from) reorder.mutate(moved(order, from, to))
+  }
+
   return (
     <div className="flex flex-col gap-2.5">
       <ErrorAlert error={reorder.error} />
@@ -154,12 +161,14 @@ function ModelList({ links }: { links: DecisionModelLink[] }) {
           <ModelRow
             link={link}
             order={index + 1}
+            total={links.length}
             busy={reorder.isPending}
             onDragStart={() => setDragged(link.model)}
             onDragEnd={() => {
               setDragged(null)
               setOver(null)
             }}
+            onMoveTo={(toIndex) => moveTo(link.model, toIndex)}
           />
         </div>
       ))}
@@ -172,24 +181,62 @@ function ModelList({ links }: { links: DecisionModelLink[] }) {
 function ModelRow({
   link,
   order,
+  total,
   busy,
   onDragStart,
   onDragEnd,
+  onMoveTo,
 }: {
   link: DecisionModelLink
   order: number
+  total: number
   busy: boolean
   onDragStart: () => void
   onDragEnd: () => void
+  onMoveTo: (toIndex: number) => void
 }) {
   const name = modelName(link)
   const state = decisionState(link)
+  const index = order - 1
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (busy) return
+    switch (event.key) {
+      case "ArrowUp":
+        if (index > 0) {
+          event.preventDefault()
+          onMoveTo(index - 1)
+        }
+        break
+      case "ArrowDown":
+        if (index < total - 1) {
+          event.preventDefault()
+          onMoveTo(index + 1)
+        }
+        break
+      case "Home":
+        if (index > 0) {
+          event.preventDefault()
+          onMoveTo(0)
+        }
+        break
+      case "End":
+        if (index < total - 1) {
+          event.preventDefault()
+          onMoveTo(total - 1)
+        }
+        break
+    }
+  }
 
   return (
     <div className={link.state === "unavailable" ? "opacity-70" : undefined}>
       <Item variant="muted" size="sm" aria-label={name}>
-        {/* The handle is its own design: a grip that is dragged, not pressed (search-rotation's .handle). */}
-        <span
+        {/* The handle is its own design: a grip that is dragged with a pointer or moved with Arrow keys. */}
+        <button
+          type="button"
+          disabled={busy}
+          aria-roledescription="reorder handle"
           draggable={!busy}
           onDragStart={(event) => {
             event.dataTransfer.effectAllowed = "move"
@@ -197,12 +244,13 @@ function ModelRow({
             onDragStart()
           }}
           onDragEnd={onDragEnd}
-          className="-ms-1 cursor-grab self-start pt-0.5 text-muted-foreground active:cursor-grabbing pointer-coarse:hidden"
-          title="Drag to change the order"
+          onKeyDown={handleKeyDown}
+          className="-ms-1 cursor-grab self-start rounded-sm pt-0.5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing pointer-coarse:hidden"
+          title="Drag or use Arrow Up/Down to change the order"
           aria-label={`Drag ${name} to change the order`}
         >
           <GripVertical className="size-4" aria-hidden />
-        </span>
+        </button>
         <span
           className="self-start pt-0.5 text-xs text-muted-foreground tabular-nums"
           title="A request that names no model asks them in this order"
@@ -285,12 +333,13 @@ function Fact({
 }
 
 // ExampleCard is a choice question about a conversation the owner may change, as a tool sends it, and "Try".
-function ExampleCard() {
+function ExampleCard({ links }: { links?: DecisionModelLink[] }) {
   const [state, setState] = useState(exampleState)
   const ask = exampleAsk(state)
   const curl = curlOf(window.location.origin, ask)
+  const paidNote = paidTryNote(links)
   const attempt = useMutation({
-    mutationFn: async () => (await tryDecision({ body: ask })).data,
+    mutationFn: async (body: ReturnType<typeof exampleAsk>) => (await tryDecision({ body })).data,
   })
 
   return (
@@ -301,7 +350,10 @@ function ExampleCard() {
           id="decision-state"
           value={state}
           rows={2}
-          onChange={(event) => setState(event.target.value)}
+          onChange={(event) => {
+            setState(event.target.value)
+            attempt.reset()
+          }}
         />
       </Field>
       <CodeBlock size="sm">
@@ -313,14 +365,23 @@ function ExampleCard() {
         </CodeBlockHeader>
         <CodeBlockContent>{curl}</CodeBlockContent>
       </CodeBlock>
-      <div>
+      <div className="flex flex-wrap items-center gap-3">
         <Button
           disabled={attempt.isPending || state.trim() === ""}
-          onClick={() => attempt.mutate()}
+          onClick={() => attempt.mutate(ask)}
         >
           {attempt.isPending && <Spinner data-icon="inline-start" />}
           Try
         </Button>
+        {paidNote && (
+          <p
+            className={
+              paidNote.kind === "will" ? "text-xs text-needs-you" : "text-xs text-muted-foreground"
+            }
+          >
+            {paidNote.text}
+          </p>
+        )}
       </div>
       <ErrorAlert error={attempt.error} />
       {attempt.data && <AnswerCard answer={attempt.data} />}

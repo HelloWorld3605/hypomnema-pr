@@ -50,6 +50,43 @@ func (p *proc) uncarry(id string, given bool) {
 	}
 }
 
+// answeredResponse updates steer/prompt tracking for an incoming response. It runs in the reader, before any event
+// that follows the answer. When waited is false (the caller timed out), any still-carried prompt seqs are popped and
+// returned so the reader can settle them out-of-band (issue #1965). Called with p.mu held.
+func (p *proc) answeredResponse(rec record, waited bool) ([]int64, bool) {
+	if waited {
+		p.answered(rec)
+
+		return nil, false
+	}
+
+	if rec.Success && rec.Command == "clear_queue" {
+		p.dropped = append(p.dropped, p.unread...)
+		p.unread = nil
+	}
+
+	seqs, ok := p.carrying[rec.ID]
+	if !ok {
+		return nil, false
+	}
+
+	delete(p.carrying, rec.ID)
+
+	if !rec.Success {
+		for _, seq := range seqs {
+			delete(p.given, seq)
+		}
+
+		return seqs, true
+	}
+
+	if dispositionOf(rec.Data) == "queued" {
+		p.unread = append(p.unread, seqs)
+	}
+
+	return seqs, true
+}
+
 // answered keeps a steer pi queued as unread, and takes the steers clear_queue removed from pi's queue as dropped.
 // It runs in the reader, before any event that follows the answer. Called with p.mu held.
 func (p *proc) answered(rec record) {
@@ -140,6 +177,17 @@ func (p *proc) settleSteers(ctx context.Context) {
 	for _, seqs := range dropped {
 		for _, seq := range seqs {
 			delete(p.given, seq)
+		}
+	}
+
+	// Drop any timed-out prompt entries whose late response never arrived before the turn settled (issue #1965).
+	for id, seqs := range p.carrying {
+		if p.waiting[id] == nil {
+			delete(p.carrying, id)
+
+			for _, seq := range seqs {
+				delete(p.given, seq)
+			}
 		}
 	}
 

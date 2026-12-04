@@ -44,9 +44,10 @@ type GitHub struct {
 	// checks is the conclusion of the head's one required check: "" while it runs. queued says the CI workflow's
 	// run waits for a runner (Queue): its check suite is QUEUED and it has no check run yet. side says the quick
 	// side workflow's required status is on the head, from the first Queue on.
-	checks string
-	queued bool
-	side   bool
+	checks       string
+	reviewStatus string
+	queued       bool
+	side         bool
 	// completedAt is when the head's required check ended, as GitHub says it; state is the pull request's, OPEN,
 	// CLOSED or MERGED.
 	completedAt string
@@ -79,16 +80,25 @@ type GitHub struct {
 	commitCI    map[string][]Run
 	commitReads int
 	compares    int
-	// mainHead is where main is (MainHead); "" answers that main is not found.
-	mainHead string
+	// branchHeads maps branch name to its head SHA (BranchHead, MainHead); "" answers that the branch is not found.
+	branchHeads map[string]string
+}
+
+// BranchHead moves branch to sha, as GET /repos/{owner}/{repo}/branches/{branch} answers it.
+func (g *GitHub) BranchHead(branch, sha string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.branchHeads == nil {
+		g.branchHeads = map[string]string{}
+	}
+
+	g.branchHeads[branch] = sha
 }
 
 // MainHead moves main to sha, as GET /repos/{owner}/{repo}/branches/main answers it.
 func (g *GitHub) MainHead(sha string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	g.mainHead = sha
+	g.BranchHead("main", sha)
 }
 
 // Run is a workflow's run on a commit: its workflow's name, GitHub's id of it, and its conclusion in GitHub's words,
@@ -340,6 +350,14 @@ func New(t *testing.T) *GitHub {
 // Client is an HTTP client that reaches this GitHub.
 func (g *GitHub) Client() *http.Client { return &http.Client{Transport: g, Timeout: time.Minute} }
 
+// ReviewStatus adds the required Hypomnema review status to the pull request's rollup.
+func (g *GitHub) ReviewStatus(state string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.reviewStatus = state
+}
+
 // Conclude sets the conclusion of the head's required check: "" runs it again.
 func (g *GitHub) Conclude(conclusion string) { g.ConcludeAt(conclusion, "2026-11-27T10:05:00Z") }
 
@@ -500,12 +518,15 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		default:
 			return answer(http.StatusOK, map[string]any{"status": "diverged"})
 		}
-	case r.Method == http.MethodGet && strings.EqualFold(path, "/repos/kl3inIT/hypomnema/branches/main"):
-		if g.mainHead == "" {
+	case r.Method == http.MethodGet && strings.HasPrefix(strings.ToLower(path), "/repos/kl3init/hypomnema/branches/"):
+		branch := path[len("/repos/kl3inIT/hypomnema/branches/"):]
+
+		head := g.branchHeads[branch]
+		if head == "" {
 			return answer(http.StatusNotFound, map[string]any{"message": "Branch not found"})
 		}
 
-		return answer(http.StatusOK, map[string]any{"name": "main", "commit": map[string]any{"sha": g.mainHead}})
+		return answer(http.StatusOK, map[string]any{"name": branch, "commit": map[string]any{"sha": head}})
 	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "object(oid:"):
 		var asked struct {
 			Variables struct {
@@ -532,6 +553,13 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 			contexts = append(contexts, map[string]any{
 				"__typename": "StatusContext", "context": "migrations-current", "state": "SUCCESS",
 				"createdAt": "2026-11-27T09:59:00Z", "isRequired": true,
+			})
+		}
+
+		if g.reviewStatus != "" {
+			contexts = append(contexts, map[string]any{
+				"__typename": "StatusContext", "context": "hypomnema/review", "state": g.reviewStatus,
+				"createdAt": "2026-11-27T09:58:00Z", "isRequired": true,
 			})
 		}
 

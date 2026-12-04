@@ -407,8 +407,8 @@ func TestAFailureTheProviderSentStillRestsTheAccountOnTheChatRoute(t *testing.T)
 					got := routeCase{route: "/v1/chat/completions", body: chatBody, path: completePaths[0]}.
 						ask(ctx, t, g, streamed)
 					if !c.leaves {
-						assert.Equal(t, http.StatusBadGateway, got.Code)
-						assert.Equal(t, modelgateway.OutcomeUpstreamError, g.lastUsage(t).Outcome)
+						assert.Equal(t, http.StatusTooManyRequests, got.Code)
+						assert.Equal(t, modelgateway.OutcomeNoAccount, g.lastUsage(t).Outcome)
 					}
 
 					require.Equal(t, []time.Duration{c.wait}, subs.waited("acc_1"))

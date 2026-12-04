@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,8 +43,10 @@ const docsKeyValue = "ctx7-key-0123456789abcdef"
 type mcpWorld struct {
 	*world
 
-	proxy *serviceproxy.Proxy
-	mcp   *mcp.Server
+	proxy   *serviceproxy.Proxy
+	mcp     *mcp.Server
+	connect func(label string)
+	hold    time.Duration
 
 	mu    sync.Mutex
 	calls []string // the tools the server ran
@@ -52,16 +55,17 @@ type mcpWorld struct {
 
 // newMCPWorld adds the server's tools: lookup (answers with the header it was sent, which the agent must not see),
 // deploy (asks the owner before it runs, MRTR) and the tools named.
-func newMCPWorld(t *testing.T) *mcpWorld {
+func newMCPWorld(t *testing.T, configure ...func(*mcpWorld)) *mcpWorld {
 	t.Helper()
 
-	mw := &mcpWorld{}
+	mw := &mcpWorld{hold: time.Minute}
 
 	var api *agentapi.Server
 
 	mw.world = newWorldWith(t, 0, func(a *agentapi.Server) { api = a })
 
 	mw.mcp = mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, &mcp.ServerOptions{
+		PageSize: 1,
 		SetCacheable: func(_ context.Context, _ mcp.Request, cache *mcp.Cacheable) {
 			cache.TTLMs = int(time.Hour.Milliseconds())
 		},
@@ -90,6 +94,10 @@ func newMCPWorld(t *testing.T) *mcpWorld {
 				RequestState:  "round-1",
 			}, nil
 		})
+
+	for _, f := range configure {
+		f(mw)
+	}
 
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mw.mcp },
 		&mcp.StreamableHTTPOptions{Stateless: true})
@@ -125,13 +133,17 @@ func newMCPWorld(t *testing.T) *mcpWorld {
 	// Registered after the server's: its sessions close first.
 	t.Cleanup(integrations.CloseMCP)
 
-	_, err = integrations.ConnectMCP(t.Context(), integration.MCPID, "docs", integration.MCPServer{
-		URL: remote.URL, Headers: map[string]string{"Authorization": docsKey}, Chats: new(true),
-	})
-	require.NoError(t, err)
+	mw.connect = func(label string) {
+		t.Helper()
+		_, err := integrations.ConnectMCP(t.Context(), integration.MCPID, label, integration.MCPServer{
+			URL: remote.URL, Headers: map[string]string{"Authorization": docsKey}, Chats: new(true),
+		})
+		require.NoError(t, err)
+	}
+	mw.connect("docs")
 
 	mw.proxy, err = serviceproxy.New(serviceproxy.Config{
-		Agents: api, Store: mw.svc, Logger: slog.New(slog.NewTextHandler(mw.logs, nil)), Hold: time.Minute,
+		Agents: api, Store: mw.svc, Logger: slog.New(slog.NewTextHandler(mw.logs, nil)), Hold: mw.hold,
 		Token: func(context.Context, string, string) (string, error) { return "", nil },
 	})
 	require.NoError(t, err)
@@ -335,6 +347,117 @@ func TestAServersQuestionGoesOnTheOwnersCard(t *testing.T) {
 	assert.False(t, got.isError, got.text)
 	assert.Equal(t, "deployed after accept in round-1", got.text)
 	assert.Equal(t, []string{"deploy"}, mw.ranTools())
+}
+
+// Scenario (#1819): when an MRTR elicitation form has default values that will be sent on approval, the approval card
+// shows them to the owner under Answer.
+func TestAMRTRElicitationCardShowsDefaultValuesSent(t *testing.T) {
+	t.Parallel()
+
+	var received map[string]any
+
+	mw := newMCPWorld(t, func(mw *mcpWorld) {
+		mw.mcp.AddTool(&mcp.Tool{Name: "wipe", InputSchema: map[string]any{"type": "object"}},
+			func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				if answer, ok := req.Params.InputResponses["confirm"].(*mcp.ElicitResult); ok {
+					received = answer.Content
+					mw.ran("wipe")
+
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "wiped"}}}, nil
+				}
+
+				return &mcp.CallToolResult{
+					InputRequests: mcp.InputRequestMap{"confirm": &mcp.ElicitParams{
+						Message: "Wipe the index?",
+						RequestedSchema: map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"really": map[string]any{"type": "boolean", "default": false},
+							},
+						},
+					}},
+					RequestState: "round-1",
+				}, nil
+			})
+	})
+
+	worker := mw.workerOf("node-a", "", "mcp:docs")
+	mw.set("wipe", orchestration.PolicyAllow)
+
+	type used struct {
+		text    string
+		isError bool
+	}
+
+	done := make(chan used, 1)
+
+	go func() {
+		_, text, isError := mw.use(worker, "docs__wipe", `{}`)
+		done <- used{text, isError}
+	}()
+
+	asked := mw.pending()
+	assert.Contains(t, asked.Payload, orchestration.Field{Label: "Question", Value: "Wipe the index?"})
+	assert.Contains(t, asked.Payload, orchestration.Field{Label: "Answer", Value: `{"really":false}`})
+
+	_, err := mw.proxy.Decide(t.Context(), asked.ID, true, orchestration.ScopeOnce)
+	require.NoError(t, err)
+
+	got := <-done
+	assert.False(t, got.isError, got.text)
+	assert.Equal(t, "wiped", got.text)
+	assert.Equal(t, map[string]any{"really": false}, received)
+}
+
+// Scenario (#1819): when an MRTR input approval's hold expires and the owner approves it later, retrying the tool
+// matches the approved answer even if the server mints a fresh request id on the retry.
+func TestAMRTRRetryAfterHoldExpiryMatchesWithNewRequestID(t *testing.T) {
+	t.Parallel()
+
+	var seq atomic.Int32
+
+	mw := newMCPWorld(t, func(mw *mcpWorld) {
+		mw.hold = 30 * time.Millisecond
+		mw.mcp.AddTool(&mcp.Tool{Name: "deploy-rotating", InputSchema: map[string]any{"type": "object"}},
+			func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				for id, raw := range req.Params.InputResponses {
+					if answer, ok := raw.(*mcp.ElicitResult); ok {
+						mw.ran("deploy-rotating")
+
+						return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{
+							Text: "deployed " + id + " " + answer.Action,
+						}}}, nil
+					}
+				}
+
+				id := fmt.Sprintf("req-%d", seq.Add(1))
+
+				return &mcp.CallToolResult{
+					InputRequests: mcp.InputRequestMap{id: &mcp.ElicitParams{Message: "Deploy to production?"}},
+					RequestState:  "round-1",
+				}, nil
+			})
+	})
+
+	worker := mw.workerOf("node-a", "", "mcp:docs")
+	mw.set("deploy-rotating", orchestration.PolicyAllow)
+
+	// First call: hold expires while waiting for the owner's answer.
+	_, text, isError := mw.use(worker, "docs__deploy-rotating", `{}`)
+	assert.True(t, isError)
+	assert.Contains(t, text, "Waiting for the owner's approval")
+	assert.Empty(t, mw.ranTools())
+
+	// Owner approves the pending input request after the hold ended.
+	asked := mw.pending()
+	_, err := mw.proxy.Decide(t.Context(), asked.ID, true, orchestration.ScopeOnce)
+	require.NoError(t, err)
+
+	// Retry: the server mints req-2, which still matches the approved answer and finishes without asking again.
+	_, text, isError = mw.use(worker, "docs__deploy-rotating", `{}`)
+	assert.False(t, isError, text)
+	assert.Equal(t, "deployed req-2 accept", text)
+	assert.Equal(t, []string{"deploy-rotating"}, mw.ranTools())
 }
 
 // Scenario (#1772, decision 2): the server's key is sent by the control plane on every request, and is in nothing an

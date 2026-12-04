@@ -73,10 +73,10 @@ func TestTheOwnerSetsAGatewayModelsAttributes(t *testing.T) {
 
 	sol := listed.JSON200.Data[0]
 	assert.Equal(t, "cx/sol", sol.Name)
-	codexWindow := int64(500_000)
+	codexWindow := int64(400_000)
 	assert.Equal(t, openapi.GatewayModelTokens{
 		Value: &codexWindow, Source: openapi.GatewayModelSourceCodex, ModelsDev: seed.Context,
-	}, sol.Attributes.ContextWindow, "a Codex subscription's window is Codex's own")
+	}, sol.Attributes.ContextWindow, "a Codex subscription's window is capped at 400k")
 	assert.Equal(t, &[]openapi.GatewayModelInputKind{"text", "image"}, sol.Attributes.Input.Value)
 	require.NotNil(t, sol.Attributes.Price)
 	assert.InDelta(t, float64(*seed.Input)/1e6, sol.Attributes.Price.Input, 1e-9, "dollars per million tokens")

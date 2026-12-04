@@ -2,7 +2,14 @@ import { expect, test } from "vitest"
 
 import type { Dispatch } from "@/api/generated/types.gen"
 
-import { boardCards, evidenceLink, pullRequest, repoLabel, safeLink } from "./work-state"
+import {
+  boardCards,
+  evidenceLink,
+  pullRequest,
+  pullRequestStaleAge,
+  repoLabel,
+  safeLink,
+} from "./work-state"
 import { board, question, run, task } from "./fixtures"
 
 const open = run("run_1")
@@ -209,3 +216,78 @@ test.each(["javascript:alert(1)//pull/1", "data:text/html,x", "not a url"])(
     expect(safeLink(ref)).toBeUndefined()
   },
 )
+
+// Scenario (issue #1887): when task.pull_request is present from control plane polling, pullRequest() returns the
+// live HostedReviewState badge shape (open, draft, merged, closed; checks; review decision; read_at) and
+// pullRequestStaleAge() flags open/draft PRs not read for >= 5 minutes while ignoring terminal states.
+test("pullRequest maps polled state and pullRequestStaleAge flags stale open PRs", () => {
+  const url = "https://github.com/kl3inIT/hypomnema/pull/78"
+  const now = new Date("2026-12-04T10:10:00Z").getTime()
+
+  const failing = pullRequest(
+    task("t1", "run_1", {
+      pull_request: {
+        url,
+        number: 78,
+        status: "open",
+        checks: "failing",
+        review_decision: "changes_requested",
+        read_at: "2026-12-04T10:09:00Z",
+      },
+    }),
+  )
+  expect(failing).toEqual({
+    url,
+    label: "PR #78",
+    status: "open",
+    checks: "failing",
+    reviewDecision: "changes_requested",
+    readAt: "2026-12-04T10:09:00Z",
+    stateLabel: "checks failing",
+    tone: "failing",
+  })
+  expect(pullRequestStaleAge(failing!, now)).toBeUndefined()
+
+  const staleDraft = pullRequest(
+    task("t2", "run_1", {
+      pull_request: {
+        url,
+        number: 78,
+        status: "draft",
+        checks: "none",
+        read_at: "2026-12-04T10:00:00Z",
+      },
+    }),
+  )
+  expect(staleDraft?.stateLabel).toBe("draft")
+  expect(staleDraft?.tone).toBe("draft")
+  expect(pullRequestStaleAge(staleDraft!, now)).toBe("10m ago")
+
+  const mergedOld = pullRequest(
+    task("t3", "run_1", {
+      pull_request: {
+        url,
+        number: 78,
+        status: "merged",
+        checks: "passing",
+        read_at: "2026-12-04T08:00:00Z",
+      },
+    }),
+  )
+  expect(mergedOld?.stateLabel).toBe("merged")
+  expect(mergedOld?.tone).toBe("merged")
+  expect(pullRequestStaleAge(mergedOld!, now)).toBeUndefined()
+
+  const closed = pullRequest(
+    task("t4", "run_1", {
+      pull_request: {
+        url,
+        number: 78,
+        status: "closed",
+        checks: "none",
+      },
+    }),
+  )
+  expect(closed?.stateLabel).toBe("closed")
+  expect(closed?.tone).toBe("closed")
+})

@@ -180,18 +180,6 @@ func (q *Queries) CountFallbacksOfRun(ctx context.Context, arg CountFallbacksOfR
 	return count, err
 }
 
-const countFallbacksOfTask = `-- name: CountFallbacksOfTask :one
-SELECT count(*) FROM dispatches WHERE task_id = ?1 AND fallback_for IS NOT NULL AND declined_low_disk = 0
-`
-
-// The Dispatches of a Task that ran under a backup of its profile: a Task is handed off once.
-func (q *Queries) CountFallbacksOfTask(ctx context.Context, taskID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countFallbacksOfTask, taskID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countRecentNodeExpiries = `-- name: CountRecentNodeExpiries :one
 SELECT count(*) FROM dispatches
 WHERE node_id = ?1 AND status = 'expired' AND declined_low_disk = 0 AND settled_at >= CAST(?2 AS INTEGER)
@@ -919,6 +907,65 @@ func (q *Queries) ListStopTimedOut(ctx context.Context, ackedBefore int64) ([]st
 	return items, nil
 }
 
+const listUnknownTimedOut = `-- name: ListUnknownTimedOut :many
+SELECT id FROM dispatches
+WHERE status = 'unknown' AND updated_at <= CAST(?1 AS INTEGER)
+ORDER BY updated_at
+`
+
+func (q *Queries) ListUnknownTimedOut(ctx context.Context, updatedBefore int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listUnknownTimedOut, updatedBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listZombieNoProgress = `-- name: ListZombieNoProgress :many
+SELECT id FROM dispatches
+WHERE status = 'running' AND waiting_since IS NULL
+  AND progress_at <= CAST(?1 AS INTEGER)
+ORDER BY progress_at
+`
+
+func (q *Queries) ListZombieNoProgress(ctx context.Context, progressBefore int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listZombieNoProgress, progressBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markDispatchDeclinedLowDisk = `-- name: MarkDispatchDeclinedLowDisk :exec
 UPDATE dispatches SET declined_low_disk = 1 WHERE id = ?1
 `
@@ -1230,10 +1277,31 @@ func (q *Queries) ProtectedWorktrees(ctx context.Context, nodeID string) ([]stri
 	return items, nil
 }
 
+const pushedOtherHeadSince = `-- name: PushedOtherHeadSince :one
+SELECT CAST(count(*) AS INTEGER) AS n FROM dispatch_effects
+WHERE kind = 'git_push' AND phase = 'done' AND ref = CAST(?1 AS TEXT)
+  AND payload IS NOT NULL AND lower(CAST(payload AS TEXT)) <> CAST(?2 AS TEXT) AND created_at > ?3
+`
+
+type PushedOtherHeadSinceParams struct {
+	Branch string
+	Sha    string
+	Since  int64
+}
+
+// Whether a node reported pushing branch to a commit other than sha after since: what a read of its pull request
+// found before then is no longer its head (issue #1801).
+func (q *Queries) PushedOtherHeadSince(ctx context.Context, arg PushedOtherHeadSinceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, pushedOtherHeadSince, arg.Branch, arg.Sha, arg.Since)
+	var n int64
+	err := row.Scan(&n)
+	return n, err
+}
+
 const reattach = `-- name: Reattach :execrows
 UPDATE dispatches
 SET updated_at = ?1, status = 'running', epoch = epoch + 1, unknown_cause = NULL,
-    lease_expires_at = CAST(?2 AS INTEGER), progress_at = ?1
+    lease_expires_at = CAST(?2 AS INTEGER)
 WHERE id = ?3 AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = ?4
   AND node_id = ?5 AND process_ref = CAST(?6 AS TEXT)
 `
@@ -1408,6 +1476,36 @@ func (q *Queries) RenewLease(ctx context.Context, arg RenewLeaseParams) (int64, 
 	return result.RowsAffected()
 }
 
+const replaceUsageCooldown = `-- name: ReplaceUsageCooldown :execrows
+UPDATE account_cooldowns
+SET until = ?1, reason = ?2, revision = revision + 1
+WHERE runtime = ?3 AND account_ref = ?4 AND code = 'usage_limit' AND until > ?5
+`
+
+type ReplaceUsageCooldownParams struct {
+	Until      int64
+	Reason     string
+	Runtime    string
+	AccountRef string
+	Now        int64
+}
+
+// Replaces an active usage_limit cooldown with a named window reset (issue #1835).
+// Cooldowns of other kinds (rate_limit, auth, billing, overloaded, unknown) stay untouched.
+func (q *Queries) ReplaceUsageCooldown(ctx context.Context, arg ReplaceUsageCooldownParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, replaceUsageCooldown,
+		arg.Until,
+		arg.Reason,
+		arg.Runtime,
+		arg.AccountRef,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const requestStop = `-- name: RequestStop :execrows
 UPDATE dispatches SET updated_at = ?1, status = 'stopping', stop_requested_at = ?1
 WHERE id = ?2 AND status IN ('starting', 'running')
@@ -1429,7 +1527,7 @@ func (q *Queries) RequestStop(ctx context.Context, arg RequestStopParams) (int64
 const restoreReattached = `-- name: RestoreReattached :execrows
 UPDATE dispatches
 SET updated_at = ?1, status = 'running', unknown_cause = NULL,
-    lease_expires_at = CAST(?2 AS INTEGER), progress_at = ?1
+    lease_expires_at = CAST(?2 AS INTEGER)
 WHERE id = ?3 AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = ?4
   AND node_id = ?5 AND process_ref = CAST(?6 AS TEXT)
 `

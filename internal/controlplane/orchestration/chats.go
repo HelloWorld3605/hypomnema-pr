@@ -85,6 +85,8 @@ type Chat struct {
 	Choice ChatModel
 	// Usage is how full its context window is, nil before pi first reported it (issue #384).
 	Usage *ContextUsage
+	// LastTurnAt is when the chat's last model turn settled, nil before any turn settled (issue #1928).
+	LastTurnAt *time.Time
 	// LastLine is the first line of its latest message of the owner or its Bot, read in a list only (issue #471).
 	LastLine string
 	// Routine says the chat was opened for a Routine's run, and Channel that it is a Lark chat: a person's or a
@@ -108,19 +110,60 @@ type ContextUsage struct {
 	Percent *float64
 }
 
-// piReserveShare and piReserveFloor: pi compacts a chat once fewer than max(15% of the model's window, 16,384)
-// tokens are free, as omp (packages/agent/src/compaction/compaction.ts) and opencode
-// (packages/core/src/session/compaction.ts) reserve (issue #395). pi's own reserve is 16,384 whatever the window.
+// piReserveShare, piReserveFloor and piCompactTriggerCeiling: pi compacts a chat once fewer than
+// max(15% of the model's window, 16,384) tokens are free, as omp (packages/agent/src/compaction/compaction.ts) and
+// opencode (packages/core/src/session/compaction.ts) reserve (issue #395), with the effective compaction trigger
+// (window - reserve) capped at 200,000 tokens (issue #1930; From: Hermes compression.threshold_tokens: 200000,
+// omp DEFAULT_THRESHOLD_CEILING_TOKENS). pi's own reserve is 16,384 whatever the window.
 const (
-	piReserveShare = 0.15
-	piReserveFloor = 16384
+	piReserveShare          = 0.15
+	piReserveFloor          = 16384
+	piCompactTriggerCeiling = 200_000
 )
 
 // CompactReserve is the reserve each chat's pi is given for a model with this window (pi's
 // compaction.modelOverrides reserveTokens), and so what the context meter shows pi compacting at, the window less
 // this (issue #1009). It is the one place the reserve is computed: pi's settings and the API both read it.
 func CompactReserve(window int64) int64 {
-	return max(int64(float64(window)*piReserveShare), piReserveFloor)
+	reserve := max(int64(float64(window)*piReserveShare), piReserveFloor)
+	if window-reserve > piCompactTriggerCeiling {
+		reserve = window - piCompactTriggerCeiling
+	}
+
+	return reserve
+}
+
+// ChatIdleState reports how long a chat has been idle since its last model turn settled and its last measured context
+// size (issue #1928), using the service's clock.
+type ChatIdleState struct {
+	Idle          time.Duration
+	LastTurnAt    int64
+	ContextTokens int64
+	HasLastTurn   bool
+	HasTokens     bool
+}
+
+// ChatIdleState returns how long ago chatID's last model turn settled and its stored context token count, using the
+// service's clock so callers need no wall clock (issue #1928).
+func (s *Service) ChatIdleState(ctx context.Context, chatID string) (ChatIdleState, error) {
+	row, err := s.read().GetChat(ctx, chatID)
+	if err != nil {
+		return ChatIdleState{}, notFound(err, "chat", chatID)
+	}
+
+	var st ChatIdleState
+	if row.LastTurnAt.Valid {
+		st.HasLastTurn = true
+		st.LastTurnAt = row.LastTurnAt.Int64
+		st.Idle = s.clock.Now().Sub(time.UnixMilli(row.LastTurnAt.Int64))
+	}
+
+	if row.ContextTokens.Valid {
+		st.HasTokens = true
+		st.ContextTokens = row.ContextTokens.Int64
+	}
+
+	return st, nil
 }
 
 // SetChatContextUsage keeps pi's last report of the chat's context window (issue #384). The chat's updated_at stays:
@@ -728,12 +771,18 @@ func pageLimit(limit int) int {
 }
 
 func chatFromRow(r store.Chat) Chat {
-	return Chat{
+	c := Chat{
 		ID: r.ID, Title: r.Title, Bot: r.BotID,
 		Choice:    ChatModel{Provider: r.Provider.String, Model: r.Model.String, Effort: r.Effort.String},
 		Usage:     usageFromRow(r),
 		CreatedAt: millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt),
 	}
+	if r.LastTurnAt.Valid {
+		t := millis(r.LastTurnAt.Int64)
+		c.LastTurnAt = &t
+	}
+
+	return c
 }
 
 func usageFromRow(r store.Chat) *ContextUsage {
@@ -808,7 +857,7 @@ type ChannelMessageRef struct {
 }
 
 // ErrChannelMessageDone is a Channel's message written into a chat once already, or no longer kept.
-var ErrChannelMessageDone = fmt.Errorf("%w: the channel's message was handled already", ErrConflict)
+var ErrChannelMessageDone = channelstore.ErrChannelMessageDone
 
 // finishFrom marks the Channel's message a chat message is written from done, in the write that writes it.
 func finishFrom(ctx context.Context, q *store.Queries, from *ChannelMessageRef) error {
@@ -1318,6 +1367,8 @@ func wakeText(e store.Event) string {
 			return pullRequestWakeText(e, p)
 		case EscalationMergedCI:
 			return mergedCIWakeText(e, p)
+		case EscalationReview:
+			return reviewRefusedWakeText(e, p)
 		}
 
 		return fmt.Sprintf("Escalation (%s) on task %s of run %s: hypomnema tasks show %s --json", str("kind"),

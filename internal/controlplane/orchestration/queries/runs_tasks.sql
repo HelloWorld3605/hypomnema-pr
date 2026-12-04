@@ -89,9 +89,14 @@ SELECT * FROM tasks WHERE run_id = @run_id ORDER BY position;
 
 -- name: ListBoardTasks :many
 -- Every Task of an open Run, and the other Runs' Tasks changed at or after since; most recently changed first.
-SELECT * FROM tasks
-WHERE tasks.run_id IN (SELECT r.id FROM runs r WHERE r.status = 'open') OR tasks.updated_at >= @since
-ORDER BY tasks.updated_at DESC, tasks.id DESC
+-- UNION ALL inside IN splits the OR so each branch uses its index without scanning all of tasks (issue #1897).
+SELECT t.* FROM tasks t
+WHERE t.id IN (
+    SELECT t1.id FROM tasks t1 WHERE t1.run_id IN (SELECT r.id FROM runs r WHERE r.status = 'open')
+    UNION ALL
+    SELECT t2.id FROM tasks t2 WHERE t2.updated_at >= @since
+)
+ORDER BY t.updated_at DESC, t.id DESC
 LIMIT @lim;
 
 -- name: TransitionTask :execrows
@@ -182,3 +187,18 @@ SELECT * FROM task_follow_ups WHERE id = @id;
 SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND t.status = 'succeeded'
 ORDER BY t.run_id, t.position;
+
+-- name: ReviewerTasksOfOpenRuns :many
+-- The reviewer Tasks of the open Runs, any status: one reviewer Task per pull request and head across them (issue
+-- #1801).
+SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+WHERE r.status = 'open' AND (t.profile = 'reviewer' OR substr(t.profile, 1, 9) = 'reviewer-')
+ORDER BY t.created_at, t.id;
+
+-- name: TasksPushingToOfOpenRuns :many
+-- The Tasks of the open Runs whose publish_branch pushes to branch: its own hyp/<id>, or the branch it continues
+-- (issue #1801).
+SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+WHERE r.status = 'open'
+  AND (t.push_branch = CAST(@branch AS TEXT) OR (t.push_branch IS NULL AND 'hyp/' || t.id = CAST(@branch AS TEXT)))
+ORDER BY t.created_at, t.id;

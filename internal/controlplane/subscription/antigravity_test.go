@@ -369,6 +369,7 @@ type antigravityWorld struct {
 	vault  *vault.Service
 	subs   *subscription.Service
 	orch   *orchestration.Service
+	vendor *subscription.Antigravity
 }
 
 func newAntigravityWorld(t *testing.T, secret string) *antigravityWorld {
@@ -394,6 +395,7 @@ func newAntigravityWorld(t *testing.T, secret string) *antigravityWorld {
 		CodeAssistHosts: []string{base + "/daily", base + "/prod"}, ManifestURL: base + "/manifest.yml",
 	}, w.clock)
 	vendor.PollWithoutWaiting()
+	w.vendor = vendor
 	w.subs = subscription.New(orch, w.vault, w.clock, slog.New(slog.DiscardHandler), vendor)
 
 	return w
@@ -692,6 +694,63 @@ func TestAccountsAreRefreshedOneAfterAnother(t *testing.T) {
 	for _, a := range all {
 		assert.Equal(t, t0.Add(45*time.Minute+3599*time.Second), *a.AccessTokenExpiresAt, a.Label)
 	}
+}
+
+// Scenario (issue #1841, OmniRoute's DEFAULT_MIN_REMAINING_PERCENT = 2): a group window at or below two percent
+// remaining is a cutoff until its reset, so the account is passed over rather than asked once more; a window with
+// more left is not, and a stale reading cannot park an account that may have reset.
+func TestAnAntigravityWindowIsACutoffAtTwoPercentRemaining(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t, ideSecret)
+
+	a, err := w.login()
+	require.NoError(t, err)
+
+	w.google.mu.Lock()
+	w.google.onRead = func(wr http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, ":retrieveUserQuotaSummary") {
+			return false
+		}
+
+		_, _ = io.WriteString(wr, `{"quotaSummary":{"groups":[
+		  {"displayName":"Gemini Models","buckets":[
+		    {"bucketId":"gemini-5h","window":"5h","remainingFraction":0.01,"resetTime":"2026-11-10T11:00:00Z"},
+		    {"bucketId":"gemini-weekly","window":"weekly","remainingFraction":0.5,"resetTime":"2026-11-14T00:00:00Z"}]},
+		  {"displayName":"Claude and GPT models","buckets":[
+		    {"bucketId":"claude-weekly","window":"weekly","remainingFraction":0.03,"resetTime":"2026-11-12T00:00:00Z"}]}]}}`)
+
+		return true
+	}
+	w.google.mu.Unlock()
+
+	reset := time.Date(2026, 11, 10, 11, 0, 0, 0, time.UTC)
+
+	_, err = w.subs.Limits(t.Context(), a.ID, true)
+	require.NoError(t, err)
+
+	assert.Equal(t, reset, w.subs.QuotaCutoffUntil(t.Context(), a.ID, "gemini-3-flash"),
+		"one percent left is at or below the cutoff")
+	assert.True(t, w.subs.QuotaCutoffUntil(t.Context(), a.ID, "claude-sonnet-4-6").IsZero(),
+		"three percent left is above the cutoff")
+	assert.True(t, w.subs.QuotaCutoffUntil(t.Context(), a.ID, "other-model").IsZero(), "no known group")
+
+	// A reading that could not be made again does not park an account that may have reset.
+	w.google.mu.Lock()
+	w.google.onRead = func(wr http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, ":retrieveUserQuotaSummary") {
+			return false
+		}
+
+		http.Error(wr, `{"error":{"status":"UNAVAILABLE"}}`, http.StatusServiceUnavailable)
+
+		return true
+	}
+	w.google.mu.Unlock()
+
+	w.clock.advance(5 * time.Minute)
+	assert.True(t, w.subs.QuotaCutoffUntil(t.Context(), a.ID, "gemini-3-flash").IsZero(),
+		"a stale reading does not block")
 }
 
 // Scenario: an Antigravity account says its limits as the groups its quota is counted in, a five-hour and a weekly

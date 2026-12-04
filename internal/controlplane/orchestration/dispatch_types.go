@@ -92,11 +92,6 @@ const (
 	CloseContextOverflow CloseReason = "context_overflow"
 )
 
-// RecoveryNote is what a worker is told when its Dispatch opens a new
-// Conversation after an interrupted one (Omnigent's recovery turn).
-const RecoveryNote = "The previous attempt was interrupted. Check the outcome of any interrupted operation " +
-	"before repeating it."
-
 // Settled reports whether the Dispatch has ended for good.
 func (d Dispatch) Settled() bool { return d.Status.settled() }
 
@@ -111,7 +106,7 @@ type Dispatch struct {
 	Epoch        int
 	FailureClass FailureClass
 	UnknownCause UnknownCause
-	// Recovery: the worker gets RecoveryNote with its instructions.
+	// Recovery: the worker is told the previous attempt was interrupted.
 	Recovery        bool
 	Result          *Result
 	ResetsAt        *time.Time
@@ -317,6 +312,9 @@ const (
 	// EscalationMergedCI: the CI on the base of a Task's merged pull request ended, at its merge commit or a later
 	// commit that contains it (issue #1780, mergedci.go).
 	EscalationMergedCI EscalationKind = "merged_ci"
+	// EscalationReview: the control plane could not create the reviewer Task of a green pull request's head (issue
+	// #1801, reviewstart.go); once per Task and head.
+	EscalationReview EscalationKind = "review"
 )
 
 // Reasons a Task is unplaceable.
@@ -378,5 +376,6 @@ type Reaped struct {
 	Expired     []string
 	Unknown     []string
 	StopUnknown []string
+	Lost        []string
 	Escalations []Escalation
 }

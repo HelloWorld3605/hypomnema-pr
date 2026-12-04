@@ -86,6 +86,8 @@ func (e *CoolingError) Error() string {
 // that sends it to the vendor. The caller keeps it out of logs and errors.
 type Token struct {
 	AccountID string
+	// Runtime is the built-in provider the account belongs to (issue #1825): its egress binding is keyed by it.
+	Runtime string
 	// ExternalID is the vendor's id of the account.
 	ExternalID  string
 	AccessToken string
@@ -100,6 +102,9 @@ type Token struct {
 	Verifying bool
 	// VerificationRetry holds the claimed deadline across a fallback host or a 401 retry.
 	VerificationRetry *atomic.Int64
+	// AppealURL is Google's link to appeal an account it suspended for its terms (issue #1841), kept on the
+	// account so a call that works can clear it and the accounts page can show it.
+	AppealURL         string
 	checkVerification func(context.Context) error
 }
 
@@ -150,7 +155,7 @@ type Vendor interface {
 	// vault.RefreshFunc, with that type's rules for errors.
 	Refresh(ctx context.Context, current vault.Payload) (vault.Refreshed, error)
 	// Identify reads who a token set belongs to.
-	Identify(tokens vault.Payload) (Identity, error)
+	Identify(ctx context.Context, tokens vault.Payload) (Identity, error)
 	// RefreshLead is how long before its end an access token is replaced.
 	RefreshLead() time.Duration
 	// RefreshSpacing is the pause between the refreshes of two accounts in
@@ -172,6 +177,7 @@ type Accounts interface {
 	) (time.Time, error)
 	SetAccountPlan(ctx context.Context, id, email, plan string) error
 	CoolAccount(ctx context.Context, runtime, id string, until time.Time, code, reason string) error
+	ReplaceUsageCooldown(ctx context.Context, runtime, id string, until time.Time, reason string) error
 	TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) (orchestration.WorkspaceOff, error)
 	TakeAccountOff(
 		ctx context.Context, runtime, accountID string, refused orchestration.RefusedToken, reason string,
@@ -182,6 +188,8 @@ type Accounts interface {
 		ctx context.Context, id string, version int, url, message string, wait time.Duration,
 	) (orchestration.AccountVerification, error)
 	ClearAccountVerification(ctx context.Context, id string, version int) (bool, error)
+	SetAccountAppeal(ctx context.Context, id, url string) error
+	ClearAccountAppeal(ctx context.Context, id, url string) (bool, error)
 	AccountCooldown(ctx context.Context, runtime, id string) (orchestration.Cooldown, bool, error)
 	EndUsageCooldown(
 		ctx context.Context, seen orchestration.Cooldown, serves func(upstream string) bool,
@@ -476,12 +484,49 @@ func (s *Service) list(ctx context.Context) ([]Account, error) {
 		return nil, fmt.Errorf("reading the tokens of the accounts: %w", err)
 	}
 
+	now := s.clock.Now()
+
 	out := make([]Account, 0, len(accounts))
 	for _, a := range accounts {
-		out = append(out, view(a, secrets))
+		account := view(a, secrets)
+
+		// An exhausted 5-hour or weekly window with its reset still ahead keeps
+		// the account out of use until then, through the ordinary cooling the
+		// pick and the page already read (issue #1826), as 9router-go's quota
+		// cache does before a request is spent on the account
+		// (internal/handlers/chat/codex_quota.go:88-95, antigravity_quota.go:352-356).
+		if a.Runtime == claudeRuntime || a.Runtime == codexRuntime {
+			if window, ok := s.exhaustedWindow(account.ID, now); ok &&
+				(account.CoolingUntil == nil || window.ResetsAt.After(*account.CoolingUntil) ||
+					(account.CoolingCode == usageLimitCode && window.ResetsAt.Equal(*account.CoolingUntil))) {
+				until := window.ResetsAt
+				account.CoolingUntil, account.CoolingCode = &until, usageLimitCode
+				account.CoolingReason = exhaustedWindowReason(window.Name)
+			}
+		}
+
+		out = append(out, account)
 	}
 
 	return out, nil
+}
+
+// exhaustedWindowReason is the Models card cooldown reason for a used-up window.
+func exhaustedWindowReason(name string) string {
+	return "The " + windowWords(name) + " usage window is used up."
+}
+
+// windowWords names a used-up window as the page says it: the week is
+// "weekly", the five hours "5-hour".
+func windowWords(name string) string {
+	switch name {
+	case WindowFiveHours:
+		return "5-hour"
+	case WindowWeek:
+		return "weekly"
+	default:
+		return name
+	}
 }
 
 // Get returns one account by its id.
@@ -533,6 +578,8 @@ func (a Account) HoldsKey() bool {
 // Refresh replaces an account's tokens now, whatever their age. An account that holds a key is refused with
 // ErrNothingToRefresh, as each key's vendor refuses it (opencode_go.go, openrouter.go, qoder.go Refresh).
 func (s *Service) Refresh(ctx context.Context, id string) (Account, error) {
+	ctx = WithAccount(ctx, id)
+
 	a, err := s.Get(ctx, id)
 	if err != nil {
 		return Account{}, err
@@ -1029,6 +1076,8 @@ var ErrNoModelList = errors.New("this kind of account does not list its models")
 
 // Models asks the vendor which models it serves an account, by name.
 func (s *Service) Models(ctx context.Context, id string) ([]ServedModel, error) {
+	ctx = WithAccount(ctx, id)
+
 	lister, token, err := vendorToken[ModelLister](ctx, s, id)
 	if err != nil {
 		return nil, err
@@ -1058,6 +1107,8 @@ type RosterLister interface {
 // Roster asks the vendor for every row of its list of an account's models, those Models leaves out with them, so the
 // owner can see why a model is not served (issue #814).
 func (s *Service) Roster(ctx context.Context, id string) ([]RosterRow, error) {
+	ctx = WithAccount(ctx, id)
+
 	lister, token, err := vendorToken[RosterLister](ctx, s, id)
 	if err != nil {
 		return nil, err
@@ -1108,6 +1159,8 @@ func cmpState(state State) string {
 // Quota is what is left of an account's quota for each model, from 0 to 1,
 // as far as its vendor says.
 func (s *Service) Quota(ctx context.Context, id string) (map[string]float64, error) {
+	ctx = WithAccount(ctx, id)
+
 	models, err := s.Models(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1213,8 +1266,8 @@ func (s *Service) tokenOf(ctx context.Context, a orchestration.Account, retry *a
 	}
 
 	token := Token{
-		AccountID: a.ID, ExternalID: a.ExternalID, AccessToken: access,
-		Project: a.Project, Plan: a.Plan, Version: opened.Version,
+		AccountID: a.ID, Runtime: a.Runtime, ExternalID: a.ExternalID, AccessToken: access,
+		Project: a.Project, Plan: a.Plan, Version: opened.Version, AppealURL: a.AppealURL,
 	}
 	if a.Runtime == antigravityRuntime {
 		token.VerificationRetry = retry
@@ -1309,6 +1362,8 @@ func (s *Service) Loop(ctx context.Context) {
 // records how it went. stale is the version of the tokens found too old; zero
 // means the ones in the vault now.
 func (s *Service) refresh(ctx context.Context, a Account, stale int, retry *atomic.Int64) error {
+	ctx = WithAccount(ctx, a.ID)
+
 	if a.claudeSetupToken() {
 		return ErrSetupToken
 	}
@@ -1384,7 +1439,7 @@ func (s *Service) refresh(ctx context.Context, a Account, stale int, retry *atom
 	}
 
 	// The plan can change between two refreshes; the id cannot.
-	who, err := vendor.Identify(refreshed.Payload)
+	who, err := vendor.Identify(ctx, refreshed.Payload)
 	if err != nil || (who.Plan == a.Plan && who.Email == a.Email) {
 		return nil //nolint:nilerr // A token set that names nobody keeps what the login recorded.
 	}

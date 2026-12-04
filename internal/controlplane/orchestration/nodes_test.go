@@ -301,7 +301,7 @@ func TestMigrationClearsCapsAndKeepsBotsNumbers(t *testing.T) {
 	assert.Equal(t, 0, n.MaxDispatches, "no cap")
 	assert.Equal(t, Resources{}, n.Reserved)
 
-	n, err = s.SetNodeLimit(ctx, "nod_elitex", 1)
+	n, err = s.UpdateNode(ctx, "nod_elitex", NodeChange{MaxDispatches: new(1)})
 	require.NoError(t, err)
 	assert.Equal(t, 1, n.MaxDispatches, "a cap can be set again")
 

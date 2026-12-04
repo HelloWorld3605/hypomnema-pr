@@ -64,7 +64,7 @@ func (listedCodex) Models(context.Context, subscription.Token) ([]subscription.S
 	return []subscription.ServedModel{{Name: codexRefusalModel, Remaining: -1}}, nil
 }
 
-func (v *refusalVendor) Identify(vault.Payload) (subscription.Identity, error) {
+func (v *refusalVendor) Identify(context.Context, vault.Payload) (subscription.Identity, error) {
 	return subscription.Identity{}, errors.New("the fake token carries no identity")
 }
 

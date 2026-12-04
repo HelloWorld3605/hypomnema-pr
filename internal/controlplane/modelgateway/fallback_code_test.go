@@ -47,11 +47,11 @@ func TestABotFallsBackWhenItsOnlyTargetIsOverloaded(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	g.chat(t, "chat_bot", "")
-	_, key, err := g.svc.AddChatKey(ctx, "chat_bot", "", "primary")
-	require.NoError(t, err)
+	for i, chatID := range []string{"chat_bot_1", "chat_bot_2"} {
+		g.chat(t, chatID, "")
+		_, key, err := g.svc.AddChatKey(ctx, chatID, "", "primary")
+		require.NoError(t, err)
 
-	for i := range 2 {
 		status, _, body := g.call(t, key, `{"model":"primary","messages":[]}`)
 		require.Equal(t, http.StatusOK, status, "request %d: %s", i+1, body)
 		assert.JSONEq(t, answer, body)
@@ -216,7 +216,7 @@ func TestARefusedSignInRestsForTheUsageWait(t *testing.T) {
 			g := newClaudeGateway(t, backend, acc)
 
 			status, _, body := g.call(t, g.key, askClaude+`,"stream":true}`)
-			require.Equal(t, c.status, status, body)
+			require.Equal(t, http.StatusTooManyRequests, status, body)
 			assert.Equal(t, c.code, acc.lastCode())
 			assert.WithinDuration(t, time.Now().Add(time.Hour), acc.cooledUntil(), time.Minute,
 				"rests until %v", acc.cooledUntil())

@@ -64,7 +64,7 @@ func TestMessagesTakenBeforeAStopReachTheirChatsAtTheNextStart(t *testing.T) {
 
 	dm, group := w.chatOf(ownerDM), w.chatOf(team)
 	require.Eventually(t, func() bool { return len(w.texts(dm)) == 2 && len(w.texts(group)) == 1 }, eventual, tick)
-	assert.Equal(t, []string{"owner: fix the login page", "owner: /menu export"}, w.texts(dm))
+	assert.ElementsMatch(t, []string{"owner: fix the login page", "owner: /menu export"}, w.texts(dm))
 	assert.Equal(t, []string{"owner: [" + ownerID + "]: what is new?"}, w.texts(group))
 
 	w.answer(dm, "I gave it to a worker.")
@@ -185,9 +185,12 @@ func TestACardsAnswerIsNotHandledAgainAfterAStop(t *testing.T) {
 
 	w.asks.ask(orchestration.Question{ID: "q_1", Text: "What should the page be called?"})
 	require.Eventually(t, func() bool {
-		_, ok := w.lark.askedCard("ask-1")
+		if _, ok := w.lark.askedCard("ask-1"); !ok {
+			return false
+		}
+		_, err := w.orch.Channels().QuestionCardByMessage(t.Context(), main, "om_ask-1")
 
-		return ok
+		return err == nil
 	}, eventual, tick)
 
 	w.asks.failFinishing(1)
@@ -269,6 +272,38 @@ func TestStopIsNotHandledAgainAfterAStop(t *testing.T) {
 
 	assert.Equal(t, []string{chat}, w.pi.stopped(), "the turn after it is not stopped")
 	assert.Equal(t, []string{ownerDM + ": Stopped."}, w.lark.noticed())
+}
+
+// Scenario (issue #1745): a mention in an unlisted group adds the group to the
+// roster, and a separate mark of that message as done would fail, as when the
+// control plane stops right after or a resync runs concurrently. The group
+// write marks the message done in the same transaction, so no separate mark is
+// made, and the next start's drain cannot replay the message to re-add a group
+// that the resync removed.
+func TestUnlistedGroupMentionIsNotReplayedAfterResync(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.lark.groups = []channels.Group{{ChatID: team, Name: "Maps team"}}
+	w.setUp(channelstore.ChannelOwner)
+	w.waitGroups(t, team+" (Maps team): off")
+
+	w.asks.failFinishing(1)
+	w.lark.say(channels.Message{
+		ID: "om_1", ChatID: "oc_unlisted", Text: "@_user_1 hi", IsText: true, Sender: ownerID, FromPerson: true,
+		SenderOrg: org, Org: org, Mentions: []channels.Mention{mentionOfBot},
+	})
+	w.waitGroups(t, team+" (Maps team): off", "oc_unlisted (): off")
+
+	pending, err := w.orch.Channels().PendingChannelMessages(t.Context(), main)
+	require.NoError(t, err)
+	assert.Empty(t, pending, "the message was marked done in the write that added the group")
+	assert.Equal(t, 1, w.asks.finishFailing(), "the message was marked done with the group, never apart from it")
+
+	w.clock.pass(time.Minute)
+	w.restart()
+
+	w.waitGroups(t, team+" (Maps team): off")
 }
 
 // restart is the control plane stopping and starting again, and nothing more

@@ -28,7 +28,7 @@ const pullRequestTimeout = 10 * time.Second
 // (orchestration.FollowPullRequests): every lookUp the branches without one found yet are looked up, and every
 // interval all are read. A conflict or a failed required check with auto-merge armed is sent to the author as a
 // follow-up, and a merge or a close wakes the coordinator (issues #1053, #1168). Every interval, after the
-// reads, the queued `review` statuses are posted (orchestration.PostReviewStatuses, issue #1279), each linking its
+// reads, the queued review statuses are posted (orchestration.PostReviewStatuses, issue #1279), each linking its
 // Task under publicURL.
 func followPullRequests(ctx context.Context, svc *orchestration.Service, tokens connections, logger *slog.Logger,
 	publicURL string, lookUp, every time.Duration,
@@ -40,6 +40,9 @@ func followPullRequests(ctx context.Context, svc *orchestration.Service, tokens 
 
 	tick := time.NewTicker(every)
 	defer tick.Stop()
+
+	// Once at startup, for the Runs left open while the control plane was down (issue #1802), then every minute.
+	finishSettledRuns(ctx, svc, logger)
 
 	for {
 		found := false
@@ -67,10 +70,26 @@ func followPullRequests(ctx context.Context, svc *orchestration.Service, tokens 
 			continue
 		}
 
+		finishSettledRuns(ctx, svc, logger)
+
 		if err := svc.PostReviewStatuses(ctx, statuses); err != nil && ctx.Err() == nil {
 			logger.WarnContext(ctx, "posting the review statuses of pull requests",
 				slog.String("event", "controlplane.review_statuses_failed"), slog.String("error", err.Error()))
 		}
+	}
+}
+
+// finishSettledRuns finishes the open Runs whose Tasks and pull requests have ended (issue #1802).
+func finishSettledRuns(ctx context.Context, svc *orchestration.Service, logger *slog.Logger) {
+	done, err := svc.FinishSettledRuns(ctx)
+	if err != nil && ctx.Err() == nil {
+		logger.WarnContext(ctx, "finishing the runs that have ended",
+			slog.String("event", "controlplane.finish_runs_failed"), slog.String("error", err.Error()))
+	}
+
+	for _, id := range done {
+		logger.InfoContext(ctx, "finished a run whose tasks and pull requests have ended",
+			slog.String("event", "controlplane.run_finished_by_itself"), slog.String("run", id))
 	}
 }
 
@@ -110,7 +129,7 @@ func (c connections) readPullRequest(ctx context.Context, f orchestration.Follow
 	return r, st, nil
 }
 
-// reviewStatusHost reads pull requests and posts the `review` status with the token of each repository's
+// reviewStatusHost reads pull requests and posts the review status with the token of each repository's
 // Connection (issue #1279); a branch's pull request is found as readPullRequest finds it, with the GitHub App's
 // token where the App covers the repository. The App asks only to read statuses (githubapp.Permissions), so the
 // status is posted with the Connection's token; a repository without one gets none. A status links its Task on
@@ -138,15 +157,20 @@ func (c connections) reviewStatusHost(publicURL string) orchestration.ReviewStat
 			}
 
 			target := ""
-			if publicURL != "" {
+			if publicURL != "" && s.TaskID != "" {
 				target = publicURL + "/team?" + url.Values{"task": {s.TaskID}}.Encode()
 			}
 
 			ctx, cancel := context.WithTimeout(ctx, pullRequestTimeout)
 			defer cancel()
 
+			statusContext := githost.ReviewStatusContext
+			if s.Kind == githost.GitLab {
+				statusContext = "review"
+			}
+
 			return hideToken(githost.PostStatus(ctx, client, s.Kind, s.Request.Repo, s.Head, githost.Status{
-				Context: orchestration.ReviewStatusContext, State: s.State, Description: s.Description,
+				Context: statusContext, State: s.State, Description: s.Description,
 				TargetURL: target,
 			}, token), token)
 		},

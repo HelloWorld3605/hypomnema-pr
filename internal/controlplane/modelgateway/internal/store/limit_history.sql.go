@@ -10,6 +10,35 @@ import (
 	"database/sql"
 )
 
+const clearExhaustedSubscriptionLimitWindow = `-- name: ClearExhaustedSubscriptionLimitWindow :exec
+INSERT INTO subscription_limit_readings (account_id, window_name, used_percent, resets_at, read_at)
+SELECT ?1, ?2, -1, NULL, ?3
+WHERE EXISTS (
+    SELECT 1
+    FROM (
+        SELECT used_percent, resets_at
+        FROM subscription_limit_readings
+        WHERE account_id = ?1 AND window_name = ?2
+        ORDER BY read_at DESC, rowid DESC
+        LIMIT 1
+    ) AS previous
+    WHERE previous.used_percent >= 100
+      AND previous.resets_at IS NOT NULL
+      AND previous.resets_at > ?3
+)
+`
+
+type ClearExhaustedSubscriptionLimitWindowParams struct {
+	AccountID  string
+	WindowName string
+	ReadAt     int64
+}
+
+func (q *Queries) ClearExhaustedSubscriptionLimitWindow(ctx context.Context, arg ClearExhaustedSubscriptionLimitWindowParams) error {
+	_, err := q.db.ExecContext(ctx, clearExhaustedSubscriptionLimitWindow, arg.AccountID, arg.WindowName, arg.ReadAt)
+	return err
+}
+
 const deleteSubscriptionLimitReadingsBefore = `-- name: DeleteSubscriptionLimitReadingsBefore :execrows
 DELETE FROM subscription_limit_readings WHERE read_at < ?
 `
@@ -59,4 +88,90 @@ func (q *Queries) InsertSubscriptionLimitChange(ctx context.Context, arg InsertS
 		arg.ResetToleranceMs,
 	)
 	return err
+}
+
+const latestSubscriptionLimitReadings = `-- name: LatestSubscriptionLimitReadings :many
+WITH ranked AS (
+    SELECT account_id, window_name, used_percent, resets_at, read_at,
+           ROW_NUMBER() OVER (PARTITION BY account_id, window_name ORDER BY read_at DESC, rowid DESC) AS rn
+    FROM subscription_limit_readings
+)
+SELECT account_id, window_name, used_percent, resets_at, read_at
+FROM ranked
+WHERE rn = 1
+ORDER BY account_id, window_name
+`
+
+type LatestSubscriptionLimitReadingsRow struct {
+	AccountID   string
+	WindowName  string
+	UsedPercent float64
+	ResetsAt    sql.NullInt64
+	ReadAt      int64
+}
+
+func (q *Queries) LatestSubscriptionLimitReadings(ctx context.Context) ([]LatestSubscriptionLimitReadingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, latestSubscriptionLimitReadings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LatestSubscriptionLimitReadingsRow{}
+	for rows.Next() {
+		var i LatestSubscriptionLimitReadingsRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.WindowName,
+			&i.UsedPercent,
+			&i.ResetsAt,
+			&i.ReadAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateSubscriptionLimitChange = `-- name: UpdateSubscriptionLimitChange :execrows
+UPDATE subscription_limit_readings
+SET resets_at = ?1
+WHERE subscription_limit_readings.rowid = (
+    SELECT latest.rowid
+    FROM subscription_limit_readings AS latest
+    WHERE latest.account_id = ?2 AND latest.window_name = ?3
+    ORDER BY latest.read_at DESC, latest.rowid DESC
+    LIMIT 1
+)
+  AND subscription_limit_readings.used_percent = ?4
+  AND subscription_limit_readings.resets_at < ?1
+  AND abs(subscription_limit_readings.resets_at - ?1) <= CAST(?5 AS INTEGER)
+`
+
+type UpdateSubscriptionLimitChangeParams struct {
+	ResetsAt         sql.NullInt64
+	AccountID        string
+	WindowName       string
+	UsedPercent      float64
+	ResetToleranceMs int64
+}
+
+func (q *Queries) UpdateSubscriptionLimitChange(ctx context.Context, arg UpdateSubscriptionLimitChangeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateSubscriptionLimitChange,
+		arg.ResetsAt,
+		arg.AccountID,
+		arg.WindowName,
+		arg.UsedPercent,
+		arg.ResetToleranceMs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

@@ -45,6 +45,16 @@ type AccountCooldown struct {
 	Revision   int64
 }
 
+type AccountEgressEvent struct {
+	ID             string
+	AccountID      string
+	Runtime        string
+	NodeID         sql.NullString
+	PreviousNodeID sql.NullString
+	Kind           string
+	At             int64
+}
+
 type ActionPolicy struct {
 	Integration string
 	Label       string
@@ -238,6 +248,17 @@ type Bot struct {
 	OwnerAccounts        string
 }
 
+type BotLookAround struct {
+	BotID         string
+	Enabled       int64
+	EveryHours    int64
+	Focus         string
+	Zone          string
+	Since         int64
+	StoppedReason string
+	UpdatedAt     int64
+}
+
 type BotRepo struct {
 	Host      string
 	Path      string
@@ -255,6 +276,13 @@ type BotVersion struct {
 	ChatID       sql.NullString
 	RestoredFrom sql.NullString
 	CreatedAt    int64
+}
+
+type BuiltinRoutineReceipt struct {
+	BotID       string
+	BuiltinKey  string
+	AppliedHash string
+	AppliedAt   int64
 }
 
 type Channel struct {
@@ -331,6 +359,7 @@ type Chat struct {
 	TurnToken      sql.NullString
 	TurnAttempts   int64
 	TurnCutAt      sql.NullInt64
+	LastTurnAt     sql.NullInt64
 }
 
 type ChatBackgroundCommand struct {
@@ -542,6 +571,12 @@ type Event struct {
 	CreatedAt  int64
 }
 
+type GatewayAntigravityMode struct {
+	Provider  string
+	Mode      string
+	UpdatedAt int64
+}
+
 type GatewayAudioProvider struct {
 	Provider    string
 	Off         int64
@@ -557,6 +592,33 @@ type GatewayAudioProvider struct {
 type GatewayDecisionModel struct {
 	Model     string
 	Position  int64
+	UpdatedAt int64
+}
+
+type GatewayEgressBinding struct {
+	AccountID string
+	NodeID    string
+	Pinned    int64
+	UpdatedAt int64
+}
+
+type GatewayEgressCooldown struct {
+	Provider string
+	NodeID   string
+	Until    int64
+	Code     string
+	Reason   string
+}
+
+type GatewayEgressNode struct {
+	NodeID    string
+	InPool    int64
+	UpdatedAt int64
+}
+
+type GatewayEgressProvider struct {
+	Provider  string
+	Enabled   int64
 	UpdatedAt int64
 }
 
@@ -742,6 +804,18 @@ type InboxChatRead struct {
 	SetAt       int64
 }
 
+type InboxTriageSetting struct {
+	ID           int64
+	SettingsJson string
+	UpdatedAt    int64
+}
+
+type InboxTriageState struct {
+	RoutineID string
+	StateJson string
+	UpdatedAt int64
+}
+
 type IntegrationClient struct {
 	Integration string
 	ClientID    string
@@ -810,6 +884,23 @@ type LiveVaultMaskCandidate struct {
 	AccessTokenExpiresAt sql.NullInt64
 	CreatedAt            int64
 	SecretKind           string
+}
+
+type LookRun struct {
+	ID          string
+	BotID       string
+	Slot        sql.NullInt64
+	StartedBy   string
+	State       string
+	Facts       int64
+	Model       string
+	Suggested   int64
+	Error       string
+	HeldUntil   sql.NullInt64
+	Interrupted int64
+	Alerted     int64
+	StartedAt   int64
+	EndedAt     sql.NullInt64
 }
 
 type MachineProvider struct {
@@ -1058,9 +1149,13 @@ type PullRequestCi struct {
 }
 
 type PullRequestLookup struct {
-	DispatchID string
-	Url        string
-	Since      int64
+	DispatchID     string
+	Url            string
+	Since          int64
+	State          string
+	Checks         string
+	ReviewDecision string
+	ReadAt         sql.NullInt64
 }
 
 type PushOutbox struct {
@@ -1131,6 +1226,12 @@ type RestartBoot struct {
 	At int64
 }
 
+type ReviewHead struct {
+	PullRequest string
+	Head        string
+	ObservedAt  int64
+}
+
 type ReviewStallTodo struct {
 	RunID       string
 	HeadSha     sql.NullString
@@ -1142,11 +1243,17 @@ type ReviewStallTodo struct {
 type ReviewStatus struct {
 	PullRequest string
 	HeadSha     string
-	TaskID      string
+	TaskID      sql.NullString
 	Reason      string
 	QueuedAt    int64
 	DoneAt      sql.NullInt64
 	Outcome     sql.NullString
+}
+
+type ReviewSuperseded struct {
+	TaskID       string
+	SupersededBy string
+	At           int64
 }
 
 type ReviewVerdict struct {
@@ -1163,35 +1270,38 @@ type RoleRouting struct {
 }
 
 type Routine struct {
-	ID             string
-	BotID          string
-	Name           string
-	Kind           string
-	Prompt         string
-	Script         string
-	ScriptText     string
-	EveryMinutes   sql.NullInt64
-	AnchorAt       sql.NullInt64
-	Cron           sql.NullString
-	Timezone       sql.NullString
-	TimeoutSeconds int64
-	Revision       int64
-	State          string
-	PausedReason   string
-	Summary        string
-	ChatID         sql.NullString
-	Announce       int64
-	NextRunAt      sql.NullInt64
-	Failures       int64
-	AlertedAt      sql.NullInt64
-	Skipped        int64
-	LastSkippedAt  sql.NullInt64
-	CreatedBy      string
-	Undo           sql.NullString
-	CreatedAt      int64
-	UpdatedAt      int64
-	Access         string
-	ResumeRunID    sql.NullString
+	ID                string
+	BotID             string
+	Name              string
+	Kind              string
+	Prompt            string
+	Script            string
+	ScriptText        string
+	EveryMinutes      sql.NullInt64
+	AnchorAt          sql.NullInt64
+	Cron              sql.NullString
+	Timezone          sql.NullString
+	TimeoutSeconds    int64
+	Revision          int64
+	State             string
+	PausedReason      string
+	Summary           string
+	ChatID            sql.NullString
+	Announce          int64
+	NextRunAt         sql.NullInt64
+	Failures          int64
+	AlertedAt         sql.NullInt64
+	Skipped           int64
+	LastSkippedAt     sql.NullInt64
+	CreatedBy         string
+	Undo              sql.NullString
+	CreatedAt         int64
+	UpdatedAt         int64
+	Access            string
+	ResumeRunID       sql.NullString
+	BuiltinCheck      string
+	BuiltinKey        sql.NullString
+	BuiltinPromptHash string
 }
 
 type RoutineGrant struct {
@@ -1223,6 +1333,7 @@ type RoutineRun struct {
 	ScriptText     string
 	TimeoutSeconds int64
 	ResumesRunID   sql.NullString
+	BuiltinCheck   string
 }
 
 type Run struct {

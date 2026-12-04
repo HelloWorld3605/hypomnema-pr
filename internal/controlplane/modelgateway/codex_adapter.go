@@ -47,12 +47,25 @@ const (
 	codexLiteHeader = "x-openai-internal-codex-responses-lite"
 	// maxEventBytes bounds one event of the backend's stream.
 	maxEventBytes = 10 << 20
+	// codexMaxTruncatedAccounts caps how many Codex accounts a single request
+	// tries when the backend closes its stream early with no output
+	// (upstream_truncated, issue #1916): CLIProxyAPI caps credential retries
+	// per round (internal/config/config.go:121-124, MaxRetryCredentials;
+	// sdk/cliproxy/auth/conductor_execution.go:1623, 2329), Bifrost does not
+	// walk the whole key pool on transient 5xx
+	// (docs/features/retries-and-fallbacks.mdx:24-29), and 9router-go avoids
+	// parking every account on a provider-wide outage
+	// (internal/handlers/chat/fallback.go:531-536). Stopping after two accounts
+	// lets the gateway move on to the next target or fallback model.
+	codexMaxTruncatedAccounts = 2
 )
 
 // AccountToken is an account's access token with what the vendor knows the
 // account by. It is never logged.
 type AccountToken struct {
 	AccountID string
+	// Runtime is the built-in provider the account belongs to (issue #1825): its egress binding is keyed by it.
+	Runtime string
 	// ExternalID is the vendor's id of the account (Codex: the ChatGPT account).
 	ExternalID  string
 	AccessToken string
@@ -69,6 +82,9 @@ type AccountToken struct {
 	Verifying bool
 	// VerificationRetry is the deadline claimed by this request's retry, if any.
 	VerificationRetry *atomic.Int64
+	// AppealURL is Google's link to appeal an account it suspended for its terms (issue #1841), kept on the
+	// account; a call that works clears it. It is never logged.
+	AppealURL string
 }
 
 // ErrNoAccount says no account of a kind can be used now: none is logged
@@ -131,6 +147,15 @@ type Subscriptions interface {
 	// NoteAnswer gives the headers of an answer served under an account, for
 	// what they say of its limits (issue #199).
 	NoteAnswer(runtime, accountID string, h http.Header)
+}
+
+// LimitRefresher is Subscriptions that can read an account's subscription
+// limits now, throttled by its own rules (issue #1826): 9router-go's
+// RefreshCodexQuota, called when a refusal names no reset so a used-up window
+// is known before the next request (internal/handlers/chat/codex_quota.go:
+// 191-230, MinCodexQuotaRefreshInterval at :77-82).
+type LimitRefresher interface {
+	RefreshLimits(ctx context.Context, accountID string) error
 }
 
 // ModelTokens is Subscriptions that can give, for a request for a model, a
@@ -202,6 +227,7 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 	}
 
 	model := call.upstream.Model
+	truncated := 0
 
 	resp, err := s.underModelAccounts(ctx, codexRuntime, listedModel(model), built.CacheKey, nil,
 		s.codexModelReset(model),
@@ -210,7 +236,7 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 				return resting, nil
 			}
 
-			resp, err := s.codexCall(ctx, &token, listedModel(model), built)
+			resp, err := s.codexCall(ctx, call.upstream.Provider, &token, listedModel(model), built)
 			if err != nil {
 				return nil, err
 			}
@@ -219,7 +245,16 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 				return s.codexRefused(ctx, token, model, resp), nil
 			}
 
-			return s.codexAnswer(ctx, call, token, built, resp)
+			var wasTruncated bool
+			out, err := s.codexAnswer(ctx, call, token, built, resp, func() { wasTruncated = true })
+			if err == nil && wasTruncated {
+				truncated++
+				if truncated >= codexMaxTruncatedAccounts {
+					return nil, &accountRetryStopError{resp: out}
+				}
+			}
+
+			return out, err
 		})
 	if err != nil {
 		return nil, fmt.Errorf("provider %q: %w", call.upstream.Provider, err)
@@ -236,20 +271,22 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 // CyberPolicy and BioPolicy errors (codex-rs/protocol/src/error.rs,
 // RetryPolicy::Never).
 func (s *Server) codexCall(
-	ctx context.Context, token *AccountToken, model forModel, built codex.Request,
+	ctx context.Context, provider string, token *AccountToken, model forModel, built codex.Request,
 ) (*http.Response, error) {
-	resp, err := s.codexPost(ctx, *token, built)
+	resp, err := s.codexPost(ctx, provider, *token, built)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized || refusedForPolicy(peekBody(resp)) {
 		return resp, err
 	}
 
 	return s.retryRefusedAccount(ctx, resp, token, model, true, func(fresh AccountToken) (*http.Response, error) {
-		return s.codexPost(ctx, fresh, built)
+		return s.codexPost(ctx, provider, fresh, built)
 	})
 }
 
 // codexPost sends a built request under an account, as the Codex CLI would.
-func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.Request) (*http.Response, error) {
+func (s *Server) codexPost(
+	ctx context.Context, provider string, token AccountToken, built codex.Request,
+) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.codexURL+"/responses", bytes.NewReader(built.Body))
 	if err != nil {
 		return nil, fmt.Errorf("building the request to Codex: %w", err)
@@ -272,9 +309,13 @@ func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.
 		req.Header[codexLiteHeader] = []string{"true"}
 	}
 
-	resp, err := doChatHTTP(s.client, req)
+	resp, err := s.doAccount(ctx, provider, codexRuntime, token, s.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Codex: %w", err)
+	}
+
+	if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Content-Type") == "application/json" {
+		return resp, nil
 	}
 
 	s.noteQuota(token, resp.Header, codexQuotaLeft)
@@ -298,6 +339,15 @@ func (s *Server) codexRefused(
 
 	failure := codex.ParseFailure(resp.StatusCode, body)
 	s.codexCool(ctx, token, model, failure)
+
+	// A used-up window that names no future reset is read now, throttled, so
+	// the next request is not spent on an account still out (issues #1826,
+	// #1835): 9router-go refreshes the Codex quota from wham/usage when the
+	// 429 carries no reset (internal/handlers/chat/fallback.go:1624-1626,
+	// codex_quota.go:191-230).
+	if codexNeedsLimitRefresh(failure, s.svc.clock.Now()) {
+		s.refreshLimits(ctx, token.AccountID)
+	}
 
 	out := &http.Response{
 		StatusCode: failure.Status, Header: http.Header{"Content-Type": {"application/json"}},
@@ -358,6 +408,16 @@ func (s *Server) codexCool(ctx context.Context, token AccountToken, model string
 			reason = failure.Code + ": " + reason
 		}
 
+		// A used-up 5-hour or weekly window rests until the reset the backend
+		// itself named, past the two hours other named waits are held to
+		// (issue #1826), as 9router-go keeps a named quota end
+		// (internal/handlers/chat/codex_quota.go:88-95; retry_after.go:50-67).
+		if failure.UsageLimit() && failure.WindowReset && failure.ResetsAt.After(s.svc.clock.Now()) {
+			s.park(ctx, codexRuntime, token, failure.ResetsAt, code, reason)
+
+			return
+		}
+
 		s.cool(ctx, codexRuntime, token, failure.Status, failure.UsageLimit(), failure.ResetsAt, code, reason)
 
 		return
@@ -372,7 +432,7 @@ func (s *Server) codexCool(ctx context.Context, token AccountToken, model string
 		until = latest
 	}
 
-	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded)
+	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded, failure.Reason())
 	s.logger.WarnContext(ctx, "a model of an account rests",
 		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
 		slog.String("model", model), slog.Time("until", until), slog.String("reason", failure.Reason()))
@@ -452,9 +512,17 @@ func codexCode(failure *codex.Failure) CoolingCode {
 	return classifyFailure(failure.Status, []string{failure.Type, failure.Code}, failure.Message)
 }
 
+// codexNeedsLimitRefresh reports whether a Codex usage-limit refusal lacked a
+// future window reset, so limits should be refreshed to learn the exact reset
+// (issues #1826, #1835).
+func codexNeedsLimitRefresh(failure *codex.Failure, now time.Time) bool {
+	return failure.UsageLimit() && (!failure.WindowReset || !failure.ResetsAt.After(now))
+}
+
 // codexAnswer turns the backend's event stream into the answer.
 func (s *Server) codexAnswer(
 	ctx context.Context, call chatCall, token AccountToken, built codex.Request, resp *http.Response,
+	onTruncated func(),
 ) (*http.Response, error) {
 	now := s.svc.clock.Now()
 	stream := codex.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
@@ -466,6 +534,9 @@ func (s *Server) codexAnswer(
 		refusal: func(rest bool) *http.Response {
 			failure := stream.Failed()
 			if failure == nil {
+				if rest && onTruncated != nil {
+					onTruncated()
+				}
 				failure = &codex.Failure{
 					Status: http.StatusBadGateway, Type: typeServer, Code: "upstream_truncated",
 					Message: "Codex ended its answer early",
@@ -474,6 +545,9 @@ func (s *Server) codexAnswer(
 
 			if rest {
 				s.codexCool(ctx, token, call.upstream.Model, failure)
+				if codexNeedsLimitRefresh(failure, s.svc.clock.Now()) {
+					s.refreshLimits(ctx, token.AccountID)
+				}
 			}
 			// Read only when the refusal is the answer, before any output.
 			noteStreamRefusal(ctx, failure.Text())

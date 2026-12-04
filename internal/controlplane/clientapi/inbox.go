@@ -18,7 +18,7 @@ import (
 // part 1 (orchestration/inboxstore). Every token reads it. Who writes, and where an item comes from, is taken from
 // the token, never from the body, as inboxstore's Change asks: the owner by hand, a Bot in its chat with the owner,
 // a Bot in a Routine's run; a coordinator token only reads (policy.go, scopeActor).
-// The transitions the system makes (LinkApproval, ApprovalApproved, ApprovalEnded) are not served: Approvals drive
+// The transitions the system makes (LinkApprovalTx, ApprovalAnsweredTx) are not served: Approvals drive
 // them (part 3).
 
 // inboxCaller is who a request acts as in the Inbox, and where an item it adds comes from.

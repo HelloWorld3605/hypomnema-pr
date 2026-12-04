@@ -54,7 +54,7 @@ func (l *lockedLog) String() string {
 	return l.buf.String()
 }
 
-func newFreeGateway(t *testing.T, relay http.HandlerFunc) freeGateway {
+func newFreeGateway(t *testing.T, relay http.HandlerFunc, tune ...func(*modelgateway.Config)) freeGateway {
 	t.Helper()
 
 	ctx := t.Context()
@@ -97,13 +97,18 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc) freeGateway {
 
 	logs := &lockedLog{}
 	mux := http.NewServeMux()
+	cfg := modelgateway.Config{
+		OpenCodeFreeRelayURL: backend.URL,
+		ChatFallbacks: func(context.Context, string, string) ([]string, error) {
+			return []string{"backup"}, nil
+		},
+	}
+	for _, f := range tune {
+		f(&cfg)
+	}
+
 	modelgateway.NewServer(svc, platform.NewLogger(io.MultiWriter(t.Output(), logs), platform.LogConfig{}, "test"),
-		modelgateway.Config{
-			OpenCodeFreeRelayURL: backend.URL,
-			ChatFallbacks: func(context.Context, string, string) ([]string, error) {
-				return []string{"backup"}, nil
-			},
-		}).Register(mux)
+		cfg).Register(mux)
 
 	g := freeGateway{
 		chatGateway: chatGateway{db: db, svc: svc, mux: mux, key: key}, relay: backend, backup: backup, orch: orch,
@@ -253,8 +258,12 @@ func TestARefusedFreeModelRestsAndTheBotFallsBack(t *testing.T) {
 
 			g := newFreeGateway(t, plain(c.status, c.body))
 
-			for i := range 2 {
-				status, _, body := g.call(t, g.bot, `{"model":"opencode-free/hy4-flash-free","messages":[]}`)
+			g.chat(t, "chat_free_2", "")
+			_, bot2, err := g.svc.AddChatKey(t.Context(), "chat_free_2", "", "opencode-free/hy4-flash-free")
+			require.NoError(t, err)
+
+			for i, key := range []string{g.bot, bot2} {
+				status, _, body := g.call(t, key, `{"model":"opencode-free/hy4-flash-free","messages":[]}`)
 				require.Equal(t, http.StatusOK, status, "request %d: %s", i+1, body)
 				assert.JSONEq(t, answer, body, "the fallback's answer")
 
@@ -277,8 +286,12 @@ func TestAnotherFreeModelFailureRestsNothing(t *testing.T) {
 
 	g := newFreeGateway(t, plain(http.StatusInternalServerError, `{"error":{"message":"boom"}}`))
 
-	for range 2 {
-		status, _, _ := g.call(t, g.bot, `{"model":"opencode-free/hy4-flash-free","messages":[]}`)
+	g.chat(t, "chat_free_2", "")
+	_, bot2, err := g.svc.AddChatKey(t.Context(), "chat_free_2", "", "opencode-free/hy4-flash-free")
+	require.NoError(t, err)
+
+	for _, key := range []string{g.bot, bot2} {
+		status, _, _ := g.call(t, key, `{"model":"opencode-free/hy4-flash-free","messages":[]}`)
 		require.Equal(t, http.StatusOK, status, "the Bot falls back after a 5xx")
 	}
 

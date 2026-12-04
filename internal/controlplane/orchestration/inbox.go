@@ -6,7 +6,6 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
 
@@ -39,7 +38,7 @@ func (s *Service) RoutineRunOf(ctx context.Context, tok Token) (string, error) {
 		return "", nil
 	}
 
-	q := store.New(s.db)
+	q := s.read()
 
 	var (
 		run *routinestore.RoutineRun

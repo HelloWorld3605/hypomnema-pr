@@ -205,7 +205,7 @@ func TestARefusedGoKeyRestsItsFreeAndPaidModels(t *testing.T) {
 			assert.Equal(t, modelgateway.CoolingAuth, subs.codeOf("acc_1"))
 
 			status, _, _ = g.call(t, g.key, fmt.Sprintf(askGo, then))
-			assert.Equal(t, http.StatusTooManyRequests, status)
+			assert.Equal(t, http.StatusBadGateway, status)
 			assert.Equal(t, 1, backend.got.calls(), "the refused key is not asked again")
 		})
 	}

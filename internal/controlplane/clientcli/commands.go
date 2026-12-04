@@ -376,6 +376,9 @@ var commands = []command{
 			fs.String("headers-file", "", "a file of the headers it is sent with, one \"Name: value\" a line, such "+
 				"as \"Authorization: Bearer KEY\", or - for standard input; kept in the vault and never printed "+
 				"(default: the ones the name has, or none)")
+			fs.String("auth", "", "how it is signed in to: none (no credential; clears the headers), headers (the "+
+				"headers file's), or oauth (your sign-in at its authorization server: `integrations mcp signin "+
+				"<name>`) (default: the one the name has; a new server is headers when given some, else none)")
 			fs.String("connect-timeout", "", "how long a connect with its tool listing may take, 1s to 20s "+
 				"(default: the one the name has, or 10s)")
 			fs.String("call-timeout", "", "how long one tool call may take, 1s to 5m (default: the one the name "+
@@ -390,6 +393,22 @@ var commands = []command{
 			jsonFlag(fs)
 		},
 		run: integrationsMCPAdd,
+	},
+	{
+		name: "integrations mcp signin", args: "<name>", min: 1, max: 1, long: true,
+		summary: "sign in to a remote MCP server whose auth is oauth: prints the link to open in a browser signed " +
+			"in to Hypomnema, and waits for it, ten minutes at most; one sign-in serves every server of the same " +
+			"authorization server (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("client-id", "", "the id of a client you registered at the authorization server, for one "+
+				"that takes no Client ID Metadata Document; its redirect URI is the control plane's "+
+				"/api/v1/integrations/mcp/oauth/callback (default: Hypomnema's metadata document, or the client "+
+				"given at an earlier sign-in there)")
+			fs.String("client-secret-file", "", "a file holding that client's secret, or - for standard input, "+
+				"for a confidential client; kept in the vault and never printed")
+			jsonFlag(fs)
+		},
+		run: integrationsMCPSignIn,
 	},
 	{
 		name: "integrations mcp list", summary: "the remote MCP servers, each with its address, its status (connected, " +
@@ -584,9 +603,24 @@ var commands = []command{
 			fs.String("repos", "", "the repositories whose work it owns, as runs create --repo takes them, separated "+
 				"by commas; \"\" for none (owner only): a Run created on one goes to its chat, and a repository has "+
 				"one owning bot")
+			fs.String("look-around", "", "on or off (owner only): a few times a day, 8 AM to 8 PM, the bot reads what "+
+				"waits on the owner and suggests up to five next steps in his Inbox; on for the main bot by default")
+			fs.String("look-around-every", "", "how often it looks around: 4h (8, 12, 16 and 20 o'clock) or 2h")
+			fs.String("look-around-focus", "", "what it looks for, in your words; \"\" for anything waiting on you")
+			fs.String("look-around-zone", "", "the IANA zone of its hours, such as Asia/Ho_Chi_Minh; \"\" for the "+
+				"control plane's")
 			jsonFlag(fs)
 		},
 		run: botsSet,
+	},
+	{
+		name: "bots look", args: "<bot>", min: 1, max: 1,
+		summary: "a bot's Look around: its setting, its next look and its last looks; --now looks around at once (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.Bool("now", false, "look around now, on or off; a look within an hour before a slot stands in for it")
+			jsonFlag(fs)
+		},
+		run: botsLook,
 	},
 	{
 		name: "bots versions", args: "<bot>", min: 1, max: 1,
@@ -1460,6 +1494,27 @@ var commands = []command{
 			jsonFlag(fs)
 		},
 		run: inboxChatsMove,
+	},
+	{
+		name:    "inbox settings",
+		summary: "show the owner's filter settings for the secretary triage pre-check (owner)",
+		flags:   jsonFlag,
+		run:     inboxSettings,
+	},
+	{
+		name:    "inbox settings set",
+		summary: "update the owner's filter settings for the secretary triage pre-check (owner)",
+		flags:   inboxSettingsSetFlags,
+		run:     inboxSettingsSet,
+	},
+	{
+		name:    "inbox settings migrate",
+		summary: "migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("bot", "", "the Bot whose folder holds thu-ky/filters.json, by name or id (default the main Bot)")
+			jsonFlag(fs)
+		},
+		run: inboxSettingsMigrate,
 	},
 	{
 		name: "skills list", summary: "the skills the owner added, each at its newest revision",

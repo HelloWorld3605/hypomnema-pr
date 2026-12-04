@@ -182,7 +182,7 @@ func TestARunsEventsInTheMarkedChatAreNotHisTurnButKeepTheMark(t *testing.T) {
 	w.runEvent(got.Chat)
 	assert.False(t, w.ownerTurn(got.Chat), "a Run's events are not his turn")
 
-	_, err := w.s.Inbox().Comment(ctx, inboxOwner, got.ID, "and the other group?")
+	_, err := w.s.Inbox().CommentWith(ctx, inboxOwner, got.ID, "and the other group?", inboxstore.Attached{})
 	require.NoError(t, err)
 	assert.True(t, w.ownerTurn(got.Chat), "his comment in the marked chat is his turn")
 }

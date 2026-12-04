@@ -20,6 +20,11 @@ import (
 // 9router-go, omniroute and omp seed theirs and let a model override them;
 // else it is unknown, and a client keeps its own default.
 
+// MaxContextWindow caps the context window the gateway reports to both Bots
+// and Workers (owner, 2026-12-04; issue #1930). Models with smaller windows
+// keep their real smaller window.
+const MaxContextWindow int64 = 400_000
+
 // Inputs a model may take.
 const (
 	InputText  = "text"
@@ -273,7 +278,20 @@ func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Re
 		}
 	}
 
+	out.ContextWindow = capContextWindow(out.ContextWindow)
+
 	return out, nil
+}
+
+// capContextWindow limits a resolved context window to MaxContextWindow without
+// inflating smaller windows or mutating the underlying pointer.
+func capContextWindow(v Value[int64]) Value[int64] {
+	if v.Value != nil && *v.Value > MaxContextWindow {
+		capped := MaxContextWindow
+		v.Value = &capped
+	}
+
+	return v
 }
 
 func resolveAttributes(name string, set Attributes, kind, upstream string) Resolved {

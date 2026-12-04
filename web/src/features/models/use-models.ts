@@ -9,6 +9,8 @@ import {
   getAudioQueryKey,
   getDecisionsOptions,
   getDecisionsQueryKey,
+  getGatewayEgressOptions,
+  getGatewayEgressQueryKey,
   getGatewayUsageOptions,
   getImagesOptions,
   getImagesQueryKey,
@@ -29,7 +31,17 @@ import {
   listProvidersOptions,
   listProvidersQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
-import { getAccountLimits, hideProviderModel, showProviderModel } from "@/api/generated/sdk.gen"
+import {
+  applyProvider,
+  bindAccountEgress,
+  getAccountLimits,
+  hideProviderModel,
+  setGatewayEgressNode,
+  setGatewayAntigravityMode,
+  setGatewayEgressProvider,
+  showProviderModel,
+  testAccountEgress,
+} from "@/api/generated/sdk.gen"
 import type { AccountLimits, Audio, Decisions, Images, WebSearch } from "@/api/generated/types.gen"
 import { callsOf, everyCall } from "@/lib/query-keys"
 
@@ -64,6 +76,25 @@ export function useHideModel(provider: string) {
     mutationFn: ({ model, hidden }: { model: string; hidden: boolean }) =>
       (hidden ? hideProviderModel : showProviderModel)({ path: { name: provider, model } }),
     onSettled: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(
+          listProvidersQueryKey(),
+          listModelsQueryKey(),
+          listGatewayModelsQueryKey(),
+        ),
+      }),
+  })
+}
+
+// useApplyProvider stores an API provider's updated YAML (issue #1885) and refreshes the provider and model lists.
+export function useApplyProvider(provider: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (source: string) =>
+      (await applyProvider({ path: { name: provider }, body: { source }, throwOnError: true }))
+        .data,
+    onSuccess: () =>
       queryClient.invalidateQueries({
         predicate: callsOf(
           listProvidersQueryKey(),
@@ -188,11 +219,15 @@ export function useDecisions() {
   return useQuery({ ...getDecisionsOptions(), refetchInterval: 30_000 })
 }
 
-// useShowDecisions shows the models the server answered a change with: the body of their read.
+// useShowDecisions shows the models the server answered a change with: the body of their read, cancelling any
+// in-flight GET so a stale poll cannot overwrite the saved order.
 export function useShowDecisions() {
   const queryClient = useQueryClient()
 
-  return (decisions: Decisions) => queryClient.setQueryData(getDecisionsQueryKey(), decisions)
+  return async (decisions: Decisions) => {
+    await queryClient.cancelQueries({ queryKey: getDecisionsQueryKey(), exact: true })
+    queryClient.setQueryData(getDecisionsQueryKey(), decisions)
+  }
 }
 
 // The audio providers and each kind's order. A key's rest ends on its own, so they are read again now and then while
@@ -259,5 +294,64 @@ export function useGatewayRequests(
       query: { period, failed: failedOnly || undefined, offset, limit },
     }),
     placeholderData: keepPreviousData,
+  })
+}
+
+// The node egress pool's switches and nodes (issue #1825). Off until the owner turns a provider on.
+export function useGatewayEgress() {
+  return useQuery({ ...getGatewayEgressOptions(), refetchInterval: 30_000 })
+}
+
+// useSetProviderEgress turns one provider's pool on or off.
+export function useSetProviderEgress() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ provider, enabled }: { provider: string; enabled: boolean }) =>
+      setGatewayEgressProvider({ path: { provider }, body: { enabled } }),
+    onSuccess: (answer) => queryClient.setQueryData(getGatewayEgressQueryKey(), answer.data),
+  })
+}
+
+// useSetAntigravityMode serves an Antigravity provider by agy on the nodes or by the direct call (issue #1867).
+export function useSetAntigravityMode() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ provider, mode }: { provider: string; mode: "agy" | "direct" }) =>
+      setGatewayAntigravityMode({ path: { provider }, body: { mode } }),
+    onSuccess: (answer) => queryClient.setQueryData(getGatewayEgressQueryKey(), answer.data),
+  })
+}
+
+// useSetNodeEgress leaves a node in or out of the pool.
+export function useSetNodeEgress() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ nodeId, enabled }: { nodeId: string; enabled: boolean }) =>
+      setGatewayEgressNode({ path: { node_id: nodeId }, body: { enabled } }),
+    onSuccess: (answer) => queryClient.setQueryData(getGatewayEgressQueryKey(), answer.data),
+  })
+}
+
+// useBindAccountEgress fixes an account to a node, or returns it to automatic assignment.
+export function useBindAccountEgress() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ accountId, nodeId }: { accountId: string; nodeId: string }) =>
+      bindAccountEgress({ path: { account_id: accountId }, body: { node_id: nodeId } }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: listAccountsQueryKey() })
+      await queryClient.invalidateQueries({ queryKey: getGatewayEgressQueryKey() })
+    },
+  })
+}
+
+// useTestAccountEgress asks through the account's node for the address a provider would see.
+export function useTestAccountEgress() {
+  return useMutation({
+    mutationFn: (accountId: string) => testAccountEgress({ path: { account_id: accountId } }),
   })
 }

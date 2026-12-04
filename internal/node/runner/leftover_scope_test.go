@@ -508,6 +508,56 @@ exec "`+g.sup.Exe+`" "$@"
 	assert.Never(t, func() bool { return scopes.killed() > 0 }, time.Second, 20*time.Millisecond)
 }
 
+// Scenario (issue #1734, I2): Start has already returned normally, the worker exits with a confirmed record, and
+// either Release or a daemon shutdown arrives while D2a is looking up the Dispatch's scope. Neither may kill the
+// scope, even though ended already dropped the worker from jobs and watch detached tail's context.
+func TestAReleaseOrShutdownAfterStartReturnedKillsNoScopeDuringD2aLookup(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		during    string
+		wantKills int
+	}{
+		{name: "a release", during: "release", wantKills: 0},
+		{name: "a shutdown", during: "shutdown", wantKills: 0},
+		{name: "neither", during: "none", wantKills: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			g := newRig(t, "hang")
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+
+			var once sync.Once
+			scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true), finding: func() {
+				once.Do(func() {
+					switch tc.during {
+					case "release":
+						g.sup.Release("dsp_1")
+					case "shutdown":
+						cancel(context.Canceled)
+					}
+				})
+			}}
+			g.sup.scopes = scopes
+
+			r := newReporter()
+			require.NoError(t, g.sup.Start(ctx, g.rt, g.dispatch(), r))
+			t.Cleanup(func() { g.sup.Release("dsp_1") })
+			w := g.sup.get("dsp_1")
+			require.NotNil(t, w)
+			require.NoError(t, w.Send(t.Context(), []byte(`{"type":"result"}`), []byte(shim.CloseLine)))
+			r.wait(t)
+			g.sup.tails.Wait()
+			g.sup.ending.Wait()
+
+			assert.Equal(t, tc.wantKills, scopes.killed())
+		})
+	}
+}
+
 // syncBuffer is a log's buffer the Supervisor's goroutines write while the test reads it.
 type syncBuffer struct {
 	mu  sync.Mutex

@@ -219,9 +219,43 @@ export type Task = {
   pr_base?: string;
 };
 
+/**
+ * The pull request's state on its host (Orca HostedReviewState, t3code snapshot).
+ */
+export type PullRequestStatus = 'open' | 'draft' | 'merged' | 'closed';
+
+/**
+ * Rollup of the pull request head's checks.
+ */
+export type PullRequestChecks = 'passing' | 'failing' | 'pending' | 'none';
+
+/**
+ * Review decision on the pull request, when the host reports one.
+ */
+export type PullRequestReviewDecision = 'approved' | 'changes_requested' | 'review_required';
+
+export type PullRequestState = {
+  /**
+   * Canonical URL of the pull request on its host.
+   */
+  url: string;
+  /**
+   * Pull or merge request number on its host.
+   */
+  number?: number;
+  status: PullRequestStatus;
+  checks: PullRequestChecks;
+  review_decision?: PullRequestReviewDecision;
+  /**
+   * When the control plane last read this state from the host.
+   */
+  read_at?: string;
+};
+
 export type TaskDetail = Task & {
   usage?: WorkUsage;
   latest_dispatch?: Dispatch;
+  pull_request?: PullRequestState;
   /**
    * More work asked of the Task's worker after it succeeded, oldest first.
    */
@@ -493,7 +527,7 @@ export type QuestionList = {
 export type Event = {
   seq: number;
   /**
-   * run.created, run.finished, run.canceled, task.created, task.status, dispatch.created, dispatch.status, conversation.closed, question.opened, question.answered, question.forwarded, question.canceled or escalation.
+   * run.created, run.finished, run.canceled, task.created, task.status, dispatch.created, dispatch.status, conversation.closed, question.opened, question.answered, question.forwarded, question.canceled, escalation or pull_request.state.
    */
   kind: string;
   run_id?: string;
@@ -1652,10 +1686,42 @@ export type AgentClis = {
    */
   on: boolean;
   clis: Array<AgentCli>;
+  coordinator?: CoordinatorSyncStatus;
+};
+
+export type CoordinatorSyncStatus = {
+  /**
+   * The pi version currently active on the control plane host.
+   */
+  pi_installed?: string;
+  /**
+   * The target pi version when it differs from pi_installed or its last install failed.
+   */
+  pi_wanted?: string;
+  /**
+   * Why the last pi install failed; the host keeps pi_installed meanwhile.
+   */
+  pi_error?: string;
+  /**
+   * How many automatic install attempts have failed for pi_wanted.
+   */
+  pi_tries?: number;
+  /**
+   * When the host will automatically retry pi_wanted; absent when automatic retries stopped.
+   */
+  pi_retry_at?: string;
+  /**
+   * Managed coordinator files on the host that differ from this release's embedded copies.
+   */
+  out_of_date_files: Array<string>;
+  /**
+   * One-line sudo command to sync out-of-date coordinator files and pi on the host.
+   */
+  fix_command?: string;
 };
 
 export type AgentCli = {
-  name: 'claude' | 'codex' | 'omp' | 'opencode';
+  name: 'claude' | 'codex' | 'omp' | 'opencode' | 'agy' | 'pi';
   /**
    * The version the owner fixed; absent for Automatic, the latest release.
    */
@@ -2045,7 +2111,7 @@ export type Integration = {
   id: string;
   name: string;
   /**
-   * How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with (issue #1772).
+   * How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with, or its OAuth sign-in (issue #1772).
    */
   kind: 'oauth' | 'app' | 'account' | 'role' | 'device' | 'mcp';
   /**
@@ -2458,6 +2524,14 @@ export type DeviceSession = {
 export type McpServerStatus = {
   state: 'connected' | 'needs_sign_in' | 'fetching_tools' | 'error';
   /**
+   * How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
+   */
+  auth: 'none' | 'headers' | 'oauth';
+  /**
+   * For OAuth, the authorization server whose sign-in it uses, once known.
+   */
+  issuer?: string;
+  /**
    * Why it needs a sign-in or failed.
    */
   reason?: string;
@@ -2541,6 +2615,10 @@ export type NewAccountConnection = {
    */
   key?: string;
   access_key_id?: string;
+  /**
+   * For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
+   */
+  auth?: 'none' | 'headers' | 'oauth';
   /**
    * For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has. At most 20: the server is checked within the request that adds it.
    */
@@ -2872,6 +2950,10 @@ export type NewSignIn = {
    * For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
    */
   flow?: 'qr' | 'phone';
+  /**
+   * For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+   */
+  client_id?: string;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
@@ -3681,6 +3763,87 @@ export type Account = {
    */
   token_expires_at?: string;
   verification?: AccountVerification;
+  /**
+   * Google's link to appeal an account it suspended for its terms (issue #1841), kept on the account and shown here; never written to a log. Absent when Google suspended none, or named no link.
+   */
+  appeal_url?: string;
+  /**
+   * The node its requests leave through (issue
+   */
+  egress_node_id?: string;
+  /**
+   * Whether the owner fixed that node by hand; automatic assignment never moves a pinned account.
+   */
+  egress_pinned?: boolean;
+};
+
+export type GatewayEgress = {
+  /**
+   * One switch per provider, off until the owner turns it on.
+   */
+  providers: Array<GatewayEgressProvider>;
+  /**
+   * Every node that still exists.
+   */
+  nodes: Array<GatewayEgressNode>;
+};
+
+export type GatewayEgressProvider = {
+  provider: string;
+  /**
+   * Whether the provider's subscription accounts leave through the pool.
+   */
+  enabled: boolean;
+  /**
+   * For an Antigravity provider: agy, its turns run by the official agy CLI on the pool's nodes (the default), or direct, the control plane's Cloud Code call (issue #1867). Absent for any other provider.
+   */
+  antigravity_mode?: 'agy' | 'direct';
+};
+
+export type GatewayAntigravityModeChoice = {
+  mode: 'agy' | 'direct';
+};
+
+export type GatewayEgressNode = {
+  id: string;
+  name: string;
+  /**
+   * Whether the owner left the node in the pool; every node is in it by default.
+   */
+  in_pool: boolean;
+  /**
+   * Whether the node takes work (status active).
+   */
+  active: boolean;
+  /**
+   * Whether the node was heard from recently.
+   */
+  connected: boolean;
+  /**
+   * How many accounts are bound to it.
+   */
+  bound: number;
+};
+
+export type GatewayEgressSwitch = {
+  enabled: boolean;
+};
+
+export type GatewayEgressBinding = {
+  /**
+   * The node to fix the account to; empty returns it to automatic assignment.
+   */
+  node_id: string;
+};
+
+export type GatewayEgressTest = {
+  /**
+   * The public address the provider would see.
+   */
+  ip: string;
+  node_id?: string;
+  node?: string;
+  elapsed_ms: number;
 };
 
 /**
@@ -4640,6 +4803,94 @@ export type BotOwn = {
   updated_at: string;
 };
 
+export type LookAround = {
+  bot_id: string;
+  on: boolean;
+  /**
+   * Every 4 hours (8, 12, 16 and 20 o'clock) or every 2 hours (8 to 20), in its zone.
+   */
+  every: '4h' | '2h';
+  /**
+   * What to look for, in the owner's words; empty is anything waiting on him.
+   */
+  focus: string;
+  /**
+   * The IANA zone of its hours; empty is the control plane's, which zone_used names.
+   */
+  zone: string;
+  /**
+   * The zone its hours are read in now.
+   */
+  zone_used?: string;
+  /**
+   * When it was last turned on; a slot before it is never caught up. Absent for the default.
+   */
+  since?: string;
+  /**
+   * Why the control plane turned it off after failures in a row; absent when it did not.
+   */
+  stopped_reason?: string;
+  /**
+   * False while the setting was never changed, and so is the default.
+   */
+  stored: boolean;
+  /**
+   * When the next look starts; absent while it is off.
+   */
+  next_look_at?: string;
+  /**
+   * Its last looks, the newest first, at most 10.
+   */
+  looks: Array<LookRun>;
+};
+
+export type LookAroundChange = {
+  on?: boolean;
+  every?: '4h' | '2h';
+  /**
+   * What to look for; at most 500 characters.
+   */
+  focus?: string;
+  /**
+   * An IANA zone, such as Asia/Ho_Chi_Minh; empty for the control plane's.
+   */
+  zone?: string;
+};
+
+export type LookRun = {
+  id: string;
+  bot_id: string;
+  /**
+   * The slot it is the look of; absent for a look started by hand.
+   */
+  slot?: string;
+  started_by: 'schedule' | 'manual';
+  /**
+   * held: every model of the explorer's chain had used up its limit; no scheduled look starts before held_until.
+   */
+  state: 'running' | 'succeeded' | 'failed' | 'held';
+  /**
+   * How many things it found waiting.
+   */
+  facts: number;
+  /**
+   * How many suggestions it added or kept in the Inbox.
+   */
+  suggested: number;
+  /**
+   * The model that answered.
+   */
+  model?: string;
+  error?: string;
+  held_until?: string;
+  /**
+   * The control plane stopped while it ran.
+   */
+  interrupted?: boolean;
+  started_at: string;
+  ended_at?: string;
+};
+
 export type BotRepos = {
   /**
    * The repositories, each as NewRun.repo takes it; empty for none.
@@ -4758,6 +5009,10 @@ export type Routine = {
    * What the script's file holds.
    */
   script_text?: string;
+  /**
+   * Built-in Go pre-run check key (e.g. inbox_triage) for a prompt Routine (issue
+   */
+  builtin_check?: string;
   every_minutes?: number;
   cron?: string;
   timezone?: string;
@@ -4832,6 +5087,10 @@ export type RoutineSettings = {
    */
   script?: string;
   script_text?: string;
+  /**
+   * Built-in Go pre-run check key (owner-only, mutually exclusive with script; issue
+   */
+  builtin_check?: string;
   every_minutes?: number;
   /**
    * Five fields; needs timezone.
@@ -6372,9 +6631,9 @@ export type TodoLink = {
 };
 
 /**
- * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
+ * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one; look, a next step a Bot's Look around suggests (issue #1811), id the look, only the control plane makes one.
  */
-export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'telegram' | 'gmail' | 'meeting' | 'github' | 'account';
+export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'telegram' | 'gmail' | 'meeting' | 'github' | 'account' | 'look';
 
 export type TodoSource = {
   kind: TodoSourceKind;
@@ -6738,6 +6997,43 @@ export type InboxChatMoved = {
   not_read: Array<string>;
 };
 
+export type InboxTriageSettingsInput = {
+  first_look_back_minutes: number;
+  no_reply: Array<string>;
+  gmail_query: string;
+  list_headers: Array<string>;
+  per_source: number;
+  lark_chats: number;
+  lark_messages: number;
+  drop_lark_apps: boolean;
+  lark_idle_stop: number;
+  lark_search_pages: number;
+  scan_messages: number;
+  print_bytes: number;
+  per_run: number;
+  owner_names: Array<string>;
+  triage_decisions: boolean;
+};
+
+export type InboxTriageSettings = InboxTriageSettingsInput & {
+  updated_at?: string;
+};
+
+export type InboxTriageMigrate = {
+  /**
+   * The Bot's id, whose folder holds thu-ky/filters.json; the main Bot when left out.
+   */
+  bot?: string;
+};
+
+export type InboxTriageMigrated = {
+  settings: InboxTriageSettings;
+  imported: Array<string>;
+  unknown_keys: Array<string>;
+  state_imported: boolean;
+  drop_chats: InboxChatMoved;
+};
+
 export type InboxNeedsYou = {
   count: number;
 };
@@ -6951,6 +7247,10 @@ export type NewAccountConnectionWritable = {
     [key: string]: string;
   };
   /**
+   * For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
+   */
+  auth?: 'none' | 'headers' | 'oauth';
+  /**
    * For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has. At most 20: the server is checked within the request that adds it.
    */
   connect_timeout_seconds?: number;
@@ -6975,6 +7275,34 @@ export type NewAccountConnectionWritable = {
 export type NewIntegrationClientWritable = {
   client_id: string;
   client_secret: string;
+};
+
+export type NewSignInWritable = {
+  label: string;
+  /**
+   * A service alone to read and write, or with ":read" to read only. Needed for an Integration that signs in with OAuth.
+   */
+  services?: Array<string>;
+  /**
+   * For an app Integration: the label of the app Connection the owner signs in as himself through, by device code.
+   */
+  app?: string;
+  /**
+   * For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
+   */
+  flow?: 'qr' | 'phone';
+  /**
+   * For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+   */
+  client_id?: string;
+  /**
+   * With client_id, the client's secret, for a confidential client. Kept in the vault, never answered.
+   */
+  client_secret?: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type NewGitHostTokenWritable = {
@@ -9322,7 +9650,7 @@ export type PutIntegrationClientResponses = {
 export type PutIntegrationClientResponse = PutIntegrationClientResponses[keyof PutIntegrationClientResponses];
 
 export type BeginIntegrationSignInData = {
-  body: NewSignIn;
+  body: NewSignInWritable;
   path: {
     integration: string;
   };
@@ -11141,6 +11469,112 @@ export type SetGatewayModelAttributesResponses = {
 
 export type SetGatewayModelAttributesResponse = SetGatewayModelAttributesResponses[keyof SetGatewayModelAttributesResponses];
 
+export type GetGatewayEgressData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/egress';
+};
+
+export type GetGatewayEgressResponses = {
+  /**
+   * The pool.
+   */
+  200: GatewayEgress;
+};
+
+export type GetGatewayEgressResponse = GetGatewayEgressResponses[keyof GetGatewayEgressResponses];
+
+export type SetGatewayEgressProviderData = {
+  body: GatewayEgressSwitch;
+  path: {
+    provider: string;
+  };
+  query?: never;
+  url: '/gateway/egress/providers/{provider}';
+};
+
+export type SetGatewayEgressProviderResponses = {
+  /**
+   * The pool after the change.
+   */
+  200: GatewayEgress;
+};
+
+export type SetGatewayEgressProviderResponse = SetGatewayEgressProviderResponses[keyof SetGatewayEgressProviderResponses];
+
+export type SetGatewayAntigravityModeData = {
+  body: GatewayAntigravityModeChoice;
+  path: {
+    provider: string;
+  };
+  query?: never;
+  url: '/gateway/egress/providers/{provider}/antigravity-mode';
+};
+
+export type SetGatewayAntigravityModeResponses = {
+  /**
+   * The pool after the change, with each Antigravity provider's mode.
+   */
+  200: GatewayEgress;
+};
+
+export type SetGatewayAntigravityModeResponse = SetGatewayAntigravityModeResponses[keyof SetGatewayAntigravityModeResponses];
+
+export type SetGatewayEgressNodeData = {
+  body: GatewayEgressSwitch;
+  path: {
+    node_id: string;
+  };
+  query?: never;
+  url: '/gateway/egress/nodes/{node_id}';
+};
+
+export type SetGatewayEgressNodeResponses = {
+  /**
+   * The pool after the change.
+   */
+  200: GatewayEgress;
+};
+
+export type SetGatewayEgressNodeResponse = SetGatewayEgressNodeResponses[keyof SetGatewayEgressNodeResponses];
+
+export type BindAccountEgressData = {
+  body: GatewayEgressBinding;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/gateway/egress/accounts/{account_id}';
+};
+
+export type BindAccountEgressResponses = {
+  /**
+   * The account after the change.
+   */
+  200: Account;
+};
+
+export type BindAccountEgressResponse = BindAccountEgressResponses[keyof BindAccountEgressResponses];
+
+export type TestAccountEgressData = {
+  body?: never;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/gateway/egress/accounts/{account_id}/test';
+};
+
+export type TestAccountEgressResponses = {
+  /**
+   * The address, its node, and how long it took.
+   */
+  200: GatewayEgressTest;
+};
+
+export type TestAccountEgressResponse = TestAccountEgressResponses[keyof TestAccountEgressResponses];
+
 export type ListGatewayKeysData = {
   body?: never;
   path?: never;
@@ -12779,6 +13213,96 @@ export type SetBotReposResponses = {
 };
 
 export type SetBotReposResponse = SetBotReposResponses[keyof SetBotReposResponses];
+
+export type GetBotLookAroundData = {
+  body?: never;
+  path: {
+    /**
+     * The Bot's id, which never changes (issue
+     */
+    bot_id: string;
+  };
+  query?: never;
+  url: '/bots/{bot_id}/look-around';
+};
+
+export type GetBotLookAroundErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetBotLookAroundError = GetBotLookAroundErrors[keyof GetBotLookAroundErrors];
+
+export type GetBotLookAroundResponses = {
+  /**
+   * The setting, when the next look starts, and the last looks, the newest first.
+   */
+  200: LookAround;
+};
+
+export type GetBotLookAroundResponse = GetBotLookAroundResponses[keyof GetBotLookAroundResponses];
+
+export type SetBotLookAroundData = {
+  body: LookAroundChange;
+  path: {
+    /**
+     * The Bot's id, which never changes (issue
+     */
+    bot_id: string;
+  };
+  query?: never;
+  url: '/bots/{bot_id}/look-around';
+};
+
+export type SetBotLookAroundErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetBotLookAroundError = SetBotLookAroundErrors[keyof SetBotLookAroundErrors];
+
+export type SetBotLookAroundResponses = {
+  /**
+   * The setting as kept.
+   */
+  200: LookAround;
+};
+
+export type SetBotLookAroundResponse = SetBotLookAroundResponses[keyof SetBotLookAroundResponses];
+
+export type StartBotLookData = {
+  body?: never;
+  path: {
+    /**
+     * The Bot's id, which never changes (issue
+     */
+    bot_id: string;
+  };
+  query?: never;
+  url: '/bots/{bot_id}/look-around/looks';
+};
+
+export type StartBotLookErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type StartBotLookError = StartBotLookErrors[keyof StartBotLookErrors];
+
+export type StartBotLookResponses = {
+  /**
+   * The look, running.
+   */
+  202: LookRun;
+};
+
+export type StartBotLookResponse = StartBotLookResponses[keyof StartBotLookResponses];
 
 export type GetBotMemoryData = {
   body?: never;
@@ -16598,6 +17122,81 @@ export type ListInboxChatSourcesResponses = {
 };
 
 export type ListInboxChatSourcesResponse = ListInboxChatSourcesResponses[keyof ListInboxChatSourcesResponses];
+
+export type GetInboxTriageSettingsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/inbox/settings';
+};
+
+export type GetInboxTriageSettingsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetInboxTriageSettingsError = GetInboxTriageSettingsErrors[keyof GetInboxTriageSettingsErrors];
+
+export type GetInboxTriageSettingsResponses = {
+  /**
+   * Current triage filter settings.
+   */
+  200: InboxTriageSettings;
+};
+
+export type GetInboxTriageSettingsResponse = GetInboxTriageSettingsResponses[keyof GetInboxTriageSettingsResponses];
+
+export type SetInboxTriageSettingsData = {
+  body: InboxTriageSettingsInput;
+  path?: never;
+  query?: never;
+  url: '/inbox/settings';
+};
+
+export type SetInboxTriageSettingsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetInboxTriageSettingsError = SetInboxTriageSettingsErrors[keyof SetInboxTriageSettingsErrors];
+
+export type SetInboxTriageSettingsResponses = {
+  /**
+   * Saved triage filter settings.
+   */
+  200: InboxTriageSettings;
+};
+
+export type SetInboxTriageSettingsResponse = SetInboxTriageSettingsResponses[keyof SetInboxTriageSettingsResponses];
+
+export type MigrateInboxTriageFiltersData = {
+  body: InboxTriageMigrate;
+  path?: never;
+  query?: never;
+  url: '/inbox/settings/migrate';
+};
+
+export type MigrateInboxTriageFiltersErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type MigrateInboxTriageFiltersError = MigrateInboxTriageFiltersErrors[keyof MigrateInboxTriageFiltersErrors];
+
+export type MigrateInboxTriageFiltersResponses = {
+  /**
+   * What was migrated.
+   */
+  200: InboxTriageMigrated;
+};
+
+export type MigrateInboxTriageFiltersResponse = MigrateInboxTriageFiltersResponses[keyof MigrateInboxTriageFiltersResponses];
 
 export type MoveInboxDropChatsData = {
   body: InboxChatMove;

@@ -65,12 +65,16 @@ const (
 	quotaTrusted = 30 * time.Minute
 )
 
+// statusOverloaded is Anthropic's 529 overloaded_error, which classifyFailure reads as overloaded.
+const statusOverloaded = 529
+
 // movesOn reports whether an answer of one account sends the request to the
-// next: the statuses 9router-go retries on another account.
+// next: the statuses 9router-go retries on another account, plus Anthropic's
+// 529 (statusOverloaded), which classifyFailure reads as overloaded.
 func movesOn(status int) bool {
 	switch status {
 	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusTooManyRequests,
-		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, statusOverloaded:
 		return true
 	default:
 		return false
@@ -158,12 +162,12 @@ func newAccountState() *accountState {
 // the exact model on a connection (open-sse/services/accountFallback/
 // exactModelLock.ts lockExactModel). A later rest only lengthens it; it
 // keeps why (code, issue #1305).
-func (a *accountState) rest(account, model string, until time.Time, code CoolingCode) {
+func (a *accountState) rest(account, model string, until time.Time, code CoolingCode, reason string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	if key := account + "\x00" + model; until.After(a.rests[key].Until) {
-		a.rests[key] = Rest{Until: until, Code: code}
+		a.rests[key] = Rest{Until: until, Code: code, Reason: reason}
 	}
 }
 
@@ -233,6 +237,14 @@ func (s *Server) underModelAccounts(
 	})
 }
 
+// accountRetryStopError wraps a refusal that ends account cycling for the current
+// target immediately, returning resp to the caller (for example to fail over
+// to the next target or fallback model) instead of walking every remaining
+// account (issue #1916).
+type accountRetryStopError struct{ resp *http.Response }
+
+func (e *accountRetryStopError) Error() string { return "stop account cycling" }
+
 func (s *Server) tryAccounts(
 	ctx context.Context, runtime string, model forModel, session string, usedLast func(AccountToken) bool,
 	attempt func(AccountToken) (*http.Response, error), firstFree func() Rest,
@@ -242,16 +254,36 @@ func (s *Server) tryAccounts(
 	}
 
 	var (
-		tried    []string
-		spared   []AccountToken
-		refusal  *http.Response
-		stopping error
+		tried   []string
+		spared  []AccountToken
+		refusal *http.Response
+		// onAccount says the kept refusal is the account's, not the request's (codeMovesOn).
+		onAccount bool
+		stopping  error
+		// egressDown is the last account whose node could not carry the request (issue #1825): the account is not cooled, and
+		// the next account is tried, never the control plane's own address.
+		egressDown error
 	)
 
 	try := func(token AccountToken) (*http.Response, bool, error) {
 		noteServed(ctx, token.AccountID)
 
 		resp, err := attempt(token)
+		if stop, ok := errors.AsType[*accountRetryStopError](err); ok {
+			if refusal != nil {
+				_ = refusal.Body.Close()
+			}
+
+			return stop.resp, true, nil
+		}
+		if isEgressDown(err) {
+			// The node failed, not the account: move on, never cool the account (9router-go
+			// internal/handlers/chat/fallback.go failoverWithoutPark; issue #1950).
+			egressDown = err
+
+			return nil, false, nil
+		}
+
 		if err != nil || !movesOn(resp.StatusCode) {
 			return resp, true, err
 		}
@@ -259,7 +291,8 @@ func (s *Server) tryAccounts(
 		// A refusal of the request's content (it reads unknown on these statuses) is the request's, not the
 		// account's: another account would refuse it the same (review round 2 of PR #1342; Bifrost rotates no key
 		// on a caller_fault, docs/features/retries-and-fallbacks.mdx).
-		if code, _ := targetMovesOn(resp); code == CoolingUnknown {
+		code, moves := targetMovesOn(resp)
+		if code == CoolingUnknown {
 			return resp, true, nil
 		}
 
@@ -267,7 +300,7 @@ func (s *Server) tryAccounts(
 			_ = refusal.Body.Close()
 		}
 
-		refusal = resp
+		refusal, onAccount = resp, moves
 
 		return nil, false, nil
 	}
@@ -316,17 +349,37 @@ func (s *Server) tryAccounts(
 		return nil, stopping
 	}
 
-	if firstFree != nil && (refusal != nil && refusal.StatusCode == http.StatusTooManyRequests ||
+	// No account is left to try. The refusal of the last one, a 429 or an account-level answer (auth, billing, a
+	// usage or rate limit, overloaded: codeMovesOn), is the account's, and the others rest: the client gets the
+	// gateway's own 429 with the first time an account is free, not the provider's refusal, which a client takes as
+	// final (Claude Code exits on a 403 "OAuth authentication is currently not allowed for this organization", and
+	// the Dispatch ends worker_error; issue #1794). CLIProxyAPI answers its own 429 with the time the first credential
+	// is free whenever every credential rests, whatever refused the last (sdk/cliproxy/auth/selector.go:988-1001,
+	// StatusCode 429 at :386-388, read 2026-12-03). Bifrost rotates past a credential or quota refusal like these
+	// (docs/features/retries-and-fallbacks.mdx:37-38) and, when every key dies within the retry budget, answers for
+	// the pool with its own 502 upstream_credentials_exhausted rather than the raw 4xx; it returns the provider's
+	// error as it is only for a model or location refusal, or for an attempt granted beyond the budget (:29). So the provider's
+	// refusal is kept when no account names a rest end (every one taken off for good), and when it reads unknown,
+	// a refusal of the request, which never gets here (issue #1413).
+	if firstFree != nil && (refusal != nil && (refusal.StatusCode == http.StatusTooManyRequests || onAccount) ||
 		refusal == nil && errors.As(stopping, &cooling)) {
 		if rest := firstFree(); !rest.Until.IsZero() {
 			if refusal != nil {
 				drain(refusal)
 			}
+
 			return nil, &CoolingError{Until: rest.Until, Code: rest.Code, Reason: rest.Reason}
 		}
 	}
+
 	if refusal != nil {
 		return refusal, nil
+	}
+
+	if egressDown != nil {
+		return nil, &CoolingError{
+			Until: s.svc.clock.Now().Add(transientCooldown), Code: CoolingUnknown, Reason: "egress node unreachable",
+		}
 	}
 
 	return nil, stopping
@@ -353,6 +406,24 @@ func (s *Server) modelOf(ctx context.Context, name string) (Model, error) {
 	}
 
 	return model, err
+}
+
+// refreshLimits reads an account's subscription limits after a used-up window
+// named no reset, so the next request is not spent on an account still out
+// (issue #1826). The read's throttle is the subscription service's own, as
+// 9router-go's RefreshCodexQuota is throttled (internal/handlers/chat/
+// codex_quota.go:191-230); a Subscriptions without the read changes nothing.
+func (s *Server) refreshLimits(ctx context.Context, account string) {
+	refresher, ok := s.accounts.(LimitRefresher)
+	if !ok {
+		return
+	}
+
+	if err := refresher.RefreshLimits(ctx, account); err != nil {
+		s.logger.DebugContext(ctx, "reading an account's limits after a refusal",
+			slog.String("event", "modelgateway.limits_after_refusal_failed"),
+			slog.String("account_id", account), slog.String("error", err.Error()))
+	}
 }
 
 // modelNotServed is the answer when every account's list is known and none

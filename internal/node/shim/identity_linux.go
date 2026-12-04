@@ -127,7 +127,16 @@ func recordWorker(root *os.Root, pid int) error {
 	if err != nil {
 		return err
 	}
-	return root.WriteFile(workerIdentityFile, raw, 0o600)
+	const tmp = workerIdentityFile + ".tmp"
+	if err := root.WriteFile(tmp, raw, 0o600); err != nil {
+		_ = root.Remove(tmp)
+		return err
+	}
+	if err := root.Rename(tmp, workerIdentityFile); err != nil {
+		_ = root.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func killOrphanedGroup(dir string, identity processIdentity) error {

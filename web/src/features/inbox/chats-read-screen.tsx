@@ -30,6 +30,7 @@ import {
 } from "./chats-read-state"
 import type { Source } from "./inbox-state"
 import { SourceIcon } from "./source-icon"
+import { TriageSettingsCard } from "./triage-settings-card"
 import { useChatSources, useChats, useSetChat } from "./use-chats-read"
 
 // ChatsReadScreen is which of the owner's chats the secretary reads (issue #1270), opened from the gear on the Inbox
@@ -110,6 +111,7 @@ export function ChatsReadScreen() {
               ))}
             </Tabs>
           )}
+          <TriageSettingsCard />
         </div>
       </div>
     </main>

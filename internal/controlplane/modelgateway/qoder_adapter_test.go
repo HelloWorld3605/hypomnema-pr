@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,10 +37,43 @@ type qoderAccounts struct {
 func (a *qoderAccounts) Token(ctx context.Context, runtime, session string, skip ...string) (
 	modelgateway.AccountToken, error,
 ) {
-	token, err := a.accounts.Token(ctx, runtime, session, skip...)
+	a.mu.Lock()
+	refused := slices.Clone(a.refused)
+	a.mu.Unlock()
+
+	token, err := a.accounts.Token(ctx, runtime, session, append(slices.Clone(skip), refused...)...)
 	token.AccessToken = a.pat
 
 	return token, err
+}
+
+func (a *qoderAccounts) FirstFree(
+	ctx context.Context, _ string, modelReset func(string) modelgateway.Rest,
+) (modelgateway.Rest, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	ids := a.ids
+	if len(ids) == 0 {
+		ids = []string{"acc_1"}
+	}
+	var first modelgateway.Rest
+	for _, id := range ids {
+		if slices.Contains(a.refused, id) {
+			continue
+		}
+		rest := modelgateway.Rest{Until: a.cooled[id], Code: a.codes[id], Reason: a.reasons[id]}
+		if modelReset != nil && modelReset(id).Until.After(rest.Until) {
+			rest = modelReset(id)
+		}
+		if !rest.Until.After(time.Now()) || a.keepCooling || a.none {
+			return modelgateway.Rest{}, nil
+		}
+		if first.Until.IsZero() || rest.Until.Before(first.Until) {
+			first = rest
+		}
+	}
+	return first, nil
 }
 
 func (a *qoderAccounts) MarkTokenRefused(_ context.Context, token modelgateway.AccountToken) error {
@@ -278,9 +313,11 @@ func TestAQueuedModelOnEveryAccountIsBusy(t *testing.T) {
 	g := newQoderGateway(t, stand, subs)
 
 	status, header, body := g.call(t, g.key, fmt.Sprintf(askQoder, false))
-	assert.Equal(t, http.StatusServiceUnavailable, status, body)
-	assert.Contains(t, body, `"code":"upstream_busy"`)
-	assert.Equal(t, "20", header.Get("Retry-After"))
+	// The queued model rests on the only account for Qoder's wait, so the client gets the gateway's own 429 with it
+	// (issue #1794), and the account itself does not rest.
+	assert.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Contains(t, body, `"cooling_code":"overloaded"`)
+	assert.InDelta(t, 20, atoi(t, header.Get("Retry-After")), 1)
 	assert.True(t, subs.cooledUntil().IsZero())
 
 	// A chat of text still goes without model_config's source, which sends it to the lane that queues it, while

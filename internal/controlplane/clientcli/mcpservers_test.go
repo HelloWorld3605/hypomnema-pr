@@ -70,7 +70,7 @@ func TestTheOwnerAddsListsAndRemovesMCPServers(t *testing.T) {
 		"--call-timeout", "2m")
 	assert.Equal(t, map[string]any{
 		"state": "connected", "protocol": "2026-07-28", "tools": []any{"query-docs", "resolve-library-id"},
-		"headers": []any{"Authorization"}, "connect_timeout_seconds": 10.0, "call_timeout_seconds": 120.0,
+		"headers": []any{"Authorization"}, "auth": "headers", "connect_timeout_seconds": 10.0, "call_timeout_seconds": 120.0,
 		"checked_at": added["mcp"].(map[string]any)["checked_at"], //nolint:forcetypeassert // test
 	}, added["mcp"], "the headers kept; the JSON names them only")
 
@@ -124,6 +124,44 @@ func TestTheOwnerAddsListsAndRemovesMCPServers(t *testing.T) {
 	out, err = w.cmd(t, "integrations", "mcp", "list")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "other")
+}
+
+// Scenario (#1772, decision 4): the owner sets a server's auth to oauth: its Authorization header is dropped, which
+// OAuth sends, and it needs a sign-in, which `integrations mcp signin` starts; that takes the control plane's public
+// URL, and a client's secret only with its id. An auth that is none of the three is refused.
+func TestTheOwnerSetsAnMCPServerToOAuth(t *testing.T) {
+	t.Parallel()
+
+	w, remote, _ := mcpCLIWorld(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+
+	out, err := w.cmdIn(t, "Authorization: Bearer old-key-0123456789\nX-Team: maps\n",
+		"integrations", "mcp", "add", "docs", "--url", remote.URL+"/mcp", "--headers-file", "-")
+	require.NoError(t, err, out)
+
+	var added map[string]any
+
+	w.jsonCmd(t, &added, "", "integrations", "mcp", "add", "docs", "--url", remote.URL+"/mcp", "--auth", "oauth")
+
+	status := added["mcp"].(map[string]any) //nolint:forcetypeassert // test
+	assert.Equal(t, "oauth", status["auth"])
+	assert.Equal(t, []any{"X-Team"}, status["headers"], "Authorization is OAuth's")
+	assert.Equal(t, "needs_sign_in", status["state"])
+	assert.Contains(t, status["reason"], "hypomnema integrations mcp signin docs")
+
+	out, err = w.cmd(t, "integrations", "mcp", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\theaders X-Team\toauth")
+
+	_, err = w.cmd(t, "integrations", "mcp", "add", "docs", "--url", remote.URL+"/mcp", "--auth", "token")
+	require.ErrorContains(t, err, "--auth is none, headers or oauth")
+
+	_, err = w.cmdIn(t, "secret\n", "integrations", "mcp", "signin", "docs", "--client-secret-file", "-")
+	require.ErrorContains(t, err, "--client-secret-file is the secret of the client --client-id names")
+
+	_, err = w.cmd(t, "integrations", "mcp", "signin", "docs")
+	require.ErrorContains(t, err, "HYPOMNEMA_PUBLIC_URL")
 }
 
 // mcpCLIWorld is the CLI logged in as the owner to a control plane whose Integrations speak to one remote MCP server,
