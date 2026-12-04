@@ -81,8 +81,13 @@ func (s *Service) RestoreLimitReadings(readings []LimitReading) {
 	windows := make(map[string][]Window, len(readings))
 
 	for _, r := range readings {
+		resetsAt := r.ResetsAt
+		if !resetsAt.After(time.Unix(0, 0)) {
+			resetsAt = time.Time{}
+		}
+
 		windows[r.AccountID] = append(windows[r.AccountID],
-			Window{Name: r.WindowName, UsedPercent: r.UsedPercent, ResetsAt: r.ResetsAt})
+			Window{Name: r.WindowName, UsedPercent: r.UsedPercent, ResetsAt: resetsAt})
 
 		if r.ReadAt.After(at[r.AccountID]) {
 			at[r.AccountID] = r.ReadAt

@@ -10,6 +10,7 @@ import {
   lifetime,
   limitsWhy,
   needsFix,
+  resetLabel,
   restLabel,
   subscriptionState,
   subscriptionsOf,
@@ -248,6 +249,28 @@ describe("why an account's limits are not fresh", () => {
     expect(limitsWhy({ windows: [], unavailable: "failed" }, now)).toBe(
       "Its limits could not be read.",
     )
+  })
+})
+
+describe("resetLabel (issue #1949)", () => {
+  it("omits empty, invalid, and epoch-0 or earlier timestamps", () => {
+    for (const bad of [
+      undefined,
+      null,
+      "",
+      0,
+      -1000,
+      "1970-01-01T00:00:00Z",
+      "1969-12-31T23:59:59Z",
+      "0001-01-01T00:00:00Z",
+      "not-a-date",
+    ]) {
+      expect(resetLabel(bad, now)).toBe("")
+    }
+  })
+
+  it("formats a positive reset timestamp", () => {
+    expect(resetLabel(later, now)).toBe(`resets ${until(later, now)}`)
   })
 })
 

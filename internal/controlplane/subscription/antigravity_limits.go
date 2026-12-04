@@ -137,8 +137,11 @@ func (s quotaSummary) windows() []Window {
 
 			seen[name] = true
 
-			reset, _ := time.Parse(time.RFC3339, b.ResetTime)
-			out = append(out, Window{Name: name, UsedPercent: percent((1 - left) * 100), ResetsAt: reset.UTC()})
+			out = append(out, Window{
+				Name:        name,
+				UsedPercent: percent((1 - left) * 100),
+				ResetsAt:    parseResetRFC3339(b.ResetTime),
+			})
 		}
 	}
 

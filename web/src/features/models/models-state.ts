@@ -84,6 +84,18 @@ export function until(iso: string, now = Date.now()) {
   return sameDay ? clock.format(at) : `${day.format(at)}, ${clock.format(at)}`
 }
 
+// resetLabel formats a limit window's reset time, returning "" when absent, invalid, or at/before Unix epoch 0
+// (e.g. "1970-01-01T00:00:00Z" from a vendor's zero timestamp, issue #1949).
+export function resetLabel(iso: string | number | null | undefined, now = Date.now()) {
+  if (iso == null || iso === "") return ""
+
+  const at = new Date(iso)
+  const ms = at.getTime()
+  if (!Number.isFinite(ms) || ms <= 0) return ""
+
+  return `resets ${until(at.toISOString(), now)}`
+}
+
 // Why an account rests, in words (issue #1305): the code the server gives, the provider's own words staying for the
 // badge's title. OmniRoute and 9router-go show such a status on the connection (rate_limited, quota_exhausted,
 // 9router-go internal/providers/connection_status.go); the words are the owner's (issue #1305, row 6).
