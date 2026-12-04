@@ -37,9 +37,6 @@ const deviceName = "Hypomnema"
 // internal/shared/sqlite serialize their writes.
 const maxConns = 4
 
-// ErrNoSession is opening an account whose session the file does not hold.
-var ErrNoSession = errors.New("whatsapp: no session of that device is kept")
-
 // Service links and opens WhatsApp accounts.
 type Service struct {
 	closeDB   func() error

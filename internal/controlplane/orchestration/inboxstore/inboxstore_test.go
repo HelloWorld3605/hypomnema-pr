@@ -14,6 +14,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/storeerr"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
@@ -214,12 +215,51 @@ func (w *world) unchanged(t *testing.T, before inboxstore.Todo) {
 	assert.Equal(t, before.State, again.State)
 }
 
+func (w *world) linkApproval(ctx context.Context, todoID, approvalID, attempt string) (inboxstore.Todo, error) {
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return inboxstore.Todo{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := w.inbox.LinkApprovalTx(ctx, store.New(tx), w.clock.Now().UnixMilli(), approvalID, attempt); err != nil {
+		return inboxstore.Todo{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return inboxstore.Todo{}, err
+	}
+
+	return w.inbox.Get(ctx, todoID)
+}
+
+func (w *world) approvalAnswered(ctx context.Context, todoID, approvalID string, ok bool, reason string) (
+	inboxstore.Todo, error,
+) {
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return inboxstore.Todo{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	err = w.inbox.ApprovalAnsweredTx(ctx, store.New(tx), w.clock.Now().UnixMilli(), approvalID, ok, reason)
+	if err != nil {
+		return inboxstore.Todo{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return inboxstore.Todo{}, err
+	}
+
+	return w.inbox.Get(ctx, todoID)
+}
+
 // review is a doing item waiting for a pending Approval.
 func (w *world) review(t *testing.T) inboxstore.Todo {
 	t.Helper()
 
 	d := w.doing(t)
-	td, err := w.inbox.LinkApproval(t.Context(), by(system, d), w.approval(t, "apr_"+d.ID, "pending", d))
+	td, err := w.linkApproval(t.Context(), d.ID, w.approval(t, "apr_"+d.ID, "pending", d), d.Work.Attempt)
 	require.NoError(t, err)
 
 	return td
@@ -315,36 +355,32 @@ func TestTransitions(t *testing.T) {
 		{"system links a second approval", func(t *testing.T, w *world) (inboxstore.Todo, error) {
 			r := w.review(t)
 
-			return w.inbox.LinkApproval(t.Context(), by(system, r), w.approval(t, "apr_2", "pending", r))
+			return w.linkApproval(t.Context(), r.ID, w.approval(t, "apr_2", "pending", r), r.Work.Attempt)
 		}, storeerr.ErrConflict, ""},
 		{"system links an answered approval", func(t *testing.T, w *world) (inboxstore.Todo, error) {
 			d := w.doing(t)
 
-			return w.inbox.LinkApproval(t.Context(), by(system, d), w.approval(t, "apr_2", "approved", d))
+			return w.linkApproval(t.Context(), d.ID, w.approval(t, "apr_2", "approved", d), d.Work.Attempt)
 		}, storeerr.ErrConflict, ""},
 		// review → doing: the system once the Approval is approved.
 		{"approved goes on", func(t *testing.T, w *world) (inboxstore.Todo, error) {
 			r := w.review(t)
 			w.decide(t, r.ApprovalID, "approved")
 
-			return w.inbox.ApprovalApproved(t.Context(), by(system, r))
+			return w.approvalAnswered(t.Context(), r.ID, r.ApprovalID, true, "")
 		}, nil, inboxstore.Doing},
 		{"still pending does not go on", func(t *testing.T, w *world) (inboxstore.Todo, error) {
-			return w.inbox.ApprovalApproved(t.Context(), by(system, w.review(t)))
+			r := w.review(t)
+
+			return w.approvalAnswered(t.Context(), r.ID, r.ApprovalID, true, "")
 		}, storeerr.ErrConflict, ""},
 		// review → open: the system once the Approval is rejected or expired.
 		{"rejected opens again", func(t *testing.T, w *world) (inboxstore.Todo, error) {
 			r := w.review(t)
 			w.decide(t, r.ApprovalID, "rejected")
 
-			return w.inbox.ApprovalEnded(t.Context(), by(system, r), "The owner said no.")
+			return w.approvalAnswered(t.Context(), r.ID, r.ApprovalID, false, "The owner said no.")
 		}, nil, inboxstore.Open},
-		{"bot ends the approval", func(t *testing.T, w *world) (inboxstore.Todo, error) {
-			r := w.review(t)
-			w.decide(t, r.ApprovalID, "rejected")
-
-			return w.inbox.ApprovalEnded(t.Context(), inAttempt(bot(w.kai), r), "No.")
-		}, storeerr.ErrForbidden, ""},
 		// doing → done: the Bot of the attempt, with evidence.
 		{"bot completes with evidence", func(t *testing.T, w *world) (inboxstore.Todo, error) {
 			d := w.doing(t)
@@ -943,7 +979,7 @@ func TestEveryChangeIsAnEvent(t *testing.T) {
 	assert.Len(t, same.Events, 3)
 
 	w.decide(t, r.ApprovalID, "rejected")
-	o, err := w.inbox.ApprovalEnded(ctx, by(system, r), "Expired.")
+	o, err := w.approvalAnswered(ctx, r.ID, r.ApprovalID, false, "Expired.")
 	require.NoError(t, err)
 	assert.Nil(t, o.Work)
 	assert.Empty(t, o.ApprovalID)
@@ -1062,14 +1098,14 @@ func TestLinkApprovalTakesOnlyTheAttemptsApproval(t *testing.T) {
 		w.approvalIn(t, "apr_chat", "pending", "", "cht_other", ""),
 		w.approvalIn(t, "apr_none", "pending", "", "", ""),
 	} {
-		_, err := w.inbox.LinkApproval(ctx, by(system, run), a)
+		_, err := w.linkApproval(ctx, run.ID, a, run.Work.Attempt)
 		require.ErrorIs(t, err, storeerr.ErrConflict, a)
 	}
 
 	w.unchanged(t, run)
 
-	linked, err := w.inbox.LinkApproval(ctx, by(system, run),
-		w.approvalIn(t, "apr_run", "pending", run.Work.Attempt, "", "run_1"))
+	linked, err := w.linkApproval(ctx, run.ID,
+		w.approvalIn(t, "apr_run", "pending", run.Work.Attempt, "", "run_1"), run.Work.Attempt)
 	require.NoError(t, err)
 	assert.Equal(t, inboxstore.Review, linked.State)
 }
@@ -1147,13 +1183,13 @@ func TestAnApprovalIsTheItemsOfItsAttempt(t *testing.T) {
 	unrelated := w.approvalIn(t, "apr_unrelated", "pending", "", w.chat, "")
 
 	for _, a := range []string{forContract, unrelated} {
-		_, err = w.inbox.LinkApproval(ctx, by(system, invoice), a)
+		_, err = w.linkApproval(ctx, invoice.ID, a, invoice.Work.Attempt)
 		require.ErrorIs(t, err, storeerr.ErrConflict, a)
 	}
 
 	w.unchanged(t, invoice)
 
-	linked, err := w.inbox.LinkApproval(ctx, by(system, contract), forContract)
+	linked, err := w.linkApproval(ctx, contract.ID, forContract, contract.Work.Attempt)
 	require.NoError(t, err)
 	assert.Equal(t, inboxstore.Review, linked.State, "the contract waits for its own")
 
@@ -1165,7 +1201,7 @@ func TestAnApprovalIsTheItemsOfItsAttempt(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, invoice.Work.Attempt, again.Work.Attempt, "a new attempt, a new id")
 
-	_, err = w.inbox.LinkApproval(ctx, by(system, again), earlier)
+	_, err = w.linkApproval(ctx, again.ID, earlier, again.Work.Attempt)
 	require.ErrorIs(t, err, storeerr.ErrConflict, "the earlier attempt's Approval")
 
 	stale := inAttempt(bot(w.kai), invoice)
@@ -1174,7 +1210,7 @@ func TestAnApprovalIsTheItemsOfItsAttempt(t *testing.T) {
 	require.ErrorIs(t, err, storeerr.ErrConflict, "the earlier attempt's id, in the same chat")
 	w.unchanged(t, again)
 
-	linked, err = w.inbox.LinkApproval(ctx, by(system, again), w.approval(t, "apr_invoice_2", "pending", again))
+	linked, err = w.linkApproval(ctx, again.ID, w.approval(t, "apr_invoice_2", "pending", again), again.Work.Attempt)
 	require.NoError(t, err)
 	assert.Equal(t, "apr_invoice_2", linked.ApprovalID)
 }

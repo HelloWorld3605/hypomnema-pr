@@ -92,11 +92,6 @@ const (
 	CloseContextOverflow CloseReason = "context_overflow"
 )
 
-// RecoveryNote is what a worker is told when its Dispatch opens a new
-// Conversation after an interrupted one (Omnigent's recovery turn).
-const RecoveryNote = "The previous attempt was interrupted. Check the outcome of any interrupted operation " +
-	"before repeating it."
-
 // Settled reports whether the Dispatch has ended for good.
 func (d Dispatch) Settled() bool { return d.Status.settled() }
 
@@ -111,7 +106,7 @@ type Dispatch struct {
 	Epoch        int
 	FailureClass FailureClass
 	UnknownCause UnknownCause
-	// Recovery: the worker gets RecoveryNote with its instructions.
+	// Recovery: the worker is told the previous attempt was interrupted.
 	Recovery        bool
 	Result          *Result
 	ResetsAt        *time.Time

@@ -340,7 +340,7 @@ func gatewayServedLimits(
 			return free.ServedLimits(ctx, upstream)
 		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderOpenCodeGo,
 			profilestore.ProviderQoder:
-			runtime, _ := subscription.ProviderRuntime(kind)
+			runtime, _ := profilestore.SubscriptionRuntime(kind)
 
 			return subs.ServedLimits(keyAccounts(listDeadline(ctx)), runtime, upstream)
 		default:
@@ -357,7 +357,7 @@ func gatewayServedWire(subs servedWires) func(ctx context.Context, kind, upstrea
 			return "", false
 		}
 
-		runtime, _ := subscription.ProviderRuntime(kind)
+		runtime, _ := profilestore.SubscriptionRuntime(kind)
 
 		return subs.ServedWire(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
@@ -371,7 +371,7 @@ func gatewayServedName(subs servedNames) func(ctx context.Context, kind, upstrea
 			return "", false
 		}
 
-		runtime, _ := subscription.ProviderRuntime(kind)
+		runtime, _ := profilestore.SubscriptionRuntime(kind)
 
 		return subs.ServedDisplayName(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
@@ -385,7 +385,7 @@ func gatewayServedFree(subs servedFree) func(ctx context.Context, kind, upstream
 			return false
 		}
 
-		runtime, _ := subscription.ProviderRuntime(kind)
+		runtime, _ := profilestore.SubscriptionRuntime(kind)
 
 		return subs.ServedFree(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
@@ -1003,7 +1003,8 @@ func (o *owner) gatewayEgressCommand(ctx context.Context, args []string, usage e
 			return err
 		}
 
-		if err := o.svc.SetEgressEnabled(ctx, p.Name, egressRuntimeForKind(p.Kind), args[0] == "on"); err != nil {
+		runtime, _ := profilestore.AccountRuntime(p.Kind)
+		if err := o.svc.SetEgressEnabled(ctx, p.Name, runtime, args[0] == "on"); err != nil {
 			return err
 		}
 

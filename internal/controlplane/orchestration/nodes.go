@@ -478,25 +478,6 @@ func reserveNode(ctx context.Context, q *store.Queries, now int64, nodeID string
 	return oneRow(n, err, "node", nodeID)
 }
 
-// SetNodeLimit sets or clears a node's optional cap on the Dispatches it runs
-// at once (issues #660, #731), 0 for none, as Nomad's node_max_allocs
-// (client/config/config.go:400-402). The next scheduling pass places by it;
-// Dispatches it runs over a lower cap go on.
-func (s *Service) SetNodeLimit(ctx context.Context, nodeID string, maxDispatches int) (Node, error) {
-	return s.UpdateNode(ctx, nodeID, NodeChange{MaxDispatches: &maxDispatches})
-}
-
-// SetNodeReserved sets what the owner keeps back from a node's capacity for
-// what else runs on it (issue #731), as the kubelet's system-reserved and
-// Nomad's client reserved; 0 by default. A reserve larger than the capacity
-// leaves an allocatable of 0. The next scheduling pass places by it;
-// Dispatches it runs over the smaller room go on.
-func (s *Service) SetNodeReserved(ctx context.Context, nodeID string, reserved Resources) (Node, error) {
-	return s.UpdateNode(ctx, nodeID, NodeChange{
-		ReservedCPUMillis: &reserved.CPUMillis, ReservedMemoryBytes: &reserved.MemoryBytes,
-	})
-}
-
 // maxNodeName bounds a node's name, as the client API does.
 const maxNodeName = 64
 

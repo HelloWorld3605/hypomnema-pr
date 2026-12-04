@@ -180,18 +180,6 @@ func (q *Queries) CountFallbacksOfRun(ctx context.Context, arg CountFallbacksOfR
 	return count, err
 }
 
-const countFallbacksOfTask = `-- name: CountFallbacksOfTask :one
-SELECT count(*) FROM dispatches WHERE task_id = ?1 AND fallback_for IS NOT NULL AND declined_low_disk = 0
-`
-
-// The Dispatches of a Task that ran under a backup of its profile: a Task is handed off once.
-func (q *Queries) CountFallbacksOfTask(ctx context.Context, taskID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countFallbacksOfTask, taskID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countRecentNodeExpiries = `-- name: CountRecentNodeExpiries :one
 SELECT count(*) FROM dispatches
 WHERE node_id = ?1 AND status = 'expired' AND declined_low_disk = 0 AND settled_at >= CAST(?2 AS INTEGER)

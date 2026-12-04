@@ -112,7 +112,7 @@ type NewApproval struct {
 	RunKey string
 	// AttemptID is the attempt at an Inbox to-do the request is made in (inboxstore's Work.Attempt), empty when
 	// none: the Approval records it, so the item waits only for what its own attempt asked
-	// (inboxstore.Store.LinkApproval), and the same request in another attempt is another Approval.
+	// (inboxstore.Store.LinkApprovalTx), and the same request in another attempt is another Approval.
 	AttemptID string
 	AskedBy   string
 	Title     string

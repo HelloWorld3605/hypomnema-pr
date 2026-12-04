@@ -27,16 +27,6 @@ func (s *Server) WithGatewayEgress(e GatewayEgress) *Server {
 	return s
 }
 
-// providerKindRuntime is the runtime a provider kind's accounts use, for turning a provider's switch off.
-var providerKindRuntime = map[string]string{
-	profilestore.ProviderClaudeSubscription:      "claude",
-	profilestore.ProviderCodexSubscription:       "codex",
-	profilestore.ProviderAntigravitySubscription: "antigravity",
-	profilestore.ProviderOpenCodeGo:              "opencode_go",
-	profilestore.ProviderOpenRouter:              "openrouter",
-	profilestore.ProviderQoder:                   "qoder",
-}
-
 // GetGatewayEgress is the pool's switches and nodes.
 func (s *Server) GetGatewayEgress(ctx context.Context, _ openapi.GetGatewayEgressRequestObject,
 ) (openapi.GetGatewayEgressResponseObject, error) {
@@ -64,7 +54,8 @@ func (s *Server) SetGatewayEgressProvider(ctx context.Context, req openapi.SetGa
 		return nil, err
 	}
 
-	if err := s.svc.SetEgressEnabled(ctx, p.Name, providerKindRuntime[p.Kind], req.Body.Enabled); err != nil {
+	runtime, _ := profilestore.AccountRuntime(p.Kind)
+	if err := s.svc.SetEgressEnabled(ctx, p.Name, runtime, req.Body.Enabled); err != nil {
 		return nil, err
 	}
 

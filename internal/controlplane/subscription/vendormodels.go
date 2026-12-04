@@ -15,23 +15,6 @@ import (
 // The subscription providers' models: each is given the models its vendor serves (issues #623, #639, #814, #854,
 // #965), once soon after the start, then every hour and when an account's first list of models is read.
 
-// providerRuntimes is the runtime of the accounts of each kind of subscription provider.
-var providerRuntimes = map[string]string{
-	profilestore.ProviderCodexSubscription:       "codex",
-	profilestore.ProviderClaudeSubscription:      "claude",
-	profilestore.ProviderAntigravitySubscription: "antigravity",
-	profilestore.ProviderOpenCodeGo:              orchestration.OpenCodeGoRuntime,
-	profilestore.ProviderQoder:                   orchestration.QoderRuntime,
-}
-
-// ProviderRuntime is the runtime of the accounts of a subscription provider of kind; ok is false for a kind that is
-// no subscription.
-func ProviderRuntime(kind string) (runtime string, ok bool) {
-	runtime, ok = providerRuntimes[kind]
-
-	return runtime, ok
-}
-
 // vendorModelsEvery is how often the subscription providers are given the models their vendors serve, and
 // vendorModelsFirst how long after the start the first time is: the accounts' tokens are made fresh first. The
 // vendor is asked at most once an hour anyway (ServedNames).
@@ -282,7 +265,7 @@ func addVendorModels(
 	}
 
 	for _, p := range list {
-		runtime, ok := providerRuntimes[p.Kind]
+		runtime, ok := profilestore.SubscriptionRuntime(p.Kind)
 		if !ok || (only != "" && runtime != only) {
 			continue
 		}

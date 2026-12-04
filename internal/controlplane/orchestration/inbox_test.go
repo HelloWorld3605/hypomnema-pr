@@ -1,12 +1,14 @@
 package orchestration
 
 import (
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 )
 
 // Scenario: the Inbox's migration on a database that already holds data (issue #845): a Bot, a chat and a pending
@@ -45,8 +47,9 @@ func TestInboxMigrationOnADatabaseWithData(t *testing.T) {
 		inboxstore.Work{Kind: inboxstore.WorkChat, ID: "cht_1"})
 	require.NoError(t, err)
 
-	system := inboxstore.Actor{Kind: inboxstore.System}
-	_, err = s.Inbox().LinkApproval(ctx, inboxstore.Change{Actor: system, ID: td.ID, Revision: td.Revision}, "apr_1")
+	err = s.writeTx(ctx, func(_ *sql.Tx, q *store.Queries, now int64) error {
+		return s.Inbox().LinkApprovalTx(ctx, q, now, "apr_1", td.Work.Attempt)
+	})
 	require.ErrorIs(t, err, ErrConflict, "an Approval made before the Inbox is no attempt's")
 
 	asked, granted, err := s.AskApproval(ctx, NewApproval{
