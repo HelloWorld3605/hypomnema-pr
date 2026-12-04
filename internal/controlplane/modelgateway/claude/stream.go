@@ -62,6 +62,9 @@ type Stream struct {
 	finish  string
 	failure *Failure
 	usage   *Usage
+	// messageID is the upstream message id from message_start, committed to
+	// continuity once the answer completes.
+	messageID string
 	// text and reason gather the whole answer for a non-streaming client.
 	text   strings.Builder
 	reason strings.Builder
@@ -85,6 +88,9 @@ func (s *Stream) Finished() bool { return s.finish != "" }
 
 // Failed reports an error inside the stream.
 func (s *Stream) Failed() *Failure { return s.failure }
+
+// MessageID is the upstream message id seen in message_start.
+func (s *Stream) MessageID() string { return s.messageID }
 
 type messagesEvent struct {
 	Type    string `json:"type"`
@@ -142,6 +148,7 @@ func (s *Stream) Event(data []byte) [][]byte {
 
 	switch e.Type {
 	case "message_start":
+		s.messageID = e.Message.ID
 		s.recordUsage(e.Message.Usage)
 
 		return nil

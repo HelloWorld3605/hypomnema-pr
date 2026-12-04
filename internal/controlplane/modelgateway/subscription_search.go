@@ -251,15 +251,14 @@ func (s *Server) claudeSearch(
 			return nil, fmt.Errorf("building the search to Claude: %w", err)
 		}
 
+		wire := claude.WireForBody(body, token.AccountID, "", "cli", true, []string{claude.SearchBeta})
+		for name, value := range wire.Headers {
+			req.Header.Set(name, value)
+		}
+
 		req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", claudeUserAgent)
-		req.Header.Set("Anthropic-Version", claudeAnthropicVersion)
-		req.Header.Set("Anthropic-Beta", mergeBetas(claudeBeta, claude.SearchBeta))
-		req.Header.Set("Anthropic-Dangerous-Direct-Browser-Access", "true")
-		req.Header.Set("X-App", claudeApp)
-		req.Header.Set("X-Stainless-Retry-Count", "0")
+		req.Header.Set("Anthropic-Beta", mergeBetas(req.Header.Get("Anthropic-Beta"), claude.SearchBeta))
 
 		return s.claudeDo(ctx, "", token, req, s.client)
 	}

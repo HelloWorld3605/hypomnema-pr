@@ -47,14 +47,24 @@ func SearchBody(query, token, session string) ([]byte, error) {
 		"system":     searchInstruction,
 	}
 
-	cloak(body, token, session)
+	billing := BillingHeader(BillingOptions{
+		Signing: true, Version: defaultDeviceProfile().Version(), MessageText: query, Entrypoint: "cli",
+		TurnOrigin: "human",
+	})
+
+	cloak(body, token, session, billing)
 
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("encoding the search request: %w", err)
 	}
 
-	return encoded, nil
+	signed, err := FinalizeCCH(encoded, "")
+	if err != nil {
+		return nil, fmt.Errorf("signing the search request: %w", err)
+	}
+
+	return signed, nil
 }
 
 // ParseSearch reads a search's answer into at most limit results: the pages
