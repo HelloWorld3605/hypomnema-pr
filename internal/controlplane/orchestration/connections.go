@@ -86,7 +86,7 @@ type Connection struct {
 	// with SetConnectionEvents: off until he does. False for every other Connection.
 	Events    bool
 	CreatedAt time.Time
-	UpdatedAt    time.Time
+	UpdatedAt time.Time
 }
 
 // The access of an action (issue #567): what the account can do at the service, beside the owner's answer for it.

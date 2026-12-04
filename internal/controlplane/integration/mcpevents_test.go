@@ -460,9 +460,9 @@ func TestOnlyAServerThatAdvertisesEventsIsSubscribed(t *testing.T) {
 	t.Parallel()
 
 	for name, es := range map[string]*eventServer{
-		"no extension":      newEventServer(t, "k1", nil, false, pageChanged),
-		"2025-11-25 only":   newEventServer(t, "k1", []string{"2025-11-25"}, true, pageChanged),
-		"no webhook type":   newEventServer(t, "k1", nil, true, fakeEventType{Name: "x", Delivery: []string{"poll"}}),
+		"no extension":    newEventServer(t, "k1", nil, false, pageChanged),
+		"2025-11-25 only": newEventServer(t, "k1", []string{"2025-11-25"}, true, pageChanged),
+		"no webhook type": newEventServer(t, "k1", nil, true, fakeEventType{Name: "x", Delivery: []string{"poll"}}),
 		"arguments wanted": newEventServer(t, "k1", nil, true, fakeEventType{Name: "x", Delivery: []string{"webhook"},
 			InputSchema: map[string]any{"type": "object", "required": []any{"channel"}}}),
 	} {

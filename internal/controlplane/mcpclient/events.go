@@ -388,8 +388,8 @@ var unixSeconds = regexp.MustCompile(`^\d{1,12}$`)
 // webhook-timestamp in Unix seconds within webhookTolerance of now, and one v1 signature of the space-separated
 // ones that is HMAC-SHA256(secret, id.timestamp.body), compared in constant time. It returns the webhook-id.
 func VerifyWebhook(header http.Header, body []byte, secret string, now time.Time) (string, error) {
-	id, stamp, signatures := header.Get("webhook-id"), header.Get("webhook-timestamp"),
-		header.Get("webhook-signature")
+	id, stamp, signatures := header.Get("Webhook-Id"), header.Get("Webhook-Timestamp"),
+		header.Get("Webhook-Signature")
 
 	if id == "" || len(id) > maxEventText || !unixSeconds.MatchString(stamp) || signatures == "" ||
 		len(signatures) > 4096 {
@@ -448,9 +448,9 @@ func SignWebhook(secret, id string, at time.Time, body []byte) http.Header {
 	mac.Write(body)
 
 	header := http.Header{}
-	header.Set("webhook-id", id)
-	header.Set("webhook-timestamp", stamp)
-	header.Set("webhook-signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	header.Set("Webhook-Id", id)
+	header.Set("Webhook-Timestamp", stamp)
+	header.Set("Webhook-Signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 	header.Set("Content-Type", "application/json")
 
 	return header

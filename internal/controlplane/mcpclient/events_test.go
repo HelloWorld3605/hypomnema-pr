@@ -56,7 +56,7 @@ func TestAWebhookDeliveryVerifiesOnlyWithItsSecretAndFreshTimestamp(t *testing.T
 		},
 		"no id": func() error {
 			h := header.Clone()
-			h.Del("webhook-id")
+			h.Del("Webhook-Id")
 
 			_, err := mcpclient.VerifyWebhook(h, body, secret, now)
 
@@ -68,12 +68,12 @@ func TestAWebhookDeliveryVerifiesOnlyWithItsSecretAndFreshTimestamp(t *testing.T
 			return err
 		},
 	} {
-		assert.ErrorIs(t, check(), mcpclient.ErrWebhookAuth, name)
+		require.ErrorIs(t, check(), mcpclient.ErrWebhookAuth, name)
 	}
 
 	rotated := header.Clone()
-	rotated.Set("webhook-signature", mcpclient.SignWebhook(other, "msg_1", now, body).Get("webhook-signature")+" "+
-		header.Get("webhook-signature"))
+	rotated.Set("Webhook-Signature", mcpclient.SignWebhook(other, "msg_1", now, body).Get("Webhook-Signature")+" "+
+		header.Get("Webhook-Signature"))
 
 	_, err = mcpclient.VerifyWebhook(rotated, body, secret, now)
 	assert.NoError(t, err, "one of the signatures is the secret's")

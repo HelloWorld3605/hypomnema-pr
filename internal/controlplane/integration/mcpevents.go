@@ -733,7 +733,7 @@ func (s *Service) deliver(w http.ResponseWriter, r *http.Request, conn orchestra
 	srv mcpclient.Server, d mcpclient.Delivery,
 ) {
 	ctx, e, label := r.Context(), s.events, conn.Label
-	subscription := r.Header.Get("X-MCP-Subscription-Id")
+	subscription := r.Header.Get("X-Mcp-Subscription-Id")
 
 	switch d.Kind {
 	case mcpclient.DeliveryVerification:
@@ -856,7 +856,7 @@ func eventWakeText(label string, d mcpclient.Delivery, r mcpclient.Redactor, ski
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
 
-	if err := encoder.Encode(r.HideValue(map[string]any(d.Data))); err != nil {
+	if err := encoder.Encode(r.HideValue(d.Data)); err != nil {
 		data.Reset()
 		data.WriteString("{}")
 	}
