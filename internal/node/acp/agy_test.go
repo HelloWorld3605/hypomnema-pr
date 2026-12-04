@@ -540,3 +540,42 @@ func TestAnAgyWorkerClassifiesFaultLinesPerChunk(t *testing.T) {
 		assert.Equal(t, "added the button", r.finished[0].Summary)
 	})
 }
+
+// Review of PR #2038 (P1): ordinary streamed prose split across chunks that happens to contain a warning note
+// mentioning "quota" or a prose line starting with "Agent execution error: ..." must not cool the account when
+// the turn ends without finish; only agy's own anchored notice lines classify as account/provider faults.
+func TestReviewPlainQuotaProseInAStream(t *testing.T) {
+	t.Parallel()
+
+	longExplanation := strings.Repeat("The test suite checks each retry path and logs the outcome. ", 50)
+
+	for name, chunks := range map[string][]string{
+		"warning note naming quota between prose chunks": {
+			"Running tests.\n",
+			"⚠ Note: check your quota setting before rerunning.\n",
+			longExplanation,
+		},
+		"prose line starting with agent execution error": {
+			"Running tests.\n",
+			"Agent execution error: the quota retry is covered by tests.",
+			longExplanation,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			raw, err := json.Marshal(chunks)
+			require.NoError(t, err)
+
+			g := newAgyRig(t, "chunks", "FAKE_AGY_CHUNKS="+string(raw))
+			r := g.run(g.dispatch(""))
+
+			require.Len(t, r.finished, 1)
+
+			f := r.finished[0]
+			assert.Equal(t, "worker_error", f.Class, f.Summary)
+			assert.Empty(t, f.CoolingCode, f.Summary)
+			assert.Nil(t, f.ResetsAt)
+		})
+	}
+}
