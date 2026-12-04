@@ -3,9 +3,11 @@ package mcpclient
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -118,6 +120,9 @@ func (t tokenSource) Token() (*oauth2.Token, error) {
 // maxAnswerBytes bounds what is read of an answer that is not used.
 const maxAnswerBytes = 1 << 16
 
+// maxMetadataBytes bounds a protected resource metadata document, matching go-sdk's oauthex.GetProtectedResourceMetadata.
+const maxMetadataBytes = 1 << 20
+
 // Discovery is what a server says of its sign-in, before one starts.
 type Discovery struct {
 	// Issuer is its authorization server's issuer, the key its tokens are kept under (decision 4).
@@ -152,7 +157,11 @@ func (c *Client) Discover(ctx context.Context, srv Server) (Discovery, error) {
 		return Discovery{}, fmt.Errorf("the server's WWW-Authenticate cannot be read: %w", err)
 	}
 
-	prm := c.resourceMetadata(ctx, challenges, srv.URL)
+	prm, err := c.resourceMetadata(ctx, challenges, srv)
+	if err != nil {
+		return Discovery{}, err
+	}
+
 	if len(prm.AuthorizationServers) == 0 {
 		return Discovery{}, errors.New("the server's protected resource metadata names no authorization server")
 	}
@@ -226,42 +235,108 @@ func (c *Client) probe(ctx context.Context, srv Server) (http.Header, error) {
 	}
 }
 
-// resourceMetadata is the server's protected resource metadata, at the address its challenge names, else at the
-// path of its endpoint, else at its root; else its root is its authorization server, as MCP 2025-03-26 had it. The
-// order and the fallback are the SDK's (authorization_code.go:476-545), which does not export them.
-func (c *Client) resourceMetadata(ctx context.Context, challenges []oauthex.Challenge, server string,
-) *oauthex.ProtectedResourceMetadata {
-	type candidate struct{ url, resource string }
+// resourceMetadata is the server's protected resource metadata (RFC 9728), at the address its challenge names, else at
+// the path of its endpoint, else at its root; else its root is its authorization server, as MCP 2025-03-26 had it. The
+// order and the fallback are the SDK's (authorization_code.go:476-545), which does not export them. A resource_metadata
+// address in WWW-Authenticate must use https, and any document returned must name this server as its resource (RFC 9728
+// §3.3, ignoring a trailing slash as RFC 8414 §3.3 compares issuers): a mismatch is refused before any authorization
+// server is contacted.
+func (c *Client) resourceMetadata(ctx context.Context, challenges []oauthex.Challenge, srv Server,
+) (*oauthex.ProtectedResourceMetadata, error) {
+	redact := newRedactor(srv.Headers, srv.Secrets...)
 
-	var candidates []candidate
+	var candidates []string
 
 	for _, ch := range challenges {
 		if u := ch.Params["resource_metadata"]; u != "" && strings.EqualFold(ch.Scheme, "bearer") {
-			candidates = append(candidates, candidate{u, server})
+			if _, err := CheckURL(u); err != nil {
+				return nil, fmt.Errorf("the server's protected resource metadata address %s must be an https:// "+
+					"address", redact.text(u))
+			}
+
+			candidates = append(candidates, u)
 
 			break
 		}
 	}
 
-	ru, _ := url.Parse(server) // CheckURL read it.
+	ru, _ := url.Parse(srv.URL) // CheckURL read it.
 	mu := *ru
 	mu.RawQuery, mu.Fragment = "", ""
 	mu.Path = "/.well-known/oauth-protected-resource/" + strings.TrimLeft(ru.Path, "/")
-	candidates = append(candidates, candidate{mu.String(), server})
+	candidates = append(candidates, mu.String())
 
 	root := *ru
 	root.Path, root.RawQuery, root.Fragment = "", "", ""
 	mu.Path = "/.well-known/oauth-protected-resource"
-	candidates = append(candidates, candidate{mu.String(), root.String()})
-
-	for _, at := range candidates {
-		prm, err := oauthex.GetProtectedResourceMetadata(ctx, at.url, at.resource, c.http)
-		if err == nil && prm != nil {
-			return prm
-		}
+	if rootMeta := mu.String(); rootMeta != candidates[len(candidates)-1] {
+		candidates = append(candidates, rootMeta)
 	}
 
-	return &oauthex.ProtectedResourceMetadata{AuthorizationServers: []string{root.String()}, Resource: server}
+	for _, at := range candidates {
+		prm, found, err := c.fetchResourceMetadata(ctx, at)
+		if err != nil {
+			return nil, fmt.Errorf("reading the protected resource metadata at %s: %s",
+				redact.text(at), redact.text(err.Error()))
+		}
+
+		if !found {
+			continue
+		}
+
+		if !sameResource(prm.Resource, srv.URL) {
+			return nil, fmt.Errorf("the protected resource metadata at %s is for %q, not %s",
+				redact.text(at), redact.text(prm.Resource), redact.text(srv.URL))
+		}
+
+		for _, as := range prm.AuthorizationServers {
+			if _, err := CheckURL(as); err != nil {
+				return nil, fmt.Errorf("the protected resource metadata at %s names a non-https authorization "+
+					"server %s", redact.text(at), redact.text(as))
+			}
+		}
+
+		return prm, nil
+	}
+
+	return &oauthex.ProtectedResourceMetadata{AuthorizationServers: []string{root.String()}, Resource: srv.URL}, nil
+}
+
+// fetchResourceMetadata reads a protected resource metadata JSON document from metadataURL. A non-200 or non-JSON
+// response is reported as not found so discovery can try the next well-known location or fall back to 2025-03-26.
+func (c *Client) fetchResourceMetadata(ctx context.Context, metadataURL string,
+) (*oauthex.ProtectedResourceMetadata, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil)
+	if err != nil {
+		return nil, false, err
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, false, err
+	}
+
+	defer resp.Body.Close() //nolint:errcheck // Read to its end below; closing adds nothing.
+
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAnswerBytes))
+
+		return nil, false, nil
+	}
+
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAnswerBytes))
+
+		return nil, false, nil
+	}
+
+	var prm oauthex.ProtectedResourceMetadata
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMetadataBytes)).Decode(&prm); err != nil {
+		return nil, false, err
+	}
+
+	return &prm, true, nil
 }
 
 // SignInClient is the client a sign-in asks the authorization server's consent as.
@@ -405,6 +480,12 @@ func (c *Client) SignIn(ctx context.Context, srv Server, d Discovery, client Sig
 
 // sameIssuer is two issuer identifiers as RFC 8414 §3.3 compares them: a trailing slash is not part of it.
 func sameIssuer(a, b string) bool {
+	return strings.TrimSuffix(a, "/") == strings.TrimSuffix(b, "/")
+}
+
+// sameResource is two resource identifiers as RFC 9728 §3.3 compares them, ignoring a trailing slash as RFC 8414 §3.3
+// compares issuers.
+func sameResource(a, b string) bool {
 	return strings.TrimSuffix(a, "/") == strings.TrimSuffix(b, "/")
 }
 
