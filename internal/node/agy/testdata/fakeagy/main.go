@@ -6,11 +6,9 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,7 +208,6 @@ func main() {
 		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") + " GATEWAY_KEY=" + os.Getenv("HYPOMNEMA_MODEL_KEY"))
 
 	sessions := 0
-	bridges := map[string]string{}
 	tools := map[string]string{}
 	var ide *ideClient
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
@@ -256,8 +253,6 @@ func main() {
 			sid := fmt.Sprintf("s-%d", sessions)
 
 			if len(p.MCPServers) > 0 {
-				bridges[sid] = p.MCPServers[0].URL
-
 				// A worker's tools server is a stdio server, `<node> mcp --dir D`: D is where finish is written.
 				if args := p.MCPServers[0].Args; len(args) == 3 {
 					tools[sid] = args[2]
@@ -347,7 +342,7 @@ func main() {
 			cancels[p.SessionID] = cancelled
 			mu.Unlock()
 
-			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], tools[p.SessionID], ide, cancelled)
+			go prompt(mode, id, p.SessionID, text, prompts, tools[p.SessionID], ide, cancelled)
 		}
 	}
 }
@@ -356,7 +351,7 @@ func end(id, stop string) {
 	write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q}}`, id, stop)
 }
 
-func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, ide *ideClient, cancelled chan struct{}) {
+func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, cancelled chan struct{}) {
 	switch mode {
 	case "worker":
 		chunk(sid, "agent_message_chunk", "Done.")
@@ -442,7 +437,7 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, ide *
 	case "missing-agent":
 		chunk(sid, "agent_message_chunk", "ran on default agent")
 		end(id, "end_turn")
-	case "flat-only":
+	case "flat-only", "tool":
 		if ide == nil || len(ide.tools) == 0 {
 			chunk(sid, "agent_message_chunk", "no tools offered")
 			end(id, "end_turn")
@@ -472,43 +467,6 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, ide *
 		said := ""
 		if len(answer.Content) > 0 {
 			said = answer.Content[0].Text
-		}
-
-		select {
-		case <-cancelled:
-			end(id, "cancelled")
-		case <-time.After(300 * time.Millisecond):
-			chunk(sid, "agent_message_chunk", "the tool said: "+said)
-			end(id, "end_turn")
-		}
-	case "tool":
-		body, _ := json.Marshal(map[string]any{
-			"jsonrpc": "2.0", "id": 7, "method": "tools/call",
-			"params": map[string]any{"name": "get_weather", "arguments": map[string]any{"city": "Hanoi"}},
-		})
-
-		resp, err := http.Post(bridgeURL, "application/json", bytes.NewReader(body))
-		if err != nil {
-			chunk(sid, "agent_message_chunk", "no bridge: "+err.Error())
-			end(id, "end_turn")
-
-			return
-		}
-
-		var answer struct {
-			Result struct {
-				Content []struct {
-					Text string `json:"text"`
-				} `json:"content"`
-			} `json:"result"`
-		}
-
-		_ = json.NewDecoder(resp.Body).Decode(&answer)
-		resp.Body.Close()
-
-		said := ""
-		if len(answer.Result.Content) > 0 {
-			said = answer.Result.Content[0].Text
 		}
 
 		select {

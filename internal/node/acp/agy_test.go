@@ -124,7 +124,8 @@ func TestAnAgyWorkerRunsUnderItsAccountFromTheNode(t *testing.T) {
 
 	assert.Contains(t, said, "start acp --gemini-dir "+filepath.Join(home, ".gemini")+
 		" --app-data-dir antigravity-cli --dangerously-skip-permissions HOME="+home)
-	assert.NotContains(t, said, "--agent hypomnema-relay", "a native agy worker runs on agy's own agent, not the gateway relay")
+	assert.NotContains(t, said, "--agent hypomnema-relay",
+		"a native agy worker runs on agy's own agent, not the gateway relay")
 	assert.Contains(t, said, "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22")
 	assert.Contains(t, said, "UPDATE=true")
 	assert.Contains(t, said, "GATEWAY_KEY=\n", "no gateway key reaches agy")
