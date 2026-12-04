@@ -66,7 +66,19 @@ export function freeProvidersOf(providers: Provider[]): Provider[] {
 }
 
 // freeProviders are the names of the keyless free providers, as their vendors call them.
-export const freeProviders: Record<string, string> = { opencode_free: "OpenCode Free" }
+const freeProviders: Record<string, string> = { opencode_free: "OpenCode Free" }
+
+// providerDisplayName is a provider's name as shown on its card and detail page.
+export function providerDisplayName(provider: Provider) {
+  return subscriptions[provider.kind]?.name ?? freeProviders[provider.kind] ?? provider.name
+}
+
+// apiProviderState is an API provider's badge: whether its Vault key reference is set.
+export function apiProviderState(provider: Provider): { label: string; tone: Tone } {
+  return provider.api_key_ref
+    ? { label: "API key", tone: "outline" }
+    : { label: "No key", tone: "warning" }
+}
 
 export type Tone = "success" | "warning" | "destructive" | "outline"
 
