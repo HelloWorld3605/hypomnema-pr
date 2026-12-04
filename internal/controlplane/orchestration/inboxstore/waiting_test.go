@@ -308,7 +308,7 @@ func TestGivingAWaitingItemToAnyoneElseClearsWaiting(t *testing.T) {
 			return w.inbox.Edit(ctx, by(owner, takenBack), inboxstore.Edit{Assignee: &me})
 		},
 		"the owner hands it to a Bot": func() (inboxstore.Todo, error) {
-			return w.inbox.Hand(ctx, by(owner, waiting(w.kai)), w.kai, "")
+			return w.inbox.HandWith(ctx, by(owner, waiting(w.kai)), w.kai, inboxstore.HandInput{})
 		},
 		"a Bot hands it back": func() (inboxstore.Todo, error) {
 			return w.inbox.Edit(ctx, by(bot(w.kai), waiting(w.kai)), inboxstore.Edit{Assignee: &me})

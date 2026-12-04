@@ -110,12 +110,20 @@ type Tokens interface {
 	RevokeBotToken(secret string)
 }
 
+// PreCheck runs a built-in Go pre-run check before a prompt Routine opens its chat (issue #1814).
+// It returns what to put before the Routine's prompt, whether to wake the Bot, and any error.
+type PreCheck interface {
+	Run(ctx context.Context, run routinestore.StartedRun) (output string, wake bool, err error)
+}
+
 // Config is what a Runner is made of.
 type Config struct {
 	// Command runs a script Routine for the Bot's name and the Routine's id
 	// appended to it, such as [sudo -n -u coordinator
 	// /usr/local/bin/hypomnema-routine]. Empty: a script run fails, saying so.
 	Command []string
+	// PreChecks maps a Routine's BuiltinCheck key to its built-in Go pre-run check (issue #1814).
+	PreChecks map[string]PreCheck
 	// Coordinator answers chats; nil when none runs.
 	Coordinator Coordinator
 	// Tokens makes each script run's token; nil gives the launcher none, and
@@ -418,12 +426,17 @@ func (r *Runner) begin(ctx context.Context, s routinestore.StartedRun) {
 		slog.String("routine", s.Routine.ID), slog.String("bot", s.Routine.Bot), slog.String("run", s.Run.ID),
 		slog.String("started_by", s.Run.StartedBy), slog.String("kind", string(s.Routine.Kind)))
 
-	if s.Routine.Script == "" {
+	if s.Routine.Script == "" && s.Routine.BuiltinCheck == "" {
 		return
 	}
 
+	limit := s.Routine.Timeout
+	if s.Routine.Script != "" {
+		limit += stopGrace
+	}
+
 	// The run outlives the request that started it; it ends with the control plane, or when it is stopped.
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.Routine.Timeout+stopGrace)
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 
 	r.mu.Lock()
 	r.scripts[s.Run.ID] = cancel
@@ -438,8 +451,58 @@ func (r *Runner) begin(ctx context.Context, s routinestore.StartedRun) {
 			r.mu.Unlock()
 		}()
 
+		if s.Routine.BuiltinCheck != "" {
+			r.runBuiltinCheck(runCtx, s)
+
+			return
+		}
+
 		r.runScript(runCtx, s)
 	})
+}
+
+// runBuiltinCheck runs a prompt Routine's built-in Go pre-run check (issue #1814) and wakes the Bot only when
+// the check says so.
+func (r *Runner) runBuiltinCheck(ctx context.Context, s routinestore.StartedRun) {
+	record := context.WithoutCancel(ctx)
+	name := s.Run.BuiltinCheck
+	if name == "" {
+		name = s.Routine.BuiltinCheck
+	}
+
+	check := r.cfg.PreChecks[name]
+	if check == nil {
+		r.finish(record, s.Run.ID, routinestore.RunResult{
+			State: routinestore.RunFailed,
+			Error: fmt.Sprintf("this control plane has no built-in check %q", name),
+		})
+
+		return
+	}
+
+	output, wake, err := check.Run(ctx, s)
+	if err != nil {
+		passing := errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) ||
+			passes(err.Error())
+		errMsg := err.Error()
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			errMsg = fmt.Sprintf("the built-in check was stopped at its limit of %s", s.Routine.Timeout)
+		}
+
+		r.finish(record, s.Run.ID, routinestore.RunResult{
+			State: routinestore.RunFailed, Output: output, Error: errMsg, Passing: passing,
+		})
+
+		return
+	}
+
+	if s.Run.Prompt != "" && wake {
+		r.wake(record, s, output)
+
+		return
+	}
+
+	r.finish(record, s.Run.ID, routinestore.RunResult{State: routinestore.RunSucceeded, Output: output})
 }
 
 // runScript runs a run's script once, from its first line to its end. A
@@ -624,7 +687,7 @@ func (r *Runner) followPrompt(ctx context.Context, l routinestore.StartedRun) er
 	// script woke the Bot, whose own limit was the script's.
 	since := l.Run.StartedAt
 
-	if l.Run.Script != "" {
+	if l.Run.Script != "" || l.Run.BuiltinCheck != "" {
 		c, err := r.store.GetChat(ctx, chat)
 		if err != nil {
 			return err

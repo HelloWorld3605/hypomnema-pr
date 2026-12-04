@@ -50,7 +50,7 @@ const (
 func script(name, version string, mode cliMode) []byte {
 	answer := map[string]string{
 		"claude": version + " (Claude Code)", "codex": "codex-cli " + version,
-		"omp": "omp/" + version, "opencode": "opencode v" + version,
+		"omp": "omp/" + version, "opencode": "opencode v" + version, "agy": version,
 	}[name]
 
 	versionPart := fmt.Sprintf("echo %q", answer)
@@ -192,10 +192,15 @@ func publish(t *testing.T, s *server, name, version string, mode cliMode) nodepr
 
 		tool.URL, tool.Binary = s.URL+"/codex/rust-v"+version+"/codex-package-x86_64-unknown-linux-musl.tar.gz", "bin/codex"
 		tool.Whole, tool.Requires, body = true, codexHelpers, tarGz(t, files)
+	case "agy":
+		// agy's archive holds one file, antigravity, its command (issue #1867).
+		tool.URL, tool.Binary = s.URL+"/agy/dl/"+version+"/cli_linux_amd64.tar.gz", "antigravity"
+		tool.Whole, body = true, tarGz(t, map[string][]byte{"antigravity": cli})
 	}
 
-	// npm gives opencode's package a SHA-512 (its dist.integrity); the others publish a SHA-256.
-	if name == "opencode" {
+	// npm gives opencode's package a SHA-512 (its dist.integrity), and agy's manifest one; the others publish a
+	// SHA-256.
+	if name == "opencode" || name == "agy" {
 		sum := sha512.Sum512(body)
 		tool.SHA512 = hex.EncodeToString(sum[:])
 	} else {
@@ -576,6 +581,24 @@ func TestCodexIsInstalledWhole(t *testing.T) {
 	assert.Equal(t, "1.0.0", state.Version)
 	assert.Contains(t, state.Error, "codex-path/rg")
 	assert.NoDirExists(t, folder(w.home, "codex", "1.1.0"))
+}
+
+// Scenario (issue #1867): a node without agy is told agy's release by the control plane's fleet, as any agent CLI
+// (agentclis' Tools); it installs the archive whole after the --version and ACP checks, and the node's own agy,
+// which the model gateway's turns run (node.go, agy.NewService), is the antigravity inside.
+func TestAgyIsInstalledLikeTheOtherAgentCLIs(t *testing.T) {
+	w := newWorld(t)
+	m := w.manager()
+
+	_, managed := Current(w.home, "agy")
+	require.False(t, managed, "the node has no agy of its own yet")
+
+	tool := publish(t, w.srv, "agy", "1.5.23", good)
+	require.Equal(t, nodeproto.ToolState{Name: "agy", Version: "1.5.23"}, m.Install(t.Context(), tool))
+
+	path, managed := Current(w.home, "agy")
+	assert.True(t, managed)
+	assert.Equal(t, filepath.Join(folder(w.home, "agy", "1.5.23"), "antigravity"), path)
 }
 
 // Scenario 6: the owner fixes an older version: new Dispatches go back to it without a download, and back to the

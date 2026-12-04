@@ -595,6 +595,7 @@ function AccountRow({
             <RestAction action={state.action} until={account.cooling_until} />
           )}
           <VerificationNote account={account} />
+          <AppealNote account={account} />
           <LimitBars account={account} />
           <ErrorAlert error={change.error ?? move.error} />
         </ItemContent>
@@ -875,6 +876,51 @@ function VerificationNote({ account }: { account: Account }) {
       </span>
       {verification.url && <VerifyButton label={account.label} url={verification.url} />}
     </p>
+  )
+}
+
+// AppealNote is an account Google suspended for its terms (issue #1841): the link to appeal it is kept on the
+// account and shown here, never in a log, as OmniRoute keeps the extracted verification link on the connection
+// and CLIProxyAPI the appeal metadata on the quarantined credential.
+function AppealNote({ account }: { account: Account }) {
+  if (!account.appeal_url) return null
+
+  return (
+    <p
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+      data-testid="appeal"
+    >
+      <span>
+        <TriangleAlert
+          className="me-1 inline size-3 shrink-0 align-[-0.125rem] text-destructive"
+          aria-hidden
+        />
+        Google suspended it for its terms.
+      </span>
+      <AppealButton label={account.label} url={account.appeal_url} />
+    </p>
+  )
+}
+
+// AppealButton opens Google's appeal page in a new tab.
+function AppealButton({ label, url }: { label: string; url: string }) {
+  return (
+    <Button
+      variant="outline"
+      size="xs"
+      nativeButton={false}
+      render={
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer noopener"
+          aria-label={`Appeal ${label} to Google`}
+        />
+      }
+    >
+      <ExternalLink data-icon="inline-start" />
+      Appeal
+    </Button>
   )
 }
 

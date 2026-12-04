@@ -786,6 +786,18 @@ type InboxChatRead struct {
 	SetAt       int64
 }
 
+type InboxTriageSetting struct {
+	ID           int64
+	SettingsJson string
+	UpdatedAt    int64
+}
+
+type InboxTriageState struct {
+	RoutineID string
+	StateJson string
+	UpdatedAt int64
+}
+
 type IntegrationClient struct {
 	Integration string
 	ClientID    string
@@ -1249,6 +1261,7 @@ type Routine struct {
 	UpdatedAt      int64
 	Access         string
 	ResumeRunID    sql.NullString
+	BuiltinCheck   string
 }
 
 type RoutineGrant struct {
@@ -1280,6 +1293,7 @@ type RoutineRun struct {
 	ScriptText     string
 	TimeoutSeconds int64
 	ResumesRunID   sql.NullString
+	BuiltinCheck   string
 }
 
 type Run struct {

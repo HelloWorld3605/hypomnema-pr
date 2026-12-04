@@ -67,21 +67,30 @@ func TestADecisionOrderRefusesAModelOutsideTheCatalog(t *testing.T) {
 
 	g := newDecisionGateway(t, newDecisionUpstream(t, map[string]http.HandlerFunc{}), &accounts{})
 
-	for name, order := range map[string][]string{
-		"a chat model of OpenRouter": {"openrouter/openai/gpt-4o"},
-		"no such provider":           {"nobody/jev-1.13"},
-		"a provider of no decisions": {"opencode-go/glm-5.3"},
-		"no provider":                {"jev-1.13"},
-		"a model twice":              {"openrouter/typesafe/jev-1.13", "openrouter/typesafe/jev-1.13"},
-		"no model":                   {},
-	} {
-		err := g.svc.SetDecisionOrder(t.Context(), order)
-		require.ErrorIs(t, err, modelgateway.ErrInvalid, name)
+	cases := []struct {
+		name  string
+		order []string
+	}{
+		{"a chat model of OpenRouter", []string{"openrouter/openai/gpt-4o"}},
+		{"no such provider", []string{"nobody/jev-1.13"}},
+		{"a provider of no decisions", []string{"opencode-go/glm-5.3"}},
+		{"no provider", []string{"jev-1.13"}},
+		{"a model twice", []string{"openrouter/typesafe/jev-1.13", "openrouter/typesafe/jev-1.13"}},
+		{"no model", []string{}},
 	}
 
-	order, err := g.svc.DecisionOrder(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, defaultDecisionOrder, order)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := g.svc.SetDecisionOrder(t.Context(), tc.order)
+			require.ErrorIs(t, err, modelgateway.ErrInvalid)
+
+			order, err := g.svc.DecisionOrder(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, defaultDecisionOrder, order)
+		})
+	}
 }
 
 // Scenario: with no order stored, the default is today's: the free Jev, the free Perplexity decider, then the paid
@@ -190,4 +199,66 @@ func TestTheOwnersTriedDecisionIsAnsweredAndRecorded(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, modelgateway.DecisionTally{Answered: 2, CostMicros: 32}, counts["openrouter/typesafe/jev-1.13"].Today)
 	assert.Equal(t, counts["openrouter/typesafe/jev-1.13"].Today, counts["openrouter/typesafe/jev-1.13"].Month)
+}
+
+// Scenario: an Images-only key named "decisions" already exists. Decide skips it and creates "decisions-2" with
+// EndpointDecisions, recording the owner's Try usage on the new key instead of the Images-only key.
+func TestDecideSkipsADecisionsKeyThatCannotMakeDecisions(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13": plain(http.StatusOK, jevAnswer),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	_, _, err := g.svc.AddKey(t.Context(), "decisions", nil, []modelgateway.Endpoint{modelgateway.EndpointImages})
+	require.NoError(t, err)
+
+	answer, err := g.server.Decide(t.Context(), []byte(decisionAsk("openrouter/typesafe/jev-1.13")))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, answer.Status)
+
+	u := g.lastUsage(t)
+	assert.Equal(t, "decisions-2", u.KeyName, "must not record on the Images-only decisions key")
+
+	keys, err := g.svc.ListKeys(t.Context())
+	require.NoError(t, err)
+
+	var found bool
+	for _, k := range keys {
+		if k.Name == "decisions-2" {
+			found = true
+
+			assert.True(t, k.Reaches(modelgateway.EndpointDecisions))
+		}
+	}
+
+	assert.True(t, found, "created decisions-2 key for decisions endpoint")
+}
+
+// Scenario: free Perplexity on OpenRouter returns 429 with a reason ("free-models-per-day"). DecisionModels reports
+// the rest-until time, the cooling code, and the provider's reason instead of dropping the reason to "".
+func TestFreePerplexity429KeepsItsReason(t *testing.T) {
+	t.Parallel()
+
+	const reason = "Rate limit exceeded: free-models-per-day."
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"perplexity/pplx-decider-v1.3:free": plain(http.StatusTooManyRequests,
+			`{"error":{"message":"`+reason+`","code":429}}`),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	status, _, _ := g.decide(t, g.key, decisionAsk("openrouter/perplexity/pplx-decider-v1.3:free"))
+	require.Equal(t, http.StatusTooManyRequests, status)
+
+	models, err := g.server.DecisionModels(t.Context())
+	require.NoError(t, err)
+	require.Len(t, models, 3)
+
+	pplx := models[1]
+	assert.Equal(t, "openrouter/perplexity/pplx-decider-v1.3:free", pplx.Name)
+	assert.True(t, pplx.Rest.Until.After(time.Now()), "free Perplexity rests after 429")
+	assert.Equal(t, modelgateway.CoolingRateLimit, pplx.Rest.Code)
+	assert.Equal(t, reason, pplx.Rest.Reason, "provider refusal reason is preserved")
 }

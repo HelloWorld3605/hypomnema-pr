@@ -193,9 +193,6 @@ func BillingTags(body item) (prevReq, promptID string) {
 	return prevReq, promptID
 }
 
-// ExtractClaudeBillingTags is the exported tag reader (ported name).
-func ExtractClaudeBillingTags(body item) (prevReq, promptID string) { return BillingTags(body) }
-
 func billingTextFromBody(body item) string {
 	system := arrayAt(body, "system")
 

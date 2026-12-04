@@ -141,7 +141,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 	record := Usage{KeyID: key.ID, Model: model.Name, Stream: call.req.Stream, started: started}
 	serving, served := withServed(withKey(r, key))
 	s.passMessages(w, serving, call, model, &record)
-	record.AccountID = served.id
+	served.fill(&record)
 
 	if !generates {
 		return

@@ -77,8 +77,8 @@ func (w markWorld) handed(prompt string) inboxstore.Todo {
 	})
 	require.NoError(w.t, err)
 
-	td, err = w.svc.Inbox().Hand(ctx, inboxstore.Change{Actor: owner, ID: td.ID, Revision: td.Revision}, w.main.ID,
-		prompt)
+	td, err = w.svc.Inbox().HandWith(ctx, inboxstore.Change{Actor: owner, ID: td.ID, Revision: td.Revision}, w.main.ID,
+		inboxstore.HandInput{Prompt: prompt})
 	require.NoError(w.t, err)
 
 	return td

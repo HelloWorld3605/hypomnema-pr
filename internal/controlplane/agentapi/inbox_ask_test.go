@@ -79,13 +79,13 @@ func TestABotRecordsTheOwnersCommentThatHeAnsweredTheAsk(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	item, err = w.svc.Inbox().Hand(ctx, inboxstore.Change{Actor: owner, ID: item.ID, Revision: item.Revision},
-		bot.ID, "")
+	item, err = w.svc.Inbox().HandWith(ctx, inboxstore.Change{Actor: owner, ID: item.ID, Revision: item.Revision},
+		bot.ID, inboxstore.HandInput{})
 	require.NoError(t, err)
 
 	w.inbox(pi, agenttool.ToolInboxStart, map[string]any{"id": item.ID})
 
-	his, err := w.svc.Inbox().Comment(ctx, owner, item.ID, "Anh gửi rồi nhé.")
+	his, err := w.svc.Inbox().CommentWith(ctx, owner, item.ID, "Anh gửi rồi nhé.", inboxstore.Attached{})
 	require.NoError(t, err)
 
 	_, text, failed := w.use(pi, agenttool.ToolInboxGet, `{"id":"`+item.ID+`"}`)

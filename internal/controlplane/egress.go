@@ -13,33 +13,11 @@ import (
 // The model gateway's node egress pool (issue #1825), wired here: the resolver over orchestration, the node
 // tunnel of nodeapi, and the loopback proxy the OpenCode Free relay dials.
 
-// egressRuntimeKinds maps an account's runtime to the kind of the provider its switch belongs to.
-var egressRuntimeKinds = map[string]string{
-	"claude":        profilestore.ProviderClaudeSubscription,
-	"codex":         profilestore.ProviderCodexSubscription,
-	"antigravity":   profilestore.ProviderAntigravitySubscription,
-	"opencode_go":   profilestore.ProviderOpenCodeGo,
-	"opencode_free": profilestore.ProviderOpenCodeFree,
-	"openrouter":    profilestore.ProviderOpenRouter,
-	"qoder":         profilestore.ProviderQoder,
-}
-
-// egressRuntimeForKind is the runtime whose accounts a provider of the kind serves, empty for a free provider.
-func egressRuntimeForKind(kind string) string {
-	for runtime, k := range egressRuntimeKinds {
-		if k == kind {
-			return runtime
-		}
-	}
-
-	return ""
-}
-
 // egressProviderOf names the provider a runtime's accounts belong to: the first of its kind the owner keeps, which
 // is the one its card shows.
 func egressProviderOf(svc *orchestration.Service) egress.ProviderOf {
 	return func(ctx context.Context, runtime string) (string, error) {
-		kind, ok := egressRuntimeKinds[runtime]
+		kind, ok := profilestore.KindForAccountRuntime(runtime)
 		if !ok {
 			return "", nil
 		}

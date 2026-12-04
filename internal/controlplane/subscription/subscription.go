@@ -102,6 +102,9 @@ type Token struct {
 	Verifying bool
 	// VerificationRetry holds the claimed deadline across a fallback host or a 401 retry.
 	VerificationRetry *atomic.Int64
+	// AppealURL is Google's link to appeal an account it suspended for its terms (issue #1841), kept on the
+	// account so a call that works can clear it and the accounts page can show it.
+	AppealURL         string
 	checkVerification func(context.Context) error
 }
 
@@ -184,6 +187,8 @@ type Accounts interface {
 		ctx context.Context, id string, version int, url, message string, wait time.Duration,
 	) (orchestration.AccountVerification, error)
 	ClearAccountVerification(ctx context.Context, id string, version int) (bool, error)
+	SetAccountAppeal(ctx context.Context, id, url string) error
+	ClearAccountAppeal(ctx context.Context, id, url string) (bool, error)
 	AccountCooldown(ctx context.Context, runtime, id string) (orchestration.Cooldown, bool, error)
 	EndUsageCooldown(
 		ctx context.Context, seen orchestration.Cooldown, serves func(upstream string) bool,
@@ -1255,7 +1260,7 @@ func (s *Service) tokenOf(ctx context.Context, a orchestration.Account, retry *a
 
 	token := Token{
 		AccountID: a.ID, Runtime: a.Runtime, ExternalID: a.ExternalID, AccessToken: access,
-		Project: a.Project, Plan: a.Plan, Version: opened.Version,
+		Project: a.Project, Plan: a.Plan, Version: opened.Version, AppealURL: a.AppealURL,
 	}
 	if a.Runtime == antigravityRuntime {
 		token.VerificationRetry = retry

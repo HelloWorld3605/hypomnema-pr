@@ -60,8 +60,8 @@ func TestHandingAnItemToABotWakesItWithThePromptAndTheItem(t *testing.T) {
 
 	prompt := "Do it now, then draft a reply to Kai for me to send."
 
-	got, err := w.s.Inbox().Hand(ctx, inboxstore.Change{Actor: inboxOwner, ID: found.ID, Revision: found.Revision},
-		DefaultBotID, prompt)
+	got, err := w.s.Inbox().HandWith(ctx, inboxstore.Change{Actor: inboxOwner, ID: found.ID, Revision: found.Revision},
+		DefaultBotID, inboxstore.HandInput{Prompt: prompt})
 	require.NoError(t, err)
 
 	assert.Equal(t, inboxstore.Assignee{Kind: inboxstore.ABot, Name: DefaultBotID}, got.Assignee)
@@ -104,17 +104,17 @@ func TestTheThreadKeepsTheBotsAndTheOwnersCommentsInOrder(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	td, err = w.s.Inbox().Hand(ctx, inboxstore.Change{Actor: inboxOwner, ID: td.ID, Revision: td.Revision},
-		DefaultBotID, "Give it to a worker to fix the code.")
+	td, err = w.s.Inbox().HandWith(ctx, inboxstore.Change{Actor: inboxOwner, ID: td.ID, Revision: td.Revision},
+		DefaultBotID, inboxstore.HandInput{Prompt: "Give it to a worker to fix the code."})
 	require.NoError(t, err)
 
-	_, err = w.s.Inbox().Comment(ctx, inboxBot, td.ID, "Started: Run run_1 fixes it.")
+	_, err = w.s.Inbox().CommentWith(ctx, inboxBot, td.ID, "Started: Run run_1 fixes it.", inboxstore.Attached{})
 	require.NoError(t, err)
 
-	_, err = w.s.Inbox().Comment(ctx, inboxOwner, td.ID, "Keep the old button too.")
+	_, err = w.s.Inbox().CommentWith(ctx, inboxOwner, td.ID, "Keep the old button too.", inboxstore.Attached{})
 	require.NoError(t, err)
 
-	got, err := w.s.Inbox().Comment(ctx, inboxBot, td.ID, "Done: pull request #12.")
+	got, err := w.s.Inbox().CommentWith(ctx, inboxBot, td.ID, "Done: pull request #12.", inboxstore.Attached{})
 	require.NoError(t, err)
 
 	var thread []string
@@ -144,7 +144,8 @@ func TestTheThreadKeepsTheBotsAndTheOwnersCommentsInOrder(t *testing.T) {
 	other, err := w.s.PutBot(ctx, Bot{Name: "other"})
 	require.NoError(t, err)
 
-	_, err = w.s.Inbox().Comment(ctx, inboxstore.Actor{Kind: inboxstore.Bot, ID: other.ID}, td.ID, "Mine?")
+	_, err = w.s.Inbox().CommentWith(ctx, inboxstore.Actor{Kind: inboxstore.Bot, ID: other.ID},
+		td.ID, "Mine?", inboxstore.Attached{})
 	require.ErrorIs(t, err, storeerr.ErrForbidden, "a Bot comments only on its own items")
 }
 
@@ -187,16 +188,16 @@ func TestAnItemGivenToABotWakesThatBot(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, w.wakes(edited.Chat), 1, "an edit that keeps the Bot wakes it no more")
 
-	_, err = w.s.Inbox().Hand(ctx, inboxstore.Change{Actor: inboxBot, ID: mine.ID, Revision: edited.Revision},
-		DefaultBotID, "")
+	_, err = w.s.Inbox().HandWith(ctx, inboxstore.Change{Actor: inboxBot, ID: mine.ID, Revision: edited.Revision},
+		DefaultBotID, inboxstore.HandInput{})
 	require.ErrorIs(t, err, storeerr.ErrForbidden, "only the owner hands an item over")
 
 	_, err = w.s.DeleteChat(ctx, edited.Chat)
 	require.NoError(t, err)
 	assert.Empty(t, w.todo(mine.ID).Chat, "a deleted chat is no item's")
 
-	again, err := w.s.Inbox().Hand(ctx, inboxstore.Change{Actor: inboxOwner, ID: mine.ID, Revision: edited.Revision},
-		DefaultBotID, "")
+	again, err := w.s.Inbox().HandWith(ctx, inboxstore.Change{Actor: inboxOwner, ID: mine.ID, Revision: edited.Revision},
+		DefaultBotID, inboxstore.HandInput{})
 	require.NoError(t, err)
 	require.NotEmpty(t, again.Chat)
 	assert.NotEqual(t, edited.Chat, again.Chat, "the next hand-over opens a new chat")
@@ -206,7 +207,7 @@ func TestAnItemGivenToABotWakesThatBot(t *testing.T) {
 		inboxstore.Closing{DoneBy: inboxstore.Assignee{Kind: inboxstore.Me}, How: inboxstore.ClosedByHand})
 	require.NoError(t, err)
 
-	_, err = w.s.Inbox().Hand(ctx, inboxstore.Change{Actor: inboxOwner, ID: mine.ID, Revision: closed.Revision},
-		DefaultBotID, "")
+	_, err = w.s.Inbox().HandWith(ctx, inboxstore.Change{Actor: inboxOwner, ID: mine.ID, Revision: closed.Revision},
+		DefaultBotID, inboxstore.HandInput{})
 	require.ErrorIs(t, err, storeerr.ErrConflict, "a closed item is reopened before it is handed over")
 }

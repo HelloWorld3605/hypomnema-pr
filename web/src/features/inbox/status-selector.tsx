@@ -157,6 +157,7 @@ function StatusSelector<Move extends string>({
   disabled,
 }: StatusSelectorProps<Move>) {
   const [open, setOpen] = React.useState(false)
+  const listId = React.useId()
   const current = statusOf(value)
   const items = [
     { status: current, move: undefined as Move | undefined },
@@ -173,8 +174,10 @@ function StatusSelector<Move extends string>({
           <Button
             variant="secondary"
             size="xs"
+            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- searchable Popover+Command picker (circle's StatusSelector), not a native <select>
             role="combobox"
             aria-expanded={open}
+            aria-controls={listId}
             aria-label={`Status: ${current.name}`}
             title={`Status: ${current.name}`}
             data-state={value}
@@ -184,10 +187,10 @@ function StatusSelector<Move extends string>({
         <current.icon />
         <span>{current.name}</span>
       </PopoverTrigger>
-      <PopoverContent className="w-48 p-0" align="start">
+      <PopoverContent align="start">
         <Command>
           <CommandInput placeholder="Set status..." />
-          <CommandList>
+          <CommandList id={listId}>
             <CommandEmpty>No status found.</CommandEmpty>
             <CommandGroup>
               {items.map(({ status, move }) => (

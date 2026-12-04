@@ -35,6 +35,7 @@ func routineFlags(fs *flag.FlagSet) {
 	fs.String("script-file", "", "a file with the script to run at each run with no model, or - for standard input; "+
 		"with --prompt-file, a check that runs first and wakes the bot only when it finds work")
 	fs.String("script", "", "the script's file name (default: --script-file's name)")
+	fs.String("builtin-check", "", "built-in Go pre-run check key (owner only, mutually exclusive with --script-file)")
 	fs.Int("timeout", 0, "seconds a script may run (default 600)")
 	fs.String("summary", "", "what the work is, in one line")
 	fs.String("access", "", "full or read (owner only; read is for a prompt, and its check reads as its runs do)")
@@ -134,6 +135,9 @@ func routineSettings(e *env, fs *flag.FlagSet, have *openapi.Routine) (openapi.R
 			set.Timezone = &v
 		case "script":
 			set.Script = &v
+		case "builtin-check":
+			set.BuiltinCheck = &v
+			set.Script, set.ScriptText = nil, nil
 		case "timeout":
 			n := number(fs, "timeout")
 			set.TimeoutSeconds = &n

@@ -71,6 +71,9 @@ type AccountToken struct {
 	Verifying bool
 	// VerificationRetry is the deadline claimed by this request's retry, if any.
 	VerificationRetry *atomic.Int64
+	// AppealURL is Google's link to appeal an account it suspended for its terms (issue #1841), kept on the
+	// account; a call that works clears it. It is never logged.
+	AppealURL string
 }
 
 // ErrNoAccount says no account of a kind can be used now: none is logged
@@ -407,7 +410,7 @@ func (s *Server) codexCool(ctx context.Context, token AccountToken, model string
 		until = latest
 	}
 
-	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded)
+	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded, failure.Reason())
 	s.logger.WarnContext(ctx, "a model of an account rests",
 		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
 		slog.String("model", model), slog.Time("until", until), slog.String("reason", failure.Reason()))

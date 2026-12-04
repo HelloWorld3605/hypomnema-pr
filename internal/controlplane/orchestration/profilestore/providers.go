@@ -79,6 +79,59 @@ func GatewayModelName(kind, provider, model string) string {
 	return model
 }
 
+type providerRuntimeEntry struct {
+	kind         string
+	runtime      string
+	subscription bool
+}
+
+// providerRuntimes is the single mapping between an account-backed provider kind and the runtime its accounts are
+// stored under (claude, codex, antigravity, opencode_go, openrouter, qoder). Free providers such as opencode_free
+// have no accounts and are omitted.
+var providerRuntimes = []providerRuntimeEntry{
+	{kind: ProviderClaudeSubscription, runtime: "claude", subscription: true},
+	{kind: ProviderCodexSubscription, runtime: "codex", subscription: true},
+	{kind: ProviderAntigravitySubscription, runtime: "antigravity", subscription: true},
+	{kind: ProviderOpenCodeGo, runtime: "opencode_go", subscription: true},
+	{kind: ProviderQoder, runtime: "qoder", subscription: true},
+	{kind: ProviderOpenRouter, runtime: "openrouter", subscription: false},
+}
+
+// AccountRuntime returns the account runtime of a provider kind; ok is false for kinds without accounts (such as
+// opencode_free or API-key providers stored in the vault).
+func AccountRuntime(kind string) (runtime string, ok bool) {
+	for _, entry := range providerRuntimes {
+		if entry.kind == kind {
+			return entry.runtime, true
+		}
+	}
+
+	return "", false
+}
+
+// KindForAccountRuntime returns the provider kind whose accounts use runtime; ok is false for an unknown runtime.
+func KindForAccountRuntime(runtime string) (kind string, ok bool) {
+	for _, entry := range providerRuntimes {
+		if entry.runtime == runtime {
+			return entry.kind, true
+		}
+	}
+
+	return "", false
+}
+
+// SubscriptionRuntime returns the account runtime of a subscription provider kind (excluding API-key providers such
+// as openrouter); ok is false for a kind that is not a subscription.
+func SubscriptionRuntime(kind string) (runtime string, ok bool) {
+	for _, entry := range providerRuntimes {
+		if entry.kind == kind && entry.subscription {
+			return entry.runtime, true
+		}
+	}
+
+	return "", false
+}
+
 // PiProvider is the default provider of pi's models.json (clientcli pi-models): every model the gateway serves, each
 // under its gateway name with the wire of its subscription (issue #549).
 const PiProvider = "hypomnema"

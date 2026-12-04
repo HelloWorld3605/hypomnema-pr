@@ -3,6 +3,7 @@ package modelgateway
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"strings"
@@ -95,7 +96,13 @@ func (s *Service) DecisionCounts(
 		return out, nil
 	}
 
-	q := s.read()
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("reading the decision counts: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	q := store.New(tx)
 	month := monthStart(now)
 	day := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
 

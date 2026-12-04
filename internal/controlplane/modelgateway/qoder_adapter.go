@@ -230,7 +230,7 @@ func (s *Server) qoderCool(ctx context.Context, token AccountToken, model string
 	switch {
 	case r.Busy:
 		until := s.svc.clock.Now().Add(r.RetryAfter)
-		s.accountState.rest(token.AccountID, model, until, CoolingOverloaded)
+		s.accountState.rest(token.AccountID, model, until, CoolingOverloaded, r.Message)
 		s.logger.WarnContext(ctx, "a Qoder model rests on an account while Qoder queues it",
 			slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
 			slog.String("model", model), slog.Time("until", until), slog.String("code", string(CoolingOverloaded)))
