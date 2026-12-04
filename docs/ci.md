@@ -16,14 +16,19 @@ A failed or cancelled job makes the gate fail.
 | Web build | One production frontend build. The build also typechecks the web client. The cache uses the tracked web tree, Node version and runner platform. The job shares `web/dist` as a run artifact. |
 | Web e2e | Eight Playwright shards share the desktop, phone and server projects at test-level granularity. Each starts Vite preview and the Go control plane using the shared web build. |
 
-Race shards restore their own Go build caches and populate them on main. The
-Playwright jobs restore the pnpm store, the headless Chromium cache, and the Go
-module/build cache (keyed on `go.mod` and `go.sum`), and run `go mod download`
-before Playwright so shards never download Go modules inside Playwright's web
-server (#1459). The setup-web action installs the pinned pnpm release binary
-directly from GitHub Releases, checks that `pnpm --version` matches
-web/package.json's `packageManager`, and fails with that cause when it does not
-(#1773). When a failed shard outlives the web artifact, rerun all jobs to
+All Go jobs (`Static`, `Unit`, `Race`, `Web e2e`) share one `~/go/pkg/mod` cache
+(populated by `Static` on `main` via `.github/actions/setup-go`) and keep
+per-job `~/.cache/go-build` caches scoped by exact Go version (issue #2003).
+`Static` installs the prebuilt `golangci-lint` binary at the exact version
+pinned in `tools/ci/go.mod` and caches `~/.cache/golangci-lint` on `main`, while
+local `make lint` continues to run `go tool`. Main pushes seed caches by exact
+key; PRs restore with prefix fallback without writing caches. The Playwright
+jobs also restore the pnpm store and the headless Chromium cache, and run
+`go mod download` before Playwright so shards never download Go modules inside
+Playwright's web server (#1459). The setup-web action installs the pinned pnpm
+release binary directly from GitHub Releases, checks that `pnpm --version`
+matches web/package.json's `packageManager`, and fails with that cause when it
+does not (#1773). When a failed shard outlives the web artifact, rerun all jobs to
 rebuild the artifact.
 
 To rehearse the main checks against a CI branch, use

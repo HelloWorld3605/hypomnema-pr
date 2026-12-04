@@ -70,6 +70,8 @@ type Service struct {
 	mask *secretmask.Masker
 	// destroyUnusedMaskVersions removes vault envelopes after the output records that kept them are gone.
 	destroyUnusedMaskVersions func(context.Context, *sql.Tx, int64) error
+	// checkpointRPC asks connected nodes to diff or restore hidden worktree checkpoints (issue #1980).
+	checkpointRPC CheckpointRPC
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,

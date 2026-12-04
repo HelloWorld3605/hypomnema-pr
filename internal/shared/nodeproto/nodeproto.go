@@ -32,6 +32,9 @@ const (
 	// PathFiles is where a node posts the answer to a files_request, with the
 	// request's id as ?request= (issue #255).
 	PathFiles = "/node/v1/files"
+	// PathCheckpoint is where a node posts the answer to a checkpoint_request, with
+	// the request's id as ?request= (issue #1980).
+	PathCheckpoint = "/node/v1/checkpoint"
 	// PathDevice is where a node posts the answer to a device_call, with the
 	// call's id as ?request= (issue #417), and the WebSocket it opens for a view
 	// of its phone, with the stream it was given as ?stream= (step 3).
@@ -91,6 +94,13 @@ const FilesAnswerWithin = workspacefs.GitTimeout + 5*time.Second
 
 // MaxFilesAnswerBytes bounds a node's answer: a file read whole, as JSON.
 const MaxFilesAnswerBytes = 4*workspacefs.MaxRead + 1<<20
+
+// CheckpointAnswerWithin is how long the control plane waits for a node's answer
+// to a checkpoint diff or restore RPC (issue #1980).
+const CheckpointAnswerWithin = 35 * time.Second
+
+// MaxCheckpointAnswerBytes bounds a node's answer to a checkpoint RPC: a capped diff patch as JSON.
+const MaxCheckpointAnswerBytes = 2 << 20
 
 // An agent's command on a node (issue #543): how long one may run, and how
 // long a background process's output is waited for at most (Nezha's
@@ -159,6 +169,9 @@ const (
 	TypeTerminalOpen Type = "terminal_open"
 	// TypeFilesRequest asks the node about a worktree; it answers on PathFiles.
 	TypeFilesRequest Type = "files_request"
+	// TypeCheckpointRequest asks the node to diff or restore hidden Git checkpoints in a worktree (issue #1980);
+	// it answers on PathCheckpoint, as it answers a files_request.
+	TypeCheckpointRequest Type = "checkpoint_request"
 	// TypeDeviceStart and TypeDeviceStop ask the node to start or stop the
 	// phone it holds (issue #417). They carry nothing and are not answered:
 	// the node says the phone's state at hello and in its heartbeats, at once
@@ -590,6 +603,66 @@ type FilesRequest struct {
 	Request   workspacefs.Request `json:"request"`
 }
 
+// Checkpoint is hidden Git snapshot metadata captured on a node for a Dispatch turn (issue #1980).
+type Checkpoint struct {
+	Phase     string `json:"phase"`
+	Ref       string `json:"ref"`
+	CommitOID string `json:"commit_oid"`
+	HeadOID   string `json:"head_oid,omitempty"`
+}
+
+// Actions for CheckpointRequest.
+const (
+	CheckpointActionDiff    = "diff"
+	CheckpointActionRestore = "restore"
+)
+
+// Error codes returned in CheckpointResult.Error.
+const (
+	CheckpointErrNotFound    = "not_found"
+	CheckpointErrInvalidPath = "invalid_path"
+	CheckpointErrGone        = "gone"
+	CheckpointErrFailed      = "failed"
+)
+
+// CheckpointFile summarizes one changed path in a checkpoint diff.
+type CheckpointFile struct {
+	Path      string `json:"path"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Binary    bool   `json:"binary,omitempty"`
+}
+
+// CheckpointRequest asks a node to diff two hidden checkpoint refs or restore a worktree to one (issue #1980).
+// The answer is a CheckpointResult, posted to PathCheckpoint.
+type CheckpointRequest struct {
+	RequestID    string `json:"request_id"`
+	Worktree     string `json:"worktree"`
+	Action       string `json:"action"`
+	FromRef      string `json:"from_ref,omitempty"`
+	ToRef        string `json:"to_ref,omitempty"`
+	MaxBytes     int    `json:"max_bytes,omitempty"`
+	TargetRef    string `json:"target_ref,omitempty"`
+	PreRewindRef string `json:"pre_rewind_ref,omitempty"`
+}
+
+// CheckpointError describes why a CheckpointRequest failed on the node.
+type CheckpointError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// CheckpointResult is the node's answer to a CheckpointRequest, posted to PathCheckpoint.
+type CheckpointResult struct {
+	Patch           string           `json:"patch,omitempty"`
+	Truncated       bool             `json:"truncated,omitempty"`
+	Files           []CheckpointFile `json:"files,omitempty"`
+	TargetCommitOID string           `json:"target_commit_oid,omitempty"`
+	PreRewindRef    string           `json:"pre_rewind_ref,omitempty"`
+	PreRewindOID    string           `json:"pre_rewind_oid,omitempty"`
+	Error           *CheckpointError `json:"error,omitempty"`
+}
+
 // DeviceCall is one call of a phone tool (internal/shared/devicetool) for an
 // agent. Agent names the agent as the control plane knows it ("d-<dispatch>"),
 // so that the node keeps each agent's last screen apart; it is no credential.
@@ -1008,13 +1081,20 @@ const (
 // stop that was not confirmed in time, whatever the node's hello said, and hashes no payload into its receipt, so a
 // repeat with or without it is the same call; a control plane that does not read it ignores it.
 type Exited struct {
-	Confirmed bool `json:"confirmed,omitempty"`
+	Confirmed  bool        `json:"confirmed,omitempty"`
+	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+}
+
+// Stopped is the optional payload of a stopped report (earlier nodes send none).
+type Stopped struct {
+	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
 }
 
 // Started is the payload of a started report.
 type Started struct {
-	ProcessRef    string `json:"process_ref"`
-	CLISessionRef string `json:"cli_session_ref"`
+	ProcessRef    string      `json:"process_ref"`
+	CLISessionRef string      `json:"cli_session_ref"`
+	Checkpoint    *Checkpoint `json:"checkpoint,omitempty"`
 }
 
 // Effect is the payload of an effect report.
@@ -1203,6 +1283,8 @@ type Finished struct {
 	// terms of service says auth, as the gateway parks the account for the same words (#1867, #1862). Empty is
 	// rate_limit.
 	CoolingCode string `json:"cooling_code,omitempty"`
+	// Checkpoint is the post-turn hidden Git snapshot captured after the worker settled (issue #1980).
+	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
 }
 
 // Reattach is the payload of a reattach report.

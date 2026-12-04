@@ -90,7 +90,7 @@ func TestOnlyARefusalForGoodFailsTheAsk(t *testing.T) {
 	out, err := d.openOut(ctx)
 	require.NoError(t, err)
 	worker := d.worker(offer.DispatchID)
-	require.NoError(t, worker.Started(ctx, "shim:42", "ses_1"))
+	require.NoError(t, worker.Started(ctx, "shim:42", "ses_1", nil))
 	sent := func() []string {
 		var ids []string
 		for len(out) > 0 {

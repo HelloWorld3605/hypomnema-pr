@@ -124,6 +124,7 @@ func (m Maker) clean(
 	if err := diskguard.MakeTreeWritable(ctx, path, m.Root, allowed); err != nil {
 		return err
 	}
+	taskID := worktreeTaskID(ctx, gitPath, path)
 	lock, err := m.lockMirror(ctx, mirror)
 	if err != nil {
 		return err
@@ -140,7 +141,22 @@ func (m Maker) clean(
 	if output, err := remove.CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree remove: %w: %s", err, output)
 	}
+	// Prune hidden turn checkpoints for this Task now that its worktree is gone (issue #1980).
+	// From t3code (apps/server/src/vcs/GitVcsDriver.ts:2840-2856).
+	if err := deleteTaskCheckpointRefsInRepo(ctx, gitPath, mirror, taskID); err != nil {
+		return err
+	}
 	return nil
+}
+
+func worktreeTaskID(ctx context.Context, gitPath, path string) string {
+	out, err := runCheckpointGitBin(ctx, gitPath, path, nil, "symbolic-ref", "--short", "-q", "HEAD")
+	if err == nil {
+		if id, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "hyp/"); ok && id != "" {
+			return id
+		}
+	}
+	return filepath.Base(path)
 }
 
 func cleanStatus(ctx context.Context, gitPath, path string) error {

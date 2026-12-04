@@ -226,6 +226,9 @@ type NodeCall struct {
 	// of PR #1709). It is not part of the call's payload: a receipt matches with or without it, as a control plane
 	// that does not read it hashes none.
 	ConfirmsExits bool
+	// Checkpoint is optional hidden Git snapshot metadata captured by the node at turn start/end (issue #1980).
+	// Like ConfirmsExits, it is excluded from receipt payload hashing so retries stay backwards-compatible.
+	Checkpoint *ReportedCheckpoint
 }
 
 // Outcome is a worker's final report: success when Class is FailureNone.

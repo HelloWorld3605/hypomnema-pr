@@ -62,7 +62,7 @@ func (w *world) startedWorker() (*fakeRunner, func() error, daemon.Reporter, orc
 	task := w.task()
 
 	worker := r.worker(w.t)
-	require.NoError(w.t, worker.Started(w.t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(w.t, worker.Started(w.t.Context(), "pid:42@1", "sess_1", nil))
 	require.Eventually(w.t, func() bool {
 		return w.dispatch(worker.ID()).Status == orchestration.DispatchRunning
 	}, wait, 5*time.Millisecond, "the worker's start is recorded")
@@ -170,7 +170,7 @@ func TestAnUnconfirmedStopIsAskedAgainAndNeverReleased(t *testing.T) {
 		assert.Empty(t, second.snapshot().released, "the worker is never released")
 		assert.Equal(t, orchestration.DispatchStopUnknown, w.dispatch(worker.ID()).Status)
 
-		require.NoError(t, second.worker(t).Stopped(t.Context()))
+		require.NoError(t, second.worker(t).Stopped(t.Context(), nil))
 		w.eventually(task.ID, orchestration.TaskCanceled)
 	})
 
@@ -206,7 +206,7 @@ func TestAnUnconfirmedStopIsAskedAgainAndNeverReleased(t *testing.T) {
 		assert.Equal(t, orchestration.DispatchStopUnknown, w.dispatch(worker.ID()).Status)
 		assert.Equal(t, 1, w.heldEpoch(worker.ID()))
 
-		require.NoError(t, worker.Stopped(t.Context()))
+		require.NoError(t, worker.Stopped(t.Context(), nil))
 		w.eventually(task.ID, orchestration.TaskCanceled)
 	})
 }
@@ -253,7 +253,7 @@ func TestALoopGuardStopThatWasNotConfirmedKeepsItsReason(t *testing.T) {
 	require.Eventually(t, func() bool { return len(second.snapshot().stops) > 0 }, wait, 5*time.Millisecond)
 	assert.Empty(t, second.snapshot().released)
 
-	require.NoError(t, second.worker(t).Stopped(t.Context()))
+	require.NoError(t, second.worker(t).Stopped(t.Context(), nil))
 	w.eventually(task.ID, orchestration.TaskReady)
 
 	ended := w.dispatch(d.ID)
