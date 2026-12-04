@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -51,6 +52,7 @@ type refusedWorld struct {
 	account orchestration.Account
 	mux     *http.ServeMux
 	key     string
+	logs    *lockedBuffer
 	// refreshes counts the calls to the token endpoint.
 	refreshes atomic.Int32
 }
@@ -68,7 +70,9 @@ func newRefusedWorld(
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	clock, logger := platform.SystemClock{}, slog.New(slog.DiscardHandler)
+	logs := &lockedBuffer{}
+	clock := platform.SystemClock{}
+	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	var nextID atomic.Int64
 
@@ -77,7 +81,7 @@ func newRefusedWorld(
 	keyring, err := vault.ParseKeyring(keygen(t, "test"), "test")
 	require.NoError(t, err)
 
-	w := &refusedWorld{secrets: vault.New(db, clock, newID, keyring, nil)}
+	w := &refusedWorld{secrets: vault.New(db, clock, newID, keyring, nil), logs: logs}
 
 	w.account, err = orch.SaveAccountLogin(ctx,
 		orchestration.AccountLogin{Runtime: "claude", ExternalID: "org-fake", Label: "a@example.com"},
@@ -154,6 +158,28 @@ func (w *refusedWorld) off(t *testing.T) subscription.Account {
 	return a
 }
 
+// logEvents returns every structured log record with the given event name.
+func (w *refusedWorld) logEvents(t *testing.T, event string) []map[string]any {
+	t.Helper()
+
+	var matched []map[string]any
+
+	for line := range strings.SplitSeq(strings.TrimSpace(w.logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+
+		var rec map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &rec), line)
+
+		if rec["event"] == event {
+			matched = append(matched, rec)
+		}
+	}
+
+	return matched
+}
+
 // Scenario: Anthropic refuses a Claude account's token as revoked, and the gateway refreshes it through the real
 // refresh. Only a refresh refused with a dead grant, or the fresh token refused as revoked too, takes the account off
 // for good; a refresh refused for its scope, or for an account on hold, says nothing of a ban and the account stays in
@@ -198,11 +224,16 @@ func TestARevokedClaudeTokenIsOffOnlyWhenItsGrantIsDead(t *testing.T) {
 			assert.Equal(t, tc.wantRefreshes, w.refreshes.Load())
 
 			a := w.off(t)
+			events := w.logEvents(t, "modelgateway.account_off")
+
 			if tc.off {
 				assert.Equal(t, orchestration.AccountDisabled, a.Status)
 				assert.Equal(t, orchestration.OffAccountRefused, a.OffCode)
 				assert.Contains(t, a.OffReason, "OAuth access token has been revoked")
 				assert.NotNil(t, a.OffAt)
+				require.Len(t, events, 1)
+				assert.Equal(t, "WARN", events[0]["level"])
+				assert.Equal(t, w.account.ID, events[0]["account_id"])
 
 				return
 			}
@@ -210,6 +241,7 @@ func TestARevokedClaudeTokenIsOffOnlyWhenItsGrantIsDead(t *testing.T) {
 			assert.Equal(t, orchestration.AccountActive, a.Status, "the account stays in use")
 			assert.Empty(t, a.OffCode)
 			assert.Nil(t, a.OffAt)
+			assert.Empty(t, events)
 		})
 	}
 }
@@ -245,6 +277,7 @@ func TestALate401DoesNotTakeOffAnAccountSignedInAgain(t *testing.T) {
 	assert.Equal(t, orchestration.AccountActive, a.Status, "the new sign-in stays in use")
 	assert.Empty(t, a.OffCode)
 	assert.Nil(t, a.OffAt)
+	assert.Empty(t, w.logEvents(t, "modelgateway.account_off"), "a late 401 that updates no rows logs no account_off")
 }
 
 // Scenario: a Claude account added with a setup token (`accounts add claude --token`), which cannot be refreshed.
@@ -279,10 +312,15 @@ func TestARevokedSetupTokenIsOffForGood(t *testing.T) {
 			assert.Zero(t, w.refreshes.Load(), "a setup token is never refreshed")
 
 			a := w.off(t)
+			events := w.logEvents(t, "modelgateway.account_off")
+
 			if tc.off {
 				assert.Equal(t, orchestration.AccountDisabled, a.Status)
 				assert.Equal(t, orchestration.OffAccountRefused, a.OffCode)
 				assert.NotNil(t, a.OffAt)
+				require.Len(t, events, 1)
+				assert.Equal(t, "WARN", events[0]["level"])
+				assert.Equal(t, w.account.ID, events[0]["account_id"])
 
 				return
 			}
@@ -290,6 +328,7 @@ func TestARevokedSetupTokenIsOffForGood(t *testing.T) {
 			assert.Equal(t, orchestration.AccountActive, a.Status)
 			assert.Empty(t, a.OffCode)
 			assert.NotNil(t, a.CoolingUntil, "it rests as before")
+			assert.Empty(t, events)
 		})
 	}
 }
