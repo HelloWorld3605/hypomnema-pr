@@ -475,6 +475,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	defer relayProxy.Close(ctx) //nolint:errcheck // Closing at shutdown.
 	egressResolver := gatewayegress.New(svc, nodes, egressProviderOf(svc), platform.SystemClock{}, cfg.EgressIPURL)
 	subscriptions.WithEgress(egressAccountDialer{resolver: egressResolver})
+	// Antigravity's turns and quota through agy on the nodes (issue #1867), while its provider's mode is agy.
+	agy := agyNodes{svc: svc, nodes: nodes}
+	subscriptions.WithAgyUsage(agyUsage{agyNodes: agy, subs: subscriptions, providerOf: egressProviderOf(svc),
+		logger: logger})
 	// One API for every agent's tools: a worker with its Dispatch's key, the coordinator with its token.
 	agents := agentapi.New(svc, func(ctx context.Context, id, label string) (agentapi.Token, error) {
 		token, err := integrations.Token(ctx, id, label)
@@ -682,6 +686,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Speech:             voice,
 		Egress:             egressResolver,
 		EgressRelayProxy:   relayProxy.URL,
+		Agy:                agy,
 	})
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the

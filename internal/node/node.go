@@ -23,6 +23,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/acp"
 	"github.com/kl3inIT/hypomnema/internal/node/agentcli"
+	"github.com/kl3inIT/hypomnema/internal/node/agy"
 	"github.com/kl3inIT/hypomnema/internal/node/claude"
 	"github.com/kl3inIT/hypomnema/internal/node/codex"
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
@@ -322,6 +323,36 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		},
 	}
 
+	// The model gateway's Antigravity turns, with the official agy (issue #1867): the node's own copy, else the one on
+	// its PATH. Each account has a home of its own under the node's.
+	agyTurns := agy.NewService(filepath.Join(home, "agy"), func() (string, error) {
+		if path, managed := agentcli.Current(home, "agy"); managed {
+			if path == "" {
+				return "", errors.New("the node's own agy is not whole")
+			}
+
+			return path, nil
+		}
+
+		return exec.LookPath("agy")
+	}, logger)
+	defer agyTurns.Close()
+
+	go func() {
+		// A worker idle past its time ends even when no turn comes to sweep the pool.
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				agyTurns.Sweep()
+			}
+		}
+	}()
+
 	userHome, _ := os.UserHomeDir()
 	caches := diskguard.Caches{
 		Policy: cfg.Disk, WorktreeRoot: cfg.WorktreeRoot, NodeHome: home, UserHome: userHome,
@@ -362,7 +393,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 
 			return found
 		},
-		Terminal: terminals, Commands: commands,
+		Terminal: terminals, Commands: commands, Agy: agyTurns,
 		Device: cfg.Device, KVM: CanUseKVM, Phone: phoneSays, WatchPhone: watchPhone, Takes: takes,
 		TempIsolation: isolation.Hello(),
 		MemoryLimit:   memory.Hello(), WorkerMemoryMax: ceiling.Apply, BootID: boot,

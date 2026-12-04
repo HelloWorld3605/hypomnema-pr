@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,10 +37,43 @@ type qoderAccounts struct {
 func (a *qoderAccounts) Token(ctx context.Context, runtime, session string, skip ...string) (
 	modelgateway.AccountToken, error,
 ) {
-	token, err := a.accounts.Token(ctx, runtime, session, skip...)
+	a.mu.Lock()
+	refused := slices.Clone(a.refused)
+	a.mu.Unlock()
+
+	token, err := a.accounts.Token(ctx, runtime, session, append(slices.Clone(skip), refused...)...)
 	token.AccessToken = a.pat
 
 	return token, err
+}
+
+func (a *qoderAccounts) FirstFree(
+	ctx context.Context, _ string, modelReset func(string) modelgateway.Rest,
+) (modelgateway.Rest, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	ids := a.ids
+	if len(ids) == 0 {
+		ids = []string{"acc_1"}
+	}
+	var first modelgateway.Rest
+	for _, id := range ids {
+		if slices.Contains(a.refused, id) {
+			continue
+		}
+		rest := modelgateway.Rest{Until: a.cooled[id], Code: a.codes[id], Reason: a.reasons[id]}
+		if modelReset != nil && modelReset(id).Until.After(rest.Until) {
+			rest = modelReset(id)
+		}
+		if !rest.Until.After(time.Now()) || a.keepCooling || a.none {
+			return modelgateway.Rest{}, nil
+		}
+		if first.Until.IsZero() || rest.Until.Before(first.Until) {
+			first = rest
+		}
+	}
+	return first, nil
 }
 
 func (a *qoderAccounts) MarkTokenRefused(_ context.Context, token modelgateway.AccountToken) error {
@@ -343,7 +378,7 @@ func TestQoderRefusalsRestTheAccountAsTheyCallFor(t *testing.T) {
 		g := newQoderGateway(t, stand, subs)
 
 		status, _, body := g.call(t, g.key, fmt.Sprintf(askQoder, false))
-		assert.Equal(t, http.StatusTooManyRequests, status, body, "the gateway's own 429 (#1794)")
+		assert.Equal(t, http.StatusUnauthorized, status, body)
 		assert.Equal(t, []string{"acc_1"}, subs.refused)
 		assert.Equal(t, modelgateway.CoolingAuth, subs.lastCode())
 		assert.NotContains(t, body, "pt-revoked", "Qoder said the PAT back; it goes no further")

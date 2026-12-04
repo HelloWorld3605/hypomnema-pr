@@ -308,7 +308,7 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		return
 	}
 
-	if resp := s.coolingResponse(ctx, r.URL.Path, cooling, record); resp != nil {
+	if resp := s.coolingResponse(ctx, r.URL.Path, cooling, record, len(call.raw)); resp != nil {
 		relayCooling(w, resp)
 		_ = resp.Body.Close()
 		return

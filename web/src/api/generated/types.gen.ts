@@ -1655,7 +1655,7 @@ export type AgentClis = {
 };
 
 export type AgentCli = {
-  name: 'claude' | 'codex' | 'omp' | 'opencode';
+  name: 'claude' | 'codex' | 'omp' | 'opencode' | 'agy';
   /**
    * The version the owner fixed; absent for Automatic, the latest release.
    */
@@ -3686,6 +3686,14 @@ export type GatewayEgressProvider = {
    * Whether the provider's subscription accounts leave through the pool.
    */
   enabled: boolean;
+  /**
+   * For an Antigravity provider: agy, its turns run by the official agy CLI on the pool's nodes (the default), or direct, the control plane's Cloud Code call (issue #1867). Absent for any other provider.
+   */
+  antigravity_mode?: 'agy' | 'direct';
+};
+
+export type GatewayAntigravityModeChoice = {
+  mode: 'agy' | 'direct';
 };
 
 export type GatewayEgressNode = {
@@ -11222,6 +11230,24 @@ export type SetGatewayEgressProviderResponses = {
 };
 
 export type SetGatewayEgressProviderResponse = SetGatewayEgressProviderResponses[keyof SetGatewayEgressProviderResponses];
+
+export type SetGatewayAntigravityModeData = {
+  body: GatewayAntigravityModeChoice;
+  path: {
+    provider: string;
+  };
+  query?: never;
+  url: '/gateway/egress/providers/{provider}/antigravity-mode';
+};
+
+export type SetGatewayAntigravityModeResponses = {
+  /**
+   * The pool after the change, with each Antigravity provider's mode.
+   */
+  200: GatewayEgress;
+};
+
+export type SetGatewayAntigravityModeResponse = SetGatewayAntigravityModeResponses[keyof SetGatewayAntigravityModeResponses];
 
 export type SetGatewayEgressNodeData = {
   body: GatewayEgressSwitch;

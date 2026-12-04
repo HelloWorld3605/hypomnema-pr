@@ -92,6 +92,19 @@ func (q *Queries) GetAccountEgress(ctx context.Context, id string) (GetAccountEg
 	return i, err
 }
 
+const getAntigravityMode = `-- name: GetAntigravityMode :one
+
+SELECT mode FROM gateway_antigravity_modes WHERE provider = ?1
+`
+
+// Antigravity through agy on nodes (issue #1867): one mode per Antigravity provider, agy when it has no row.
+func (q *Queries) GetAntigravityMode(ctx context.Context, provider string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getAntigravityMode, provider)
+	var mode string
+	err := row.Scan(&mode)
+	return mode, err
+}
+
 const getEgressProvider = `-- name: GetEgressProvider :one
 
 SELECT enabled FROM gateway_egress_providers WHERE provider = ?1
@@ -251,6 +264,38 @@ func (q *Queries) ListAllAccountEgress(ctx context.Context) ([]ListAllAccountEgr
 			&i.NodeID,
 			&i.Pinned,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAntigravityModes = `-- name: ListAntigravityModes :many
+SELECT provider, mode FROM gateway_antigravity_modes ORDER BY provider
+`
+
+type ListAntigravityModesRow struct {
+	Provider string
+	Mode     string
+}
+
+func (q *Queries) ListAntigravityModes(ctx context.Context) ([]ListAntigravityModesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAntigravityModes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAntigravityModesRow{}
+	for rows.Next() {
+		var i ListAntigravityModesRow
+		if err := rows.Scan(&i.Provider, &i.Mode); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -425,6 +470,23 @@ type SetNodeEgressParams struct {
 
 func (q *Queries) SetNodeEgress(ctx context.Context, arg SetNodeEgressParams) error {
 	_, err := q.db.ExecContext(ctx, setNodeEgress, arg.ID, arg.Egress, arg.Now)
+	return err
+}
+
+const upsertAntigravityMode = `-- name: UpsertAntigravityMode :exec
+INSERT INTO gateway_antigravity_modes (provider, mode, updated_at)
+VALUES (?1, ?2, ?3)
+ON CONFLICT (provider) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at
+`
+
+type UpsertAntigravityModeParams struct {
+	Provider string
+	Mode     string
+	Now      int64
+}
+
+func (q *Queries) UpsertAntigravityMode(ctx context.Context, arg UpsertAntigravityModeParams) error {
+	_, err := q.db.ExecContext(ctx, upsertAntigravityMode, arg.Provider, arg.Mode, arg.Now)
 	return err
 }
 

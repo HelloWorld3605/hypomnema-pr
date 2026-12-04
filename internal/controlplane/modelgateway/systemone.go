@@ -11,7 +11,6 @@ import (
 	"maps"
 	"math"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -373,7 +372,7 @@ func (s *Server) decide(
 		record.Attempts++
 		noteServed(ctx, "")
 
-		resp, err := s.decideUnder(ctx, target, raw) //nolint:bodyclose // Answered or drained below.
+		resp, resting, err := s.decideUnder(ctx, target, raw) //nolint:bodyclose // Answered or drained below.
 		try := &decisionTry{target: target, account: servedBy.id, resp: resp, err: err}
 
 		if last != nil && last != refused && last.resp != nil {
@@ -394,7 +393,9 @@ func (s *Server) decide(
 		// Why the request moved on to the next model (issue #1335, row 6).
 		record.CoolingCode = code
 
-		if resp != nil {
+		// Keep only an upstream's own refusal; the gateway's own rest answer must not hide a later model's missing
+		// account (issue #1717).
+		if resp != nil && !resting {
 			if refused != nil {
 				drain(refused.resp)
 			}
@@ -541,26 +542,31 @@ func (s *Server) decisionInvalid(w http.ResponseWriter, r *http.Request, err err
 }
 
 // decideUnder asks one decision model under its provider's accounts in turn (tryAccounts): a key refused, limited or
-// out of credit rests and the next key is asked; the answer, or the last refusal, is returned.
-func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []byte) (*http.Response, error) {
+// out of credit rests and the next key is asked; the answer, or the last refusal, is returned. resting is true when
+// resp is the gateway's own model_resting answer rather than an upstream refusal.
+func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []byte) (*http.Response, bool, error) {
 	if target.p.keyless {
 		return s.decideKeyless(ctx, target, raw)
 	}
 
 	if s.accounts == nil {
-		return nil, fmt.Errorf("%w: %s has no accounts", ErrNoAccount, target.p.name)
+		return nil, false, fmt.Errorf("%w: %s has no accounts", ErrNoAccount, target.p.name)
 	}
 
 	body, err := withModel(raw, target.upstream, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	free := strings.HasSuffix(target.upstream, freeModelSuffix)
 
+	var restingResp *http.Response
+
 	attempt := func(token AccountToken) (*http.Response, error) {
 		if free {
 			if resting := s.decisionModelResting(target, token); resting != nil {
+				restingResp = resting
+
 				return resting, nil
 			}
 		}
@@ -571,7 +577,7 @@ func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []b
 		}
 
 		if resp.StatusCode != http.StatusOK {
-			return s.decisionRefused(ctx, target, token, resp, free), nil
+			return s.decisionRefused(ctx, target, token, resp, free)
 		}
 
 		answer, refused, err := readDecisionAnswer(resp, target.p.name)
@@ -584,7 +590,7 @@ func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []b
 				StatusCode: refused, Header: resp.Header.Clone(), Body: io.NopCloser(bytes.NewReader(answer)),
 			}
 
-			return s.decisionRefused(ctx, target, token, carried, free), nil
+			return s.decisionRefused(ctx, target, token, carried, free)
 		}
 
 		s.accountState.served(token.AccountID)
@@ -593,7 +599,9 @@ func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []b
 		return resp, nil
 	}
 
-	return s.tryAccounts(ctx, target.p.runtime, forModel{}, "", nil, attempt, nil)
+	resp, err := s.tryAccounts(ctx, target.p.runtime, forModel{}, "", nil, attempt, nil)
+
+	return resp, resp != nil && resp == restingResp, err
 }
 
 // decideKeyless asks OpenCode's free Jev (decision 8a of issue #1216), with no account: on OpenCode's
@@ -601,7 +609,7 @@ func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []b
 // through #1706's Bun relay or its CLI contract, which only its chat needs (the design's live check: 200 so). A
 // refusal is passed on as #1706's free chat passes one on, and a free-tier refusal rests the model, there being no
 // account to rest (openCodeFreeRefused); while it rests it is passed over as a model whose accounts all rest.
-func (s *Server) decideKeyless(ctx context.Context, target decisionTarget, raw []byte) (*http.Response, error) {
+func (s *Server) decideKeyless(ctx context.Context, target decisionTarget, raw []byte) (*http.Response, bool, error) {
 	now := s.svc.clock.Now()
 	if rest := s.freeRests.of(target.upstream, now); !rest.Until.IsZero() {
 		// The model rests, not an account, there being none: said as a resting model is, with why and until when
@@ -609,18 +617,18 @@ func (s *Server) decideKeyless(ctx context.Context, target decisionTarget, raw [
 		resting := openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
 			fmt.Sprintf("model %s rests after %s refused it", target.upstream, target.p.name), rest.Until.Sub(now))
 
-		return withCoolingCode(resting, rest.Code), nil
+		return withCoolingCode(resting, rest.Code), true, nil
 	}
 
 	body, err := withModel(raw, target.upstream, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.freeDecisionURL+systemOnePath,
 		bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("building the decision to %s: %w", target.p.name, err)
+		return nil, false, fmt.Errorf("building the decision to %s: %w", target.p.name, err)
 	}
 
 	req.Header.Set("Authorization", "Bearer public")
@@ -630,16 +638,25 @@ func (s *Server) decideKeyless(ctx context.Context, target decisionTarget, raw [
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("calling %s: %w", target.p.name, err)
+		return nil, false, fmt.Errorf("calling %s: %w", target.p.name, err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return s.openCodeFreeRefused(ctx, target.upstream, resp), nil
+		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
+		_ = resp.Body.Close()
+
+		if readErr != nil && ctx.Err() != nil {
+			return nil, false, fmt.Errorf("reading %s refusal: %w", target.p.name, readErr)
+		}
+
+		resp.Body = io.NopCloser(bytes.NewReader(errBody))
+
+		return s.openCodeFreeRefused(ctx, target.upstream, resp), false, nil
 	}
 
 	answer, refused, err := readDecisionAnswer(resp, target.p.name)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	if refused != 0 {
@@ -647,12 +664,12 @@ func (s *Server) decideKeyless(ctx context.Context, target decisionTarget, raw [
 			StatusCode: refused, Header: resp.Header.Clone(), Body: io.NopCloser(bytes.NewReader(answer)),
 		}
 
-		return s.openCodeFreeRefused(ctx, target.upstream, carried), nil
+		return s.openCodeFreeRefused(ctx, target.upstream, carried), false, nil
 	}
 
 	resp.Body = io.NopCloser(bytes.NewReader(answer))
 
-	return resp, nil
+	return resp, false, nil
 }
 
 // postDecision sends a decision to the provider under a key, with the gateway's own name (owner, 2026-11-20: it
@@ -703,9 +720,14 @@ func (s *Server) decisionModelResting(target decisionTarget, token AccountToken)
 // key, as every built-in provider's account rests (cool); a refusal of the request itself rests nothing.
 func (s *Server) decisionRefused(
 	ctx context.Context, target decisionTarget, token AccountToken, resp *http.Response, free bool,
-) *http.Response {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
+) (*http.Response, error) {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 	_ = resp.Body.Close()
+
+	if err != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("reading %s refusal: %w", target.p.name, err)
+	}
+
 	body = withoutKey(body, token.AccessToken)
 
 	now := s.svc.clock.Now()
@@ -732,7 +754,7 @@ func (s *Server) decisionRefused(
 		out.Header.Set("Retry-After", retry)
 	}
 
-	return out
+	return out, nil
 }
 
 // withoutKey is a refusal's body with the key it was asked with taken out, wherever the provider echoed it, before it
@@ -775,11 +797,52 @@ const redactedKey = "[redacted]"
 func keyOutOfText(text, key string) string {
 	text = strings.ReplaceAll(text, key, redactedKey)
 
-	if decoded, err := url.PathUnescape(text); err == nil && strings.Contains(decoded, key) {
+	if decoded := unescapePercent(text); strings.Contains(decoded, key) {
 		text = strings.ReplaceAll(decoded, key, redactedKey)
 	}
 
 	return text
+}
+
+// unescapePercent decodes every valid %XX escape in text and leaves any stray % as written, so a literal % (such as
+// "100%") never stops a URL-escaped key elsewhere in the same string from being found (issue #1717).
+func unescapePercent(text string) string {
+	if !strings.ContainsRune(text, '%') {
+		return text
+	}
+
+	var out strings.Builder
+	out.Grow(len(text))
+
+	for i := 0; i < len(text); i++ {
+		if text[i] == '%' && i+2 < len(text) {
+			if hi, ok := fromHex(text[i+1]); ok {
+				if lo, ok := fromHex(text[i+2]); ok {
+					out.WriteByte(hi<<4 | lo)
+					i += 2
+
+					continue
+				}
+			}
+		}
+
+		out.WriteByte(text[i])
+	}
+
+	return out.String()
+}
+
+func fromHex(c byte) (byte, bool) {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0', true
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10, true
+	case 'A' <= c && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }
 
 // keyOutOfJSON is a decoded JSON value with the key taken out of every string, and whether it held one.

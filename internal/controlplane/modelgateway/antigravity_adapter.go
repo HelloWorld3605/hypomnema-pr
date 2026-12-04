@@ -136,9 +136,16 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 
 	// Antigravity carries no per-account prompt cache through the gateway, so it
 	// round-robins (session empty) and leans on nearQuota ranking instead.
+	// A provider whose mode is agy has its turns run by the official CLI on the nodes (issue #1867); the accounts,
+	// their order and their waits are the same.
+	attempt := s.antigravityAttempt
+	if s.usesAgy(ctx, call.upstream.Provider) {
+		attempt = s.agyAttempt
+	}
+
 	resp, err := s.underModelAccounts(ctx, antigravityRuntime, listedModel(model), "", nearQuota, modelReset,
 		func(token AccountToken) (*http.Response, error) {
-			return s.antigravityAttempt(ctx, call, token)
+			return attempt(ctx, call, token)
 		})
 	if err != nil {
 		return nil, fmt.Errorf("provider %q: %w", call.upstream.Provider, err)

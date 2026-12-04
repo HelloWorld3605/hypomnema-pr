@@ -90,3 +90,16 @@ SELECT a.id, a.runtime, b.node_id, b.pinned
 FROM gateway_egress_bindings b
 JOIN accounts a ON a.id = b.account_id
 ORDER BY a.id;
+
+-- Antigravity through agy on nodes (issue #1867): one mode per Antigravity provider, agy when it has no row.
+
+-- name: GetAntigravityMode :one
+SELECT mode FROM gateway_antigravity_modes WHERE provider = @provider;
+
+-- name: ListAntigravityModes :many
+SELECT provider, mode FROM gateway_antigravity_modes ORDER BY provider;
+
+-- name: UpsertAntigravityMode :exec
+INSERT INTO gateway_antigravity_modes (provider, mode, updated_at)
+VALUES (@provider, @mode, @now)
+ON CONFLICT (provider) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at;

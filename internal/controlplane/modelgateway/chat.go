@@ -605,7 +605,8 @@ func (s *Server) tryChat(
 		return moves, code
 	}
 
-	resp := s.coolingResponse(ctx, "/v1/chat/completions", cooling, record) //nolint:bodyclose // chatReply owns the body.
+	//nolint:bodyclose // chatReply owns the body.
+	resp := s.coolingResponse(ctx, "/v1/chat/completions", cooling, record, len(req.raw))
 	reply.keep(*record, resp, false)
 
 	return exhausted, code
