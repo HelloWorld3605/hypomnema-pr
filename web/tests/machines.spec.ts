@@ -92,7 +92,13 @@ const fleet = (on: boolean) => ({
 
 async function fakeServer(page: Page, diskPressure = false, memoryLimits = false, clis = false) {
   let nodes = [
-    node("nod_1", "aioffice-app"),
+    // This one runs agy beside Claude Code, as its workers can since issue #1956.
+    node("nod_1", "aioffice-app", {
+      runtimes: [
+        { runtime: "claude", path: "/usr/bin/claude", version: "2.1.0" },
+        { runtime: "agy", path: "/usr/bin/agy", version: "1.5.23" },
+      ],
+    }),
     node("nod_2", "gpu-box", {
       status: "drained",
       active: 0,
@@ -309,6 +315,11 @@ test("the machines show as cards and as a table", async ({ page }) => {
   await expect(app).toContainText("Online")
   await expect(app).toContainText("3 of 4")
   await expect(app.getByRole("meter", { name: "Disk" })).toHaveAttribute("data-tone", "warn")
+  // agy shows under Antigravity's mark, its image loaded (issue #1956).
+  const agy = app.getByTitle("Antigravity CLI").first().locator("img")
+  await expect(agy).toBeAttached()
+  await expect(agy).toHaveJSProperty("complete", true)
+  await expect(agy).not.toHaveJSProperty("naturalWidth", 0)
   await expect(page.getByRole("article", { name: "old-laptop" })).toContainText(
     "Offline · seen 2d ago",
   )

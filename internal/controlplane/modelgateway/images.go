@@ -820,7 +820,8 @@ func (s *Server) antigravityImage(
 			"the account's image quota rests", until.Sub(now)), nil
 	}
 
-	if _, entered := s.antigravity.enter(token.AccountID, ModelImagePrefix+antigravity.ImageModel, now); !entered {
+	if _, entered := s.antigravityEnter(ctx, token.AccountID, ModelImagePrefix+antigravity.ImageModel,
+		now); !entered {
 		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "rate_limit_exceeded",
 			"the Antigravity account is at its limit of requests in flight", time.Second), nil
 	}

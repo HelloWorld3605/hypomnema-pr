@@ -25,8 +25,8 @@ const (
 	ProviderOpenAICompatible   = "openai_compatible"
 	ProviderClaudeSubscription = "claude_subscription"
 	ProviderCodexSubscription  = "codex_subscription"
-	// ProviderAntigravitySubscription is served by the model gateway only: no
-	// worker's CLI runs under an Antigravity account.
+	// ProviderAntigravitySubscription is served by the model gateway, and runs agy workers, which sign in with its
+	// accounts themselves from their node (issue #1956): no other worker's CLI runs under an Antigravity account.
 	ProviderAntigravitySubscription = "antigravity_subscription"
 	// ProviderOpenCodeGo is OpenCode Go (issue #854), served by the model gateway only under the Go keys the
 	// owner pastes (the root's OpenCodeGoRuntime).
@@ -180,7 +180,24 @@ var runtimeProviders = map[string][]string{
 	// omp and opencode are workers whose model the gateway serves (issue #107).
 	"omp":      gatewayKinds,
 	"opencode": gatewayKinds,
+	// agy, Google Antigravity's own CLI, runs under an Antigravity subscription's account, which it signs in with
+	// from its node, with no gateway between (issue #1956; SignsInWith).
+	"agy": {ProviderAntigravitySubscription},
 }
+
+// SignsInWith is the runtime of the control plane's accounts a worker of the runtime runs under itself, from its
+// node, with no gateway between: agy under an Antigravity account, whose token pair its offer carries (issue
+// #1956). ok is false for any other runtime, whose model the gateway serves or whose account a node holds.
+func SignsInWith(runtime string) (accounts string, ok bool) {
+	accounts, ok = signsIn[runtime]
+
+	return accounts, ok
+}
+
+// SigningIn are the runtimes whose workers sign in themselves (SignsInWith), in order.
+func SigningIn() []string { return []string{"agy"} }
+
+var signsIn = map[string]string{"agy": "antigravity"}
 
 // GatewayOnly reports whether a worker of the runtime runs only through the
 // model gateway, never under an account a node holds: Claude Code, the root's

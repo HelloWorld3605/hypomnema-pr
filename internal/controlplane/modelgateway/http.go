@@ -73,6 +73,9 @@ type Config struct {
 	// Agy is the nodes that run Antigravity's turns with the official agy CLI (issue #1867); nil: every Antigravity
 	// turn is a direct call.
 	Agy AgyNodes
+	// AgyWorkers says which Antigravity accounts run a native agy worker (issue #1956), which the gateway's own
+	// requests leave alone meanwhile; nil: none does.
+	AgyWorkers AgyWorkers
 }
 
 // Server serves the gateway's HTTP API.
@@ -126,6 +129,8 @@ type Server struct {
 	egressClients map[egressClientKey]*http.Client
 	// agy runs Antigravity's turns on the nodes (issue #1867); nil: direct.
 	agy *agyState
+	// agyWorkers says which Antigravity accounts run a native agy worker (issue #1956).
+	agyWorkers AgyWorkers
 }
 
 const (
@@ -213,6 +218,7 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		egressRelayProxy: cfg.EgressRelayProxy,
 		egressClients:    map[egressClientKey]*http.Client{},
 		agy:              newAgyState(cfg.Agy),
+		agyWorkers:       cfg.AgyWorkers,
 	}
 }
 
