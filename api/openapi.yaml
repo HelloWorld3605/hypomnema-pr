@@ -4962,6 +4962,21 @@ paths:
       responses:
         "204": { description: The mapping was stored. }
         default: { $ref: "#/components/responses/Error" }
+  /role-routing/chains:
+    get:
+      operationId: GetRoleRoutingChains
+      summary: The effective worker role chains by Task kind, with each entry's live provider state
+      description: >-
+        Decoded from the role routing stored in the control plane's database (the same source `GET /role-routing`
+        prints), enriched with each entry's vendor display name when known and whether its provider has a usable
+        account right now (issue #2021).
+      responses:
+        "200":
+          description: Effective chains for implementer, planner, explorer and reviewer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoleRoutingChains" }
+        default: { $ref: "#/components/responses/Error" }
   /role-routing/metrics:
     get:
       operationId: GetRoleMetrics
@@ -7635,6 +7650,68 @@ components:
     TaskKind:
       type: string
       enum: [broad, narrow, quick]
+    RoleRoutingChains:
+      type: object
+      required: [roles]
+      properties:
+        roles:
+          type: array
+          items: { $ref: "#/components/schemas/RoleRoutingRole" }
+    RoleRoutingRole:
+      type: object
+      required: [role, chains]
+      properties:
+        role: { type: string }
+        chains:
+          type: array
+          items: { $ref: "#/components/schemas/RoleRoutingChain" }
+    RoleRoutingChain:
+      type: object
+      required: [kind, effort, entries]
+      properties:
+        kind: { $ref: "#/components/schemas/TaskKind" }
+        effort: { type: string }
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/RoleRoutingEntry" }
+    RoleRoutingEntry:
+      type: object
+      required: [runtime, provider, model, state]
+      properties:
+        runtime: { type: string }
+        provider: { type: string }
+        provider_kind: { type: string }
+        model: { type: string }
+        display_name:
+          type: string
+          description: The model's full name as its vendor lists it, when known (e.g. Qoder's).
+        state: { $ref: "#/components/schemas/RoleRoutingEntryState" }
+        cooling_until:
+          type: string
+          format: date-time
+          description: Earliest time a cooling account of the provider frees up.
+        cooling_code: { $ref: "#/components/schemas/CoolingCode" }
+        cooling_reason: { type: string }
+    RoleRoutingEntryState:
+      type: string
+      enum:
+        - ready
+        - no_account
+        - cooling
+        - disabled
+        - needs_sign_in
+        - needs_verification
+        - workspace_deactivated
+        - no_key
+      x-enum-varnames:
+        - RoleRoutingEntryReady
+        - RoleRoutingEntryNoAccount
+        - RoleRoutingEntryCooling
+        - RoleRoutingEntryDisabled
+        - RoleRoutingEntryNeedsSignIn
+        - RoleRoutingEntryNeedsVerification
+        - RoleRoutingEntryWorkspaceDeactivated
+        - RoleRoutingEntryNoKey
     RoleMetric:
       type: object
       required: [role, kind, runtime, model, attempts, succeeded, failed, cost_micros, unpriced]

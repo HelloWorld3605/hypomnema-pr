@@ -91,6 +91,263 @@ const skills = [
   skill("lark-docs", "Write and update documents in Lark."),
 ]
 
+const roleRoutingChains = [
+  {
+    role: "implementer",
+    chains: [
+      {
+        kind: "broad",
+        effort: "high",
+        entries: [
+          {
+            runtime: "claude",
+            provider: "claude-subscription",
+            provider_kind: "claude_subscription",
+            model: "claude-opus-5-5",
+            state: "ready",
+          },
+          {
+            runtime: "codex",
+            provider: "codex-subscription",
+            provider_kind: "codex_subscription",
+            model: "gpt-6.2-sol",
+            state: "cooling",
+            cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
+            cooling_code: "usage_limit",
+            cooling_reason: "5-hour window used",
+          },
+        ],
+      },
+      {
+        kind: "narrow",
+        effort: "medium",
+        entries: [
+          {
+            runtime: "codex",
+            provider: "codex-subscription",
+            provider_kind: "codex_subscription",
+            model: "gpt-6.2-sol",
+            state: "cooling",
+            cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
+            cooling_code: "usage_limit",
+            cooling_reason: "5-hour window used",
+          },
+          {
+            runtime: "omp",
+            provider: "qoder",
+            provider_kind: "qoder",
+            model: "cmodel",
+            display_name: "Cantus",
+            state: "ready",
+          },
+        ],
+      },
+      {
+        kind: "quick",
+        effort: "low",
+        entries: [
+          {
+            runtime: "claude",
+            provider: "claude-subscription",
+            provider_kind: "claude_subscription",
+            model: "claude-sonnet-5-5",
+            state: "ready",
+          },
+          {
+            runtime: "omp",
+            provider: "opencode-go",
+            provider_kind: "opencode_go",
+            model: "deepseek-v4.1-flash",
+            state: "disabled",
+          },
+          {
+            runtime: "agy",
+            provider: "antigravity-subscription",
+            provider_kind: "antigravity_subscription",
+            model: "gemini-3-pro",
+            state: "no_account",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    role: "planner",
+    chains: [
+      {
+        kind: "broad",
+        effort: "high",
+        entries: [
+          {
+            runtime: "claude",
+            provider: "claude-subscription",
+            provider_kind: "claude_subscription",
+            model: "claude-opus-5-5",
+            state: "ready",
+          },
+          {
+            runtime: "codex",
+            provider: "codex-subscription",
+            provider_kind: "codex_subscription",
+            model: "gpt-6.2-sol",
+            state: "cooling",
+            cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
+            cooling_code: "usage_limit",
+          },
+        ],
+      },
+      {
+        kind: "narrow",
+        effort: "high",
+        entries: [
+          {
+            runtime: "claude",
+            provider: "claude-subscription",
+            provider_kind: "claude_subscription",
+            model: "claude-opus-5-5",
+            state: "ready",
+          },
+        ],
+      },
+      {
+        kind: "quick",
+        effort: "high",
+        entries: [
+          {
+            runtime: "claude",
+            provider: "claude-subscription",
+            provider_kind: "claude_subscription",
+            model: "claude-opus-5-5",
+            state: "ready",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    role: "explorer",
+    chains: [
+      {
+        kind: "broad",
+        effort: "high",
+        entries: [
+          {
+            runtime: "claude",
+            provider: "claude-subscription",
+            provider_kind: "claude_subscription",
+            model: "claude-sonnet-5-5",
+            state: "ready",
+          },
+          {
+            runtime: "omp",
+            provider: "opencode-go",
+            provider_kind: "opencode_go",
+            model: "deepseek-v4.1-flash",
+            state: "disabled",
+          },
+        ],
+      },
+      {
+        kind: "narrow",
+        effort: "medium",
+        entries: [
+          {
+            runtime: "claude",
+            provider: "claude-subscription",
+            provider_kind: "claude_subscription",
+            model: "claude-sonnet-5-5",
+            state: "ready",
+          },
+        ],
+      },
+      {
+        kind: "quick",
+        effort: "low",
+        entries: [
+          {
+            runtime: "omp",
+            provider: "opencode-free",
+            provider_kind: "opencode_free",
+            model: "big-pickle",
+            state: "ready",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    role: "reviewer",
+    chains: [
+      {
+        kind: "broad",
+        effort: "high",
+        entries: [
+          {
+            runtime: "codex",
+            provider: "codex-subscription",
+            provider_kind: "codex_subscription",
+            model: "gpt-6.2-sol",
+            state: "cooling",
+            cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
+            cooling_code: "usage_limit",
+          },
+          {
+            runtime: "claude",
+            provider: "claude-subscription",
+            provider_kind: "claude_subscription",
+            model: "claude-opus-5-5",
+            state: "ready",
+          },
+        ],
+      },
+      {
+        kind: "narrow",
+        effort: "high",
+        entries: [
+          {
+            runtime: "codex",
+            provider: "codex-subscription",
+            provider_kind: "codex_subscription",
+            model: "gpt-6.2-sol",
+            state: "cooling",
+            cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
+            cooling_code: "usage_limit",
+          },
+          {
+            runtime: "claude",
+            provider: "claude-subscription",
+            provider_kind: "claude_subscription",
+            model: "claude-opus-5-5",
+            state: "ready",
+          },
+        ],
+      },
+      {
+        kind: "quick",
+        effort: "high",
+        entries: [
+          {
+            runtime: "codex",
+            provider: "codex-subscription",
+            provider_kind: "codex_subscription",
+            model: "gpt-6.2-sol",
+            state: "cooling",
+            cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
+            cooling_code: "usage_limit",
+          },
+          {
+            runtime: "claude",
+            provider: "claude-subscription",
+            provider_kind: "claude_subscription",
+            model: "claude-opus-5-5",
+            state: "ready",
+          },
+        ],
+      },
+    ],
+  },
+]
+
 async function fakeServer(page: Page, extras: ReturnType<typeof profile>[] = []) {
   let profiles = [
     profile("implementer", {
@@ -187,6 +444,8 @@ async function fakeServer(page: Page, extras: ReturnType<typeof profile>[] = [])
         return json({ id: "tok_1", name: "web", kind: "owner" })
       case "GET /profiles":
         return json({ data: profiles })
+      case "GET /role-routing/chains":
+        return json({ roles: roleRoutingChains })
       case "GET /models":
         return json({ data: models })
       case "GET /skills":
@@ -294,7 +553,7 @@ test("the agents show as cards and as a table, each saying whether it can run", 
   await expect(page.getByRole("columnheader", { name: "Version" })).toBeVisible()
 })
 
-// Scenario: the owner opens an agent, reads its fields, looks at the YAML and at its versions.
+// Scenario: the owner opens a role profile, seeing its chains by Task kind instead of a fixed model.
 test("a role profile shows routing by Task kind instead of a fixed model", async ({ page }) => {
   await fakeServer(page, [
     profile("planner", {
@@ -307,10 +566,13 @@ test("a role profile shows routing by Task kind instead of a fixed model", async
     }),
   ])
   await page.goto("/settings/agents")
-  await expect(page.getByRole("article", { name: "planner" })).toContainText("Role routing")
+  const plannerCard = page.getByRole("article", { name: "planner" })
+  await expect(plannerCard).toContainText("Claude Opus 5.5")
+  await expect(plannerCard).toContainText("Primary")
   await page.getByRole("link", { name: "planner" }).click()
   await expect(page.getByLabel("Runs on")).toContainText("By Task kind")
   await expect(page.getByLabel("Model", { exact: true })).toHaveCount(0)
+  await expect(page.getByTestId("role-routing-chains")).toContainText("Claude Opus 5.5")
   await shot(page, "role-routing-profile")
 })
 
@@ -532,5 +794,114 @@ for (const theme of ["light", "dark"] as const) {
     await expect(field).toContainText("Cantus")
     await expect(field.locator("svg:not(.lucide)").first()).toBeVisible()
     await shot(page, `agents-1750-chosen-${theme}`)
+  })
+}
+
+// Scenario (issue #2021): the Agents page shows each role's broad, narrow and quick routing chains on the cards,
+// table and detail page, with model logos and full names, Primary on the first entry, and dimmed unavailable entries
+// with Accounts-page reasons. Shots are taken before assertions so the same scenario captures before shots on main.
+for (const theme of ["light", "dark"] as const) {
+  test(`role-routed agents show their Task-kind chains in ${theme}`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    const roleProfiles = [
+      profile("implementer", {
+        description: "Implements an assigned change, verifies it and opens its pull request.",
+        runtime: "",
+        model: undefined,
+        provider: undefined,
+        available: undefined,
+        version: 2,
+        source: "name: implementer\ndescription: Implements an assigned change.\n",
+      }),
+      profile("planner", {
+        description:
+          "Reads reference implementations and this repository, then recommends a design without changing files.",
+        runtime: "",
+        model: undefined,
+        provider: undefined,
+        available: undefined,
+        source: "name: planner\ndescription: Proposes a design.\n",
+      }),
+      profile("explorer", {
+        description:
+          "Answers a standalone question with evidence when the relevant files or cause are not yet known.",
+        runtime: "",
+        model: undefined,
+        provider: undefined,
+        available: undefined,
+        source: "name: explorer\ndescription: Answers a standalone question.\n",
+      }),
+      profile("reviewer", {
+        description:
+          "Independently reviews a plan or a pull request against its contract, without making changes.",
+        runtime: "",
+        model: undefined,
+        provider: undefined,
+        available: undefined,
+        source: "name: reviewer\ndescription: Reviews a plan or a pull request.\n",
+      }),
+    ]
+    await fakeServer(page)
+    await page.route("**/api/v1/profiles", (route) =>
+      route.fulfill({ json: { data: roleProfiles } }),
+    )
+    for (const p of roleProfiles) {
+      await page.route(`**/api/v1/profiles/${p.name}`, (route) => route.fulfill({ json: p }))
+    }
+
+    await page.goto("/settings/agents")
+    await expect(page.getByRole("article", { name: "implementer" })).toBeVisible()
+    await expect(page.getByText("Something went wrong")).toHaveCount(0)
+    await shot(page, `agents-2021-grid-${theme}`)
+
+    const implCard = page.getByRole("article", { name: "implementer" })
+    await expect(implCard.getByRole("region", { name: "Broad chain" })).toContainText(
+      "Claude Opus 5.5",
+    )
+    await expect(implCard.getByRole("region", { name: "Broad chain" })).toContainText("Primary")
+    await expect(implCard.getByRole("region", { name: "Broad chain" })).toContainText(
+      /Usage limit, resets /,
+    )
+    await expect(implCard.getByRole("region", { name: "Narrow chain" })).toContainText("Cantus")
+    await expect(implCard.getByRole("region", { name: "Quick chain" })).toContainText("Off")
+    await expect(implCard.getByRole("region", { name: "Quick chain" })).toContainText("No account")
+    await expect(implCard).not.toContainText("Role routing")
+    expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+      true,
+    )
+
+    // Table view shows each kind's primary model and stays within desktop width without horizontal scroll.
+    await page.getByRole("button", { name: "table" }).click()
+    await expect(page.getByRole("row", { name: /implementer/ })).toBeVisible()
+    await shot(page, `agents-2021-table-${theme}`)
+    await expect(page.getByRole("row", { name: /implementer/ })).toContainText("Claude Opus 5.5")
+    await expect(page.getByRole("row", { name: /implementer/ })).not.toContainText("Role routing")
+    if (test.info().project.name === "desktop") {
+      expect(
+        await page
+          .getByRole("table")
+          .evaluate((t) => t.parentElement!.scrollWidth <= t.parentElement!.clientWidth),
+      ).toBe(true)
+    }
+
+    // Detail page shows the role's three chains read-only.
+    await page.getByRole("link", { name: "implementer" }).click()
+    await expect(page.getByRole("heading", { name: "implementer", level: 2 })).toBeVisible()
+    await expect(page.getByText("Something went wrong")).toHaveCount(0)
+    await page
+      .getByLabel("Runs on")
+      .evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }))
+    await shot(page, `agents-2021-detail-${theme}`)
+
+    const detail = page.getByTestId("role-routing-chains")
+    await expect(detail.getByRole("region", { name: "Broad chain" })).toContainText(
+      "claude-subscription",
+    )
+    await expect(detail.getByRole("region", { name: "Narrow chain" })).toContainText("Cantus")
+    await expect(detail.getByRole("region", { name: "Quick chain" })).toContainText("No account")
+    await expect(page.getByText(/hypomnema roles routing-apply/)).toBeVisible()
+    expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+      true,
+    )
   })
 }

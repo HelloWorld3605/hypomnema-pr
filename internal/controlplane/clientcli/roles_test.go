@@ -28,6 +28,11 @@ func TestRolesRoutingAndItsOldSpellingFromTheCLI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, out, old, "the old spelling prints the same")
 
+	chains, err := w.cmd(t, "roles", "routing", "--chains")
+	require.NoError(t, err)
+	assert.Contains(t, chains, "implementer/broad\t#1\t")
+	assert.Contains(t, chains, "reviewer/quick\t#1\t")
+
 	_, err = w.cmd(t, "roles", "metrics")
 	require.NoError(t, err)
 

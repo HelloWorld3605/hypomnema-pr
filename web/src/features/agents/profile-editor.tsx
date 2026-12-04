@@ -1,7 +1,7 @@
 import { Brain } from "lucide-react"
 import { lazy, Suspense, useState } from "react"
 
-import type { Model, Profile, ToolAccess } from "@/api/generated/types.gen"
+import type { Model, Profile, RoleRoutingRole, ToolAccess } from "@/api/generated/types.gen"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -45,6 +45,8 @@ import {
   type Draft,
 } from "./profiles-state"
 import { RuntimeMark } from "@/components/icons/runtime-mark"
+import { RoleRoutingDetail } from "./role-routing-chains"
+import { roleChainsOf } from "./role-routing-state"
 import { useApplyProfile } from "./use-profiles"
 
 type Mode = "builder" | "yaml"
@@ -65,11 +67,18 @@ const YamlEditor = lazy(() => import("./yaml-editor"))
 // of pills with "Default" first, as OpenMausBot's (Apache License 2.0, https://github.com/milind-soni/OpenMausBot;
 // src/components/ModelPicker.tsx, EffortRow). Changed: the builder does not read YAML back, so going back to it
 // always discards YAML edits; every model is listed, and the server says which a runtime cannot use.
+export type RoleRoutingFeed = {
+  roles?: RoleRoutingRole[]
+  isPending: boolean
+  error: unknown
+}
+
 export function ProfileEditor({
   start,
   startSource,
   models,
   stored,
+  roleRouting,
   onSaved,
 }: {
   start: Draft
@@ -78,6 +87,7 @@ export function ProfileEditor({
   models: Model[]
   // stored is the profile being edited; absent for a new one, whose name can be typed.
   stored?: Profile
+  roleRouting?: RoleRoutingFeed
   onSaved: (profile: Profile) => void
 }) {
   const [draft, setDraft] = useState(start)
@@ -161,6 +171,7 @@ export function ProfileEditor({
           models={models}
           renamable={!stored}
           access={stored?.tool_access}
+          roleRouting={roleRouting}
         />
       ) : (
         <Field>
@@ -241,14 +252,18 @@ function Builder({
   models,
   renamable,
   access,
+  roleRouting,
 }: {
   draft: Draft
   set: (change: Partial<Draft>) => void
   models: Model[]
   renamable: boolean
   access?: ToolAccess
+  roleRouting?: RoleRoutingFeed
 }) {
-  const runtimeChoices = routingRoles.includes(draft.name.trim()) ? ["role", ...runtimes] : runtimes
+  const name = draft.name.trim()
+  const isRole = routingRoles.includes(name)
+  const runtimeChoices = isRole ? ["role", ...runtimes] : runtimes
 
   return (
     <div className="flex flex-col gap-5">
@@ -317,6 +332,14 @@ function Builder({
             : "The owner’s role routing selects the runtime, model and fallbacks for each Task kind."}
         </FieldDescription>
       </Field>
+
+      {!draft.runtime && isRole && roleRouting && (
+        <RoleRoutingDetail
+          chains={roleChainsOf(roleRouting.roles, name)}
+          isPending={roleRouting.isPending}
+          error={roleRouting.error}
+        />
+      )}
 
       <div className="flex flex-col gap-2">
         <div className="grid grid-cols-2 gap-3">

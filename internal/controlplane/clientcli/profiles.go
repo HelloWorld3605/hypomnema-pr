@@ -173,6 +173,29 @@ func profilesApply(ctx context.Context, e *env, fs *flag.FlagSet) error {
 }
 
 func profilesRouting(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	if boolean(fs, "chains") {
+		resp, err := e.api.GetRoleRoutingChainsWithResponse(ctx)
+		if err != nil {
+			return err
+		}
+		if resp.JSON200 == nil {
+			return apiError("reading role routing chains", resp.StatusCode(), resp.JSONDefault)
+		}
+		return e.print(fs, resp.JSON200, func() {
+			for _, role := range resp.JSON200.Roles {
+				for _, chain := range role.Chains {
+					for i, entry := range chain.Entries {
+						name := entry.Model
+						if entry.DisplayName != nil {
+							name = *entry.DisplayName
+						}
+						e.printf("%s/%s\t#%d\t%s\t%s/%s\t%s\n", role.Role, chain.Kind, i+1,
+							entry.Runtime, entry.Provider, name, entry.State)
+					}
+				}
+			}
+		})
+	}
 	resp, err := e.api.GetRoleRoutingWithResponse(ctx)
 	if err != nil {
 		return err
