@@ -8952,7 +8952,7 @@ Node (`internal/node`):
     bottom and return there after scrolling up (issue #1249). A to-do's Snooze (Later today, Tomorrow, Monday, Next
     week, Pick a time; Orca's presets), Drop and Done, a proposal's Accept and Drop; the channel's mark and name and
     the chat's, the person's or the meeting's name; its properties as circle's `issue-properties-panel.tsx`, each an
-    icon and its value (issue #1173): Status, circle's status icon and its name (`web/src/components/ui/status.tsx`:
+    icon and its value (issue #1173): Status, circle's status icon and its name (`web/src/features/inbox/status-selector.tsx`:
     circle's icons and `StatusSelector`; proposed is Triage, open Todo, doing In Progress, review Technical Review,
     done Done, dropped Canceled, duplicate Duplicate), a picker offering the states the top bar's actions move it to
     (`statusMoves`), a pick running that action; Priority and Project; Who with the avatar of who does it, as

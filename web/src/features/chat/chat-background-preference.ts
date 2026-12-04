@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query"
 
 import "@/api/client"
+import { getChatBackgroundQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import { getChatBackground } from "@/api/generated/sdk.gen"
 import type { PutChatBackgroundData } from "@/api/generated/types.gen"
 import { useSessionVersion } from "@/features/auth/session"
@@ -24,7 +25,7 @@ export function useChatBackgroundOptions() {
   const version = useSessionVersion()
 
   return queryOptions({
-    queryKey: ["chat-background", version],
+    queryKey: [...getChatBackgroundQueryKey(), version] as const,
     queryFn: async ({ signal }) => (await getChatBackground({ signal })).data,
     retry: false,
   })

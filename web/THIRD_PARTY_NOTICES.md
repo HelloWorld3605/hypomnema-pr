@@ -718,7 +718,7 @@ OpenMausBot's license:
   Project Authors (https://github.com/hafontia/Fredoka-One), SIL Open Font License 1.1
   (https://openfontlicense.org). The font itself is not shipped.
 - The Inbox's priority icons and picker (`src/components/ui/priority.tsx`), its status icons and picker
-  (`src/components/ui/status.tsx`), its project picker (`src/components/ui/project-selector.tsx`), the project
+  (`src/features/inbox/status-selector.tsx`), its project picker (`src/components/ui/project-selector.tsx`), the project
   filter (`src/features/inbox/project-filter.tsx`) and the command menu (`src/features/inbox/command-menu.tsx`) are
   copied and adapted from circle (https://github.com/ln-dev7/circle, commit b0ba7dd; mock-data/priorities.tsx,
   mock-data/status.tsx, components/common/issues/status-selector.tsx,
