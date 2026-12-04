@@ -686,21 +686,28 @@ func TestReviewClearingDeliveryStopsUnstartedTarget(t *testing.T) {
 	wa, za := "whatsapp:main:"+group, "zalo:main:"+zaloGroup
 	stats := w.stats(chat, to(wa, za))
 
-	var once sync.Once
+	var (
+		once    sync.Once
+		cleared error
+		emptied bool
+	)
 
+	// The send runs on the runner's goroutine: what it saw is checked once the run ended.
 	m.beforeReceipt = func() {
 		once.Do(func() {
-			_, err := w.svc.Routines().PutRoutine(t.Context(), routinestore.RoutineSpec{
+			_, cleared = w.svc.Routines().PutRoutine(t.Context(), routinestore.RoutineSpec{
 				Bot: stats.Bot, Name: stats.Name, Kind: stats.Kind, Script: stats.Script, ScriptText: stats.ScriptText,
 				Cron: stats.Cron, Timezone: stats.Timezone, ChatID: chat, Announce: true, Deliver: to("none"),
 			}, owner)
-			assert.NoError(t, err)
-			assert.True(t, w.routine(stats.ID).Deliver.None(), "the list is empty before WhatsApp answers")
+			r, err := w.svc.Routines().GetRoutine(t.Context(), stats.ID)
+			emptied = err == nil && r.Deliver.None()
 		})
 	}
 
 	w.script.then(exits("Hôm qua: 12 đơn\n", 0))
 	run := w.run(stats.ID, 1)
+	require.NoError(t, cleared)
+	assert.True(t, emptied, "the list was empty before WhatsApp answered")
 
 	assert.Equal(t, []string{wa + "|Hôm qua: 12 đơn"}, m.messages(), "Zalo, not started, got nothing")
 	require.Len(t, run.Deliveries, 2)
@@ -721,11 +728,14 @@ func TestReviewNeverStopsUnstartedFileSend(t *testing.T) {
 	za := "zalo:main:" + zaloGroup
 	stats := w.stats(chat, to(za))
 
-	var once sync.Once
+	var (
+		once  sync.Once
+		never error
+	)
 
 	m.beforeReceipt = func() {
 		once.Do(func() {
-			assert.NoError(t, w.svc.SetActionPolicy(t.Context(), "zalo", "main", "zalo.send", orchestration.PolicyNever))
+			never = w.svc.SetActionPolicy(t.Context(), "zalo", "main", "zalo.send", orchestration.PolicyNever)
 		})
 	}
 
@@ -733,6 +743,7 @@ func TestReviewNeverStopsUnstartedFileSend(t *testing.T) {
 	w.script.then(w.leaves(stats.ID, routines.Attachment{Dir: dir, Name: "report.csv", Data: []byte("day,orders\n")},
 		"Hôm qua: 12 đơn\nMEDIA:report.csv\n"))
 	run := w.run(stats.ID, 1)
+	require.NoError(t, never)
 
 	assert.Equal(t, []string{za + "|Hôm qua: 12 đơn"}, m.messages(), "the file was not sent")
 	require.Len(t, run.Deliveries, 1)
