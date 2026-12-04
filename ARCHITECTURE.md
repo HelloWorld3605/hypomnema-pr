@@ -8499,8 +8499,11 @@ Node (`internal/node`):
   go in `<home>/.gemini/skills` (Orca's agy home skill folders); the rules travel in the first prompt as every
   runtime's, with no `GEMINI.md`. A turn is `initialize`, `session/new` (or `session/load` for a follow-up) with the
   tools server, `session/set_model` (agy takes no model from `session/new`; an agy without it serves its default),
-  `session/prompt`; `session/cancel` stops it. agy reports no tokens: the Dispatch records none. A worker that ends
-  without `finish` is read by agy's own fault lines (`agy.WorkerFailure`, the gateway turns' classifier): a used-up
+  `session/prompt`; `session/cancel` stops it. agy reports no tokens: the Dispatch records none. Each
+  `agent_message_chunk` is classified on its own as it arrives (`agy.ChunkFailure`, reusing the gateway's
+  `isAgentDiagnostic` rules plus Orca's non-`"⚠"` lines and Hermes's usage-limit digest, bounded by length and
+  whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`
+  uses that chunk fault or falls back to `agy.WorkerFailure` on the joined text since the last tool call: a used-up
   quota ends it `rate_limited` with the cooling code `usage_limit` until the reset agy names (else 30 minutes), a ban
   `rate_limited` with `auth` for a day, as the gateway parks an account for the same words, so its chain moves on; the
   cooldown is the account's (runtime `antigravity`), which the gateway rests too. A refused sign-in is `needs_auth`;

@@ -516,9 +516,13 @@ func isQuotaNotice(text string) bool {
 	return !strings.Contains(t, "\n") && quotaNoticeLead.MatchString(t)
 }
 
-// isAgentDiagnostic says a whole turn's text is one of agy's fault lines rather than the model's answer: "⚠" and a
-// marker (9router-go), or a quota or provider failure notice (Orca).
+// isAgentDiagnostic says a whole turn's text (or a single reply chunk) is one of agy's "⚠" fault lines rather than
+// the model's answer: "⚠" and a marker on one short line (9router-go), or a quota or provider failure notice (Orca).
 func isAgentDiagnostic(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
 	t := strings.TrimSpace(text)
 	if !strings.HasPrefix(t, "⚠") {
 		return false
@@ -528,14 +532,67 @@ func isAgentDiagnostic(text string) bool {
 		return true
 	}
 
-	lower := strings.ToLower(t)
-	for _, marker := range diagnosticMarkers {
-		if strings.Contains(lower, marker) {
-			return true
+	if !strings.Contains(t, "\n") {
+		lower := strings.ToLower(t)
+		for _, marker := range diagnosticMarkers {
+			if strings.Contains(lower, marker) {
+				return true
+			}
 		}
 	}
 
 	return !blankLine.MatchString(t) && (googleRPCStatusError.MatchString(t) || executorOrRequestError.MatchString(t))
+}
+
+// Non-"⚠" fault notices from agy: Orca's TURN_FAILURE_NOTICE (antigravity-dialect.ts:206-210) and Hermes's vendor
+// digests (scripts/antigravity-acp-mux.py:35-50,108-131). Each is anchored at the start of the chunk and bounded by
+// maxNoticeLength and blank-line guards so ordinary model prose mentioning the words is never misclassified.
+const rejectedKeyNotice = "API key not valid. Please pass a valid API key."
+
+var (
+	// Covers Orca's "Agent execution error: failed to create Gemini client: ..." and Hermes's
+	// "Agent execution error: Agent execution terminated due to error. ...".
+	agentExecutionErrorNotice = regexp.MustCompile(`^Agent execution error:(?: |$|\r?\n)`)
+	// Covers Orca's "Agent connection was lost and could not be re-established: Failed to rebuild agent: ..." and
+	// Hermes's "Agent connection was lost and could not be re-established: ...".
+	agentConnectionLostNotice = regexp.MustCompile(
+		`^Agent connection was lost and could not be re-established:(?: |$|\r?\n)`)
+	// Hermes's ccpa_connection/quota_errors.py digest: the one vendor notice with a blank line between its heading
+	// and sentence; any further blank line is prose.
+	usageLimitReachedNotice = regexp.MustCompile(
+		`^Usage Limit Reached\r?\n\r?\nYou have reached your current quota for this period\.`)
+)
+
+// isVendorFaultNotice says text is wholly one of agy's non-"⚠" fault notices (Orca, Hermes).
+func isVendorFaultNotice(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
+	t := strings.TrimSpace(text)
+	if t == "" {
+		return false
+	}
+
+	if t == rejectedKeyNotice {
+		return true
+	}
+
+	if loc := usageLimitReachedNotice.FindStringIndex(t); loc != nil {
+		return !blankLine.MatchString(t[loc[1]:])
+	}
+
+	if blankLine.MatchString(t) {
+		return false
+	}
+
+	return agentExecutionErrorNotice.MatchString(t) || agentConnectionLostNotice.MatchString(t)
+}
+
+// isReplyNotice says a single reply chunk (or a whole turn's text) is one of agy's own fault notices: either a "⚠"
+// diagnostic (the gateway's isAgentDiagnostic) or a non-"⚠" vendor fault line (Orca, Hermes).
+func isReplyNotice(text string) bool {
+	return isAgentDiagnostic(text) || isVendorFaultNotice(text)
 }
 
 // isAgentDiagnosticPrefix says held leading text could still become a fault line: empty, the start of "⚠", or a

@@ -116,20 +116,25 @@ func WorkerHome(home string, creds Credentials, now time.Time) (args, env []stri
 // AGY_HOME_SKILL_FOLDERS, antigravity-chat-user-skills.ts).
 func SkillsDir(home string) string { return filepath.Join(home, ".gemini", "skills") }
 
-// WorkerFailure is what an agy worker's turn ended with, when it ended without finish: refused is the words of an
-// error answer agy gave, said its last message. agy reports a used-up quota, a refused sign-in or a banned account as
-// a line after "⚠" and ends the turn as any other (streamPromptOnce); nil when neither is one of agy's faults.
-func WorkerFailure(refused, said string) *nodeproto.AgyError {
-	var err error
-
-	switch {
-	case refused != "":
-		err = classifyError(errors.New(refused))
-	case isAgentDiagnostic(said):
-		err = classifyError(fmt.Errorf("agy: %s", said))
-	default:
+// ChunkFailure classifies one reply chunk of a native agy worker against the shared notice rules (the gateway's
+// isAgentDiagnostic plus Orca's and Hermes's non-"⚠" vendor fault lines), using the gateway's classifyError and
+// failure mapping. Returns nil for ordinary model text.
+func ChunkFailure(chunk string) *nodeproto.AgyError {
+	if !isReplyNotice(chunk) {
 		return nil
 	}
 
-	return failure(err)
+	return failure(classifyError(fmt.Errorf("agy: %s", strings.TrimSpace(chunk))))
+}
+
+// WorkerFailure is what an agy worker's turn ended with, when it ended without finish: refused is the words of an
+// error answer agy gave, said its last message. agy reports a used-up quota, a refused sign-in, a banned account or
+// a vendor fault line as a reply chunk and ends the turn as any other (streamPromptOnce; Orca's
+// acpReplyNoticeFailure); nil when neither is one of agy's faults.
+func WorkerFailure(refused, said string) *nodeproto.AgyError {
+	if refused != "" {
+		return failure(classifyError(errors.New(refused)))
+	}
+
+	return ChunkFailure(said)
 }
