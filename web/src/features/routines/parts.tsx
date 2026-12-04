@@ -3,7 +3,7 @@ import { TriangleAlert } from "lucide-react"
 import type { Routine } from "@/api/generated/types.gen"
 import { cn } from "@/lib/utils"
 
-import { fixWords, type Status } from "./routines-state"
+import { deliverWords, fixWords, type Status } from "./routines-state"
 
 // StatusMark and FixButton are adapted from OpenMausBot (Apache License 2.0, Copyright 2026 Milind Soni and
 // OpenMausBot contributors, https://github.com/milind-soni/OpenMausBot; src/components/automations/parts.tsx):
@@ -63,5 +63,15 @@ export function FixButton({
     >
       {fixWords[fix]}
     </button>
+  )
+}
+
+export function RoutineDestination({ to, className }: { to?: string[]; className?: string }) {
+  if (!to?.length) return null
+
+  return (
+    <span className={cn("block wrap-anywhere text-muted-foreground", className)}>
+      {to.length === 1 ? "Destination" : "Destinations"}: {to.map(deliverWords).join(", ")}
+    </span>
   )
 }

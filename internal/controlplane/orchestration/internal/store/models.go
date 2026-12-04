@@ -1374,6 +1374,8 @@ type Routine struct {
 	BuiltinCheck      string
 	BuiltinKey        sql.NullString
 	BuiltinPromptHash string
+	Deliver           string
+	DeliverRevision   int64
 }
 
 type RoutineGrant struct {
@@ -1406,6 +1408,8 @@ type RoutineRun struct {
 	TimeoutSeconds int64
 	ResumesRunID   sql.NullString
 	BuiltinCheck   string
+	Delivery       string
+	Deliveries     string
 }
 
 type Run struct {
