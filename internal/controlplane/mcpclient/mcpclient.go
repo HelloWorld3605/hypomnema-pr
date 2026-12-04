@@ -256,12 +256,18 @@ func (c *Client) connect(ctx context.Context, srv Server, changed func()) (*Sess
 		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
 	}
 	opts.Capabilities.AddExtension(skills.ExtensionID, nil)
+	// The client says it understands Events (events.mdx:61-75), which it uses only toward a server that offers them.
+	opts.Capabilities.AddExtension(EventsExtensionID, nil)
 	if changed != nil {
 		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { changed() }
 	}
 
 	client := mcp.NewClient(c.impl, opts)
 	if err := skills.AddMethods(client); err != nil {
+		return nil, err
+	}
+
+	if err := addEventMethods(client); err != nil {
 		return nil, err
 	}
 
@@ -669,10 +675,16 @@ func (a *authWatch) redactor() redactor {
 }
 
 func (a *authWatch) RoundTrip(req *http.Request) (*http.Response, error) {
-	if len(a.headers) > 0 {
+	name, named := req.Context().Value(mcpNameKey{}).(string)
+
+	if len(a.headers) > 0 || named {
 		req = req.Clone(req.Context())
 		for k, v := range a.headers {
 			req.Header.Set(k, v)
+		}
+
+		if named {
+			req.Header.Set("Mcp-Name", headerName(name))
 		}
 	}
 

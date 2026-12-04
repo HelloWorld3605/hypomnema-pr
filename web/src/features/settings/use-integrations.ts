@@ -33,7 +33,8 @@ export function useRefreshHosts() {
   return () => queryClient.invalidateQueries({ queryKey: everyCall(listGitHostsQueryKey()) })
 }
 
-// The services that sign in with an account (issue #103): Google is the first.
+// The services that sign in with an account (issue #103): Google is the first. With watchMcp, the list is read again
+// every two seconds while a remote MCP server's tools are fetched or its events are being subscribed (issue #1772).
 export function useServices(watchMcp = false) {
   return useQuery({
     ...listIntegrationsOptions(),
@@ -41,7 +42,11 @@ export function useServices(watchMcp = false) {
     refetchInterval: watchMcp
       ? (query) =>
           query.state.data?.data.some((service) =>
-            service.connections.some((connection) => connection.mcp?.state === "fetching_tools"),
+            service.connections.some(
+              (connection) =>
+                connection.mcp?.state === "fetching_tools" ||
+                connection.mcp?.events?.state === "pending",
+            ),
           )
             ? 2000
             : false

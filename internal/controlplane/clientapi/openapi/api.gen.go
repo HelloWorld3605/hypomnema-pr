@@ -1626,6 +1626,36 @@ func (e MachineProviderKind) Valid() bool {
 	}
 }
 
+// Defines values for McpEventsStatusState.
+const (
+	McpEventsStatusStateError       McpEventsStatusState = "error"
+	McpEventsStatusStateNoBot       McpEventsStatusState = "no_bot"
+	McpEventsStatusStateOff         McpEventsStatusState = "off"
+	McpEventsStatusStatePending     McpEventsStatusState = "pending"
+	McpEventsStatusStateSubscribed  McpEventsStatusState = "subscribed"
+	McpEventsStatusStateUnsupported McpEventsStatusState = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the McpEventsStatusState enum.
+func (e McpEventsStatusState) Valid() bool {
+	switch e {
+	case McpEventsStatusStateError:
+		return true
+	case McpEventsStatusStateNoBot:
+		return true
+	case McpEventsStatusStateOff:
+		return true
+	case McpEventsStatusStatePending:
+		return true
+	case McpEventsStatusStateSubscribed:
+		return true
+	case McpEventsStatusStateUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for McpServerStatusAuth.
 const (
 	McpServerStatusAuthHeaders McpServerStatusAuth = "headers"
@@ -7051,6 +7081,37 @@ type MainChatRequest struct {
 	Title    *string `json:"title,omitempty"`
 }
 
+// McpEventsStatus A remote MCP server's events (issue #1772, decision 20): the server is subscribed once a type, and each event it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat; unsupported does not offer events by webhook; subscribed is subscribed to the types events names, waking the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
+type McpEventsStatus struct {
+	// Bots The names of the Bots the server's events wake, as of the last pass: those given it in chats that have a main chat. The server holds one subscription a type, whichever Bots it wakes.
+	Bots []string `json:"bots"`
+
+	// Delivered The events that woke a Bot since the control plane started.
+	Delivered int `json:"delivered"`
+
+	// Events The event types subscribed to, by name.
+	Events []string `json:"events"`
+
+	// LastEventAt When the last event came; absent for none.
+	LastEventAt *time.Time `json:"last_event_at,omitempty"`
+
+	// On The owner's switch for the server's events; off for a new server.
+	On bool `json:"on"`
+
+	// Reason Why it has no Bot, is unsupported or failed; for a subscribed server, which types it refused and which Bots given it have no main chat to be woken in.
+	Reason *string `json:"reason,omitempty"`
+
+	// RefreshBefore When the first subscription ends unless it is refreshed, which it is before; absent for none.
+	RefreshBefore *time.Time `json:"refresh_before,omitempty"`
+
+	// Skipped The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups of a Bot by a server an hour; the next wake-up says how many.
+	Skipped int                  `json:"skipped"`
+	State   McpEventsStatusState `json:"state"`
+}
+
+// McpEventsStatusState defines model for McpEventsStatus.State.
+type McpEventsStatusState string
+
 // McpServerStatus A remote MCP server's status, for a Connection of kind mcp (issue #1772, decision 11); its address is the Connection's address. connected answered and listed its tools; needs_sign_in refused its credential (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken to, for the reason given.
 type McpServerStatus struct {
 	// Auth How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
@@ -7064,6 +7125,9 @@ type McpServerStatus struct {
 
 	// ConnectTimeoutSeconds How long a connect with its tool listing may take.
 	ConnectTimeoutSeconds int `json:"connect_timeout_seconds"`
+
+	// Events A remote MCP server's events (issue #1772, decision 20): the server is subscribed once a type, and each event it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat; unsupported does not offer events by webhook; subscribed is subscribed to the types events names, waking the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
+	Events *McpEventsStatus `json:"events,omitempty"`
 
 	// Headers The names of the headers it is sent with, such as Authorization. Their values are never answered.
 	Headers []string `json:"headers"`
@@ -7595,6 +7659,9 @@ type NewAccountConnection struct {
 
 	// DialAddress Where the address is dialed instead of its host's, as curl's --resolve (issue #850). Absent keeps the one the label has.
 	DialAddress *string `json:"dial_address,omitempty"`
+
+	// Events For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps the label's; a new server starts off.
+	Events *bool `json:"events,omitempty"`
 
 	// Headers For an MCP server (issue #1772): the headers it is sent with, such as Authorization, kept in the vault. Absent keeps the ones the label has; an empty object clears them.
 	Headers *map[string]string `json:"headers,omitempty"`

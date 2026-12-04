@@ -2557,6 +2557,46 @@ export type McpServerStatus = {
    * The names of the tools agents are not given.
    */
   tools_exclude?: Array<string>;
+  events?: McpEventsStatus;
+};
+
+/**
+ * A remote MCP server's events (issue #1772, decision 20): the server is subscribed once a type, and each event it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat; unsupported does not offer events by webhook; subscribed is subscribed to the types events names, waking the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
+ */
+export type McpEventsStatus = {
+  /**
+   * The owner's switch for the server's events; off for a new server.
+   */
+  on: boolean;
+  state: 'off' | 'pending' | 'no_bot' | 'unsupported' | 'subscribed' | 'error';
+  /**
+   * Why it has no Bot, is unsupported or failed; for a subscribed server, which types it refused and which Bots given it have no main chat to be woken in.
+   */
+  reason?: string;
+  /**
+   * The event types subscribed to, by name.
+   */
+  events: Array<string>;
+  /**
+   * The names of the Bots the server's events wake, as of the last pass: those given it in chats that have a main chat. The server holds one subscription a type, whichever Bots it wakes.
+   */
+  bots: Array<string>;
+  /**
+   * When the first subscription ends unless it is refreshed, which it is before; absent for none.
+   */
+  refresh_before?: string;
+  /**
+   * The events that woke a Bot since the control plane started.
+   */
+  delivered: number;
+  /**
+   * The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups of a Bot by a server an hour; the next wake-up says how many.
+   */
+  skipped: number;
+  /**
+   * When the last event came; absent for none.
+   */
+  last_event_at?: string;
 };
 
 /**
@@ -2625,6 +2665,10 @@ export type NewAccountConnection = {
    * For an MCP server: the names of its tools agents are not given, even when tools_include names them. Absent keeps the label's list; an empty list takes none away.
    */
   tools_exclude?: Array<string>;
+  /**
+   * For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps the label's; a new server starts off.
+   */
+  events?: boolean;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
@@ -7256,6 +7300,10 @@ export type NewAccountConnectionWritable = {
    * For an MCP server: the names of its tools agents are not given, even when tools_include names them. Absent keeps the label's list; an empty list takes none away.
    */
   tools_exclude?: Array<string>;
+  /**
+   * For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps the label's; a new server starts off.
+   */
+  events?: boolean;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */

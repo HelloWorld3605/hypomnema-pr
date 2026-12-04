@@ -441,6 +441,7 @@ type Connection struct {
 	CallTimeoutMs      sql.NullInt64
 	ToolsInclude       sql.NullString
 	ToolsExclude       sql.NullString
+	Events             int64
 }
 
 type ConnectionRequest struct {
@@ -916,6 +917,23 @@ type MachineProvider struct {
 	Options     string
 	CreatedAt   int64
 	UpdatedAt   int64
+}
+
+type McpEventDelivery struct {
+	Label      string
+	Bot        string
+	Name       string
+	EventID    string
+	ReceivedAt int64
+	Woke       int64
+}
+
+type McpEventSubscription struct {
+	Label     string
+	Binding   string
+	Name      string
+	Cursor    sql.NullString
+	UpdatedAt int64
 }
 
 type Meeting struct {

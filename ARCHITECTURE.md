@@ -3625,12 +3625,12 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    steps 1 to 6 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 7 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
     holds a server's credential.
     - `hypomnema integrations mcp add <name> --url URL [--auth none|headers|oauth] [--headers-file FILE|-]
-      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}`
+      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off] [--events on|off]` (`PUT /integrations/mcp/connections/{name}`
       with `address`, `auth`, `headers`, `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp
       signin <name> [--client-id ID --client-secret-file FILE|-]`, `integrations mcp list`, `integrations mcp rm
       <name>`. The
@@ -3766,7 +3766,49 @@ flowchart LR
       file at the bundle limit above the SDK's 16 MiB default. It drops invalid candidates and logs fixed
       reasons without remote input. The returned text is untrusted tool data. Remote frontmatter grants no
       permissions and remote files never enter runtime skill directories.
-    - Not built yet (#1772, steps 7 to 9): events, apps and Context7 on zm.
+    - A server's events (step 7, decision 20; `integration/mcpevents.go`, `mcpclient/events.go`,
+      `orchestration/mcpevents.go`) wake the Bots given it, each in the main chat it has; an event never makes a
+      chat. The owner turns them on per server, off until then (as Hermes and fast-agent opt in): `integrations mcp
+      add <name> --events on|off`, `events` of the API, the switch of the web's server dialog, the `events` column of
+      `connections`. The control plane is the client of the Events extension (SEP-3415,
+      `io.modelcontextprotocol/events`) in its webhook mode only, as OpenClaw's `mcp-events` and Hermes. A pass at
+      start, when a server is added or changed, and when the first refresh is due (the loop sleeps until then, a
+      minute at most) subscribes each server whose events are on, that advertises the extension in 2026-07-28, and
+      that at least one Bot that may use it (`Bot.MayUse`, the rule its tools are listed by) and has a main chat can
+      be woken for, **once for each** event type it delivers by webhook whose `inputSchema` takes no arguments, with
+      the server's own credential: one subscription a type and server, whichever Bots it wakes, so a server that
+      takes one subscription a credential (`ResourceExhausted`) serves every Bot. `events/subscribe` carries
+      `Mcp-Name`, the callback `<public URL>/api/v1/integrations/mcp/events/<name>/<binding>` and a `whsec_` secret of
+      32 random bytes; the binding and the secret are sealed with the server's address and headers in
+      `conn-mcp-<name>` before the first subscribe, which the server verifies with a signed challenge, and a new
+      address or credential makes new ones. Each subscription is kept by its binding and type in
+      `mcp_event_subscriptions`, with its cursor, or without one for a type that does not replay. It asks for an
+      hour and refreshes at 80% of the lifetime granted, a minute before its end at the latest, and at its half for
+      a lifetime shorter than that; a failure is tried again after 30 s doubling to an hour, and a type the server
+      refuses for good is left out. Which Bots an event wakes is read as it arrives, so a grant taken or given
+      changes no subscription while one Bot is left; a pass that finds the events off, no Bot left to wake, or the
+      extension gone (then without any `events/*` request) ends the subscriptions while the credential is still in
+      the vault; removing the server does so first, from the subscriptions kept, so after a restart too. Without an
+      https public URL nothing is subscribed. The receiver (`POST` on that path, no session) refuses a body over
+      256 KiB (413), anything that is not uncompressed JSON (415), a binding that is not the server's, a server
+      whose events are off, or one no Bot with a main chat is given (410), and a Standard Webhooks signature that
+      does not verify over the raw body within five minutes (401); it echoes a verification's challenge, keeps a
+      gap's cursor and drops a terminated type until the next pass. An event is written as a wake-up in the main
+      chat of each Bot given the server that has one, and kept by the server, the Bot, the type and the `eventId` in
+      `mcp_event_deliveries`, with its cursor, in one transaction (`orchestration.DeliverMCPEvent`): a retry, a
+      replay from the cursor after a restart, or the same event twice wakes no Bot again (2xx is answered once it
+      is kept; 503 asks for a retry). The wake-up shows the event inside an `<mcp-event>` tag only the control plane
+      closes (fast-agent's), its data as JSON with the server's headers, tokens and signing secret hidden by the
+      tool results' redactor, escaped, then cut at 32 KiB, and says it is untrusted data that allows nothing. A
+      server wakes each Bot at most 20 times an hour, counted by the server and the Bot in `mcp_event_deliveries`,
+      which no grant change, switch or subscription change deletes (a week's rows are kept); an event over that is
+      kept and acknowledged, and the next wake-up says how many were skipped. The status's `events` (`integrations
+      mcp list`, the API's `mcp.events`, the "Events" line of the web's server card, read again every two seconds
+      while pending) says off, pending, no_bot (with the Bots that have no main chat), unsupported, subscribed with
+      the types and the Bots it wakes, or error with its reason (the server refused every type, or a subscribe
+      failed), when the first subscription ends, and the events delivered and skipped since the start. Poll and push
+      delivery (`events/poll`, `events/stream`) are not built.
+    - Not built yet (#1772, steps 8 and 9): apps and Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token

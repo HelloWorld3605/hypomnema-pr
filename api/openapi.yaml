@@ -9733,6 +9733,47 @@ components:
           type: array
           items: { type: string }
           description: The names of the tools agents are not given.
+        events: { $ref: "#/components/schemas/McpEventsStatus" }
+    McpEventsStatus:
+      type: object
+      description: >-
+        A remote MCP server's events (issue #1772, decision 20): the server is subscribed once a type, and each event
+        it delivers by webhook wakes each Bot given the server, in the main chat it has; none is made. off has them off (the owner turns them on); pending
+        is on and not subscribed yet; no_bot is on with no Bot given the server in chats that has a main chat;
+        unsupported does not offer events by webhook; subscribed is subscribed to the types events names, waking
+        the Bots bots names; error failed, or the server refused every type, for the reason given, and is tried again.
+      required: [on, state, events, bots, delivered, skipped]
+      properties:
+        on: { type: boolean, description: "The owner's switch for the server's events; off for a new server." }
+        state: { type: string, enum: [off, pending, no_bot, unsupported, subscribed, error] }
+        reason:
+          type: string
+          description: >-
+            Why it has no Bot, is unsupported or failed; for a subscribed server, which types it refused and which
+            Bots given it have no main chat to be woken in.
+        events:
+          type: array
+          items: { type: string }
+          description: The event types subscribed to, by name.
+        bots:
+          type: array
+          items: { type: string }
+          description: >-
+            The names of the Bots the server's events wake, as of the last pass: those given it in chats that have a
+            main chat. The server holds one subscription a type, whichever Bots it wakes.
+        refresh_before:
+          type: string
+          format: date-time
+          description: When the first subscription ends unless it is refreshed, which it is before; absent for none.
+        delivered:
+          type: integer
+          description: The events that woke a Bot since the control plane started.
+        skipped:
+          type: integer
+          description: >-
+            The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups of a
+            Bot by a server an hour; the next wake-up says how many.
+        last_event_at: { type: string, format: date-time, description: "When the last event came; absent for none." }
     ConnectionCannot:
       type: object
       description: One action a Connection's account cannot do at the service, and why.
@@ -9836,6 +9877,11 @@ components:
           description: >-
             For an MCP server: the names of its tools agents are not given, even when tools_include names them.
             Absent keeps the label's list; an empty list takes none away.
+        events:
+          type: boolean
+          description: >-
+            For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps
+            the label's; a new server starts off.
         chats:
           type: boolean
           description: >-
