@@ -301,6 +301,52 @@ export type TaskMessage = {
   acked_at?: string;
 };
 
+export type TaskCheckpointPhase = 'pre' | 'post' | 'pre_rewind';
+
+export type TaskCheckpointStatus = 'ready' | 'stale' | 'missing';
+
+export type TaskCheckpoint = {
+  id: number;
+  task_id: string;
+  dispatch_id: string;
+  phase: TaskCheckpointPhase;
+  ref_name: string;
+  commit_oid: string;
+  head_oid: string;
+  status: TaskCheckpointStatus;
+  created_at: string;
+};
+
+export type TaskCheckpointList = {
+  data: Array<TaskCheckpoint>;
+};
+
+export type TaskCheckpointFile = {
+  path: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+};
+
+export type TaskCheckpointDiff = {
+  from_checkpoint_id: number;
+  to_checkpoint_id: number;
+  patch: string;
+  truncated: boolean;
+  files: Array<TaskCheckpointFile>;
+};
+
+export type RewindTaskRequest = {
+  checkpoint_id: number;
+};
+
+export type TaskRewindResult = {
+  task_id: string;
+  target_checkpoint: TaskCheckpoint;
+  undo_checkpoint: TaskCheckpoint;
+  already_pushed: boolean;
+};
+
 export type TaskList = {
   data: Array<Task>;
 };
@@ -8122,6 +8168,97 @@ export type SendTaskMessageResponses = {
 };
 
 export type SendTaskMessageResponse = SendTaskMessageResponses[keyof SendTaskMessageResponses];
+
+export type ListTaskCheckpointsData = {
+  body?: never;
+  path: {
+    task_id: string;
+  };
+  query?: never;
+  url: '/tasks/{task_id}/checkpoints';
+};
+
+export type ListTaskCheckpointsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListTaskCheckpointsError = ListTaskCheckpointsErrors[keyof ListTaskCheckpointsErrors];
+
+export type ListTaskCheckpointsResponses = {
+  /**
+   * The Task's checkpoints, oldest first.
+   */
+  200: TaskCheckpointList;
+};
+
+export type ListTaskCheckpointsResponse = ListTaskCheckpointsResponses[keyof ListTaskCheckpointsResponses];
+
+export type DiffTaskCheckpointData = {
+  body?: never;
+  path: {
+    task_id: string;
+    checkpoint_id: number;
+  };
+  query?: {
+    /**
+     * Optional base checkpoint ID to diff from.
+     */
+    from?: number;
+    /**
+     * Maximum unified patch bytes to return before truncating.
+     */
+    max_bytes?: number;
+  };
+  url: '/tasks/{task_id}/checkpoints/{checkpoint_id}/diff';
+};
+
+export type DiffTaskCheckpointErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DiffTaskCheckpointError = DiffTaskCheckpointErrors[keyof DiffTaskCheckpointErrors];
+
+export type DiffTaskCheckpointResponses = {
+  /**
+   * The checkpoint diff.
+   */
+  200: TaskCheckpointDiff;
+};
+
+export type DiffTaskCheckpointResponse = DiffTaskCheckpointResponses[keyof DiffTaskCheckpointResponses];
+
+export type RewindTaskData = {
+  body: RewindTaskRequest;
+  path: {
+    task_id: string;
+  };
+  query?: never;
+  url: '/tasks/{task_id}/rewind';
+};
+
+export type RewindTaskErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RewindTaskError = RewindTaskErrors[keyof RewindTaskErrors];
+
+export type RewindTaskResponses = {
+  /**
+   * The rewind result, including the target and undo checkpoints.
+   */
+  200: TaskRewindResult;
+};
+
+export type RewindTaskResponse = RewindTaskResponses[keyof RewindTaskResponses];
 
 export type ListDispatchItemsData = {
   body?: never;

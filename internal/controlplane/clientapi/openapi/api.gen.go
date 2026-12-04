@@ -2841,6 +2841,48 @@ func (e TakeSource) Valid() bool {
 	}
 }
 
+// Defines values for TaskCheckpointPhase.
+const (
+	TaskCheckpointPhasePost      TaskCheckpointPhase = "post"
+	TaskCheckpointPhasePre       TaskCheckpointPhase = "pre"
+	TaskCheckpointPhasePreRewind TaskCheckpointPhase = "pre_rewind"
+)
+
+// Valid indicates whether the value is a known member of the TaskCheckpointPhase enum.
+func (e TaskCheckpointPhase) Valid() bool {
+	switch e {
+	case TaskCheckpointPhasePost:
+		return true
+	case TaskCheckpointPhasePre:
+		return true
+	case TaskCheckpointPhasePreRewind:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskCheckpointStatus.
+const (
+	TaskCheckpointStatusMissing TaskCheckpointStatus = "missing"
+	TaskCheckpointStatusReady   TaskCheckpointStatus = "ready"
+	TaskCheckpointStatusStale   TaskCheckpointStatus = "stale"
+)
+
+// Valid indicates whether the value is a known member of the TaskCheckpointStatus enum.
+func (e TaskCheckpointStatus) Valid() bool {
+	switch e {
+	case TaskCheckpointStatusMissing:
+		return true
+	case TaskCheckpointStatusReady:
+		return true
+	case TaskCheckpointStatusStale:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TaskKind.
 const (
 	Broad  TaskKind = "broad"
@@ -8638,6 +8680,11 @@ type ReviewStallChecks string
 // ReviewStallVerdict defines model for ReviewStall.Verdict.
 type ReviewStallVerdict string
 
+// RewindTaskRequest defines model for RewindTaskRequest.
+type RewindTaskRequest struct {
+	CheckpointId int64 `json:"checkpoint_id"`
+}
+
 // RoleMetric defines model for RoleMetric.
 type RoleMetric struct {
 	Attempts int64 `json:"attempts"`
@@ -9630,6 +9677,47 @@ type TaskBoard struct {
 	Runs []Run `json:"runs"`
 }
 
+// TaskCheckpoint defines model for TaskCheckpoint.
+type TaskCheckpoint struct {
+	CommitOid  string               `json:"commit_oid"`
+	CreatedAt  time.Time            `json:"created_at"`
+	DispatchId string               `json:"dispatch_id"`
+	HeadOid    string               `json:"head_oid"`
+	Id         int64                `json:"id"`
+	Phase      TaskCheckpointPhase  `json:"phase"`
+	RefName    string               `json:"ref_name"`
+	Status     TaskCheckpointStatus `json:"status"`
+	TaskId     string               `json:"task_id"`
+}
+
+// TaskCheckpointDiff defines model for TaskCheckpointDiff.
+type TaskCheckpointDiff struct {
+	Files            []TaskCheckpointFile `json:"files"`
+	FromCheckpointId int64                `json:"from_checkpoint_id"`
+	Patch            string               `json:"patch"`
+	ToCheckpointId   int64                `json:"to_checkpoint_id"`
+	Truncated        bool                 `json:"truncated"`
+}
+
+// TaskCheckpointFile defines model for TaskCheckpointFile.
+type TaskCheckpointFile struct {
+	Additions int    `json:"additions"`
+	Binary    bool   `json:"binary"`
+	Deletions int    `json:"deletions"`
+	Path      string `json:"path"`
+}
+
+// TaskCheckpointList defines model for TaskCheckpointList.
+type TaskCheckpointList struct {
+	Data []TaskCheckpoint `json:"data"`
+}
+
+// TaskCheckpointPhase defines model for TaskCheckpointPhase.
+type TaskCheckpointPhase string
+
+// TaskCheckpointStatus defines model for TaskCheckpointStatus.
+type TaskCheckpointStatus string
+
 // TaskDetail defines model for TaskDetail.
 type TaskDetail struct {
 	// BlockedReason Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
@@ -9711,6 +9799,14 @@ type TaskMessageSenderKind string
 
 // TaskMessageStatus defines model for TaskMessageStatus.
 type TaskMessageStatus string
+
+// TaskRewindResult defines model for TaskRewindResult.
+type TaskRewindResult struct {
+	AlreadyPushed    bool           `json:"already_pushed"`
+	TargetCheckpoint TaskCheckpoint `json:"target_checkpoint"`
+	TaskId           string         `json:"task_id"`
+	UndoCheckpoint   TaskCheckpoint `json:"undo_checkpoint"`
+}
 
 // TaskStatus defines model for TaskStatus.
 type TaskStatus string
@@ -11636,6 +11732,15 @@ type ListTasksParams struct {
 	Limit *int       `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// DiffTaskCheckpointParams defines parameters for DiffTaskCheckpoint.
+type DiffTaskCheckpointParams struct {
+	// From Optional base checkpoint ID to diff from.
+	From *int64 `form:"from,omitempty" json:"from,omitempty"`
+
+	// MaxBytes Maximum unified patch bytes to return before truncating.
+	MaxBytes *int `form:"max_bytes,omitempty" json:"max_bytes,omitempty"`
+}
+
 // MakeVideoParams defines parameters for MakeVideo.
 type MakeVideoParams struct {
 	// IdempotencyKey Makes the request safe to repeat: the same key with the same request returns the first result; with another request it is idempotency_key_conflict.
@@ -12074,6 +12179,9 @@ type FollowUpTaskJSONRequestBody = NewFollowUp
 
 // SendTaskMessageJSONRequestBody defines body for SendTaskMessage for application/json ContentType.
 type SendTaskMessageJSONRequestBody = SendTaskMessageRequest
+
+// RewindTaskJSONRequestBody defines body for RewindTask for application/json ContentType.
+type RewindTaskJSONRequestBody = RewindTaskRequest
 
 // MakeVideoJSONRequestBody defines body for MakeVideo for application/json ContentType.
 type MakeVideoJSONRequestBody = VideoMake
@@ -15856,6 +15964,20 @@ type ClientInterface interface {
 	// Corresponds with POST /tasks/{task_id}/cancel (the `CancelTask` operationId).
 	CancelTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListTaskCheckpoints Turn-level hidden Git checkpoints captured for a Task, oldest first
+	//
+	// Returns the hidden Git worktree snapshots recorded before and after each Dispatch of the Task, plus any pre_rewind undo checkpoints created by earlier rewinds (issue #1980).
+	//
+	// Corresponds with GET /tasks/{task_id}/checkpoints (the `ListTaskCheckpoints` operationId).
+	ListTaskCheckpoints(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DiffTaskCheckpoint File summary and unified patch for a Task checkpoint
+	//
+	// Asks the Task's node to diff the target checkpoint against the base checkpoint named by `from` (or, when omitted, the matching `pre` checkpoint of the same Dispatch or the immediately preceding checkpoint).
+	//
+	// Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
+	DiffTaskCheckpoint(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	//
 	// For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
@@ -15905,6 +16027,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
 	ReopenTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RewindTaskWithBody Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	//
+	// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+	RewindTaskWithBody(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RewindTask Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	//
+	// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+	RewindTask(ctx context.Context, taskId TaskID, body RewindTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTools Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	//
@@ -24269,6 +24409,40 @@ func (c *Client) CancelTask(ctx context.Context, taskId TaskID, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
+// ListTaskCheckpoints Turn-level hidden Git checkpoints captured for a Task, oldest first
+//
+// Returns the hidden Git worktree snapshots recorded before and after each Dispatch of the Task, plus any pre_rewind undo checkpoints created by earlier rewinds (issue #1980).
+//
+// Corresponds with GET /tasks/{task_id}/checkpoints (the `ListTaskCheckpoints` operationId).
+func (c *Client) ListTaskCheckpoints(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListTaskCheckpointsRequest(c.Server, taskId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DiffTaskCheckpoint File summary and unified patch for a Task checkpoint
+//
+// Asks the Task's node to diff the target checkpoint against the base checkpoint named by `from` (or, when omitted, the matching `pre` checkpoint of the same Dispatch or the immediately preceding checkpoint).
+//
+// Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
+func (c *Client) DiffTaskCheckpoint(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDiffTaskCheckpointRequest(c.Server, taskId, checkpointId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 //
 // For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
@@ -24369,6 +24543,44 @@ func (c *Client) SendTaskMessage(ctx context.Context, taskId TaskID, body SendTa
 // Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
 func (c *Client) ReopenTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReopenTaskRequest(c.Server, taskId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RewindTaskWithBody Safely rewind a repo-backed Task's worktree to a captured checkpoint
+//
+// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+func (c *Client) RewindTaskWithBody(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRewindTaskRequestWithBody(c.Server, taskId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RewindTask Safely rewind a repo-backed Task's worktree to a captured checkpoint
+//
+// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+func (c *Client) RewindTask(ctx context.Context, taskId TaskID, body RewindTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRewindTaskRequest(c.Server, taskId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -40339,6 +40551,120 @@ func NewCancelTaskRequest(server string, taskId TaskID) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListTaskCheckpointsRequest constructs an http.Request for the ListTaskCheckpoints method
+func NewListTaskCheckpointsRequest(server string, taskId TaskID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/checkpoints", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDiffTaskCheckpointRequest constructs an http.Request for the DiffTaskCheckpoint method
+func NewDiffTaskCheckpointRequest(server string, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "checkpoint_id", checkpointId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/checkpoints/%s/diff", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.MaxBytes != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "max_bytes", *params.MaxBytes, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewEndUnconfirmedStopRequest constructs an http.Request for the EndUnconfirmedStop method
 func NewEndUnconfirmedStopRequest(server string, taskId TaskID) (*http.Request, error) {
 	var err error
@@ -40497,6 +40823,53 @@ func NewReopenTaskRequest(server string, taskId TaskID) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewRewindTaskRequest calls the generic RewindTask builder with application/json body
+func NewRewindTaskRequest(server string, taskId TaskID, body RewindTaskJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRewindTaskRequestWithBody(server, taskId, "application/json", bodyReader)
+}
+
+// NewRewindTaskRequestWithBody constructs an http.Request for the RewindTask method, with any body, and a specified content type
+func NewRewindTaskRequestWithBody(server string, taskId TaskID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/rewind", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -45215,6 +45588,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /tasks/{task_id}/cancel (the `CancelTask` operationId).
 	CancelTaskWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*CancelTaskResponse, error)
 
+	// ListTaskCheckpointsWithResponse Turn-level hidden Git checkpoints captured for a Task, oldest first
+	//
+	// Returns the hidden Git worktree snapshots recorded before and after each Dispatch of the Task, plus any pre_rewind undo checkpoints created by earlier rewinds (issue #1980).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tasks/{task_id}/checkpoints (the `ListTaskCheckpoints` operationId).
+	ListTaskCheckpointsWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*ListTaskCheckpointsResponse, error)
+
+	// DiffTaskCheckpointWithResponse File summary and unified patch for a Task checkpoint
+	//
+	// Asks the Task's node to diff the target checkpoint against the base checkpoint named by `from` (or, when omitted, the matching `pre` checkpoint of the same Dispatch or the immediately preceding checkpoint).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
+	DiffTaskCheckpointWithResponse(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*DiffTaskCheckpointResponse, error)
+
 	// EndUnconfirmedStopWithResponse End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	//
 	// For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
@@ -45268,6 +45659,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
 	ReopenTaskWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*ReopenTaskResponse, error)
+
+	// RewindTaskWithBodyWithResponse Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	//
+	// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+	RewindTaskWithBodyWithResponse(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RewindTaskResponse, error)
+
+	// RewindTaskWithResponse Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	//
+	// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+	RewindTaskWithResponse(ctx context.Context, taskId TaskID, body RewindTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*RewindTaskResponse, error)
 
 	// ListToolsWithResponse Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	//
@@ -61369,6 +61778,102 @@ func (r CancelTaskResponse) ContentType() string {
 	return ""
 }
 
+type ListTaskCheckpointsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TaskCheckpointList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListTaskCheckpointsResponse) GetJSON200() *TaskCheckpointList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListTaskCheckpointsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListTaskCheckpointsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListTaskCheckpointsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListTaskCheckpointsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListTaskCheckpointsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DiffTaskCheckpointResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TaskCheckpointDiff
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DiffTaskCheckpointResponse) GetJSON200() *TaskCheckpointDiff {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DiffTaskCheckpointResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DiffTaskCheckpointResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DiffTaskCheckpointResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DiffTaskCheckpointResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DiffTaskCheckpointResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type EndUnconfirmedStopResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -61555,6 +62060,54 @@ func (r ReopenTaskResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ReopenTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RewindTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TaskRewindResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RewindTaskResponse) GetJSON200() *TaskRewindResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RewindTaskResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RewindTaskResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RewindTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RewindTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RewindTaskResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -69126,6 +69679,36 @@ func (c *ClientWithResponses) CancelTaskWithResponse(ctx context.Context, taskId
 	return ParseCancelTaskResponse(rsp)
 }
 
+// ListTaskCheckpointsWithResponse Turn-level hidden Git checkpoints captured for a Task, oldest first
+//
+// Returns the hidden Git worktree snapshots recorded before and after each Dispatch of the Task, plus any pre_rewind undo checkpoints created by earlier rewinds (issue #1980).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tasks/{task_id}/checkpoints (the `ListTaskCheckpoints` operationId).
+func (c *ClientWithResponses) ListTaskCheckpointsWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*ListTaskCheckpointsResponse, error) {
+	rsp, err := c.ListTaskCheckpoints(ctx, taskId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListTaskCheckpointsResponse(rsp)
+}
+
+// DiffTaskCheckpointWithResponse File summary and unified patch for a Task checkpoint
+//
+// Asks the Task's node to diff the target checkpoint against the base checkpoint named by `from` (or, when omitted, the matching `pre` checkpoint of the same Dispatch or the immediately preceding checkpoint).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
+func (c *ClientWithResponses) DiffTaskCheckpointWithResponse(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*DiffTaskCheckpointResponse, error) {
+	rsp, err := c.DiffTaskCheckpoint(ctx, taskId, checkpointId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDiffTaskCheckpointResponse(rsp)
+}
+
 // EndUnconfirmedStopWithResponse End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 //
 // For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
@@ -69214,6 +69797,36 @@ func (c *ClientWithResponses) ReopenTaskWithResponse(ctx context.Context, taskId
 		return nil, err
 	}
 	return ParseReopenTaskResponse(rsp)
+}
+
+// RewindTaskWithBodyWithResponse Safely rewind a repo-backed Task's worktree to a captured checkpoint
+//
+// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+func (c *ClientWithResponses) RewindTaskWithBodyWithResponse(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RewindTaskResponse, error) {
+	rsp, err := c.RewindTaskWithBody(ctx, taskId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRewindTaskResponse(rsp)
+}
+
+// RewindTaskWithResponse Safely rewind a repo-backed Task's worktree to a captured checkpoint
+//
+// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+func (c *ClientWithResponses) RewindTaskWithResponse(ctx context.Context, taskId TaskID, body RewindTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*RewindTaskResponse, error) {
+	rsp, err := c.RewindTask(ctx, taskId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRewindTaskResponse(rsp)
 }
 
 // ListToolsWithResponse Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
@@ -80560,6 +81173,72 @@ func ParseCancelTaskResponse(rsp *http.Response) (*CancelTaskResponse, error) {
 	return response, nil
 }
 
+// ParseListTaskCheckpointsResponse parses an HTTP response from a ListTaskCheckpointsWithResponse call
+func ParseListTaskCheckpointsResponse(rsp *http.Response) (*ListTaskCheckpointsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListTaskCheckpointsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TaskCheckpointList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDiffTaskCheckpointResponse parses an HTTP response from a DiffTaskCheckpointWithResponse call
+func ParseDiffTaskCheckpointResponse(rsp *http.Response) (*DiffTaskCheckpointResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DiffTaskCheckpointResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TaskCheckpointDiff
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseEndUnconfirmedStopResponse parses an HTTP response from a EndUnconfirmedStopWithResponse call
 func ParseEndUnconfirmedStopResponse(rsp *http.Response) (*EndUnconfirmedStopResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -80675,6 +81354,39 @@ func ParseReopenTaskResponse(rsp *http.Response) (*ReopenTaskResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Task
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRewindTaskResponse parses an HTTP response from a RewindTaskWithResponse call
+func ParseRewindTaskResponse(rsp *http.Response) (*RewindTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RewindTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TaskRewindResult
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -82293,6 +83005,12 @@ type ServerInterface interface {
 	// CancelTask Cancel a Task; a running worker is stopped first
 	// (POST /tasks/{task_id}/cancel)
 	CancelTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
+	// ListTaskCheckpoints Turn-level hidden Git checkpoints captured for a Task, oldest first
+	// (GET /tasks/{task_id}/checkpoints)
+	ListTaskCheckpoints(w http.ResponseWriter, r *http.Request, taskId TaskID)
+	// DiffTaskCheckpoint File summary and unified patch for a Task checkpoint
+	// (GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff)
+	DiffTaskCheckpoint(w http.ResponseWriter, r *http.Request, taskId TaskID, checkpointId int64, params DiffTaskCheckpointParams)
 	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	// (POST /tasks/{task_id}/end-stop)
 	EndUnconfirmedStop(w http.ResponseWriter, r *http.Request, taskId TaskID)
@@ -82305,6 +83023,9 @@ type ServerInterface interface {
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	// (POST /tasks/{task_id}/reopen)
 	ReopenTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
+	// RewindTask Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	// (POST /tasks/{task_id}/rewind)
+	RewindTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
 	// ListTools Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	// (GET /tools)
 	ListTools(w http.ResponseWriter, r *http.Request)
@@ -92727,6 +93448,96 @@ func (siw *ServerInterfaceWrapper) CancelTask(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// ListTaskCheckpoints operation middleware
+func (siw *ServerInterfaceWrapper) ListTaskCheckpoints(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTaskCheckpoints(w, r, taskId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DiffTaskCheckpoint operation middleware
+func (siw *ServerInterfaceWrapper) DiffTaskCheckpoint(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "checkpoint_id" -------------
+	var checkpointId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "checkpoint_id", r.PathValue("checkpoint_id"), &checkpointId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkpoint_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DiffTaskCheckpointParams
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "max_bytes" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "max_bytes", r.URL.Query(), &params.MaxBytes, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "max_bytes"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "max_bytes", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DiffTaskCheckpoint(w, r, taskId, checkpointId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // EndUnconfirmedStop operation middleware
 func (siw *ServerInterfaceWrapper) EndUnconfirmedStop(w http.ResponseWriter, r *http.Request) {
 
@@ -92822,6 +93633,32 @@ func (siw *ServerInterfaceWrapper) ReopenTask(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReopenTask(w, r, taskId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RewindTask operation middleware
+func (siw *ServerInterfaceWrapper) RewindTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RewindTask(w, r, taskId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -93565,6 +94402,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/reopen", wrapper.ReopenTask)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/follow-ups", wrapper.FollowUpTask)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/messages", wrapper.SendTaskMessage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks/{task_id}/checkpoints", wrapper.ListTaskCheckpoints)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks/{task_id}/checkpoints/{checkpoint_id}/diff", wrapper.DiffTaskCheckpoint)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/rewind", wrapper.RewindTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/dispatches/{dispatch_id}/items", wrapper.ListDispatchItems)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/questions", wrapper.ListQuestions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/questions/{question_id}", wrapper.GetQuestion)
@@ -107192,6 +108032,86 @@ func (response CancelTaskdefaultJSONResponse) VisitCancelTaskResponse(w http.Res
 	return err
 }
 
+type ListTaskCheckpointsRequestObject struct {
+	TaskId TaskID `json:"task_id"`
+}
+
+type ListTaskCheckpointsResponseObject interface {
+	VisitListTaskCheckpointsResponse(w http.ResponseWriter) error
+}
+
+type ListTaskCheckpoints200JSONResponse TaskCheckpointList
+
+func (response ListTaskCheckpoints200JSONResponse) VisitListTaskCheckpointsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTaskCheckpointsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListTaskCheckpointsdefaultJSONResponse) VisitListTaskCheckpointsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiffTaskCheckpointRequestObject struct {
+	TaskId       TaskID `json:"task_id"`
+	CheckpointId int64  `json:"checkpoint_id"`
+	Params       DiffTaskCheckpointParams
+}
+
+type DiffTaskCheckpointResponseObject interface {
+	VisitDiffTaskCheckpointResponse(w http.ResponseWriter) error
+}
+
+type DiffTaskCheckpoint200JSONResponse TaskCheckpointDiff
+
+func (response DiffTaskCheckpoint200JSONResponse) VisitDiffTaskCheckpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiffTaskCheckpointdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response DiffTaskCheckpointdefaultJSONResponse) VisitDiffTaskCheckpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type EndUnconfirmedStopRequestObject struct {
 	TaskId TaskID `json:"task_id"`
 }
@@ -107339,6 +108259,46 @@ type ReopenTaskdefaultJSONResponse struct {
 }
 
 func (response ReopenTaskdefaultJSONResponse) VisitReopenTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RewindTaskRequestObject struct {
+	TaskId TaskID `json:"task_id"`
+	Body   *RewindTaskJSONRequestBody
+}
+
+type RewindTaskResponseObject interface {
+	VisitRewindTaskResponse(w http.ResponseWriter) error
+}
+
+type RewindTask200JSONResponse TaskRewindResult
+
+func (response RewindTask200JSONResponse) VisitRewindTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RewindTaskdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RewindTaskdefaultJSONResponse) VisitRewindTaskResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -109164,6 +110124,12 @@ type StrictServerInterface interface {
 	// CancelTask Cancel a Task; a running worker is stopped first
 	// (POST /tasks/{task_id}/cancel)
 	CancelTask(ctx context.Context, request CancelTaskRequestObject) (CancelTaskResponseObject, error)
+	// ListTaskCheckpoints Turn-level hidden Git checkpoints captured for a Task, oldest first
+	// (GET /tasks/{task_id}/checkpoints)
+	ListTaskCheckpoints(ctx context.Context, request ListTaskCheckpointsRequestObject) (ListTaskCheckpointsResponseObject, error)
+	// DiffTaskCheckpoint File summary and unified patch for a Task checkpoint
+	// (GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff)
+	DiffTaskCheckpoint(ctx context.Context, request DiffTaskCheckpointRequestObject) (DiffTaskCheckpointResponseObject, error)
 	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	// (POST /tasks/{task_id}/end-stop)
 	EndUnconfirmedStop(ctx context.Context, request EndUnconfirmedStopRequestObject) (EndUnconfirmedStopResponseObject, error)
@@ -109176,6 +110142,9 @@ type StrictServerInterface interface {
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	// (POST /tasks/{task_id}/reopen)
 	ReopenTask(ctx context.Context, request ReopenTaskRequestObject) (ReopenTaskResponseObject, error)
+	// RewindTask Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	// (POST /tasks/{task_id}/rewind)
+	RewindTask(ctx context.Context, request RewindTaskRequestObject) (RewindTaskResponseObject, error)
 	// ListTools Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	// (GET /tools)
 	ListTools(ctx context.Context, request ListToolsRequestObject) (ListToolsResponseObject, error)
@@ -118886,6 +119855,60 @@ func (sh *strictHandler) CancelTask(w http.ResponseWriter, r *http.Request, task
 	}
 }
 
+// ListTaskCheckpoints operation middleware
+func (sh *strictHandler) ListTaskCheckpoints(w http.ResponseWriter, r *http.Request, taskId TaskID) {
+	var request ListTaskCheckpointsRequestObject
+
+	request.TaskId = taskId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTaskCheckpoints(ctx, request.(ListTaskCheckpointsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTaskCheckpoints")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListTaskCheckpointsResponseObject); ok {
+		if err := validResponse.VisitListTaskCheckpointsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DiffTaskCheckpoint operation middleware
+func (sh *strictHandler) DiffTaskCheckpoint(w http.ResponseWriter, r *http.Request, taskId TaskID, checkpointId int64, params DiffTaskCheckpointParams) {
+	var request DiffTaskCheckpointRequestObject
+
+	request.TaskId = taskId
+	request.CheckpointId = checkpointId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DiffTaskCheckpoint(ctx, request.(DiffTaskCheckpointRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DiffTaskCheckpoint")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DiffTaskCheckpointResponseObject); ok {
+		if err := validResponse.VisitDiffTaskCheckpointResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // EndUnconfirmedStop operation middleware
 func (sh *strictHandler) EndUnconfirmedStop(w http.ResponseWriter, r *http.Request, taskId TaskID) {
 	var request EndUnconfirmedStopRequestObject
@@ -118997,6 +120020,39 @@ func (sh *strictHandler) ReopenTask(w http.ResponseWriter, r *http.Request, task
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReopenTaskResponseObject); ok {
 		if err := validResponse.VisitReopenTaskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RewindTask operation middleware
+func (sh *strictHandler) RewindTask(w http.ResponseWriter, r *http.Request, taskId TaskID) {
+	var request RewindTaskRequestObject
+
+	request.TaskId = taskId
+
+	var body RewindTaskJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RewindTask(ctx, request.(RewindTaskRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RewindTask")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RewindTaskResponseObject); ok {
+		if err := validResponse.VisitRewindTaskResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

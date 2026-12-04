@@ -35,6 +35,7 @@ import { firstLine } from "@/lib/text"
 
 import { LiveMessageComposer } from "./live-message-composer"
 import { useCancelTask, useRefreshTasks } from "./task-actions"
+import { TaskCheckpoints } from "./task-checkpoints"
 import { Transcript } from "./transcript"
 
 // TaskPanel opens one Task over the page it came from, as Omnigent opens a session over its canvas
@@ -198,6 +199,8 @@ function PanelBody({ taskId }: { taskId: string }) {
               </p>
             </Section>
           ))}
+
+          <TaskCheckpoints taskId={task.id} active={live} enabled={Boolean(run.repo)} />
 
           <Section title="Transcript">
             {dispatch ? (

@@ -178,6 +178,18 @@ var commands = []command{
 		run: tasksSend,
 	},
 	{
+		name: "tasks checkpoints", args: "<task_id>", min: 1, max: 1,
+		summary: "list turn-level hidden Git checkpoints captured for a Task",
+		flags:   jsonFlag,
+		run:     tasksCheckpoints,
+	},
+	{
+		name: "tasks rewind", args: "<task_id> <checkpoint_id>", min: 2, max: 2,
+		summary: "safely rewind a Task's worktree to a captured checkpoint without rewriting HEAD",
+		flags:   jsonFlag,
+		run:     tasksRewind,
+	},
+	{
 		name: "questions", summary: "open questions from workers",
 		flags: func(fs *flag.FlagSet) {
 			fs.String("to", "owner", "owner or coordinator")

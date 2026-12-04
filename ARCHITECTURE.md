@@ -9266,6 +9266,14 @@ Node (`internal/node`):
       the bottom of its panel (`live-message-composer.tsx`, issue #688) sends live messages via
       `POST /tasks/{task_id}/messages` with a client idempotency key and delivery mode (`auto`, `steer`, `follow_up`,
       `restart`), showing inline delivery status while steered messages echo into the transcript as notices.
+    - For repo-backed Tasks, turn-level hidden Git checkpoints (`refs/hypomnema/checkpoints/<task_id>/...`, stored in
+      `dispatch_checkpoints`, issue #1980) are exposed via `GET /tasks/{task_id}/checkpoints`,
+      `GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff`, and `POST /tasks/{task_id}/rewind` (CLI:
+      `hypomnema tasks checkpoints`, `hypomnema tasks rewind`). In `TaskPanel`, `task-checkpoints.tsx` lists `pre`,
+      `post`, and `pre_rewind` checkpoints with their status (`ready`, `stale`, `missing`), previews file/patch diffs,
+      lets the owner safely rewind a settled Task's worktree with confirmation (preserving `HEAD` with an
+      `already_pushed` notice and no force-push), and offers one-click **Undo rewind** whenever a ready `pre_rewind`
+      checkpoint exists.
   - Questions are answered as in t3code's pending-input panel: options as radios that 1 to 9 pick, text where the
     option takes it, Enter sends. A question to pi is shown, and the owner can take it over (forward).
   - Several panes on one screen (issue #235; `web/src/features/workbench`, after Omnigent's grid of sessions,

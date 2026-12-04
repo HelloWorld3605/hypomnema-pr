@@ -339,6 +339,73 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TaskMessage" }
         default: { $ref: "#/components/responses/Error" }
+  /tasks/{task_id}/checkpoints:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    get:
+      operationId: ListTaskCheckpoints
+      summary: Turn-level hidden Git checkpoints captured for a Task, oldest first
+      description: >-
+        Returns the hidden Git worktree snapshots recorded before and after each Dispatch of the Task, plus any
+        pre_rewind undo checkpoints created by earlier rewinds (issue #1980).
+      responses:
+        "200":
+          description: The Task's checkpoints, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskCheckpointList" }
+        default: { $ref: "#/components/responses/Error" }
+  /tasks/{task_id}/checkpoints/{checkpoint_id}/diff:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+      - name: checkpoint_id
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    get:
+      operationId: DiffTaskCheckpoint
+      summary: File summary and unified patch for a Task checkpoint
+      description: >-
+        Asks the Task's node to diff the target checkpoint against the base checkpoint named by `from` (or, when
+        omitted, the matching `pre` checkpoint of the same Dispatch or the immediately preceding checkpoint).
+      parameters:
+        - name: from
+          in: query
+          description: Optional base checkpoint ID to diff from.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: max_bytes
+          in: query
+          description: Maximum unified patch bytes to return before truncating.
+          schema: { type: integer, minimum: 1, maximum: 2097152 }
+      responses:
+        "200":
+          description: The checkpoint diff.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskCheckpointDiff" }
+        default: { $ref: "#/components/responses/Error" }
+  /tasks/{task_id}/rewind:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    post:
+      operationId: RewindTask
+      summary: Safely rewind a repo-backed Task's worktree to a captured checkpoint
+      description: >-
+        Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history
+        (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind
+        can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RewindTaskRequest" }
+      responses:
+        "200":
+          description: The rewind result, including the target and undo checkpoints.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskRewindResult" }
+        default: { $ref: "#/components/responses/Error" }
   /dispatches/{dispatch_id}/items:
     parameters:
       - name: dispatch_id
@@ -7446,6 +7513,67 @@ components:
         follow_up_id: { type: string }
         created_at: { type: string, format: date-time }
         acked_at: { type: string, format: date-time }
+    TaskCheckpointPhase:
+      type: string
+      enum: [pre, post, pre_rewind]
+      x-enum-varnames: [TaskCheckpointPhasePre, TaskCheckpointPhasePost, TaskCheckpointPhasePreRewind]
+    TaskCheckpointStatus:
+      type: string
+      enum: [ready, stale, missing]
+      x-enum-varnames: [TaskCheckpointStatusReady, TaskCheckpointStatusStale, TaskCheckpointStatusMissing]
+    TaskCheckpoint:
+      type: object
+      required: [id, task_id, dispatch_id, phase, ref_name, commit_oid, head_oid, status, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        task_id: { type: string }
+        dispatch_id: { type: string }
+        phase: { $ref: "#/components/schemas/TaskCheckpointPhase" }
+        ref_name: { type: string }
+        commit_oid: { type: string }
+        head_oid: { type: string }
+        status: { $ref: "#/components/schemas/TaskCheckpointStatus" }
+        created_at: { type: string, format: date-time }
+    TaskCheckpointList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/TaskCheckpoint" }
+    TaskCheckpointFile:
+      type: object
+      required: [path, additions, deletions, binary]
+      properties:
+        path: { type: string }
+        additions: { type: integer }
+        deletions: { type: integer }
+        binary: { type: boolean }
+    TaskCheckpointDiff:
+      type: object
+      required: [from_checkpoint_id, to_checkpoint_id, patch, truncated, files]
+      properties:
+        from_checkpoint_id: { type: integer, format: int64 }
+        to_checkpoint_id: { type: integer, format: int64 }
+        patch: { type: string }
+        truncated: { type: boolean }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/TaskCheckpointFile" }
+    RewindTaskRequest:
+      type: object
+      required: [checkpoint_id]
+      additionalProperties: false
+      properties:
+        checkpoint_id: { type: integer, format: int64, minimum: 1 }
+    TaskRewindResult:
+      type: object
+      required: [task_id, target_checkpoint, undo_checkpoint, already_pushed]
+      properties:
+        task_id: { type: string }
+        target_checkpoint: { $ref: "#/components/schemas/TaskCheckpoint" }
+        undo_checkpoint: { $ref: "#/components/schemas/TaskCheckpoint" }
+        already_pushed: { type: boolean }
     TaskList:
       type: object
       required: [data]

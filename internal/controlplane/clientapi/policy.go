@@ -70,6 +70,9 @@ var policies = map[string]policy{
 	"EndUnconfirmedStop":         {scope: scopeOwner},
 	"FollowUpTask":               {scope: scopeTask},
 	"SendTaskMessage":            {scope: scopeTask},
+	"ListTaskCheckpoints":        {scope: scopeTask},
+	"DiffTaskCheckpoint":         {scope: scopeTask},
+	"RewindTask":                 {scope: scopeTask},
 	"ListQuestions":              {},
 	"GetQuestion":                {},
 	"AnswerQuestion":             {scope: scopeQuestion},
@@ -576,6 +579,12 @@ func (s *Server) runOf(ctx context.Context, sc scope, request any) (string, erro
 	case openapi.FollowUpTaskRequestObject:
 		return s.runOfTask(ctx, r.TaskId)
 	case openapi.SendTaskMessageRequestObject:
+		return s.runOfTask(ctx, r.TaskId)
+	case openapi.ListTaskCheckpointsRequestObject:
+		return s.runOfTask(ctx, r.TaskId)
+	case openapi.DiffTaskCheckpointRequestObject:
+		return s.runOfTask(ctx, r.TaskId)
+	case openapi.RewindTaskRequestObject:
 		return s.runOfTask(ctx, r.TaskId)
 	case openapi.AnswerQuestionRequestObject:
 		return s.runOfQuestion(ctx, r.QuestionId)
