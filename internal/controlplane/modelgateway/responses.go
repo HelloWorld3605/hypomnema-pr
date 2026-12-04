@@ -369,7 +369,7 @@ func (s *Server) passResponses(
 				return resting, nil
 			}
 
-			resp, err := s.codexCall(ctx, &token, listedModel(target.Model), built)
+			resp, err := s.codexCall(ctx, target.Provider, &token, listedModel(target.Model), built)
 			if err != nil {
 				return nil, err
 			}

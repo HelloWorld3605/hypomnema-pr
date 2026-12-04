@@ -32,6 +32,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientcli"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/connproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
+	gatewayegress "github.com/kl3inIT/hypomnema/internal/controlplane/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/inbox"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
@@ -151,6 +152,9 @@ type Config struct {
 	// Qoder are the origins Qoder is reached at (issue #1736); zero: its international deployment. Tests name their
 	// own, since adding a Qoder account reads its list at once (issue #1752).
 	Qoder qoder.Endpoints
+	// EgressIPURL is the endpoint the accounts page asks through a node to show the address Anthropic would see
+	// (issue #1825), from HYPOMNEMA_EGRESS_IP_URL; empty: the resolver's default (api.ipify.org).
+	EgressIPURL string
 	// BrowserDir holds the browser every agent shares (issue #193): its
 	// programs, its profile with the owner's sign-ins, and its sockets. From
 	// HYPOMNEMA_BROWSER_DIR; empty: `browser` beside the database.
@@ -209,6 +213,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		CodexIssuer:        env.String(envPrefix+"_CODEX_ISSUER", ""),
 		CodexBaseURL:       env.String(envPrefix+"_CODEX_BASE_URL", ""),
 		ClaudeBaseURL:      env.String(envPrefix+"_CLAUDE_BASE_URL", ""),
+		EgressIPURL:        env.String(envPrefix+"_EGRESS_IP_URL", ""),
 		AntigravityBaseURL: env.String(envPrefix+"_ANTIGRAVITY_BASE_URL", ""),
 		Claude: subscription.ClaudeOptions{
 			AuthBase:    env.String(envPrefix+"_CLAUDE_AUTH_BASE", ""),
@@ -461,6 +466,15 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
 		WithReleaseURL(cfg.NodeReleaseURL)
 	nodes.Register(mux)
+	// The node egress pool (issue #1825): the resolver over the accounts and nodes, the tunnel nodeapi holds, and
+	// the loopback proxy the Bun-only OpenCode Free relay dials. The listener is on 127.0.0.1, never a node.
+	relayProxy, err := gatewayegress.NewRelayProxy(ctx, nodes)
+	if err != nil {
+		return err
+	}
+	defer relayProxy.Close(ctx) //nolint:errcheck // Closing at shutdown.
+	egressResolver := gatewayegress.New(svc, nodes, egressProviderOf(svc), platform.SystemClock{}, cfg.EgressIPURL)
+	subscriptions.WithEgress(egressAccountDialer{resolver: egressResolver})
 	// One API for every agent's tools: a worker with its Dispatch's key, the coordinator with its token.
 	agents := agentapi.New(svc, func(ctx context.Context, id, label string) (agentapi.Token, error) {
 		token, err := integrations.Token(ctx, id, label)
@@ -666,6 +680,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Qoder:              cfg.Qoder,
 		Web:                webSearch,
 		Speech:             voice,
+		Egress:             egressResolver,
+		EgressRelayProxy:   relayProxy.URL,
 	})
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the
@@ -835,7 +851,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).WithAlerting(alerts).
 		WithImages(modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
 			imageSettings{Service: gateway, server: gatewayServer}).
-		WithDecisions(decisionSettings{Service: gateway, server: gatewayServer}).
+		WithDecisions(decisionSettings{Service: gateway, server: gatewayServer}).WithGatewayEgress(egressResolver).
 		WithAudio(modelgateway.BotAudio{Speech: voice, Gateway: gateway, Chats: sup, Logger: logger},
 			audioSettings{Service: gateway, speech: voice}).
 		WithBotTools(agents.BotTools).WithToolUnavailability(agents.ToolUnavailability)

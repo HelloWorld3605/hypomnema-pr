@@ -89,6 +89,8 @@ func (d *Daemon) handle(ctx context.Context, msg nodeproto.Message) error {
 		return d.openDeviceView(msg.Payload)
 	case nodeproto.TypeExec:
 		return d.answerExec(msg.Payload) //nolint:contextcheck // answered on the daemon's own context
+	case nodeproto.TypeEgressOpen:
+		return d.openEgress(msg.Payload)
 	case nodeproto.TypeHeartbeat, nodeproto.TypeReport, nodeproto.TypeItems, nodeproto.TypeHeartbeatAck:
 		fallthrough
 	default:

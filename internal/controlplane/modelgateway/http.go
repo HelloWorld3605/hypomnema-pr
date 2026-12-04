@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/cloudcode"
@@ -64,6 +65,11 @@ type Config struct {
 	// Speech hears and makes speech for /v1/audio/* (issue #694); nil: those
 	// routes answer that there is none.
 	Speech *speech.Service
+	// Egress is the node pool the providers' requests leave through (issue #1825); nil: every request is direct.
+	Egress Egress
+	// EgressRelayProxy gives the loopback proxy URL the OpenCode Free relay dials for a node (issue #1825); nil or
+	// empty: the relay goes direct.
+	EgressRelayProxy func(nodeID string) string
 }
 
 // Server serves the gateway's HTTP API.
@@ -106,6 +112,13 @@ type Server struct {
 	speech *speech.Service
 	// overflows are the keys' runs of prompts that did not fit their model (issue #1052).
 	overflows *overflows
+	// egress is the node pool providers' requests leave through (issue #1825); nil: direct.
+	egress Egress
+	// egressRelayProxy gives the loopback proxy the OpenCode Free relay dials for a node.
+	egressRelayProxy func(nodeID string) string
+	// egressClients are the per-node clients, by node and base client.
+	egressMu      sync.Mutex
+	egressClients map[egressClientKey]*http.Client
 }
 
 // NewServer returns the gateway's HTTP API over a Service.
@@ -162,22 +175,25 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		chatFallbacks: cfg.ChatFallbacks,
 		svc:           svc, logger: logger, client: &http.Client{Transport: transport}, idleTimeout: cfg.StreamIdleTimeout,
 		accounts: cfg.Subscriptions, codexURL: strings.TrimRight(cfg.CodexBaseURL, "/"),
-		claudeURL:       strings.TrimRight(cfg.ClaudeBaseURL, "/"),
-		antigravityURL:  strings.TrimRight(cfg.AntigravityBaseURL, "/"),
-		antigravity:     newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
-		goURL:           strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
-		openRouterURL:   strings.TrimRight(cfg.OpenRouterBaseURL, "/"),
-		freeDecisionURL: strings.TrimRight(cfg.OpenCodeFreeDecisionURL, "/"),
-		freeRelayURL:    strings.TrimRight(cfg.OpenCodeFreeRelayURL, "/"),
-		freeRests:       newFreeRests(),
-		qoder:           qoder.New(nil, cfg.Qoder, svc.clock.Now),
-		accountState:    newAccountState(),
-		web:             cfg.Web,
-		wholeChatClient: &http.Client{Transport: wholeChatTransport},
-		imageClient:     &http.Client{Transport: imageTransport},
-		imageRests:      newImageRests(),
-		overflows:       newOverflows(),
-		speech:          cfg.Speech,
+		claudeURL:        strings.TrimRight(cfg.ClaudeBaseURL, "/"),
+		antigravityURL:   strings.TrimRight(cfg.AntigravityBaseURL, "/"),
+		antigravity:      newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
+		goURL:            strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
+		openRouterURL:    strings.TrimRight(cfg.OpenRouterBaseURL, "/"),
+		freeDecisionURL:  strings.TrimRight(cfg.OpenCodeFreeDecisionURL, "/"),
+		freeRelayURL:     strings.TrimRight(cfg.OpenCodeFreeRelayURL, "/"),
+		freeRests:        newFreeRests(),
+		qoder:            qoder.New(nil, cfg.Qoder, svc.clock.Now),
+		accountState:     newAccountState(),
+		web:              cfg.Web,
+		wholeChatClient:  &http.Client{Transport: wholeChatTransport},
+		imageClient:      &http.Client{Transport: imageTransport},
+		imageRests:       newImageRests(),
+		overflows:        newOverflows(),
+		speech:           cfg.Speech,
+		egress:           cfg.Egress,
+		egressRelayProxy: cfg.EgressRelayProxy,
+		egressClients:    map[egressClientKey]*http.Client{},
 	}
 }
 

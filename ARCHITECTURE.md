@@ -4593,6 +4593,25 @@ The model gateway (`internal/controlplane/modelgateway`, issue #20,
 OpenAI-compatible providers the owner declares and from six built-in providers, the owner's Codex, Antigravity and
 Claude subscriptions, OpenCode Go, OpenCode Free and Qoder, searches the web and reads pages, makes images, and asks
 OpenRouter's decision models (below). Other provider formats and other capabilities do not exist yet.
+- Nodes are an egress pool for the gateway (issue #1825; from 9router-go's proxy pools, `internal/db/settings.go:112-124`,
+  `internal/db/proxyPools.go:18-28`, `internal/handlers/chat/connections.go:117-230`,
+  `internal/handlers/chat/proxy_cooldown.go`). One switch per provider (`gateway_egress_providers`), off by default:
+  on, every subscription account of that provider is bound to a node from the pool (`accounts.egress_node_id`), the
+  active node in the pool with the fewest accounts of its runtime, and keeps it (sticky); the owner may fix one
+  account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed, drained or out of the
+  pool, or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
+  account whose node is briefly unreachable cools as a refused account does and the next account is tried; it never
+  goes direct. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
+  address and presents `/node/v1/egress?stream=`, and the gateway's HTTP transport treats that WebSocket as a
+  `net.Conn`; TLS stays at the control plane, so the node forwards ciphertext. A no-account provider's requests
+  rotate instead: one atomic round-robin cursor per provider, the nodes this turn already tried excluded, and a node
+  parked in `gateway_egress_cooldowns` for that provider only after a free-tier refusal (OpenCode Free: up to 6 h,
+  from 9router-go's `openCodeProxyMaxCooldown`) or a transport failure (5 min); with every node excluded the request
+  goes direct, as 9router-go's `errNoUsablePool`. The Bun-only OpenCode Free relay reaches a node through a
+  loopback-only CONNECT proxy (`internal/controlplane/egress/proxy.go`) that names the node in its URL. Token
+  refreshes and post-login checks leave through the account's node too (subscription's `WithEgress`). The accounts
+  page shows each account's node and tests it through `POST /gateway/egress/accounts/{id}/test`, which returns the
+  address the provider would see; `hypomnema gateway egress` sets the switch, a node's place and an account's binding.
 - The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
@@ -4825,13 +4844,18 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   serves on Messages is passed the body as sent but for the model's name, under the provider's keys (issue #854),
   and its answer comes back as Anthropic's does below. A `claude_subscription` target is passed the request:
   - The body is passed on as sent but for the model's name (`modelgateway/claude`, `PassThrough`). A client that is
-    Claude Code (`X-App: cli`, a `claude-cli/` User-Agent, a `claude-code-` beta, a `metadata.user_id`) keeps its
-    `anthropic-*`, `x-stainless-*`, `x-claude-code-*`, User-Agent and Accept headers, with `oauth-2025-04-20` added
-    to its betas; any other gets the chat route's disguise (billing block, identity, its system in the first user
-    turn with its cache breakpoints kept, a user id), the chat route's cache breakpoints (its system, last tool and
-    last message, a top-level `cache_control` moved onto that message; issue #524, as CLIProxyAPI places its own on
-    a request it disguises) and Claude Code's headers with the betas it asked for. Tools are never renamed. Breakpoints past Anthropic's four, a top-level `cache_control` counted, are removed as on the
-    chat route (issue #504).
+    Claude Code is detected by CLIProxyAPI's strong signals (`X-App: cli`, a plausible `claude-cli/` User-Agent, a
+    `claude-code-` beta and a valid `metadata.user_id`; count_tokens omits the last, and the measured Haiku helpers
+    that omit the beta are recognized too). It keeps its body and headers, and the gateway completes what a client
+    pointed at a gateway omits: `oauth-2025-04-20` and the first-party betas, the billing turn fields, `cch`,
+    `diagnostics.previous_message_id`, and `X-Claude-Code-Request-Class`/`-Prompt-Id`/`-Sandy-Plover`. Any other
+    client gets the chat route's disguise (billing block, identity, its system in the first user turn with its
+    cache breakpoints kept, a user id), the chat route's cache breakpoints (its system, last tool and last message, a
+    top-level `cache_control` moved onto that message; issue #524, as CLIProxyAPI places its own on a request it
+    disguises) and the conditional beta list; its unknown betas are forwarded. Tools are never renamed. Breakpoints
+    past Anthropic's four, a top-level `cache_control` counted, are removed as on the chat route (issue #504).
+    count_tokens sends the fixed four-beta profile, no `X-Stainless-Timeout`, no turn headers, and drops `metadata`,
+    `context_management` and `diagnostics`; the caller's system is not relocated into messages yet.
   - `stream` stays as the client sent it; a stream goes back line for line, a whole answer as it came. The usage is
     read from `message_start` and `message_delta`, or the answer's `usage`; `count_tokens` records none.
   - The session is `X-Claude-Code-Session-Id`, else one per gateway key. The account, a refused token, a usage
@@ -5399,9 +5423,20 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     Anthropic's official CLI for Claude." — and the client's own system text is moved under the first user turn as a
     `<system-reminder>`, so Anthropic's classifier reads a Claude Code prefix; a `metadata.user_id` stable per token;
     the client's tools renamed with an `_ide` suffix among the twenty Claude Code decoy tools, undone in the answer.
+  - The wire is CLIProxyAPI's request builder ported in full (issue #1840, `claude/signing.go`, `beta.go`,
+    `billing.go`, `device.go`, `detect.go`, `wire.go`): the billing block's `cch` is signed per request (xxHash64
+    over the final body with the model string emptied and `max_tokens`/`fallbacks`/`fallback_credit_token` left out,
+    seed `0x4D659218E32A3268`), as a real Claude OAuth credential always signs; `Anthropic-Beta` is the ordered,
+    conditional 2.1.321 table (each capability only for the model or body that sends it); the first-party turn
+    fields (`cc_prev_req`, `cc_prompt_id`, `cc_turn_origin`, `cc_prompt_index`, `cc_turn_index`) carry continuity
+    across turns (a tool continuation keeps the prompt id and advances the turn index; a new user prompt advances
+    the prompt index); `diagnostics.previous_message_id` follows it; and one device profile per account is learned
+    only from a confirmed Claude Code client, its platform pinned to MacOS/arm64, so User-Agent and `cc_version`
+    agree. The rest of the disguise and cache placement below is Hypomnema's earlier port.
   - Prompt caching, as the Codex adapter has it: the billing block's fingerprint is deterministic (CLIProxyAPI
-    `computeFingerprint`, not 9router-go's random build and body hash) so the prompt's top is byte-identical between
-    turns, and the cache breakpoints Claude Code sets go on — the system prefix, the last tool, the last message
+    `computeFingerprint`, not 9router-go's random build and body hash); only its five `cch` digits change per
+    request, and api.anthropic.com strips the block, so the cached prefix is unaffected. The cache breakpoints Claude
+    Code sets go on — the system prefix, the last tool, the last message
     (pi/omp `applyAnthropicCacheControl`); the system's is on the last block of the client's own system (its last
     reminder), not on Claude Code's identity line, so a new conversation reads that prompt from the cache, and a
     client that marked its system keeps its own instead (issue #520, omp `applyHeadCaching`), each kept an hour (`ttl: 1h`, with `extended-cache-ttl-2025-04-11` among
@@ -5424,8 +5459,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     client's name again, then the finish reason and, in a stream, a last chunk with no choices and the usage (as the
     Codex stream ends; before issue #389 a stream carried none and was recorded as estimated), which counts the
     cache read and written as prompt tokens and says each.
-  - Not built: uTLS fingerprinting, a signed `cch`, header order and casing forced over the wire, model-specific
-    thinking tables, several accounts rotated.
+  - Not built: uTLS fingerprinting, header order and casing forced over the wire, the currentDate reminder and
+    CLIProxyAPI's mid-conversation system placement, its MCP tool aliasing, model-specific thinking tables, several
+    accounts rotated.
 - `opencode-go` (kind `opencode_go`, issue #854, seeded by migration 00120;
   [research](docs/research/2026-11-18-opencode-go-provider.md)) serves OpenCode Go, OpenCode's subscription for open
   models, as `opencode-go/<model>` under the Go keys the owner added as accounts (above). The owner chose no limit on
