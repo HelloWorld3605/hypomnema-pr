@@ -61,3 +61,23 @@ func TestAnAdoptedAgyTurnKeepsItsStartupDeadline(t *testing.T) {
 	assert.Contains(t, reason, "session/new")
 	assert.Equal(t, reason, after.Result().Failure)
 }
+
+// Scenario: the daemon restarts during a resumed agy turn whose session was poisoned. The adopted turn preserves
+// resuming state and notice classification so Outcome still sets ResumeFailed (issue #2023, gap 7).
+func TestAnAdoptedResumedAgyTurnKeepsResumeFailedOutcome(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt: rt, signsIn: true, resume: "s-7", session: "s-7", done: true,
+	}
+	before.text.WriteString("Agent connection was lost and could not be re-established: Failed to rebuild agent: eof")
+
+	after := rt.Adopted(before.State())
+
+	ex := nodeproto.Exit{Kind: "exited"}
+	got := after.Outcome(ex)
+	assert.Equal(t, "worker_error", got.Class)
+	assert.True(t, got.ResumeFailed)
+	assert.False(t, got.ContextOverflow)
+}
