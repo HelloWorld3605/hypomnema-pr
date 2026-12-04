@@ -8506,7 +8506,12 @@ Node (`internal/node`):
   quota ends it `rate_limited` with the cooling code `usage_limit` until the reset agy names (else 30 minutes), a ban
   `rate_limited` with `auth` for a day, as the gateway parks an account for the same words, so its chain moves on; the
   cooldown is the account's (runtime `antigravity`), which the gateway rests too. A refused sign-in is `needs_auth`;
-  anything else, the model's words included, `worker_error`. Not yet tried with a real agy and account (the
+  anything else, the model's words included, `worker_error`. Among `worker_error` endings, agy's own error answers and
+  reply notices set `ContextOverflow` on context-window exhaustion (`contextwindow.Exceeded`, matching `codex`) and
+  `ResumeFailed` on a resumed turn whose session was lost or poisoned (`Session not found` on `session/resume` or
+  `session/load`, `Failed to rebuild agent`, corrupted thought signature with 400/`INVALID_ARGUMENT`, missing plan
+  model, or placeholder model key; Orca `antigravity-dialect.ts:259-278`), so the control plane closes the dead
+  Conversation and opens a fresh `session/new` on the next Dispatch (issue #2023, gap 7). Not yet tried with a real agy and account (the
   coordinator checks after release: one token pair in two homes, `trustedWorkspaces`, long runs under the skip flag,
   agy's own web and image tools, which stay on).
 - The daemon (`internal/node/daemon`) says hello claiming the Dispatches it holds, listing every one it holds, and
