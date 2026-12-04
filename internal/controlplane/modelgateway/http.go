@@ -126,6 +126,14 @@ type Server struct {
 	agy *agyState
 }
 
+const (
+	// upstreamMaxIdleConns and upstreamMaxIdleConnsPerHost raise the idle connection pool above
+	// http.DefaultTransport's 2-per-host default so concurrent workers and bots reuse TCP+TLS connections to shared
+	// LLM hosts (issue #1892).
+	upstreamMaxIdleConns        = 128
+	upstreamMaxIdleConnsPerHost = 32
+)
+
 // NewServer returns the gateway's HTTP API over a Service.
 func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 	if cfg.StreamIdleTimeout <= 0 {
@@ -136,6 +144,8 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 	// provider's first answer is bounded, and the idle timeout covers the rest.
 	//nolint:forcetypeassert // the standard library's own type
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = upstreamMaxIdleConns
+	transport.MaxIdleConnsPerHost = upstreamMaxIdleConnsPerHost
 	transport.ResponseHeaderTimeout = responseHeaderTimeout
 
 	wholeChatTransport := transport.Clone()
