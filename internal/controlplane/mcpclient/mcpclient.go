@@ -271,6 +271,11 @@ func (c *Client) connect(ctx context.Context, srv Server, changed func()) (*Sess
 		// Coder's agent does, since the SDK opens it on a context the connect timeout does not end
 		// (agent/x/agentmcp/manager.go:940-950).
 		DisableStandaloneSSE: changed == nil,
+		// A skill file is base64 in one event, and the SDK resolves this at
+		// Connect, before the server's capabilities are known. Every session
+		// therefore carries the size that fits a bundle at SEP-2640's limit;
+		// it stays a fixed cap, not one raised to the response limit.
+		MaxEventSize: int(maxSkillEventBytes),
 	}
 	if srv.OAuth != nil {
 		mcpTransport.OAuthHandler = &tokenHandler{tokens: srv.OAuth, watch: auth}

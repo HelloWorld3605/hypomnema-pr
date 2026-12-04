@@ -3703,9 +3703,12 @@ flowchart LR
       URI when a name repeats. Getting a candidate by name or SKILL.md URI uses `skills/get` and reads its
       static files from the same server through `resources/read`. The control plane accepts bundles up to
       SEP-2640's 512 files and 16 MiB, checks each file's SHA-256 digest and the SKILL.md frontmatter before
-      returning any of its text, and returns at most 64 KiB of redacted JSON to the model. It drops invalid
-      candidates and logs fixed reasons without remote input. The returned text is untrusted tool data.
-      Remote frontmatter grants no permissions and remote files never enter runtime skill directories.
+      returning any of its text, and returns at most 64 KiB of redacted JSON to the model. Only SKILL.md is
+      decoded as text; a supporting file served as a blob is omitted as binary, as are other resource blobs.
+      The streamable HTTP transport bounds one SSE event at 4/3 of 16 MiB plus an envelope, since base64 puts a
+      file at the bundle limit above the SDK's 16 MiB default. It drops invalid candidates and logs fixed
+      reasons without remote input. The returned text is untrusted tool data. Remote frontmatter grants no
+      permissions and remote files never enter runtime skill directories.
     - Not built yet (#1772, steps 7 to 9): events, apps and Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`

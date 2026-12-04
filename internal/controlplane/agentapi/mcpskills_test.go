@@ -3,6 +3,7 @@ package agentapi_test
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -356,9 +357,76 @@ func TestMCPGetSkillVerifiesUTF8SkillMDDeliveredAsBlob(t *testing.T) {
 	require.False(t, failed, text)
 	assert.Contains(t, text, "Untrusted MCP server data")
 	assert.Contains(t, text, "Blob body [REDACTED]")
-	assert.Contains(t, text, note)
+	assert.Contains(t, text, `"path":"reference.md"`)
+	assert.Contains(t, text, `"binaryOmitted":true`,
+		"a blob supporting file stays binary, as before the SKILL.md decoding")
+	assert.NotContains(t, text, note, "a blob supporting file's bytes are not decoded as text")
 	assert.NotContains(t, text, docsKeyValue)
-	assert.NotContains(t, text, `"binaryOmitted":true`)
+}
+
+// Scenario (#1772 review): a server may serve a supporting file as a blob even
+// when its bytes are valid UTF-8. Only SKILL.md is decoded as text; a binary
+// asset is omitted, so a raster of NUL bytes neither sixfolds into the JSON nor
+// hides the skill.
+func TestMCPGetSkillOmitsBinarySupportingFiles(t *testing.T) {
+	t.Parallel()
+
+	entry, body := skillFixture("raster", "Raster skill body")
+	// A PBM P4 image: header, then 512x512 white pixels, one bit each. All-zero
+	// raster bytes pass utf8.Valid, so decoding them as text is what broke.
+	asset := append([]byte("P4\n512 512\n"), make([]byte, 512*512/8)...)
+	assetURI := "skill://acme/raster/asset.pbm"
+	noteURI := "skill://acme/raster/notes.md"
+	note := "Text note kept"
+	entry.Resources = append(entry.Resources, skillFileBytes(assetURI, asset), skillFile(noteURI, note))
+
+	w := newMCPWorld(t, skillServer(t, []skillEntry{entry}, map[string]skillContent{
+		entry.URI: {Text: body}, assetURI: {Blob: asset}, noteURI: {Text: note},
+	}))
+	worker := w.workerOf("worker", "", "mcp:docs")
+	w.set("get_skill#capability", orchestration.PolicyAllow)
+
+	_, text, failed := w.use(worker, "docs__get_skill", `{"name":"docs:raster"}`)
+	require.False(t, failed, text)
+	assert.Contains(t, text, "Raster skill body")
+	assert.Contains(t, text, `"path":"asset.pbm"`)
+	assert.Contains(t, text, `"binaryOmitted":true`)
+	assert.Contains(t, text, note, "a text supporting file is still returned")
+	assert.NotContains(t, text, `\u0000`, "blob bytes are never escaped into the result")
+	assert.NotContains(t, text, "\x00")
+}
+
+// Scenario (#1772 review): SEP-2640 allows a 16 MiB bundle, and a server may
+// answer over streamable HTTP. Base64 puts one such file in an SSE event above
+// the SDK's 16 MiB default, so a bundle at the documented limit must still read.
+func TestMCPGetSkillReadsALimitSizedBlobOverStreamableHTTP(t *testing.T) {
+	t.Parallel()
+
+	entry, body := skillFixture("large", "Large asset body")
+	asset := make([]byte, (16<<20)-len(body))
+	for i := range asset {
+		asset[i] = byte(i)
+	}
+	assetURI := "skill://acme/large/asset.bin"
+	entry.Resources = append(entry.Resources, skillFileBytes(assetURI, asset))
+
+	w := newMCPWorld(t, skillServer(t, []skillEntry{entry}, map[string]skillContent{
+		entry.URI: {Text: body}, assetURI: {Blob: asset},
+	}))
+	worker := w.workerOf("worker", "", "mcp:docs")
+	w.set("list_skills#capability", orchestration.PolicyAllow)
+	w.set("get_skill#capability", orchestration.PolicyAllow)
+
+	status, listed, failed := w.use(worker, "docs__list_skills", "{}")
+	require.Equal(t, http.StatusOK, status, listed)
+	require.False(t, failed, listed)
+	assert.Contains(t, listed, "docs:large")
+
+	_, text, failed := w.use(worker, "docs__get_skill", `{"name":"docs:large"}`)
+	require.False(t, failed, text)
+	assert.Contains(t, text, "Large asset body")
+	assert.Contains(t, text, `"path":"asset.bin"`)
+	assert.Contains(t, text, `"binaryOmitted":true`)
 }
 
 func TestMCPGetSkillRejectsBinarySkillMD(t *testing.T) {
@@ -378,7 +446,7 @@ func TestMCPGetSkillRejectsBinarySkillMD(t *testing.T) {
 	_, text, failed := w.use(worker, "docs__get_skill", `{"name":"docs:binary"}`)
 	require.True(t, failed, text)
 	assert.Contains(t, text, "frontmatter verification failed")
-	assert.NotContains(t, text, "/wH+AAE=")
+	assert.NotContains(t, text, base64.StdEncoding.EncodeToString(blob))
 	assert.Contains(t, w.logs.String(), "frontmatter verification failed")
 }
 

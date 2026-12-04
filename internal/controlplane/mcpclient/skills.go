@@ -27,6 +27,12 @@ const (
 	// A skill response may carry one file up to the bundle limit. On the wire,
 	// JSON escaping can expand it up to sixfold, plus room for the MCP envelope.
 	maxSkillResponseBytes = 7 * maxSkillBundleBytes
+
+	// One skill file arrives in one SSE event as a base64 string: 4/3 its size,
+	// plus the JSON-RPC envelope. The SDK bounds every event at 16 MiB by
+	// default (DefaultMaxEventSize), which base64 puts below a bundle at the
+	// SEP-2640 limit.
+	maxSkillEventBytes = (maxSkillBundleBytes+2)/3*4 + 1<<20
 )
 
 // skillResponseLimitKey limits the response before the SDK decodes it. It is
@@ -260,7 +266,7 @@ func (s *Session) verifiedSkill(ctx context.Context, entry *skills.Skill, root s
 		}
 		seen[path] = true
 
-		content, err := s.verifiedSkillFile(ctx, entry, ref)
+		content, blob, err := s.verifiedSkillFile(ctx, entry, ref)
 		if err != nil {
 			return "", nil, err
 		}
@@ -277,7 +283,10 @@ func (s *Session) verifiedSkill(ctx context.Context, entry *skills.Skill, root s
 			continue
 		}
 
-		if !utf8.Valid(content) {
+		// Only SKILL.md is decoded as text, as the TS SDK does. A supporting
+		// blob keeps the earlier binary handling even when its bytes happen to
+		// be valid UTF-8: a raster of NULs would otherwise sixfold into the JSON.
+		if blob {
 			files = append(files, skillFile{Path: path, BinaryOmitted: true})
 
 			continue
@@ -290,34 +299,35 @@ func (s *Session) verifiedSkill(ctx context.Context, entry *skills.Skill, root s
 }
 
 func (s *Session) verifiedSkillFile(ctx context.Context, entry *skills.Skill, ref *skills.Resource,
-) ([]byte, error) {
+) ([]byte, bool, error) {
 	// The URI is sent only as a resource identifier to the originating MCP
 	// session. It is never an HTTP destination.
 	res, err := s.cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: ref.URI})
 	if err != nil || res == nil {
-		return nil, errors.New("skill file could not be read")
+		return nil, false, errors.New("skill file could not be read")
 	}
 	if res.NeedsInput() || len(res.InputRequests) != 0 || res.RequestState != "" {
-		return nil, errors.New("MCP server requested input for a skill file")
+		return nil, false, errors.New("MCP server requested input for a skill file")
 	}
 	if len(res.Contents) != 1 || res.Contents[0] == nil || res.Contents[0].URI != ref.URI {
-		return nil, errors.New("MCP server returned a different or ambiguous skill file")
+		return nil, false, errors.New("MCP server returned a different or ambiguous skill file")
 	}
 
 	file := res.Contents[0]
 	content := file.Blob
+	blob := content != nil
 	if content == nil {
 		if int64(len(file.Text)) > maxSkillBundleBytes {
-			return nil, errors.New("skill file is too large")
+			return nil, false, errors.New("skill file is too large")
 		}
 		content = []byte(file.Text)
 	}
 	if int64(len(content)) > maxSkillBundleBytes || int64(len(content)) != ref.Size {
-		return nil, errors.New("skill file size mismatch")
+		return nil, false, errors.New("skill file size mismatch")
 	}
 	if err := skills.VerifyResource(entry, ref.URI, content); err != nil {
-		return nil, errors.New("skill file digest mismatch")
+		return nil, false, errors.New("skill file digest mismatch")
 	}
 
-	return content, nil
+	return content, blob, nil
 }
