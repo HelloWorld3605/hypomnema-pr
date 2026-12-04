@@ -739,7 +739,8 @@ func (t *turn) agyOutcome(ex nodeproto.Exit, failure, refused, said string) node
 			at := t.rt.now().Add(wait).UTC()
 			f.ResetsAt = &at
 		}
-	case nodeproto.AgyErrPolicy:
+	case nodeproto.AgyErrPolicy, nodeproto.AgyErrVerification:
+		// An account Google wants verified is passed over as a refused one is (issue #2009).
 		f.Class, f.CoolingCode = "rate_limited", "auth"
 	case nodeproto.AgyErrAuth:
 		f.Class = "needs_auth"

@@ -21,12 +21,14 @@ import (
 
 // The failures a turn reports, by kind (nodeproto.AgyErr*).
 var (
-	ErrAuth    = errors.New("agy authentication failed; the account needs a new sign-in")
-	ErrQuota   = errors.New("agy quota exhausted")
-	ErrPolicy  = errors.New("agy account disabled or policy violation")
-	ErrBinary  = errors.New("agy is not available on this node")
-	ErrNoModel = errors.New("the account's agy does not offer the model")
-	ErrStall   = errors.New("agy returned only a status message and no answer")
+	ErrAuth   = errors.New("agy authentication failed; the account needs a new sign-in")
+	ErrQuota  = errors.New("agy quota exhausted")
+	ErrPolicy = errors.New("agy account disabled or policy violation")
+	// ErrVerification: Google wants the account verified before it serves it (issue #2009).
+	ErrVerification = errors.New("agy: Google asks for the account to be verified")
+	ErrBinary       = errors.New("agy is not available on this node")
+	ErrNoModel      = errors.New("the account's agy does not offer the model")
+	ErrStall        = errors.New("agy returned only a status message and no answer")
 	// ErrRefusal is the model's refusal (stop reason refusal); 9router-go reads it as ErrPolicy, which here would
 	// take the account out of use for the request's content.
 	ErrRefusal = errors.New("the model refused the request")
@@ -456,6 +458,22 @@ func isQuotaNotice(text string) bool {
 	return !strings.Contains(t, "\n") && quotaNoticeLead.MatchString(t)
 }
 
+// verificationNotice is agy's line when Google wants the account verified: "⚠ Verification Required" alone, as seen
+// on a new account (zm, 2026-12-04, issue #2009). Like the quota notice, only this lead on one short line is agy's.
+var verificationNotice = regexp.MustCompile(`(?i)^\x{26a0} verification required\b`)
+
+// isVerificationNotice says text is wholly agy's notice that the account must be verified (Orca's rule for the
+// quota notice, with this lead).
+func isVerificationNotice(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
+	t := strings.TrimSpace(text)
+
+	return !strings.Contains(t, "\n") && verificationNotice.MatchString(t)
+}
+
 // isAgentDiagnostic says a whole turn's text is one of agy's fault lines rather than the model's answer: "⚠" and a
 // marker (9router-go), or a quota or provider failure notice (Orca).
 func isAgentDiagnostic(text string) bool {
@@ -464,7 +482,7 @@ func isAgentDiagnostic(text string) bool {
 		return false
 	}
 
-	if isQuotaNotice(text) {
+	if isQuotaNotice(text) || isVerificationNotice(text) {
 		return true
 	}
 
@@ -495,7 +513,7 @@ func isAgentDiagnosticPrefix(buf string) bool {
 	}
 
 	// A quota notice is held whole, up to its own bound (Orca's MAX_NOTICE_LENGTH).
-	return len(t) <= 512 || isQuotaNotice(t)
+	return len(t) <= 512 || isQuotaNotice(t) || isVerificationNotice(t)
 }
 
 func stopReasonError(stop string) error {
@@ -517,6 +535,7 @@ func classifyError(err error) error {
 	}
 
 	if errors.Is(err, ErrAuth) || errors.Is(err, ErrQuota) || errors.Is(err, ErrPolicy) ||
+		errors.Is(err, ErrVerification) ||
 		errors.Is(err, ErrNoModel) || errors.Is(err, ErrBinary) || errors.Is(err, ErrStall) || errors.Is(err, ErrRefusal) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
@@ -525,6 +544,8 @@ func classifyError(err error) error {
 	msg := strings.ToLower(err.Error())
 
 	switch {
+	case verificationNotice.MatchString(strings.TrimSpace(strings.TrimPrefix(msg, "agy:"))):
+		return fmt.Errorf("%w: %w", ErrVerification, err)
 	case quotaWords.MatchString(msg):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
 	case strings.Contains(msg, "invalid_grant"), strings.Contains(msg, "unauthorized"),

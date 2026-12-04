@@ -174,6 +174,8 @@ func TestServeTurnsABannerIntoAFailure(t *testing.T) {
 		{"google rpc status", "⚠ UNAUTHENTICATED (code 401): Request had invalid authentication credentials.",
 			nodeproto.AgyErrAuth},
 		{"resource exhausted", "⚠ RESOURCE_EXHAUSTED (code 429)", nodeproto.AgyErrQuota},
+		// A new account Google wants verified (zm, 2026-12-04, issue #2009).
+		{"verification", "\n⚠ Verification Required\n", nodeproto.AgyErrVerification},
 	}
 
 	for _, tt := range tests {
@@ -213,6 +215,9 @@ func TestIsAgentDiagnostic(t *testing.T) {
 		{"⚠ needs sign-in", true},
 		{"⚠ INTERNAL (code 500): backend error", true},
 		{"⚠ agent executor error: generating: Error 400, Message: bad, Status: INVALID_ARGUMENT", true},
+		{"\n⚠ Verification Required\n", true},
+		{"⚠ Verification required to continue\n\nmore prose", false},
+		{"Note: ⚠ Verification Required is what agy prints", false},
 		{"PONG", false},
 		{"The ⚠ symbol means warning", false},
 		{"⚠ INTERNAL (code 500): one\n\nsecond paragraph of prose", false},

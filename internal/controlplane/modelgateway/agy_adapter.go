@@ -494,6 +494,11 @@ func agyFailure(f *nodeproto.AgyError) *antigravity.Failure {
 			Status: http.StatusForbidden, Code: "PERMISSION_DENIED", Message: message,
 			Reason: antigravity.ReasonTermsViolation,
 		}
+	case nodeproto.AgyErrVerification:
+		return &antigravity.Failure{
+			Status: http.StatusForbidden, Code: "PERMISSION_DENIED", Message: message,
+			Reason: antigravity.ReasonVerification,
+		}
 	case nodeproto.AgyErrRefusal:
 		return &antigravity.Failure{Status: http.StatusBadRequest, Code: "content_filter", Message: message}
 	case nodeproto.AgyErrNoModel:
