@@ -247,11 +247,15 @@ func TestLimitHistoryWritesQueuedReadingsWhenItStops(t *testing.T) {
 	var once sync.Once
 	var mu sync.Mutex
 	var written []float64
-	write := func(_ context.Context, _, window string, usedPercent float64, _, _ time.Time) error {
+	// Like the database, a write whose context is canceled fails and stores nothing.
+	write := func(ctx context.Context, _, window string, usedPercent float64, _, _ time.Time) error {
 		once.Do(func() {
 			close(firstWrite)
 			<-release
 		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if window == "5 hours" {
 			mu.Lock()
 			written = append(written, usedPercent)
@@ -280,5 +284,6 @@ func TestLimitHistoryWritesQueuedReadingsWhenItStops(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
+	assert.Contains(t, written, 10.0, "the write in progress when the recorder stops is finished")
 	assert.Contains(t, written, 55.0, "the reading queued before the stop is written")
 }

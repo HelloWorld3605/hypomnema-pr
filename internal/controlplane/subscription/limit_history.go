@@ -98,10 +98,13 @@ func (s *Service) RestoreLimitReadings(readings []LimitReading) {
 func (h *limitHistory) run(ctx context.Context, logger *slog.Logger, write LimitReadingWriter) {
 	var nextFailureLog, nextDropLog time.Time
 
-	store := func(ctx context.Context, reading limitReading) {
+	// A write is not canceled when the recorder stops, only bounded by its own deadline: the reading being written
+	// then is finished like the ones still queued (issue #1826).
+	final := context.WithoutCancel(ctx)
+	store := func(reading limitReading) {
 		for _, w := range reading.windows {
 			// Each window has its own deadline, so a slow write does not skip the others.
-			writeCtx, cancel := context.WithTimeout(ctx, limitHistoryTimeout)
+			writeCtx, cancel := context.WithTimeout(final, limitHistoryTimeout)
 			err := write(writeCtx, reading.accountID, w.Name, w.UsedPercent, w.ResetsAt, reading.readAt)
 			cancel()
 			if now := time.Now(); err != nil && ctx.Err() == nil && !now.Before(nextFailureLog) {
@@ -116,12 +119,10 @@ func (h *limitHistory) run(ctx context.Context, logger *slog.Logger, write Limit
 	// Readings already queued when the recorder stops are written first: the last one before a restart is what the
 	// restarted control plane keeps of a used-up window (issue #1826). Each write keeps its own deadline.
 	defer func() {
-		final := context.WithoutCancel(ctx)
-
 		for {
 			select {
 			case reading := <-h.readings:
-				store(final, reading)
+				store(reading)
 			default:
 				return
 			}
@@ -133,7 +134,7 @@ func (h *limitHistory) run(ctx context.Context, logger *slog.Logger, write Limit
 		case <-ctx.Done():
 			return
 		case reading := <-h.readings:
-			store(ctx, reading)
+			store(reading)
 		case <-h.dropped:
 			if now := time.Now(); !now.Before(nextDropLog) {
 				logger.WarnContext(ctx, "subscription limit history queue full, readings dropped",
