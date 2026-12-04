@@ -49,6 +49,8 @@ func (w *world) events(after int64, f EventFilter) []string {
 			line += fmt.Sprintf(" %v", p["mode"])
 		case EventEscalation:
 			line += fmt.Sprintf(" %v", p["kind"])
+		case EventPullRequestState:
+			line += fmt.Sprintf(" %v", p["status"])
 		case EventRunCreated, EventRunFinished, EventRunCanceled, EventDispatchCreated:
 		}
 

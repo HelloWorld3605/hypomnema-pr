@@ -1,4 +1,15 @@
-import type { Node, Profile, Question, Run, TaskBoard, TaskDetail } from "@/api/generated/types.gen"
+import type {
+  Node,
+  Profile,
+  PullRequestChecks,
+  PullRequestReviewDecision,
+  PullRequestStatus,
+  Question,
+  Run,
+  TaskBoard,
+  TaskDetail,
+} from "@/api/generated/types.gen"
+import { since } from "@/lib/time"
 
 // The work in flight, after Orca's agent dashboard (MIT, Copyright (c) 2026 Lovecast Inc.,
 // https://github.com/stablyai/orca,
@@ -111,9 +122,96 @@ export function stopping(task: TaskDetail): boolean {
   return !!task.cancel_requested_at && !["succeeded", "failed", "canceled"].includes(task.status)
 }
 
-// pullRequest is the pull request a Task's latest Dispatch reported, as its number when the link has one. A worker
-// writes the evidence, so only an http(s) link is kept: anything else (javascript:, data:) is never made a link.
-export function pullRequest(task: TaskDetail): { url: string; label: string } | undefined {
+export type PullRequestBadgeTone =
+  | "open"
+  | "draft"
+  | "merged"
+  | "closed"
+  | "failing"
+  | "changes-requested"
+  | "pending"
+
+export type PullRequestInfo = {
+  url: string
+  label: string
+  status?: PullRequestStatus
+  checks?: PullRequestChecks
+  reviewDecision?: PullRequestReviewDecision
+  readAt?: string
+  stateLabel?: string
+  tone?: PullRequestBadgeTone
+}
+
+// staleAfterMs is how old a last-read timestamp on an open/draft PR must be before its age is shown as stale:
+// the control plane polls open pull requests every 60 s, so 5 min means several passes missed.
+const staleAfterMs = 5 * 60_000
+
+// pullRequestStaleAge returns a human-readable relative age (e.g. "10m ago") when an open or draft pull request's
+// state has not been refreshed within staleAfterMs; terminal (merged/closed) pull requests are never stale.
+export function pullRequestStaleAge(pr: PullRequestInfo, now: number): string | undefined {
+  if (!pr.readAt || (pr.status !== "open" && pr.status !== "draft")) return undefined
+  const readMs = new Date(pr.readAt).getTime()
+  if (Number.isNaN(readMs) || now - readMs < staleAfterMs) return undefined
+
+  return since(pr.readAt, now)
+}
+
+function pullRequestBadgeState(
+  status: PullRequestStatus,
+  checks: PullRequestChecks,
+  reviewDecision?: PullRequestReviewDecision,
+): { stateLabel: string; tone: PullRequestBadgeTone } {
+  switch (status) {
+    case "merged":
+      return { stateLabel: "merged", tone: "merged" }
+    case "closed":
+      return { stateLabel: "closed", tone: "closed" }
+    case "draft":
+      return checks === "failing"
+        ? { stateLabel: "draft · checks failing", tone: "failing" }
+        : { stateLabel: "draft", tone: "draft" }
+    case "open":
+      if (checks === "failing") return { stateLabel: "checks failing", tone: "failing" }
+      if (reviewDecision === "changes_requested") {
+        return { stateLabel: "changes requested", tone: "changes-requested" }
+      }
+      if (checks === "pending") return { stateLabel: "checks pending", tone: "pending" }
+      if (reviewDecision === "approved") return { stateLabel: "approved", tone: "open" }
+      if (checks === "passing") return { stateLabel: "open · checks passing", tone: "open" }
+
+      return { stateLabel: "open", tone: "open" }
+  }
+}
+
+// pullRequest is the pull request of a Task: prefers the control plane's polled live state (task.pull_request),
+// falling back to the worker's latest Dispatch evidence. Only http(s) links are kept.
+export function pullRequest(task: TaskDetail): PullRequestInfo | undefined {
+  if (task.pull_request) {
+    const url = safeLink(task.pull_request.url)
+    if (url) {
+      const n =
+        task.pull_request.number ||
+        Number(/\/(?:pull|merge_requests)\/(\d+)/.exec(new URL(url).pathname)?.[1] ?? 0)
+      const label = n > 0 ? `PR #${n}` : "PR"
+      const { stateLabel, tone } = pullRequestBadgeState(
+        task.pull_request.status,
+        task.pull_request.checks,
+        task.pull_request.review_decision,
+      )
+
+      return {
+        url,
+        label,
+        status: task.pull_request.status,
+        checks: task.pull_request.checks,
+        reviewDecision: task.pull_request.review_decision,
+        readAt: task.pull_request.read_at,
+        stateLabel,
+        tone,
+      }
+    }
+  }
+
   const ref = task.latest_dispatch?.result?.evidence.find((e) => e.kind === "pull_request")?.ref
   const url = evidenceLink("pull_request", ref)
   if (!url) return undefined

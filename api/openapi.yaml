@@ -7288,6 +7288,28 @@ components:
         pr_base:
           type: string
           description: The base of the pull request it opens when it is not the Run's base.
+    PullRequestStatus:
+      type: string
+      enum: [open, draft, merged, closed]
+      description: The pull request's state on its host (Orca HostedReviewState, t3code snapshot).
+    PullRequestChecks:
+      type: string
+      enum: [passing, failing, pending, none]
+      description: Rollup of the pull request head's checks.
+    PullRequestReviewDecision:
+      type: string
+      enum: [approved, changes_requested, review_required]
+      description: Review decision on the pull request, when the host reports one.
+    PullRequestState:
+      type: object
+      required: [url, status, checks]
+      properties:
+        url: { type: string, description: Canonical URL of the pull request on its host. }
+        number: { type: integer, description: Pull or merge request number on its host. }
+        status: { $ref: "#/components/schemas/PullRequestStatus" }
+        checks: { $ref: "#/components/schemas/PullRequestChecks" }
+        review_decision: { $ref: "#/components/schemas/PullRequestReviewDecision" }
+        read_at: { type: string, format: date-time, description: When the control plane last read this state from the host. }
     TaskDetail:
       allOf:
         - $ref: "#/components/schemas/Task"
@@ -7295,6 +7317,7 @@ components:
           properties:
             usage: { $ref: "#/components/schemas/WorkUsage" }
             latest_dispatch: { $ref: "#/components/schemas/Dispatch" }
+            pull_request: { $ref: "#/components/schemas/PullRequestState" }
             follow_ups:
               type: array
               description: More work asked of the Task's worker after it succeeded, oldest first.
@@ -7621,7 +7644,7 @@ components:
             run.created, run.finished, run.canceled, task.created, task.status,
             dispatch.created, dispatch.status, conversation.closed,
             question.opened, question.answered, question.forwarded,
-            question.canceled or escalation.
+            question.canceled, escalation or pull_request.state.
         run_id: { type: string }
         task_id: { type: string }
         dispatch_id: { type: string }

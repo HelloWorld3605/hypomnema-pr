@@ -219,9 +219,43 @@ export type Task = {
   pr_base?: string;
 };
 
+/**
+ * The pull request's state on its host (Orca HostedReviewState, t3code snapshot).
+ */
+export type PullRequestStatus = 'open' | 'draft' | 'merged' | 'closed';
+
+/**
+ * Rollup of the pull request head's checks.
+ */
+export type PullRequestChecks = 'passing' | 'failing' | 'pending' | 'none';
+
+/**
+ * Review decision on the pull request, when the host reports one.
+ */
+export type PullRequestReviewDecision = 'approved' | 'changes_requested' | 'review_required';
+
+export type PullRequestState = {
+  /**
+   * Canonical URL of the pull request on its host.
+   */
+  url: string;
+  /**
+   * Pull or merge request number on its host.
+   */
+  number?: number;
+  status: PullRequestStatus;
+  checks: PullRequestChecks;
+  review_decision?: PullRequestReviewDecision;
+  /**
+   * When the control plane last read this state from the host.
+   */
+  read_at?: string;
+};
+
 export type TaskDetail = Task & {
   usage?: WorkUsage;
   latest_dispatch?: Dispatch;
+  pull_request?: PullRequestState;
   /**
    * More work asked of the Task's worker after it succeeded, oldest first.
    */
@@ -493,7 +527,7 @@ export type QuestionList = {
 export type Event = {
   seq: number;
   /**
-   * run.created, run.finished, run.canceled, task.created, task.status, dispatch.created, dispatch.status, conversation.closed, question.opened, question.answered, question.forwarded, question.canceled or escalation.
+   * run.created, run.finished, run.canceled, task.created, task.status, dispatch.created, dispatch.status, conversation.closed, question.opened, question.answered, question.forwarded, question.canceled, escalation or pull_request.state.
    */
   kind: string;
   run_id?: string;

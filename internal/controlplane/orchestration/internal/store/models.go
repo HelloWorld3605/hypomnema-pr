@@ -1133,9 +1133,13 @@ type PullRequestCi struct {
 }
 
 type PullRequestLookup struct {
-	DispatchID string
-	Url        string
-	Since      int64
+	DispatchID     string
+	Url            string
+	Since          int64
+	State          string
+	Checks         string
+	ReviewDecision string
+	ReadAt         sql.NullInt64
 }
 
 type PushOutbox struct {
