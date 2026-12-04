@@ -646,12 +646,16 @@ func homeEnv(home string) []string {
 	}
 }
 
-// acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, and no approval asked.
-func acpArgs(home string) []string {
-	return []string{
-		"acp", "--gemini-dir", filepath.Join(home, ".gemini"), "--app-data-dir", "antigravity-cli",
-		"--agent", relayAgentName, "--dangerously-skip-permissions",
+// acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, an optional custom agent
+// (only for gateway relay turns; native workers run agy's own agent loop as Orca's antigravity-acp-launch-spec.ts
+// does), and no approval asked.
+func acpArgs(home, agent string) []string {
+	args := []string{"acp", "--gemini-dir", filepath.Join(home, ".gemini"), "--app-data-dir", "antigravity-cli"}
+	if agent != "" {
+		args = append(args, "--agent", agent)
 	}
+
+	return append(args, "--dangerously-skip-permissions")
 }
 
 // noBrowser is a command that opens nothing.
@@ -683,7 +687,8 @@ func stripped(key string) bool {
 // acp is `agy acp` on the account's home. The client's tools are approved without a prompt: they run at the
 // client, and the bridge only hands their calls back.
 func (c commandSpec) acp() *exec.Cmd {
-	cmd := exec.Command(c.bin, acpArgs(c.dir.Root)...) //nolint:gosec,noctx // agy's own path; the pool owns the process.
+	//nolint:gosec,noctx // agy's own path; the pool owns the process.
+	cmd := exec.Command(c.bin, acpArgs(c.dir.Root, relayAgentName)...)
 	cmd.Dir, cmd.Env = c.dir.Root, c.env
 
 	return cmd

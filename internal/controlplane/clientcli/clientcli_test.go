@@ -2006,6 +2006,12 @@ func (s *signIns) SetChats(_ context.Context, _, label string, allowed bool) (in
 	return integration.Connection{}, integration.ErrNotFound
 }
 
+// SetWorkers refuses, as the integration service does for every Connection but a remote MCP server's, which these
+// fakes never are.
+func (s *signIns) SetWorkers(context.Context, string, string, bool) (integration.Connection, error) {
+	return integration.Connection{}, integration.ErrInvalid
+}
+
 // SetProxy keeps a Connection's proxy as the integration service does, read by connproxy.Parse.
 func (s *signIns) SetProxy(_ context.Context, _, label, proxy string) (integration.Connection, error) {
 	address, err := connproxy.Parse(proxy)

@@ -154,7 +154,7 @@ func writeFileAtomic(path string, content []byte, perm os.FileMode) error {
 	return os.Rename(tmp, path)
 }
 
-// relayAgentName is the custom agent every worker runs as.
+// relayAgentName is the custom agent every gateway pool worker runs as.
 const relayAgentName = "hypomnema-relay"
 
 // relayAgent drops agy's default prompt sections and built-in tools, so only the client's tools (through the MCP
