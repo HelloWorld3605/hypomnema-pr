@@ -674,3 +674,70 @@ func TestRestartLeavesAnUnconfirmedDeliveryUnknownWithoutCatchUp(t *testing.T) {
 	assert.Empty(t, w.routine(stats.ID).ResumeRunID, "an ambiguous send must not be replayed by catch-up")
 	assert.Contains(t, w.said(chat, 1)[0], "Look in that chat before sending it again")
 }
+
+// Scenario (review of #1890): the owner clears the list (--deliver none) while the run's first send waits for its
+// answer. The destination not yet started is not sent: the approval is checked again before each one, and it is
+// recorded not delivered with why.
+func TestReviewClearingDeliveryStopsUnstartedTarget(t *testing.T) {
+	t.Parallel()
+
+	w, m := delivering(t)
+	chat := w.chat()
+	wa, za := "whatsapp:main:"+group, "zalo:main:"+zaloGroup
+	stats := w.stats(chat, to(wa, za))
+
+	var once sync.Once
+
+	m.beforeReceipt = func() {
+		once.Do(func() {
+			_, err := w.svc.Routines().PutRoutine(t.Context(), routinestore.RoutineSpec{
+				Bot: stats.Bot, Name: stats.Name, Kind: stats.Kind, Script: stats.Script, ScriptText: stats.ScriptText,
+				Cron: stats.Cron, Timezone: stats.Timezone, ChatID: chat, Announce: true, Deliver: to("none"),
+			}, owner)
+			assert.NoError(t, err)
+			assert.True(t, w.routine(stats.ID).Deliver.None(), "the list is empty before WhatsApp answers")
+		})
+	}
+
+	w.script.then(exits("Hôm qua: 12 đơn\n", 0))
+	run := w.run(stats.ID, 1)
+
+	assert.Equal(t, []string{wa + "|Hôm qua: 12 đơn"}, m.messages(), "Zalo, not started, got nothing")
+	require.Len(t, run.Deliveries, 2)
+	assert.Equal(t, routinestore.DeliveryDelivered, run.Deliveries[0].Delivery)
+	assert.Equal(t, routinestore.DeliveryNotDelivered, run.Deliveries[1].Delivery)
+	assert.Contains(t, run.Deliveries[1].Error, "the destinations the owner approved changed")
+	assert.Equal(t, routinestore.DeliveryNotDelivered, run.Delivery)
+}
+
+// Scenario (review of #1890): Zalo takes the text and the file as two sends. The owner sets zalo.send to never once
+// the text has gone and before the file does: the file is judged on its own and not sent, and the run records that
+// the text went but not the file, with the proxy's reason.
+func TestReviewNeverStopsUnstartedFileSend(t *testing.T) {
+	t.Parallel()
+
+	w, m := delivering(t)
+	chat := w.chat()
+	za := "zalo:main:" + zaloGroup
+	stats := w.stats(chat, to(za))
+
+	var once sync.Once
+
+	m.beforeReceipt = func() {
+		once.Do(func() {
+			assert.NoError(t, w.svc.SetActionPolicy(t.Context(), "zalo", "main", "zalo.send", orchestration.PolicyNever))
+		})
+	}
+
+	dir := "/home/coordinator/.hypomnema-coordinator/run/" + stats.ID + "/out"
+	w.script.then(w.leaves(stats.ID, routines.Attachment{Dir: dir, Name: "report.csv", Data: []byte("day,orders\n")},
+		"Hôm qua: 12 đơn\nMEDIA:report.csv\n"))
+	run := w.run(stats.ID, 1)
+
+	assert.Equal(t, []string{za + "|Hôm qua: 12 đơn"}, m.messages(), "the file was not sent")
+	require.Len(t, run.Deliveries, 1)
+	assert.Equal(t, routinestore.DeliveryNotDelivered, run.Deliveries[0].Delivery)
+	assert.Contains(t, run.Deliveries[0].Error, "the text was sent, but not the file")
+	assert.Contains(t, run.Deliveries[0].Error, "to never for zalo:main")
+	assert.Empty(t, w.approvals())
+}
