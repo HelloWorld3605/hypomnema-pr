@@ -450,14 +450,21 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 		case ev.PullRequest == nil:
 		case ev.Action == "closed":
 			err = a.closed(ctx, ev)
-		case ev.Action == "synchronize" || ev.Action == "reopened":
-			err = a.moved(ctx, ev)
+		case ev.Action == "opened", ev.Action == "synchronize", ev.Action == "reopened":
+			pr := ev.PullRequest
+			r := githost.Request{Repo: githost.Repo{Host: Host, Path: ev.Repo()}, Number: pr.Number}
+
+			if pr.State == "open" {
+				err = a.svc.ObserveGitHubReviewHead(ctx, r, pr.Head.Ref, pr.Head.SHA)
+			}
+
+			if ev.Action != "opened" {
+				err = errors.Join(err, a.moved(ctx, ev))
+			}
 
 			// A reopened pull request is open again for the Runs that took it as closed (issue #1802).
 			if ev.Action == "reopened" {
-				_, reopenErr := a.svc.ReopenPullRequest(ctx, githost.Request{
-					Repo: githost.Repo{Host: githost.GitHubHost, Path: ev.Repo()}, Number: ev.PullRequest.Number,
-				})
+				_, reopenErr := a.svc.ReopenPullRequest(ctx, r)
 				err = errors.Join(err, reopenErr)
 			}
 		}

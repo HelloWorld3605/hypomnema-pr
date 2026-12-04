@@ -36,8 +36,9 @@ SET done_at = ?1,
     outcome = ?2
 WHERE pull_request = ?3
   AND head_sha = ?4
-  AND task_id = ?5
+  AND task_id IS ?5
   AND queued_at = ?6
+  AND reason = ?7
   AND done_at IS NULL
 `
 
@@ -46,8 +47,9 @@ type FinishReviewStatusParams struct {
 	Outcome     sql.NullString
 	PullRequest string
 	HeadSha     string
-	TaskID      string
+	TaskID      sql.NullString
 	QueuedAt    int64
+	Reason      string
 }
 
 // Only the row as it was read: a verdict queued meanwhile waits to be posted.
@@ -59,6 +61,7 @@ func (q *Queries) FinishReviewStatus(ctx context.Context, arg FinishReviewStatus
 		arg.HeadSha,
 		arg.TaskID,
 		arg.QueuedAt,
+		arg.Reason,
 	)
 	return err
 }
@@ -171,19 +174,53 @@ func (q *Queries) OpenNoReviewRequests(ctx context.Context) ([]NoReviewRequest, 
 const queueNoReviewStatus = `-- name: QueueNoReviewStatus :exec
 INSERT INTO review_statuses (pull_request, head_sha, task_id, reason, queued_at)
 VALUES (?1, ?2, ?3, 'quick', ?4)
-ON CONFLICT (pull_request, head_sha) DO NOTHING
+ON CONFLICT (pull_request, head_sha) DO UPDATE SET task_id = excluded.task_id,
+                                                   reason = excluded.reason,
+                                                   queued_at = excluded.queued_at,
+                                                   done_at = NULL,
+                                                   outcome = NULL
+WHERE review_statuses.reason = 'pending'
 `
 
 type QueueNoReviewStatusParams struct {
 	PullRequest string
 	HeadSha     string
-	TaskID      string
+	TaskID      sql.NullString
 	Now         int64
 }
 
-// A head that needs no review gets its status once; a verdict on it wins.
+// A verified quick head may replace pending, while a verdict always wins.
 func (q *Queries) QueueNoReviewStatus(ctx context.Context, arg QueueNoReviewStatusParams) error {
 	_, err := q.db.ExecContext(ctx, queueNoReviewStatus,
+		arg.PullRequest,
+		arg.HeadSha,
+		arg.TaskID,
+		arg.Now,
+	)
+	return err
+}
+
+const queuePendingReviewStatus = `-- name: QueuePendingReviewStatus :exec
+INSERT INTO review_statuses (pull_request, head_sha, task_id, reason, queued_at)
+VALUES (?1, ?2, ?3, 'pending', ?4)
+ON CONFLICT (pull_request, head_sha) DO UPDATE SET task_id = excluded.task_id,
+                                                   reason = excluded.reason,
+                                                   queued_at = excluded.queued_at,
+                                                   done_at = NULL,
+                                                   outcome = NULL
+WHERE review_statuses.reason = 'unreviewed'
+`
+
+type QueuePendingReviewStatusParams struct {
+	PullRequest string
+	HeadSha     string
+	TaskID      sql.NullString
+	Now         int64
+}
+
+// A worker head waits for review or proof of exemption. A verdict or a verified quick head wins.
+func (q *Queries) QueuePendingReviewStatus(ctx context.Context, arg QueuePendingReviewStatusParams) error {
+	_, err := q.db.ExecContext(ctx, queuePendingReviewStatus,
 		arg.PullRequest,
 		arg.HeadSha,
 		arg.TaskID,
@@ -205,7 +242,7 @@ ON CONFLICT (pull_request, head_sha) DO UPDATE SET task_id   = excluded.task_id,
 type QueueReviewVerdictStatusParams struct {
 	PullRequest string
 	HeadSha     string
-	TaskID      string
+	TaskID      sql.NullString
 	Reason      string
 	Now         int64
 }
@@ -220,6 +257,132 @@ func (q *Queries) QueueReviewVerdictStatus(ctx context.Context, arg QueueReviewV
 		arg.Now,
 	)
 	return err
+}
+
+const queueUnreviewedStatus = `-- name: QueueUnreviewedStatus :exec
+INSERT INTO review_statuses (pull_request, head_sha, task_id, reason, queued_at)
+VALUES (?1, ?2, NULL, 'unreviewed', ?3)
+ON CONFLICT (pull_request, head_sha) DO NOTHING
+`
+
+type QueueUnreviewedStatusParams struct {
+	PullRequest string
+	HeadSha     string
+	Now         int64
+}
+
+// A head of a pull request no Task made needs no review.
+func (q *Queries) QueueUnreviewedStatus(ctx context.Context, arg QueueUnreviewedStatusParams) error {
+	_, err := q.db.ExecContext(ctx, queueUnreviewedStatus, arg.PullRequest, arg.HeadSha, arg.Now)
+	return err
+}
+
+const requeueMovedReviewStatus = `-- name: RequeueMovedReviewStatus :exec
+UPDATE review_statuses
+SET queued_at = ?1, done_at = NULL, outcome = NULL
+WHERE pull_request = ?2 AND head_sha = ?3
+  AND outcome IN ('moved', 'closed')
+`
+
+type RequeueMovedReviewStatusParams struct {
+	Now         int64
+	PullRequest string
+	HeadSha     string
+}
+
+// A previously closed PR or displaced head is current again.
+func (q *Queries) RequeueMovedReviewStatus(ctx context.Context, arg RequeueMovedReviewStatusParams) error {
+	_, err := q.db.ExecContext(ctx, requeueMovedReviewStatus, arg.Now, arg.PullRequest, arg.HeadSha)
+	return err
+}
+
+const reviewStatusOfHead = `-- name: ReviewStatusOfHead :one
+SELECT pull_request, head_sha, task_id, reason, queued_at, done_at, outcome FROM review_statuses
+WHERE pull_request = ?1 AND head_sha = ?2
+`
+
+type ReviewStatusOfHeadParams struct {
+	PullRequest string
+	HeadSha     string
+}
+
+func (q *Queries) ReviewStatusOfHead(ctx context.Context, arg ReviewStatusOfHeadParams) (ReviewStatus, error) {
+	row := q.db.QueryRowContext(ctx, reviewStatusOfHead, arg.PullRequest, arg.HeadSha)
+	var i ReviewStatus
+	err := row.Scan(
+		&i.PullRequest,
+		&i.HeadSha,
+		&i.TaskID,
+		&i.Reason,
+		&i.QueuedAt,
+		&i.DoneAt,
+		&i.Outcome,
+	)
+	return i, err
+}
+
+const reviewTaskOfBranch = `-- name: ReviewTaskOfBranch :one
+SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
+WHERE r.repo_host = 'github.com' AND r.repo = CAST(?1 AS TEXT) COLLATE NOCASE
+  AND (t.id IN (SELECT id FROM tasks WHERE push_branch = CAST(?2 AS TEXT))
+       OR (t.id = CAST(?3 AS TEXT) AND t.push_branch IS NULL))
+ORDER BY t.created_at DESC, t.id DESC
+LIMIT 1
+`
+
+type ReviewTaskOfBranchParams struct {
+	Repo        string
+	Branch      string
+	DefaultTask string
+}
+
+// A Task owns the branch even before it finishes or its push has been reported.
+func (q *Queries) ReviewTaskOfBranch(ctx context.Context, arg ReviewTaskOfBranchParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, reviewTaskOfBranch, arg.Repo, arg.Branch, arg.DefaultTask)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const reviewTaskOfPublishedHead = `-- name: ReviewTaskOfPublishedHead :one
+SELECT t.id, t.kind, t.profile, e.ref AS branch, e.ref = CAST(?1 AS TEXT) AS same_branch
+FROM dispatch_effects e
+JOIN dispatches d ON d.id = e.dispatch_id
+JOIN tasks t ON t.id = d.task_id
+JOIN runs r ON r.id = t.run_id
+WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.payload = CAST(?2 AS TEXT)
+  AND r.repo_host = 'github.com' AND r.repo = CAST(?3 AS TEXT) COLLATE NOCASE
+ORDER BY same_branch DESC, e.updated_at DESC, e.dispatch_id DESC
+LIMIT 1
+`
+
+type ReviewTaskOfPublishedHeadParams struct {
+	Branch string
+	Sha    string
+	Repo   string
+}
+
+type ReviewTaskOfPublishedHeadRow struct {
+	ID         string
+	Kind       string
+	Profile    string
+	Branch     string
+	SameBranch bool
+}
+
+// A commit status is shared by PRs at the same SHA in the repository. Discover a worker's push even
+// if a second PR opens from another branch. Prefer the pusher on the PR's own branch.
+func (q *Queries) ReviewTaskOfPublishedHead(ctx context.Context, arg ReviewTaskOfPublishedHeadParams) (ReviewTaskOfPublishedHeadRow, error) {
+	row := q.db.QueryRowContext(ctx, reviewTaskOfPublishedHead, arg.Branch, arg.Sha, arg.Repo)
+	var i ReviewTaskOfPublishedHeadRow
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Profile,
+		&i.Branch,
+		&i.SameBranch,
+	)
+	return i, err
 }
 
 const taskThatPushed = `-- name: TaskThatPushed :one

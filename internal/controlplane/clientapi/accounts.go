@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
@@ -252,7 +253,7 @@ func toLimits(limits subscription.Limits) openapi.AccountLimits {
 
 	for _, w := range limits.Windows {
 		window := openapi.AccountLimitWindow{Name: w.Name, UsedPercent: float32(w.UsedPercent)}
-		if !w.ResetsAt.IsZero() {
+		if w.ResetsAt.After(time.Unix(0, 0)) {
 			window.ResetsAt = &w.ResetsAt
 		}
 

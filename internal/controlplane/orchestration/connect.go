@@ -58,6 +58,12 @@ const (
 		"(local_process_missing_after_node_reconnect)."
 	// summaryNotStarted: the node holds it, but its worker never started, so there is nothing to reattach to.
 	summaryNotStarted = "The worker never started before its outcome became unknown (execution_not_started)."
+	// summaryUnknownTimeout: an unknown Dispatch was not recovered within UnknownTimeout (issue #1941).
+	summaryUnknownTimeout = "Lost: the Dispatch remained unknown past the recovery timeout (unknown_timeout)."
+	// summaryReattachLimit: the Dispatch exceeded MaxReattaches across node reconnects (issue #1941).
+	summaryReattachLimit = "Lost: the Dispatch exceeded the reconnect reattach limit (reattach_limit_exceeded)."
+	// summaryZombieNoProgress: the Dispatch made no semantic progress past ZombieNoProgressAfter (issue #1941).
+	summaryZombieNoProgress = "Lost: the worker made no progress past the zombie timeout (no_progress_timeout)."
 )
 
 // Connected is what a node's hello found.
@@ -190,6 +196,15 @@ func (s *Service) disposition(ctx context.Context, q *store.Queries, now int64, 
 	case status == DispatchStopUnknown:
 		return DispositionRelease, nil
 	case status == DispatchUnknown:
+		if summary := zombieReattachSummary(d, now); summary != "" {
+			if err := s.settle(ctx, q, now, d, DispatchFailed, FailureLost,
+				&Result{Summary: summary}, nil, false); err != nil {
+				return "", err
+			}
+
+			return DispositionRelease, nil
+		}
+
 		return DispositionReattach, nil
 	case started && d.ProcessRef.Valid && int(d.Epoch) == c.Epoch+1:
 		// The node's reattach was taken and it restarted before it read the answer (issue #1546). Its reattach,
@@ -204,6 +219,21 @@ func (s *Service) disposition(ctx context.Context, q *store.Queries, now int64, 
 	default:
 		return DispositionRelease, nil
 	}
+}
+
+// zombieReattachSummary returns a non-empty settlement summary when an unknown
+// Dispatch has exceeded its reattach budget or no-progress timeout and must be
+// released instead of reattached (issue #1941).
+func zombieReattachSummary(d store.Dispatch, now int64) string {
+	if d.Epoch >= 1+MaxReattaches {
+		return summaryReattachLimit
+	}
+
+	if !d.WaitingSince.Valid && d.ProgressAt.Valid && d.ProgressAt.Int64 <= now-ZombieNoProgressAfter.Milliseconds() {
+		return summaryZombieNoProgress
+	}
+
+	return ""
 }
 
 // retain renews the lease of a Dispatch the node is told to retain: it may

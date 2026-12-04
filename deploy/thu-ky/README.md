@@ -12,13 +12,10 @@ triage). Since issue #1814, the control plane ships both Routines and their embe
 |---|---|
 | `setup.sh` | One-time migration helper (issue #1814): runs `hypomnema inbox settings migrate [--bot ...]` to move legacy `thu-ky/filters.json` and `thu-ky/new-messages.json` into SQLite, and optionally sets `--brief-chat <chat id>` and resumes `brief`. |
 | `internal/controlplane/secretary/prompts/triage.md` | The release-embedded prompt of the `triage` Routine, every 15 minutes, read only, behind the built-in Go pre-run check (`inbox_triage`): one item per ask from the ask to the work to done (issue #1206), triage per conversation, drafts, meetings, accounts to log in again, a priority and a project on its items that have none, notes that say the need and the plan with every later update a comment (issue #1186), the message lines an item it passes to a project Bot needs, since that Bot may not read his accounts (issue #1229), and what it learns of the owner. |
-| `triage.test.mjs`, `triage-world.mjs`, `triage-run.mjs`, `triage-fake.mjs` | A run of `triage.md` with a real Claude Code against the Bot's tools as an MCP server: a new message on a known item is a comment, not a line of its notes (issue #1186). Only with `HYPOMNEMA_TEST_CLAUDE=claude node --test deploy/thu-ky/triage.test.mjs`; CI skips it. `triage-fake.mjs` is the owner's world the tools answer (below). |
-| `triage-tools.json` | The tools a read run of the triage lists and the Bot's Tools block, as the server gives them; the runs give them to the model. A Go test writes it: `go test ./internal/controlplane/agentapi -run TestTheTriageEvalHasTheBotsTools -update`, and fails while it is not what the server gives. |
-| `triage-cases.json`, `triage.eval.mjs` | The replay cases (issues #1182, #1206), made up, each a world and what the triage must leave, run with `triage.md` and a real model. Only with `THU_KY_EVAL=1 node --test deploy/thu-ky/triage.eval.mjs` on a node with the gateway; CI never runs it. Run it after a change to `triage.md`. `triage-fake.test.mjs` checks the cases and the fake without a model, in CI. |
-| `triage-memory.mjs`, `triage-memory.test.mjs` | The Bot's memory in the replay (issue #1585): each case's notes, and `view`, `create` and `insert` with the server's paths, limits, results and refusals, behind its read-run gate, which refuses `str_replace`, `delete` and `rename` (#1468 step 3). It also gives the topic list and checks whether a run read a note before it changed the Inbox. The test runs in CI, without a model. |
-| `topic-list-cases.json` | Notes and the list of topic notes a prompt run gets for them (#1468): the server's `memorystore.TopicList` and the replay's `topicList` are both held to it. |
-| `triage-decision-replay.mjs`, `triage-decision.test.mjs`, `triage-decision.eval.mjs`, `triage-decision-request.json`, `triage-fake-claude.mjs` | The triage's decision (issue #1216, below): the replay of the cases through today's triage and through the triage with its decision seam on, each run scored as `triage.eval.mjs` scores one (`triage-run.mjs` `judge`). In CI, `triage-fake-claude.mjs` stands in for the model, and the gateway's Go test runs the whole replay through the real `POST /v1/systemone` with a fake decision upstream; the eval runs it with the real models, only when asked. The request file is the triage's question as the check asks it. |
-| `new-messages.mjs` | The check of `triage`: counts the new messages, others' and the owner's own apart, of the chats he lets the secretary read (issue #1270), and wakes the Bot only when some are left. |
+| `internal/controlplane/inbox/triage_check.go` | The built-in Go pre-run check (`inbox_triage`, issue #1814): counts the new messages, others' and the owner's own apart, of the chats he lets the secretary read (`inbox_chat_reads`, issue #1270), using owner filter settings in `inbox_triage_settings` and per-Routine state in `inbox_triage_state`, and wakes the Bot only when some are left. |
+| `internal/controlplane/secretary/eval/` | The Go eval harness running against a real in-process control plane (`orchestration.Service`, `inboxstore`, `memorystore`, `agentapi.Server`, `serviceproxy`, and `inbox.TriageCheck`; issue #1814). CI runs `TestTriageCasesContract` and `TestTriageServerToolContracts` without a model; `TestTriageEval` (`THU_KY_EVAL=1`) and `TestTriageDecisionEval` (`THU_KY_DECIDE_EVAL=1`) run manual model replays via a self-invoked Go stdio MCP bridge (`HYPOMNEMA_EVAL_MCP_BRIDGE=1`). |
+| `internal/controlplane/secretary/eval/testdata/triage-cases.json` | The 39 made-up replay cases (issues #1182, #1206, #1585). Private real cases (`thu-ky/triage-cases.real.json` on `zm`) use the exact same JSON schema via `THU_KY_CASES=...`. |
+| `internal/controlplane/orchestration/memorystore/testdata/topic-list-cases.json` | Notes and the list of topic notes a prompt run gets for them (`memorystore.TopicList`, issue #1468). |
 | `internal/controlplane/secretary/prompts/brief.md` | The release-embedded prompt of the `brief` Routine, at 08:00 and 17:00, told on Lark: what waits on him, and what a Bot closed without him since the previous brief (issue #1204). |
 
 ## Set it up (the owner, on the machine where `hypomnema` is logged in as him)
@@ -115,14 +112,14 @@ the triage must leave in it:
   an item it comments on; `unmoved`, items not moved to someone; `unseen`, words the check's lines must not hold (a
   chat it skips before any model).
 
-The world keeps the server's rules a case depends on, with its words: a Bot closes as its own only work it did on the item, a
-Run of the world's `runs` or its pull request (the owner's answer or his comment on the item closes it, for him); only an ask it
-added becomes his promise; an `inbox_add` without a `key` is a new item each time, and a case counts every item the
-run made. The repository is public, so its cases are made up. The real ones, from the owner's chats, are kept in the
-main Bot's folder on zm, `thu-ky/triage-cases.real.json`, in the same form (owner, 2026-11-27), and run there:
-`THU_KY_EVAL=1 THU_KY_CASES=<that file> node --test deploy/thu-ky/triage.eval.mjs`. `THU_KY_PROMPT=<file>` runs
-another prompt, such as main's `triage.md` for a baseline; `HYPOMNEMA_TEST_CLAUDE_MODEL` the main Bot's model when the
-gateway's key allows it.
+The world runs the real control plane (`orchestration.Service`, `inboxstore`, `memorystore`, `agentapi.Server`,
+`serviceproxy`, and `inbox.TriageCheck`), so every rule a case depends on is enforced by the real server itself. The
+repository is public, so its cases (`internal/controlplane/secretary/eval/testdata/triage-cases.json`) are made up.
+The real ones, from the owner's chats, are kept in the main Bot's folder on zm, `thu-ky/triage-cases.real.json`, in
+the same form (owner, 2026-11-27), and run there:
+`THU_KY_EVAL=1 THU_KY_CASES=<that file> go test -v ./internal/controlplane/secretary/eval -run TestTriageEval`.
+`THU_KY_PROMPT=<file>` runs another prompt, such as main's `triage.md` for a baseline; `HYPOMNEMA_TEST_CLAUDE_MODEL`
+the main Bot's model when the gateway's key allows it.
 
 Release upgrades update the live prompt automatically on control-plane startup unless the owner hand-edited it.
 
@@ -153,29 +150,29 @@ nothing (`triage-decision.test.mjs`).
   reach `/v1/systemone`. On, it says so in its output ("the decision model was not asked") and is otherwise today's.
   The way it reaches the gateway, and on which key its calls are counted, is a design still to choose.
 
-The replay (decision 9, `triage-decision-replay.mjs`) runs every case through the triage twice, as
-`triage.eval.mjs` runs a case: today's (the check as it is, then the triage's run on what it printed) and the
+The replay (decision 9, `internal/controlplane/secretary/eval/replay.go`) runs every case through the triage twice, as
+`TestTriageEval` runs a case: today's (the Go check as it is, then the triage's run on what it printed) and the
 decision's (the check with the decision on, then the triage's run on what it printed, or no run when it woke no one;
 when its check printed what today's did, today's run is its run). Each run is scored by what the case expects of the
-Inbox and the notes (`triage-run.mjs` `judge`, which `triage.eval.mjs` uses too). The two agree when both pass or both
-fail; the decision is better when only its run passes, worse when only today's does. A case that allows an item or
-none (`labelOf` "either") is reported, not scored. Every conversation the check knows counts, those waiting for the
-next check too. An answer is measured within the wait and scored at the check's 4 s: a later one is recorded and is
-no answer to the check. The report gives, per case and in all, each answer's choice and probability, latency, tokens
-and cost, the triage's runs and their cost, and what made a worse case fail.
+Inbox and the notes (`eval.Judge`). The two agree when both pass or both fail; the decision is better when only its
+run passes, worse when only today's does. A case that allows an item or none (`eval.LabelOf` `"either"`) is reported,
+not scored. Every conversation the check knows counts, those waiting for the next check too. An answer is measured
+within the wait and scored at the check's 4 s: a later one is recorded and is no answer to the check. The report gives,
+per case and in all, each answer's choice and probability, latency, tokens and cost, the triage's runs and their cost,
+and what made a worse case fail.
 
-In CI, `triage-fake-claude.mjs` stands in for the triage's model (it adds one proposed item for each conversation the
-check names, which only makes each case's outcome known), and the gateway's Go test
+In CI, `eval.RunFakeTriage` stands in for the triage's model (it adds one proposed item via real `agentapi` for each
+conversation the check names, which only makes each case's outcome known), and the gateway's Go test
 (`internal/controlplane/modelgateway/systemone_triage_test.go`) runs all the cases through the real
 `POST /v1/systemone` with a fake decision upstream, in a pull request's own checks. Against the real models it runs
 only with the owner's go-ahead: the triage's runs cost a model's runs, the cases' text goes to the decision models'
 vendors, and the last model of the order is paid. On a node with the gateway (`ANTHROPIC_BASE_URL`), as
-`triage.eval.mjs`:
+`TestTriageEval`:
 
 ```
 THU_KY_DECIDE_EVAL=1 HYPOMNEMA_GATEWAY_URL=<the gateway's root> HYPOMNEMA_GATEWAY_KEY=<a key that may make decisions> \
-  [THU_KY_CLAUDE=claude] [HYPOMNEMA_TEST_CLAUDE_MODEL=<model>] [THU_KY_DECIDE_MODEL=<provider>/<model>] \
-  [THU_KY_CASES=<file>] [THU_KY_PROMPT=<file>] node --test deploy/thu-ky/triage-decision.eval.mjs
+  [HYPOMNEMA_TEST_CLAUDE=claude] [HYPOMNEMA_TEST_CLAUDE_MODEL=<model>] [THU_KY_DECIDE_MODEL=<provider>/<model>] \
+  [THU_KY_CASES=<file>] [THU_KY_PROMPT=<file>] go test -v ./internal/controlplane/secretary/eval -run TestTriageDecisionEval
 ```
 
 OpenRouter's models need the owner's OpenRouter key added as an Account of the `openrouter` provider; the free Jev

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/deploy/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis/internal/store"
 )
 
@@ -439,6 +440,44 @@ func (s *Service) opencode(ctx context.Context) (Release, error) {
 	}
 
 	return Release{Version: latest.Version, Files: files}, nil
+}
+
+// pi looks up @earendil-works/pi-coding-agent's latest npm release with its SHA-512 integrity and tarball size
+// (issue #1813; after opencode above and Orca's grok-managed-runtime.ts and runtime-download-size.ts).
+// pi is a pure npm package targeting the control plane's host rather than per-platform node binaries.
+func (s *Service) pi(ctx context.Context) (Release, error) {
+	var pkg struct {
+		Version string `json:"version"`
+		Dist    struct {
+			Tarball   string `json:"tarball"`
+			Integrity string `json:"integrity"`
+		} `json:"dist"`
+	}
+
+	if err := s.getJSON(ctx, s.ends.NPM+"/"+coordinator.PiPackage+"/latest", &pkg); err != nil {
+		return Release{}, err
+	}
+
+	if !stable.MatchString(pkg.Version) {
+		return Release{}, fmt.Errorf("pi's latest release %q is not a stable version", pkg.Version)
+	}
+
+	sum, ok := npmSHA512(pkg.Dist.Integrity)
+	if !ok || !strings.HasPrefix(pkg.Dist.Tarball, s.ends.NPM+"/") {
+		return Release{}, fmt.Errorf("pi %s has no matching npm tarball and integrity", pkg.Version)
+	}
+
+	size, err := s.size(ctx, pkg.Dist.Tarball)
+	if err != nil {
+		return Release{}, err
+	}
+
+	return Release{
+		Version: pkg.Version,
+		Files: map[string]File{
+			hostSystem: {URL: pkg.Dist.Tarball, SHA512: sum, Binary: "pi", Size: size},
+		},
+	}, nil
 }
 
 // npmSHA512 is npm's `sha512-<base64>` integrity as hex, as a node takes it (Orca's npmSha512Hex).

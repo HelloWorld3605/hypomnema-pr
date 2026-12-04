@@ -104,6 +104,8 @@ type Server struct {
 	agentCLIs AgentCLIs
 	// alerting is the alerting layer's sources and findings (issue #1757); nil when none is wired.
 	alerting Alerting
+	// lookAround starts the Bots' looks by hand and tells their next one (issue #1811); nil starts none.
+	lookAround LookAround
 	// images makes images and imageSettings are the Images page's (issue #431); nil when the control plane wired none.
 	images        Images
 	imageSettings ImageSettings

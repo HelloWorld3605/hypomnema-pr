@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/deploy/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
@@ -49,6 +50,7 @@ func newVendors(t *testing.T) *vendors {
 	v := &vendors{
 		latest: map[string]string{
 			"claude": "2.1.330", "codex": "0.172.0", "omp": "19.3.0", "opencode": "2.4.3", "agy": "1.5.23",
+			"pi": "1.9.0",
 		},
 		broken: map[string]bool{}, slow: map[string]bool{}, prerelease: map[string]bool{},
 		noSums: map[string]bool{}, badDigest: map[string]bool{},
@@ -212,6 +214,36 @@ func (v *vendors) serve(w http.ResponseWriter, r *http.Request) {
 				"integrity": "sha512-" + base64.StdEncoding.EncodeToString(integrity[:]),
 			},
 		})
+	case path == "/npm/@earendil-works/pi-coding-agent/latest":
+		version := latest["pi"]
+		file := "pi-coding-agent-" + version + ".tgz"
+		b := body("pi", "", file)
+		integrity := sha512.Sum512(b)
+		integrityVal := "sha512-" + base64.StdEncoding.EncodeToString(integrity[:])
+		if badDigest["pi"] {
+			integrityVal = "sha256-notsha512"
+		}
+		writeJSON(w, map[string]any{
+			"name": coordinator.PiPackage, "version": version,
+			"dist": map[string]any{
+				"tarball":   v.srv.URL + "/npm/@earendil-works/pi-coding-agent/-/" + file,
+				"integrity": integrityVal,
+			},
+		})
+	case strings.HasPrefix(path, "/npm/@earendil-works/pi-coding-agent/-/"):
+		file := path[strings.LastIndex(path, "/")+1:]
+		b := body("pi", "", file)
+
+		switch {
+		case r.Method == http.MethodHead:
+			w.WriteHeader(http.StatusOK)
+		case r.Header.Get("Range") == "bytes=0-0":
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-0/%d", len(b)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(b[:1]) //nolint:gosec // A fake release server's file.
+		default:
+			_, _ = w.Write(b) //nolint:gosec // A fake release server's file.
+		}
 	case strings.HasPrefix(path, "/agy/manifests/"):
 		// As the Antigravity CLI's installer reads it (install.sh, 2026-12-04): one manifest a platform.
 		platform := strings.TrimSuffix(strings.TrimPrefix(path, "/agy/manifests/"), ".json")
@@ -264,6 +296,8 @@ func cliOf(path string) string {
 		return "codex"
 	case strings.Contains(path, "oh-my-pi"), strings.HasPrefix(path, "/dl/omp/"):
 		return "omp"
+	case strings.HasPrefix(path, "/npm/@earendil-works/"):
+		return "pi"
 	case strings.HasPrefix(path, "/npm/"):
 		return "opencode"
 	case strings.HasPrefix(path, "/agy/"):
@@ -560,7 +594,7 @@ func TestAFixedVersionHoldsUntilTheOwnerGoesBackToAutomatic(t *testing.T) {
 	require.NoError(t, s.Choose(t.Context(), "codex", ""))
 	assert.Equal(t, "0.174.0", byName(s.Tools(t.Context(), "linux", "amd64", true))["codex"].Version)
 
-	require.ErrorIs(t, s.Choose(t.Context(), "pi", ""), agentclis.ErrNotFound, "pi is not one of them")
+	require.ErrorIs(t, s.Choose(t.Context(), "unknown-cli", ""), agentclis.ErrNotFound, "unknown CLI is rejected")
 }
 
 // Scenario: a node gave up on a release after its tries; the owner asks to try again. The count a node is told
@@ -585,7 +619,7 @@ func TestAPersonsRetryOnlyRaisesTheCount(t *testing.T) {
 		assert.Zero(t, tool.Retry, tool.Name)
 	}
 
-	require.ErrorIs(t, s.Retry(t.Context(), "pi"), agentclis.ErrNotFound)
+	require.ErrorIs(t, s.Retry(t.Context(), "unknown-cli"), agentclis.ErrNotFound)
 }
 
 // Scenario: the switch is on but no lookup has answered yet, or a vendor has no build for a system: omp and
@@ -659,4 +693,101 @@ func TestAnAgyOlderThanTheMinimumIsNotTaken(t *testing.T) {
 	fleet, err := s.Fleet(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, cliOfFleet(t, fleet, "agy").LookupError, "older than 1.5.5")
+}
+
+// Scenario (issue #1813): pi joins the fleet's release lookup from npm with its SHA-512 integrity and tarball size,
+// targeting the control plane host rather than worker nodes. While off, PiTarget returns the embedded pin; when on,
+// it follows Automatic or a fixed version that the host has passed, honors Retry, and rejects prereleases or bad
+// integrity without losing the last good release.
+func TestPiJoinsLookupAndTargetsControlPlaneNotNodes(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	s := w.service(t)
+
+	// While off, PiTarget stays at the release's embedded pin.
+	pin := coordinator.PiPinVersion()
+	require.NotEmpty(t, pin)
+
+	offTarget, err := s.PiTarget(t.Context())
+	require.NoError(t, err)
+	assert.False(t, offTarget.On)
+	assert.Equal(t, pin, offTarget.Version)
+	assert.Empty(t, offTarget.URL)
+
+	// Turning on before a lookup still falls back to the pin.
+	require.NoError(t, s.SetOn(t.Context(), true))
+
+	beforeLookup, err := s.PiTarget(t.Context())
+	require.NoError(t, err)
+	assert.True(t, beforeLookup.On)
+	assert.Equal(t, pin, beforeLookup.Version)
+
+	// First lookup finds pi 1.9.0 from npm with SHA-512 and size; worker nodes never receive pi.
+	s.LookUp(t.Context())
+
+	for _, sys := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "arm64"}} {
+		assert.NotContains(t, byName(s.Tools(t.Context(), sys[0], sys[1], true)), "pi")
+		assert.NotContains(t, byName(s.Tools(t.Context(), sys[0], sys[1], false)), "pi")
+	}
+
+	wantBody := body("pi", "", "pi-coding-agent-1.9.0.tgz")
+	target, err := s.PiTarget(t.Context())
+	require.NoError(t, err)
+	assert.True(t, target.On)
+	assert.Equal(t, "1.9.0", target.Version)
+	assert.Equal(t, sum512(wantBody), target.SHA512)
+	assert.Equal(t, int64(len(wantBody)), target.Size)
+	assert.Contains(t, target.URL, "/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.9.0.tgz")
+
+	// Cannot fix pi at 1.9.0 until the host has passed it.
+	require.ErrorIs(t, s.Choose(t.Context(), "pi", "1.9.0"), agentclis.ErrInvalid)
+
+	s.RecordHostPassed(t.Context(), "pi", "1.9.0")
+	require.NoError(t, s.Choose(t.Context(), "pi", "1.9.0"))
+
+	// A newer release does not move a fixed pi.
+	w.vendors.set("pi", "1.10.0")
+	w.clock.add(time.Hour)
+	s.LookUp(t.Context())
+
+	fixed, err := s.PiTarget(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "1.9.0", fixed.Version)
+
+	// Going back to Automatic moves to 1.10.0.
+	require.NoError(t, s.Choose(t.Context(), "pi", ""))
+
+	auto, err := s.PiTarget(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "1.10.0", auto.Version)
+
+	// Retry increments pi's retry count.
+	require.NoError(t, s.Retry(t.Context(), "pi"))
+
+	retried, err := s.PiTarget(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, retried.Retry)
+
+	// Prerelease and bad integrity fail lookup and keep 1.10.0 as latest.
+	w.vendors.set("pi", "1.11.0-beta.1")
+	w.clock.add(time.Hour)
+	s.LookUp(t.Context())
+
+	fleet, err := s.Fleet(t.Context())
+	require.NoError(t, err)
+	piCLI := cliOfFleet(t, fleet, "pi")
+	assert.Equal(t, "1.10.0", piCLI.Latest)
+	assert.Contains(t, piCLI.LookupError, "not a stable version")
+
+	w.vendors.set("pi", "1.11.0")
+	w.vendors.flag(w.vendors.badDigest, "pi", true)
+	w.clock.add(time.Hour)
+	s.LookUp(t.Context())
+
+	fleet, err = s.Fleet(t.Context())
+	require.NoError(t, err)
+	piCLI = cliOfFleet(t, fleet, "pi")
+	assert.Equal(t, "1.10.0", piCLI.Latest)
+	assert.Contains(t, piCLI.LookupError, "no matching npm tarball and integrity")
 }

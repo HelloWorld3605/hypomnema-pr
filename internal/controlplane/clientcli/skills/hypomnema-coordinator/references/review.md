@@ -4,10 +4,10 @@
 example a queue fix or a refactor) needs a reviewer from another vendor. The author's spec says "A review comes
 before the merge: do not turn on auto-merge." Hold the PR if no independent reviewer can run.
 
-The control plane posts the commit status `review` on a PR's head: success where a verdict on that head is
-`correct`, failure with the first finding where it is `incorrect` or `blocked`, and success "no review needed" on
-each head of a `quick` Task's PR. A new head has none until it is reviewed; where `review` is a required check,
-the PR merges only at a head a reviewer judged correct.
+The control plane posts `hypomnema/review` on the current GitHub head. A worker head awaiting
+review is pending. A correct verdict passes it, an incorrect verdict fails it, and a blocked review
+leaves it pending. A verified quick head passes without review. Read CI separately from this
+status when deciding whether the author's CI passed.
 
 Review a plan before showing it to the owner: use `profile: reviewer`, `kind: broad` and `review_of` set to the
 succeeded planner Task's id. For example, "Check whether this retry design is executable; verify the cited paths
@@ -93,9 +93,9 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    `hypomnema ci wait <url>` on a repository the owner's GitHub App is installed on, which takes the same
    `--interval` and waits for every check and workflow run of the head.
    For an unmet policy or permission the author cannot fix, tell the owner what is blocking the PR and
-   leave the Run open. A correct verdict with green checks on a mergeable PR: send the author a follow-up that
-   the review passed and asks it to turn on auto-merge only if the spec permits it, as its rules say for its
-   repository:
+   leave the Run open. If auto-merge is already armed, leave it armed and wait for the merge wake.
+   With a correct verdict and green CI on a mergeable PR, tell the author that review passed. Ask it
+   to turn on auto-merge if the spec permits it:
    ```text
    hypomnema tasks follow-up <task_id> --note-file <file> --json
    ```
@@ -152,7 +152,7 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    where `<reviewed_sha>` is the earlier `Head:`, and set `"effort": "medium"` on the Task. Review the whole change
    again, at the usual effort, only for new behavior, a redesign or a large new diff. A head whose only change
    since the reviewed head is a clean merge of the base, a `make migration-fix` rename of the change's migrations
-   or wording needs only a review of that diff, at `"effort": "medium"`, for its `review` status. Every verdict
+   or wording needs only a review of that diff, at `"effort": "medium"`, for its review status. Every verdict
    names the head it covers.
    After round 3, if any blocking finding remains, the control plane reports the verdict and remaining blockers in
    the owner's Inbox (issues #871 and #1331). Use `inbox_comment` on the item named in the wake-up to post your own

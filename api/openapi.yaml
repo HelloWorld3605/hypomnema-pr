@@ -3978,6 +3978,57 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Bot" }
         default: { $ref: "#/components/responses/Error" }
+  /bots/{bot_id}/look-around:
+    parameters:
+      - $ref: "#/components/parameters/BotID"
+    get:
+      operationId: GetBotLookAround
+      summary: A Bot's Look around, its next look and its last looks
+      description: >-
+        Look around (issue #1811): a few times a day, from 8 AM to 8 PM in its zone, the Bot reads what waits on the
+        owner and suggests up to five next steps as proposed items of his Inbox. A Bot whose setting was never changed
+        has the default: on for the main Bot, off for the others.
+      responses:
+        "200":
+          description: The setting, when the next look starts, and the last looks, the newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LookAround" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: SetBotLookAround
+      summary: Change a Bot's Look around; only the owner
+      description: >-
+        Only what the body names changes. Turning it on clears why the control plane turned it off and catches up no
+        slot from before.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LookAroundChange" }
+      responses:
+        "200":
+          description: The setting as kept.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LookAround" }
+        default: { $ref: "#/components/responses/Error" }
+  /bots/{bot_id}/look-around/looks:
+    parameters:
+      - $ref: "#/components/parameters/BotID"
+    post:
+      operationId: StartBotLook
+      summary: Look around now; only the owner
+      description: >-
+        Starts a look of the Bot at once, on or off, and answers while it runs; a look within an hour before a slot
+        stands in for it. A look of the Bot that runs is a conflict.
+      responses:
+        "202":
+          description: The look, running.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LookRun" }
+        default: { $ref: "#/components/responses/Error" }
   /bots/{bot_id}/memory:
     parameters:
       - $ref: "#/components/parameters/BotID"
@@ -8750,7 +8801,7 @@ components:
       properties:
         name:
           type: string
-          enum: [claude, codex, omp, opencode, agy]
+          enum: [claude, codex, omp, opencode, agy, pi]
         fixed:
           type: string
           description: The version the owner fixed; absent for Automatic, the latest release.
@@ -12124,6 +12175,84 @@ components:
             main Bot owns none. Set with PUT /bots/{bot_id}/repos.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    LookAround:
+      type: object
+      required: [bot_id, on, every, focus, zone, stored, looks]
+      properties:
+        bot_id: { type: string }
+        on: { type: boolean }
+        every:
+          type: string
+          enum: ["4h", "2h"]
+          x-enum-varnames: [LookEvery4h, LookEvery2h]
+          description: Every 4 hours (8, 12, 16 and 20 o'clock) or every 2 hours (8 to 20), in its zone.
+        focus:
+          type: string
+          description: What to look for, in the owner's words; empty is anything waiting on him.
+        zone:
+          type: string
+          description: The IANA zone of its hours; empty is the control plane's, which zone_used names.
+        zone_used:
+          type: string
+          description: The zone its hours are read in now.
+        since:
+          type: string
+          format: date-time
+          description: When it was last turned on; a slot before it is never caught up. Absent for the default.
+        stopped_reason:
+          type: string
+          description: Why the control plane turned it off after failures in a row; absent when it did not.
+        stored:
+          type: boolean
+          description: False while the setting was never changed, and so is the default.
+        next_look_at:
+          type: string
+          format: date-time
+          description: When the next look starts; absent while it is off.
+        looks:
+          type: array
+          items: { $ref: "#/components/schemas/LookRun" }
+          description: Its last looks, the newest first, at most 10.
+    LookAroundChange:
+      type: object
+      additionalProperties: false
+      properties:
+        on: { type: boolean }
+        every:
+          type: string
+          enum: ["4h", "2h"]
+          x-enum-varnames: [LookChangeEvery4h, LookChangeEvery2h]
+        focus: { type: string, maxLength: 500, description: What to look for; at most 500 characters. }
+        zone:
+          type: string
+          maxLength: 64
+          description: An IANA zone, such as Asia/Ho_Chi_Minh; empty for the control plane's.
+    LookRun:
+      type: object
+      required: [id, bot_id, started_by, state, facts, suggested, started_at]
+      properties:
+        id: { type: string }
+        bot_id: { type: string }
+        slot:
+          type: string
+          format: date-time
+          description: The slot it is the look of; absent for a look started by hand.
+        started_by: { type: string, enum: [schedule, manual], x-enum-varnames: [LookBySchedule, LookByHand] }
+        state:
+          type: string
+          enum: [running, succeeded, failed, held]
+          x-enum-varnames: [LookRunning, LookSucceeded, LookFailed, LookHeld]
+          description: >-
+            held: every model of the explorer's chain had used up its limit; no scheduled look starts before
+            held_until.
+        facts: { type: integer, description: How many things it found waiting. }
+        suggested: { type: integer, description: How many suggestions it added or kept in the Inbox. }
+        model: { type: string, description: The model that answered. }
+        error: { type: string }
+        held_until: { type: string, format: date-time }
+        interrupted: { type: boolean, description: The control plane stopped while it ran. }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
     BotRepos:
       type: object
       additionalProperties: false
@@ -13899,11 +14028,12 @@ components:
         Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or
         pull request by someone who may write to its repository, only the control plane makes one; account, a
         problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace
-        deactivated (issue #1414), id what it is about, only the control plane makes one.
-      enum: [owner, chat, routine, lark, zalo, whatsapp, telegram, gmail, meeting, github, account]
+        deactivated (issue #1414), id what it is about, only the control plane makes one; look, a next step a Bot's
+        Look around suggests (issue #1811), id the look, only the control plane makes one.
+      enum: [owner, chat, routine, lark, zalo, whatsapp, telegram, gmail, meeting, github, account, look]
       x-enum-varnames: [TodoSourceKindOwner, TodoSourceKindChat, TodoSourceKindRoutine, TodoSourceKindLark,
         TodoSourceKindZalo, TodoSourceKindWhatsapp, TodoSourceKindTelegram, TodoSourceKindGmail,
-        TodoSourceKindMeeting, TodoSourceKindGithub, TodoSourceKindAccount]
+        TodoSourceKindMeeting, TodoSourceKindGithub, TodoSourceKindAccount, TodoSourceKindLook]
     TodoSource:
       type: object
       required: [kind]

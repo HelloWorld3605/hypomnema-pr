@@ -259,6 +259,9 @@ func githubReadRequest(ctx context.Context, client *http.Client, r Request, toke
 		after = next
 	}
 
+	// The review starts when CI passes. Its own merge gate is a required status on GitHub,
+	// but is neither a CI job nor a CI failure for the author to fix.
+	checks = slices.DeleteFunc(checks, func(c githubCheck) bool { return c.Context == ReviewStatusContext })
 	state.Failed = failedRequired(checks)
 	state.Checks, state.Pending, state.Failing, state.Completed = ciOf(checks, runs)
 

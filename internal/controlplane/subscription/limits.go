@@ -827,8 +827,14 @@ func resetTime(raw json.RawMessage) time.Time {
 		return time.UnixMilli(int64(math.Round(n * 1000))).UTC()
 	}
 
+	return parseResetRFC3339(text)
+}
+
+// parseResetRFC3339 reads an RFC 3339 reset timestamp, treating empty, invalid, or non-positive Unix timestamps
+// (such as protobuf's zero Timestamp "1970-01-01T00:00:00Z") as absent (issue #1949).
+func parseResetRFC3339(text string) time.Time {
 	at, err := time.Parse(time.RFC3339, text)
-	if err != nil {
+	if err != nil || !at.After(time.Unix(0, 0)) {
 		return time.Time{}
 	}
 

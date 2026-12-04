@@ -376,7 +376,7 @@ func (a *Antigravity) Models(ctx context.Context, token Token) ([]ServedModel, e
 				model.Remaining = *q.RemainingFraction
 			}
 
-			model.ResetsAt, _ = time.Parse(time.RFC3339, q.ResetTime)
+			model.ResetsAt = parseResetRFC3339(q.ResetTime)
 		}
 
 		models = append(models, model)

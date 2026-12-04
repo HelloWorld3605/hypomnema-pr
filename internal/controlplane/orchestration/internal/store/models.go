@@ -248,6 +248,17 @@ type Bot struct {
 	OwnerAccounts        string
 }
 
+type BotLookAround struct {
+	BotID         string
+	Enabled       int64
+	EveryHours    int64
+	Focus         string
+	Zone          string
+	Since         int64
+	StoppedReason string
+	UpdatedAt     int64
+}
+
 type BotRepo struct {
 	Host      string
 	Path      string
@@ -858,6 +869,23 @@ type ListeningSource struct {
 	StopCause        string
 }
 
+type LookRun struct {
+	ID          string
+	BotID       string
+	Slot        sql.NullInt64
+	StartedBy   string
+	State       string
+	Facts       int64
+	Model       string
+	Suggested   int64
+	Error       string
+	HeldUntil   sql.NullInt64
+	Interrupted int64
+	Alerted     int64
+	StartedAt   int64
+	EndedAt     sql.NullInt64
+}
+
 type MachineProvider struct {
 	ID          string
 	Name        string
@@ -1194,7 +1222,7 @@ type ReviewStallTodo struct {
 type ReviewStatus struct {
 	PullRequest string
 	HeadSha     string
-	TaskID      string
+	TaskID      sql.NullString
 	Reason      string
 	QueuedAt    int64
 	DoneAt      sql.NullInt64

@@ -136,3 +136,31 @@ func TestAgyCredentialsRefreshATokenThatEndsSoon(t *testing.T) {
 	assert.Equal(t, t0.Add(45*time.Minute+3599*time.Second), second.Expiry)
 	assert.True(t, strings.HasPrefix(second.RefreshToken, first.RefreshToken[:1]))
 }
+
+// Scenario (issue #1949): agy /usage returns Unix epoch 0 ("1970-01-01T00:00:00Z", protobuf's zero Timestamp) for
+// unused windows without a reset schedule. Those windows keep zero ResetsAt so the API omits resets_at instead of
+// rendering "resets Jan 1, 07:00 AM".
+func TestAgyUsageTreatsEpochZeroResetAsAbsent(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t, ideSecret)
+
+	a, err := w.login()
+	require.NoError(t, err)
+
+	w.vendor.SetAgyUsage(&nodeUsage{envelope: `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[` +
+		`{"name":"Claude and GPT models","buckets":[` +
+		`{"id":"3p-5h","name":"5 hours","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},` +
+		`{"id":"3p-weekly","name":"Weekly","window":"weekly","remaining_fraction":1,"reset_time":"1969-12-31T23:59:59Z"}]},` +
+		`{"name":"Gemini Models","buckets":[` +
+		`{"id":"gemini-5h","name":"5 hours","window":"5h","remaining_fraction":0.5,"reset_time":"2026-11-10T11:00:00Z"}` +
+		`]}]}}}`})
+
+	limits, err := w.subs.Limits(t.Context(), a.ID, true)
+	require.NoError(t, err)
+	assert.Equal(t, []subscription.Window{
+		{Name: "5 hours (Claude & GPT)", UsedPercent: 0},
+		{Name: "week (Claude & GPT)", UsedPercent: 0},
+		{Name: "5 hours (Gemini)", UsedPercent: 50, ResetsAt: time.Date(2026, 11, 10, 11, 0, 0, 0, time.UTC)},
+	}, limits.Windows)
+}

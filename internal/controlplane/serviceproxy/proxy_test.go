@@ -416,6 +416,79 @@ func TestAnAgentReadsThroughTheProxyWithoutHoldingTheToken(t *testing.T) {
 	assert.NotContains(t, logs, realToken)
 }
 
+// pausedAsk is a store whose AskApproval stops after the Approval is stored, before the request waits for it.
+type pausedAsk struct {
+	serviceproxy.Store
+
+	asked   chan struct{}
+	release chan struct{}
+	decided chan struct{}
+}
+
+func (s *pausedAsk) DecideApproval(ctx context.Context, id string, approve bool, scope orchestration.ApprovalScope,
+) (orchestration.Approval, error) {
+	a, err := s.Store.DecideApproval(ctx, id, approve, scope)
+	close(s.decided)
+
+	return a, err
+}
+
+func (s *pausedAsk) AskApproval(ctx context.Context, n orchestration.NewApproval,
+) (orchestration.Approval, bool, error) {
+	approval, granted, err := s.Store.AskApproval(ctx, n)
+	close(s.asked)
+	<-s.release
+
+	return approval, granted, err
+}
+
+// Scenario: the owner approves a mail in the moment after it was asked for and before its request waits. The
+// request still goes on with his answer, and pi is not also told to run it again, which would ask a second time.
+func TestAnApprovalGivenBeforeTheRequestWaitsLetsItGoOn(t *testing.T) {
+	t.Parallel()
+
+	paused := &pausedAsk{asked: make(chan struct{}), release: make(chan struct{}), decided: make(chan struct{})}
+	w := newWorldWith(t, time.Minute, func(s serviceproxy.Store) serviceproxy.Store {
+		paused.Store = s
+
+		return paused
+	}, nil)
+	ctx := t.Context()
+	gmail := w.piTool("gmail.googleapis.com")
+
+	contentType, body := mail("minh@example.com", "Re: October invoice", "Received. We pay before the 15th.", 1)
+	answered := make(chan answer, 1)
+	go func() { answered <- gmail.do(http.MethodPost, sendPath, contentType, body) }()
+
+	<-paused.asked
+	asked := w.pending()
+
+	decided := make(chan error, 1)
+	go func() {
+		_, err := w.proxy.Decide(ctx, asked.ID, true, orchestration.ScopeOnce)
+		decided <- err
+	}()
+
+	// The answer is stored; it is not let known while the request has not started to wait.
+	<-paused.decided
+	select {
+	case err := <-decided:
+		t.Fatalf("the answer (%v) was let known before the request that asked for it waited", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	close(paused.release)
+	require.NoError(t, <-decided)
+
+	got := <-answered
+	require.Equal(t, http.StatusOK, got.Status)
+	require.Len(t, w.service.received(), 1)
+
+	woken, err := w.svc.Undelivered(ctx, w.chat)
+	require.NoError(t, err)
+	assert.Empty(t, woken, "pi, whose request went on, is not told to run it again")
+}
+
 // Scenario: pi sends a mail. The request is held and the owner sees what
 // would be sent, decoded: who to, the subject, the text, and that pi asked in
 // this chat. Nothing reaches the service until he approves; then the held

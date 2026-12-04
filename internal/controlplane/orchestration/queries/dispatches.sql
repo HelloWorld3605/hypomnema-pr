@@ -161,7 +161,7 @@ WHERE id = @id AND status IN (sqlc.slice('from_statuses'));
 -- name: Reattach :execrows
 UPDATE dispatches
 SET updated_at = @now, status = 'running', epoch = epoch + 1, unknown_cause = NULL,
-    lease_expires_at = CAST(@lease_expires_at AS INTEGER), progress_at = @now
+    lease_expires_at = CAST(@lease_expires_at AS INTEGER)
 WHERE id = @id AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = @epoch
   AND node_id = @node_id AND process_ref = CAST(@process_ref AS TEXT);
 
@@ -170,7 +170,7 @@ WHERE id = @id AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch
 -- round 1 of PR #1708): the Dispatch runs again at the epoch that reattach gave, with a lease, before the node is told.
 UPDATE dispatches
 SET updated_at = @now, status = 'running', unknown_cause = NULL,
-    lease_expires_at = CAST(@lease_expires_at AS INTEGER), progress_at = @now
+    lease_expires_at = CAST(@lease_expires_at AS INTEGER)
 WHERE id = @id AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = @epoch
   AND node_id = @node_id AND process_ref = CAST(@process_ref AS TEXT);
 
@@ -184,6 +184,17 @@ ORDER BY lease_expires_at;
 
 -- name: ListStopTimedOut :many
 SELECT id FROM dispatches WHERE status = 'stopping' AND stop_acked_at <= CAST(@acked_before AS INTEGER) ORDER BY stop_acked_at;
+
+-- name: ListUnknownTimedOut :many
+SELECT id FROM dispatches
+WHERE status = 'unknown' AND updated_at <= CAST(@updated_before AS INTEGER)
+ORDER BY updated_at;
+
+-- name: ListZombieNoProgress :many
+SELECT id FROM dispatches
+WHERE status = 'running' AND waiting_since IS NULL
+  AND progress_at <= CAST(@progress_before AS INTEGER)
+ORDER BY progress_at;
 
 -- name: MarkStalled :many
 UPDATE dispatches SET updated_at = @now, stalled_at = @now
