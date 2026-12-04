@@ -72,11 +72,11 @@ func TestTheCoordinatorSkillHoldsEachReviewRuleOnce(t *testing.T) {
 	require.NoError(t, err)
 
 	for rule, from := range map[string]string{
-		`"Copy an owner's acceptance condition into the spec …"`:           "pstack skills/poteto-mode/worker.md:4",
-		`"Size the review to the change. Round 1 …"`:                       "pstack's single verifier for a rebase",
-		`"The control plane posts the commit status ` + "`review`" + ` …"`: "agent-approval-check",
-		`"Do not restate the reviewer's rules in …"`:                       "references/handoffs.md:130-140",
-		`"When the author's answer leaves the pull request's head at …"`:   "queries/review_verdicts.sql",
+		`"Copy an owner's acceptance condition into the spec …"`:         "pstack skills/poteto-mode/worker.md:4",
+		`"Size the review to the change. Round 1 …"`:                     "pstack's single verifier for a rebase",
+		`"The control plane posts ` + "`hypomnema/review`" + ` …"`:       "agent-approval-check",
+		`"Do not restate the reviewer's rules in …"`:                     "references/handoffs.md:130-140",
+		`"When the author's answer leaves the pull request's head at …"`: "queries/review_verdicts.sql",
 	} {
 		row := sourceRow(string(raw), rule)
 		assert.Contains(t, row, from, rule)

@@ -37,39 +37,34 @@ Use `gh run list --workflow ci.yml` to find a run and
 `gh run view <run-id> --json jobs` for its job and step timestamps. For the
 previous layout, see the [CI research note](research/2026-11-10-ci-and-tests.md).
 
-## The `review` status
+## The `hypomnema/review` status
 
-The control plane posts a commit status named `review` on the heads of the pull requests its Tasks made, in the
-repositories it holds a token for (issue #1279; [architecture](../ARCHITECTURE.md)). It is `success` on the exact
-head a reviewer judged `correct`, `failure` on one judged `incorrect` or `blocked`, and `success` with "no review
-needed: quick Task <id>" on each head of a `quick` Task's pull request, found by the Task's branch even after its
-Run is finished, on the heads the quick Task itself reported pushing through `publish_branch`: a head a narrow or
-broad Task pushed needs its review. A quick head without that push record (on GitLab, where `publish_branch` does
-not run, or a push the node did not report, such as after a Task that started and was canceled) gets no automatic
-status: post it by hand as below. A new push has none until it is reviewed. A verdict covers only the full head SHA it names.
-The status is posted with the repository's Connection token, which must be allowed to write commit statuses (a
-classic token's `repo` scope, or "Commit statuses: write"). The owner's GitHub App asks only to read statuses, so
-it finds and reads the pull request where it covers the repository but does not post.
+On GitHub, the control plane posts `hypomnema/review` on each observed pull request head (issue #1937).
+A worker head that needs review starts `pending`. A correct verdict for that full SHA posts `success`.
+An incorrect verdict posts `failure` with a link to the reviewer Task. A push needs its own verdict. A
+blocked or unavailable review, including a review held at the round limit, leaves the status pending
+and the control plane wakes the coordinator. Hypomnema's CI reader evaluates `Required` and the other CI
+checks without counting this status.
 
-When the control plane first runs the change, the migration queues each pull request's latest verdict, and the
-next minute's pass posts it on those still open at that head: on zm it runs by itself when the control plane
-starts the release. Nothing else needs to be run.
+The GitHub App observes PRs when they open, reopen or receive a push. Owner and owner-session branches
+without a worker association get `success` with “no review needed.” Docs-only work can use a quick
+Task, the same exemption as other quick work. A quick Task must report publishing that exact head
+through `publish_branch` to qualify. The follower also picks up open worker heads while their Runs
+are active and keeps looking up quick heads after their Runs finish. GitLab uses the existing
+`review` commit status and quick-head lookup.
 
-A docs-only change needs no review as quick work (or goes straight to `main`), so its Task's `quick` kind is
-what says so. A pull request no Task made and no reviewer judged, such as Dependabot's or one from the owner's
-own branch, gets no status either. Once
-`review` is a required check, post it by hand on its head (`gh pr view <n> --json headRefOid`):
+The repository's Connection token posts the status. It needs “Commit statuses: write” or a classic
+token with `repo` scope. The GitHub App reads PRs and receives webhook deliveries. The follower retries
+failed requests on its next pass for up to a day.
 
-```sh
-gh api repos/<owner>/<repo>/statuses/<sha> -f state=success -f context=review \
-  -f description='no review needed: Dependabot'
-```
+### Enable the required status
 
-On GitLab, with the project's path URL-encoded:
-
-```sh
-glab api -X POST projects/<group%2Fproject>/statuses/<sha> -f state=success -f name=review \
-  -f description='no review needed: quick Task <id>'
-```
-
-An admin can also merge past it, as `main` does not enforce its rules on admins.
+1. After the control-plane release is live, verify `hypomnema/review` appears on new worker and owner
+   heads. Check already-open PRs before enabling the rule. An open owner PR that predates the rollout
+   needs a new delivery, such as reopening it or pushing its next change. The migration requeues
+   previously posted worker statuses for open Runs and quick PRs the control plane still follows.
+2. The coordinator asks the owner before changing branch protection. Keep `Required` and the other
+   required checks, and add `hypomnema/review` to the required status checks for `main`. Choose the
+   status's posting source if GitHub offers it. GitHub auto-merge then waits for both CI and review.
+3. Confirm a worker PR stays open with auto-merge enabled and green CI while the review status is
+   pending. Confirm a correct review changes the status to success only on its reviewed head.

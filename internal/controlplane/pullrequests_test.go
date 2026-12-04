@@ -26,7 +26,9 @@ func TestAFollowedPullRequestIsReadWithItsRepositorysToken(t *testing.T) {
 			"headRefOid":"b5abccde","headRefName":"hyp/tsk_a","autoMergeRequest":{"enabledAt":"2026-11-25T10:00:00Z"},
 			"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
 			{"__typename":"CheckRun","name":"Required","status":"COMPLETED","conclusion":"FAILURE",
-			 "startedAt":"2026-11-22T10:00:00Z","isRequired":true}]}}}}]}}}}}`,
+			 "startedAt":"2026-11-22T10:00:00Z","isRequired":true},
+			{"__typename":"StatusContext","context":"hypomnema/review","state":"FAILURE",
+			 "createdAt":"2026-11-22T10:10:00Z","isRequired":true}]}}}}]}}}}}`,
 	}}
 	tokens, _ := withIdentities(plain, hosts)
 
@@ -50,7 +52,7 @@ func TestAFollowedPullRequestIsReadWithItsRepositorysToken(t *testing.T) {
 	assert.Contains(t, hosts.askedSoFar(), "api.github.com/graphql ghp_octo")
 }
 
-// Scenario (issue #1279): the `review` status is posted with the token of its repository's Connection, the one
+// Scenario (issues #1279, #1937): the `hypomnema/review` status is posted with the token of its repository's Connection, the one
 // its pull request is read with, and links the Task that decided it on the control plane's page. A repository
 // without a token is not asked at all: nothing is posted there.
 func TestAReviewStatusIsPostedWithItsRepositorysToken(t *testing.T) {
@@ -80,6 +82,6 @@ func TestAReviewStatusIsPostedWithItsRepositorysToken(t *testing.T) {
 	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "ghp_octo", nil))
 	require.NoError(t, host.Post(ctx, status))
 	assert.Contains(t, hosts.askedSoFar(), "api.github.com/repos/kl3inIT/hypomnema/statuses/"+sha+" ghp_octo")
-	assert.JSONEq(t, `{"state":"success","context":"review","description":"correct: reviewed by Task tsk_r",
+	assert.JSONEq(t, `{"state":"success","context":"hypomnema/review","description":"correct: reviewed by Task tsk_r",
 		"target_url":"https://hypomnema.example/team?task=tsk_r"}`, hosts.lastBody())
 }

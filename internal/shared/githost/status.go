@@ -13,13 +13,17 @@ import (
 // StatusState is a commit status's state.
 type StatusState string
 
+// ReviewStatusContext is the GitHub commit status for the control plane's review verdict.
+const ReviewStatusContext = "hypomnema/review"
+
 // The states the control plane posts.
 const (
+	StatusPending StatusState = "pending"
 	StatusSuccess StatusState = "success"
 	StatusFailure StatusState = "failure"
 )
 
-// Status is a commit status: Context names it ("review"), as a required check names it.
+// Status is a commit status: Context names it, as a required check names it.
 type Status struct {
 	Context     string
 	State       StatusState
