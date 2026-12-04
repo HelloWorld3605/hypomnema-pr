@@ -1,4 +1,4 @@
-import type { Routine, RoutineRun } from "@/api/generated/types.gen"
+import type { Routine, RoutineDelivery, RoutineRun } from "@/api/generated/types.gen"
 
 // What the Routines pages say about a Routine and its runs, apart from how they draw it (issue #211). The status, its
 // one fix, the grey status line and a run's one line are adapted from OpenMausBot (Apache License 2.0, Copyright
@@ -132,6 +132,17 @@ export function runLine(run: RoutineRun, now = Date.now()): RunLine {
 
   switch (run.state) {
     case "succeeded":
+      // A script Routine's output delivered outside Hypomnema (issue #1890): what became of it is the run's news.
+      switch (run.delivery) {
+        case "not_delivered":
+          return { when, mark: "✗", text: `Not delivered: ${short(firstLine(missedWords(run)))}` }
+        case "unknown":
+          return { when, mark: "!", text: "Maybe delivered: look in the chat before sending again" }
+        case "delivered":
+          return { when, mark: "✓", text: `Delivered: ${short(firstLine(run.output))}` }
+        case "empty":
+          return { when, mark: "✓", text: "Nothing to send" }
+      }
       return { when, mark: "✓", text: short(firstLine(run.output)) || "Done" }
     case "waiting":
       return { when, mark: "!", text: "It's waiting for your answer." }
@@ -180,4 +191,39 @@ export function limitLine(seconds: number) {
   if (seconds % 60 === 0) return seconds === 60 ? "1 minute" : `${seconds / 60} minutes`
 
   return `${seconds} seconds`
+}
+
+const integrationNames: Record<string, string> = { whatsapp: "WhatsApp", zalo: "Zalo" }
+
+// deliverWords says where a Routine delivers outside Hypomnema (issue #1890), from "whatsapp:main:<chat id>":
+// "WhatsApp main · <chat id>".
+export function deliverWords(deliver: string) {
+  const [integration = "", label = "", ...chat] = deliver.split(":")
+  return `${integrationNames[integration] ?? integration} ${label} · ${chat.join(":")}`
+}
+
+// deliveryWords says how a run went to one destination (issue #1890, row 6).
+export const deliveryWords: Record<
+  RoutineDelivery["delivery"],
+  { mark: RunLine["mark"]; text: string }
+> = {
+  delivered: { mark: "✓", text: "Delivered" },
+  not_delivered: { mark: "✗", text: "Not delivered" },
+  unknown: { mark: "!", text: "Maybe delivered" },
+  empty: { mark: "✓", text: "Nothing to send" },
+}
+
+// missed are the destinations a run did not reach, or may not have: each with why.
+export function missed(run: RoutineRun) {
+  return (run.deliveries ?? []).filter(
+    (d) => d.delivery === "not_delivered" || d.delivery === "unknown",
+  )
+}
+
+// missedWords says where a run was not delivered and why, the first destination it missed, and how many more.
+function missedWords(run: RoutineRun) {
+  const [first, ...rest] = missed(run).filter((d) => d.delivery === "not_delivered")
+  if (!first) return ""
+
+  return `${deliverWords(first.to)}: ${first.error ?? ""}${rest.length ? ` (and ${rest.length} more)` : ""}`
 }

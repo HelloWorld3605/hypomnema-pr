@@ -226,3 +226,57 @@ func TestABotsPiSetsAPromptRoutineWithACheck(t *testing.T) {
 	assert.Empty(t, plain.Script, "a prompt alone drops the check")
 	assert.Equal(t, routinestore.PromptTimeout, plain.Timeout)
 }
+
+// Scenario (issue #1890): a Bot's routines tool shows a Routine's list of destinations, which the owner set, with
+// each one's last outcome, and the last run's delivery to each.
+func TestABotsRoutinesToolShowsEachDestinationsLastOutcome(t *testing.T) {
+	t.Parallel()
+
+	w, _, _ := gatewayWorld(t, false, map[string]string{})
+	ctx := t.Context()
+
+	chat, err := w.svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	_, _, err = w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	pi, err := w.svc.AddBotToken(ctx, "pi", chat.ID, orchestration.DefaultBotID)
+	require.NoError(t, err)
+
+	wa, za := "whatsapp:main:120363000000000001@g.us", "zalo:main:7000000000000000001"
+	list, err := routinestore.ParseDestinations(wa, za)
+	require.NoError(t, err)
+
+	stats, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: "daily-stats", Kind: routinestore.RoutineScript, Script: "stats.sh",
+		ScriptText: "#!/bin/sh\necho 12\n", EveryMinutes: 1440, ChatID: chat.ID, Announce: true, Deliver: &list,
+	}, routinestore.RoutineAuthor{})
+	require.NoError(t, err)
+
+	_, text, isError := w.use(pi, agenttool.ToolRoutines, routineArgs(t, map[string]any{"action": "list"}))
+	require.False(t, isError, text)
+	assert.Contains(t, text, "the owner has its output delivered to "+wa+", "+za+";", "no outcome before a run")
+
+	started, err := w.svc.RunRoutineNow(ctx, stats.ID)
+	require.NoError(t, err)
+
+	deliveries := []routinestore.Delivery{
+		{To: wa, Delivery: routinestore.DeliveryDelivered},
+		{To: za, Delivery: routinestore.DeliveryNotDelivered, Error: "zalo: the session is not connected"},
+	}
+	_, err = w.svc.FinishRoutineRun(ctx, started.Run.ID, routinestore.RunResult{
+		State: routinestore.RunSucceeded, Output: "12", Delivery: routinestore.DeliveryOfAll(deliveries),
+		Deliveries: deliveries,
+	})
+	require.NoError(t, err)
+
+	_, text, isError = w.use(pi, agenttool.ToolRoutines, routineArgs(t, map[string]any{
+		"action": "list", "name": "daily-stats",
+	}))
+	require.False(t, isError, text)
+	assert.Contains(t, text, "the owner has its output delivered to "+wa+" (last delivered), "+za+
+		" (last not delivered: zalo: the session is not connected)")
+	assert.Contains(t, text, "; delivery not delivered ("+wa+" delivered, "+za+
+		" not delivered: zalo: the session is not connected)")
+}

@@ -754,6 +754,16 @@ var commands = []command{
 		run: routinesScript,
 	},
 	{
+		name: "routines attach", args: "<routine_id>", min: 1, max: 1,
+		summary: "give the control plane the one file a script run left in its output directory, for its " +
+			"delivery; the launcher runs this once the script ended",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("run-file", "", "the file with the run's key, which routines script wrote")
+			fs.String("from", "", "the run's output directory")
+		},
+		run: routinesAttach,
+	},
+	{
 		name:    "pi-models",
 		summary: "pi's models.json: the providers that are the model gateway, with their models; the launcher writes it",
 		run:     piModels,

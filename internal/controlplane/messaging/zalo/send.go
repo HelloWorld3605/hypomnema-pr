@@ -124,6 +124,12 @@ func (a *account) Send(ctx context.Context, out messaging.Outgoing) (messaging.M
 		Error  string `json:"error"`
 	}
 	if err := b.call(ctx, "send", params, &sent); err != nil {
+		// The bridge was given the message and its answer was lost: it may be in the chat, as a WhatsApp send whose
+		// receipt did not come (issue #1890).
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errAnswerLost) {
+			return messaging.Message{}, fmt.Errorf("zalo: sending in %s: %w: %w", out.Chat, messaging.ErrMaybeSent, err)
+		}
+
 		return messaging.Message{}, fmt.Errorf("zalo: sending in %s: %w", out.Chat, err)
 	}
 
