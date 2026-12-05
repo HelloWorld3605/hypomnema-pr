@@ -142,12 +142,12 @@ INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, 
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
                            audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, cooling_code,
-                           refusal, moved_on_reason, created_at)
+                           refusal, moved_on_reason, effort, created_at)
 VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @outcome, @status,
         @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, @estimated, @duration_ms,
         @account_id, @error, @cache_write_tokens, @cache_write_1h_tokens, @cost_micros, @priced_model,
         @audio_ms, @characters, @web_searches, @images, @ttft_ms, @video_id, @video_rev, @cooling_code,
-        @refusal, @moved_on_reason, @now);
+        @refusal, @moved_on_reason, sqlc.narg('effort'), @now);
 
 -- name: InsertWorkerUsage :execrows
 -- A turn of a worker that called its model from its node (issue #2118), under an id its Dispatch and turn make, so a
@@ -155,10 +155,10 @@ VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @o
 INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
-                           source, created_at)
+                           source, effort, created_at)
 VALUES (@id, @key_id, @model, @provider, @upstream_model, 0, 1, 'ok', 0,
         @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, 0, @duration_ms,
-        @account_id, '', @cache_write_tokens, 0, @cost_micros, @priced_model, 'worker', @created_at)
+        @account_id, '', @cache_write_tokens, 0, @cost_micros, @priced_model, 'worker', sqlc.narg('effort'), @created_at)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: AddGatewayUsageDaily :exec
@@ -265,7 +265,9 @@ FROM gateway_usage WHERE created_at >= @origin
 GROUP BY bucket ORDER BY bucket;
 
 -- name: UsageByModel :many
+-- One row for each model and effort a request asked for ('' when none was recorded).
 SELECT model AS name,
+       CAST(COALESCE(effort, '') AS TEXT) AS effort,
        CAST(COUNT(*) AS INTEGER) AS requests,
        CAST(SUM(outcome IN ('upstream_error', 'transport_error', 'truncated')) AS INTEGER) AS failed,
        CAST(SUM(prompt_tokens) AS INTEGER) AS prompt_tokens,
@@ -282,7 +284,7 @@ SELECT model AS name,
        CAST(COALESCE(SUM(cost_micros), 0) AS INTEGER) AS cost_micros,
        CAST(COALESCE(SUM(cost_micros IS NULL AND prompt_tokens + completion_tokens + web_searches + audio_ms + characters > 0), 0) AS INTEGER) AS unpriced
 FROM gateway_usage WHERE created_at >= @since
-GROUP BY model ORDER BY SUM(prompt_tokens + completion_tokens) DESC, model;
+GROUP BY model, 2 ORDER BY SUM(prompt_tokens + completion_tokens) DESC, model, 2;
 
 -- name: UsageByKey :many
 -- A key the control plane made for a chat's pi counts under the chat's Bot, and one made for a worker's Dispatch

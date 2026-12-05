@@ -229,3 +229,29 @@ func TestThePricesByUnitMatchTheProvidersRates(t *testing.T) {
 	assert.Equal(t, int64(30_000), prices.UnitCost(search, 3000), "three searches at $0.01")
 	assert.Equal(t, int64(2_500), prices.UnitCost(prices.UnitPrice{Nanos: 27_778}, 90_000), "90 s, to the micro-dollar")
 }
+
+// Issue #2174: an Antigravity effort variant splits into its base model and its level; a name that merely holds a
+// level elsewhere, or is no Antigravity model, is not a variant.
+func TestAntigravityVariantSplitsABaseAndALevel(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		model, base, effort string
+		ok                  bool
+	}{
+		{"gemini-4-neon-low", "gemini-4-neon", "low", true},
+		{"gemini-4-neon-xhigh", "gemini-4-neon", "xhigh", true},
+		{"gemini-4-neon-tiered-high", "gemini-4-neon", "high", true},
+		{"gemini-4-neon-tiered", "gemini-4-neon", "", true},
+		{"claude-opus-5-5-high", "claude-opus-5-5", "high", true},
+		{"gemini-4-neon", "", "", false},
+		{"gemini-4-neon-high-speed", "", "", false},
+		{"my-high-model", "", "", false},
+		{"some-model-high", "", "", false},
+	} {
+		base, effort, ok := prices.AntigravityVariant(tc.model)
+		assert.Equal(t, tc.ok, ok, tc.model)
+		assert.Equal(t, tc.base, base, tc.model)
+		assert.Equal(t, tc.effort, effort, tc.model)
+	}
+}

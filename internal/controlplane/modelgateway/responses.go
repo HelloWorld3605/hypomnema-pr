@@ -153,7 +153,8 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		session = cacheKey(key.ID)
 	}
 
-	record := Usage{KeyID: key.ID, Model: model.Name, Stream: true, started: started, trackTPM: key.hasTPMLimit()}
+	record := Usage{KeyID: key.ID, Model: model.Name, Stream: true, started: started, trackTPM: key.hasTPMLimit(),
+		Effort: requestEffort(raw)}
 	serving, served := withServed(withKey(r, key))
 	s.serveResponses(w, serving, raw, session, model, &record, served)
 	served.fill(&record)

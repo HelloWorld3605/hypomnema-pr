@@ -63,7 +63,7 @@ func (s *Service) ledgerUsage(ctx context.Context, p UsagePeriod) (UsageReport, 
 			report.Buckets[i].add(c)
 		}
 
-		byModel.get(r.Model, r.Model).add(c)
+		byModel.getModel(r.Model, "").add(c)
 		byKey.get(r.Caller, "").add(c)
 
 		if r.AccountID != "" {
@@ -151,6 +151,21 @@ func (g *usageGroups) get(id, name string) *UsageCounts {
 	return &u.UsageCounts
 }
 
+// getModel is the counts of a model's requests of one effort (issue #2174), a group of its own under the model's id.
+func (g *usageGroups) getModel(model, recordedEffort string) *UsageCounts {
+	base, effort := modelBaseEffort(model, recordedEffort)
+	key := model + "\x00" + effort
+
+	if u, ok := g.groups[key]; ok {
+		return &u.UsageCounts
+	}
+
+	u := &UsageGroup{ID: model, Name: model, Base: base, Effort: effort}
+	g.groups[key] = u
+
+	return &u.UsageCounts
+}
+
 // list is the groups, the most tokens first, as the request rows' queries order them.
 func (g *usageGroups) list() []UsageGroup {
 	out := make([]UsageGroup, 0, len(g.groups))
@@ -160,7 +175,7 @@ func (g *usageGroups) list() []UsageGroup {
 
 	slices.SortFunc(out, func(a, b UsageGroup) int {
 		return cmp.Or(cmp.Compare(b.Prompt+b.Completion, a.Prompt+a.Completion), cmp.Compare(a.Name, b.Name),
-			cmp.Compare(a.ID, b.ID))
+			cmp.Compare(a.ID, b.ID), cmp.Compare(a.Effort, b.Effort))
 	})
 
 	return out

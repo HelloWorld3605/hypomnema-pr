@@ -452,7 +452,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record := Usage{KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started, trackTPM: key.hasTPMLimit()}
+	record := Usage{KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started, trackTPM: key.hasTPMLimit(),
+		Effort: requestEffort(raw)}
 	serving, served := withServed(withKey(r, key))
 	s.serveChat(w, serving, req, model, key, &record, served)
 	served.fill(&record)

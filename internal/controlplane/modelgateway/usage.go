@@ -84,6 +84,9 @@ type Usage struct {
 	// Refusal is RefusalPolicy when the provider refused the request for its safety policy (issue #1413), with the
 	// account that served it in AccountID; empty otherwise.
 	Refusal string
+	// Effort is the reasoning effort the request asked for (issue #2174), lower case, else the level an Antigravity
+	// variant's name states; empty when there is none.
+	Effort string
 	// CostMicros is what the tokens cost at the vendor's API, in
 	// micro-dollars, and PricedModel the model priced; nil and empty when the
 	// price book has none (issue #304).
@@ -195,6 +198,7 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			Characters: u.Characters, WebSearches: u.WebSearches, Images: u.Images, TtftMs: ttftMs(u.TTFT),
 			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
 			MovedOnReason: clipMovedOnReason(u.MovedOnReason, maxErrorText), Now: now,
+			Effort: nullableText(usageEffort(u.Effort, u.UpstreamModel, u.Model)),
 		}); err != nil {
 			return fmt.Errorf("recording usage: %w", err)
 		}
@@ -383,6 +387,7 @@ func usageOf(r store.ListGatewayUsageRow) Usage {
 		CoolingCode:   CoolingCode(r.CoolingCode),
 		MovedOnReason: r.MovedOnReason,
 		Refusal:       r.Refusal,
+		Effort:        usageEffort(r.Effort.String, r.UpstreamModel, r.Model),
 		Source:        UsageSource(r.Source),
 		CreatedAt:     time.UnixMilli(r.CreatedAt).UTC(),
 	}

@@ -168,6 +168,22 @@ func antigravityEffortBase(model string) (string, bool) {
 	return "", false
 }
 
+// AntigravityVariant splits an Antigravity effort variant, such as gemini-4-neon-high, into its base model and its
+// effort level (issue #2174); effort is "" for a -tiered name that states none. ok is false for any other name, so a
+// model whose name only contains a level elsewhere is not a variant. The level names are the ones 9router-go's
+// Antigravity models carry (internal/acp/agy/models.go:24-26).
+func AntigravityVariant(model string) (base, effort string, ok bool) {
+	base, ok = antigravityEffortBase(model)
+	if !ok {
+		return "", "", false
+	}
+
+	suffix := strings.TrimPrefix(strings.TrimPrefix(model, base+"-"), "tiered")
+	suffix = strings.TrimPrefix(suffix, "-")
+
+	return base, suffix, true
+}
+
 // Find returns the first model's metadata under the provider's vendors.
 // OpenCode Go's rows are for pricing; its model list supplies live metadata.
 func Find(kind string, models ...string) (Model, bool) {

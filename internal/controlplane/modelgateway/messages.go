@@ -142,6 +142,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 
 	record := Usage{
 		KeyID: key.ID, Model: model.Name, Stream: call.req.Stream, started: started, trackTPM: key.hasTPMLimit(),
+		Effort: requestEffort(call.raw),
 	}
 	serving, served := withServed(withKey(r, key))
 	s.passMessages(w, serving, call, model, &record)

@@ -52,3 +52,9 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   chat.
 - **Generated price book (`modelgateway/prices`).** Model pricing, context windows, output limits, and capabilities come
   from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables.
+- **Effort of a request (issue #2174).** `gateway_usage.effort` (nullable, no backfill; the daily ledger keeps none)
+  holds the effort the request body asked for (`reasoning_effort`, `reasoning.effort`, `output_config.effort`; `effort.go`),
+  else the level an Antigravity variant's name states (`prices.AntigravityVariant`: `gemini-4-neon-low|medium|high|xhigh`).
+  Rows keep the full upstream id. The Usage page groups the model breakdown by base model (`base`, `effort` on each
+  by-model group, one group per model and effort), expands to the per-effort split, and shows a dash for no effort;
+  filters still take the full id.

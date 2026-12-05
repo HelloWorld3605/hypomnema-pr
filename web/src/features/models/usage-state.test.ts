@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import type { GatewayPerformance } from "@/api/generated/types.gen"
+import type { GatewayPerformance, GatewayUsageCounts } from "@/api/generated/types.gen"
 
 import {
   cost,
   duration,
+  effortLabel,
+  effortsOf,
+  modelRows,
+  type ModelRow,
   money,
   percent,
   rate,
@@ -232,5 +236,95 @@ describe("workUsage", () => {
     ).toBe(
       "$4.21+ at API prices · 1.2M in, 30k out · 3 requests · 10.2k in, 300 out as its runtime reported",
     )
+  })
+})
+
+const counts = (requests: number, prompt = 0): GatewayUsageCounts => ({
+  requests,
+  failed: 0,
+  prompt_tokens: prompt,
+  cached_tokens: 0,
+  measured_prompt_tokens: prompt,
+  estimated_requests: 0,
+  estimated_prompt_tokens: 0,
+  completion_tokens: 0,
+  reasoning_tokens: 0,
+  web_searches: 0,
+  audio_seconds: 0,
+  characters: 0,
+  images: 0,
+  cost_micros: 0,
+  unpriced: 0,
+})
+
+const group = (id: string, effort: string | undefined, c: GatewayUsageCounts, base?: string) => ({
+  id,
+  name: id,
+  base,
+  effort,
+  counts: c,
+})
+
+const firstRow = (rows: ModelRow[]): ModelRow => {
+  const [row] = rows
+  if (!row) throw new Error("no row")
+  return row
+}
+
+describe("modelRows", () => {
+  it("groups the variants of one model under its base, with their efforts", () => {
+    const rows = modelRows([
+      group("gemini-4-neon-low", "low", counts(2, 10), "gemini-4-neon"),
+      group("gemini-4-neon-medium", "medium", counts(3, 20), "gemini-4-neon"),
+      group("gemini-4-neon-high", "high", counts(1, 5), "gemini-4-neon"),
+    ])
+
+    expect(rows).toHaveLength(1)
+    expect(firstRow(rows).base).toBe("gemini-4-neon")
+    expect(firstRow(rows).counts.requests).toBe(6)
+    expect(firstRow(rows).counts.prompt_tokens).toBe(35)
+    expect(effortsOf(firstRow(rows))).toBe("Low, Medium, High")
+    expect(firstRow(rows).parts.map((p) => p.id)).toEqual([
+      "gemini-4-neon-low",
+      "gemini-4-neon-medium",
+      "gemini-4-neon-high",
+    ])
+  })
+
+  it("shows a Claude row with the effort its requests asked for", () => {
+    const rows = modelRows([group("claude-opus-5-5", "high", counts(4))])
+
+    expect(rows).toHaveLength(1)
+    expect(effortsOf(firstRow(rows))).toBe("High")
+  })
+
+  it("shows a dash for a row with no effort", () => {
+    const rows = modelRows([group("small", undefined, counts(1))])
+
+    expect(effortsOf(firstRow(rows))).toBe("—")
+    expect(effortLabel(undefined)).toBe("—")
+    expect(effortLabel("xhigh")).toBe("Xhigh")
+  })
+
+  it("does not group a model whose name merely holds -high elsewhere", () => {
+    // The server names no base for it: only a variant of an Antigravity model has one.
+    const rows = modelRows([
+      group("my-high-model", undefined, counts(1)),
+      group("gemini-4-neon-high", "high", counts(1), "gemini-4-neon"),
+      group("other-high-speed", undefined, counts(1)),
+    ])
+
+    expect(rows.map((r) => r.base)).toEqual(["my-high-model", "gemini-4-neon", "other-high-speed"])
+  })
+
+  it("keeps the efforts of one model apart in its parts", () => {
+    const rows = modelRows([
+      group("claude-opus-5-5", "low", counts(1)),
+      group("claude-opus-5-5", "", counts(2)),
+    ])
+
+    expect(rows).toHaveLength(1)
+    expect(firstRow(rows).parts).toHaveLength(2)
+    expect(effortsOf(firstRow(rows))).toBe("Low, —")
   })
 })

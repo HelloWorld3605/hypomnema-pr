@@ -769,6 +769,7 @@ type GatewayUsage struct {
 	Refusal            string
 	MovedOnReason      string
 	Source             string
+	Effort             sql.NullString
 }
 
 type GatewayUsageDaily struct {

@@ -1,4 +1,13 @@
-import { Check, ChevronLeft, ChevronRight, ChartColumn, Copy, Info, X } from "lucide-react"
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChartColumn,
+  Copy,
+  Info,
+  X,
+} from "lucide-react"
 import { useEffect, useState } from "react"
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts"
 
@@ -7,6 +16,7 @@ import type {
   GatewayPerformance,
   GatewayRequest,
   GatewayUsage,
+  GatewayUsageCounts,
   GatewayUsageGroup,
 } from "@/api/generated/types.gen"
 import { Badge } from "@/components/ui/badge"
@@ -83,6 +93,9 @@ import {
   cacheShare,
   cost,
   duration,
+  effortLabel,
+  effortsOf,
+  modelRows,
   money,
   ms,
   outcome,
@@ -99,6 +112,7 @@ import {
   tokens,
   units,
   unitsOf,
+  type ModelRow,
   type Period,
   type RequestPeriod,
 } from "./usage-state"
@@ -304,67 +318,111 @@ function Breakdown({ usage }: { usage: GatewayUsage }) {
         <GroupTable
           label="Usage by model"
           head="Model"
-          groups={usage.by_model}
+          rows={modelRows(usage.by_model).map(modelTableRow)}
+          effortColumn
           total={usage.totals.prompt_tokens + usage.totals.completion_tokens}
-          name={(g) => (
-            <span className="inline-flex items-center gap-2" title={g.name}>
-              <RequestMark model={g.name} provider="" className="size-4 shrink-0" />
-              <span className="font-medium">{modelName(g.name)}</span>
-            </span>
-          )}
         />
       </TabsContent>
       <TabsContent value="key">
         <GroupTable
           label="Usage by Bot and key"
           head="Bot or key"
-          groups={usage.by_key}
+          rows={usage.by_key.map((g) =>
+            groupTableRow(g, <span className="font-medium">{g.name}</span>),
+          )}
           total={usage.totals.prompt_tokens + usage.totals.completion_tokens}
-          name={(g) => <span className="font-medium">{g.name}</span>}
         />
       </TabsContent>
       <TabsContent value="account">
         <GroupTable
           label="Usage by account"
           head="Account"
-          groups={usage.by_account}
+          rows={usage.by_account.map((g) =>
+            groupTableRow(
+              g,
+              <span className="inline-flex items-center gap-2">
+                <ProviderMark kind={runtimeKind(g.runtime)} className="size-4 shrink-0" />
+                <span className="font-medium">
+                  {g.name ? formatAccountLabel(g.name, masked) : "A removed account"}
+                </span>
+              </span>,
+            ),
+          )}
           total={usage.totals.prompt_tokens + usage.totals.completion_tokens}
           empty="No request in this period went to a subscription account."
-          name={(g) => (
-            <span className="inline-flex items-center gap-2">
-              <ProviderMark kind={runtimeKind(g.runtime)} className="size-4 shrink-0" />
-              <span className="font-medium">
-                {g.name ? formatAccountLabel(g.name, masked) : "A removed account"}
-              </span>
-            </span>
-          )}
         />
       </TabsContent>
     </Tabs>
   )
 }
 
+// A GroupRowData is a row of a breakdown: its name, its counts, and for a model its effort and the rows it expands
+// to (issue #2174).
+type GroupRowData = {
+  key: string
+  label: string
+  name: React.ReactNode
+  counts: GatewayUsageCounts
+  effort?: string
+  parts?: GroupRowData[]
+}
+
+function groupTableRow(g: GatewayUsageGroup, name: React.ReactNode): GroupRowData {
+  return { key: g.id, label: g.name || g.id, name, counts: g.counts }
+}
+
+// modelTableRow is a base model's row: its name as people read it, its efforts, and a row for each part.
+function modelTableRow(row: ModelRow): GroupRowData {
+  const only = row.parts.length === 1 ? row.parts[0] : undefined
+  const single = only !== undefined
+  return {
+    key: row.base,
+    label: row.base,
+    name: (
+      <span className="inline-flex items-center gap-2" title={only?.id ?? row.base}>
+        <RequestMark model={row.base} provider="" className="size-4 shrink-0" />
+        <span className="font-medium">{modelName(row.base)}</span>
+      </span>
+    ),
+    counts: row.counts,
+    effort: effortsOf(row),
+    parts: single
+      ? undefined
+      : row.parts.map((p) => ({
+          key: `${p.id}/${p.effort ?? ""}`,
+          label: `${row.base} ${effortLabel(p.effort)}`,
+          name: <span className="ps-6 font-mono text-xs text-muted-foreground">{p.id}</span>,
+          counts: p.counts,
+          effort: effortLabel(p.effort),
+        })),
+  }
+}
+
 function GroupTable({
   label,
   head,
-  groups,
+  rows,
   total,
-  name,
   empty,
+  effortColumn,
 }: {
   label: string
   head: string
-  groups: GatewayUsageGroup[]
+  rows: GroupRowData[]
   total: number
-  name: (g: GatewayUsageGroup) => React.ReactNode
   empty?: string
+  effortColumn?: boolean
 }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const columns = effortColumn ? 11 : 10
+  const shown = rows.flatMap((r) => (open[r.key] && r.parts ? [r, ...r.parts] : [r]))
   return (
     <div className="min-w-0 overflow-x-auto rounded-xl border bg-card">
       <Table aria-label={label}>
         <TableHeader>
           <TableRow>
             <TableHead>{head}</TableHead>
+            {effortColumn && <TableHead>Effort</TableHead>}
             <TableHead>
               <span className="block text-end">Requests</span>
             </TableHead>
@@ -393,9 +451,33 @@ function GroupTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {groups.map((g) => (
-            <TableRow key={g.id} aria-label={g.name || g.id}>
-              <TableCell>{name(g)}</TableCell>
+          {shown.map((g) => (
+            <TableRow key={g.key} aria-label={g.label}>
+              <TableCell>
+                {g.parts ? (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 text-start"
+                    aria-expanded={open[g.key] === true}
+                    aria-label={`${open[g.key] ? "Hide" : "Show"} the efforts of ${g.label}`}
+                    onClick={() => setOpen((o) => ({ ...o, [g.key]: !o[g.key] }))}
+                  >
+                    {open[g.key] ? (
+                      <ChevronDown className="size-4 shrink-0" aria-hidden />
+                    ) : (
+                      <ChevronRight className="size-4 shrink-0" aria-hidden />
+                    )}
+                    {g.name}
+                  </button>
+                ) : (
+                  g.name
+                )}
+              </TableCell>
+              {effortColumn && (
+                <TableCell>
+                  <span className="whitespace-nowrap text-muted-foreground">{g.effort ?? "—"}</span>
+                </TableCell>
+              )}
               <TableCell>
                 <span className="block text-end tabular-nums">
                   {g.counts.requests.toLocaleString()}
@@ -446,9 +528,9 @@ function GroupTable({
               </TableCell>
             </TableRow>
           ))}
-          {groups.length === 0 && (
+          {rows.length === 0 && (
             <TableRow>
-              <TableCell colSpan={10}>
+              <TableCell colSpan={columns}>
                 <p className="py-6 text-center text-muted-foreground">{empty ?? "Nothing yet."}</p>
               </TableCell>
             </TableRow>
@@ -704,6 +786,7 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
             <TableRow>
               <TableHead>Time</TableHead>
               <TableHead>Model</TableHead>
+              <TableHead>Effort</TableHead>
               <TableHead>Served by</TableHead>
               <TableHead>Key</TableHead>
               <TableHead>Source</TableHead>
@@ -761,13 +844,18 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
                           provider={r.provider}
                           className="size-4 shrink-0"
                         />
-                        {modelName(r.model)}
+                        {modelName(r.model_base ?? r.model)}
                       </span>
                       {units(r) && (
                         <span className="ps-6 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
                           {units(r)}
                         </span>
                       )}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <span className="whitespace-nowrap text-muted-foreground">
+                      {effortLabel(r.effort)}
                     </span>
                   </TableCell>
                   <TableCell>
@@ -841,7 +929,7 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
             })}
             {requests.data && rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={11}>
+                <TableCell colSpan={12}>
                   <p className="py-6 text-center text-muted-foreground">
                     {hasActiveRequestFilters(filter)
                       ? "No request matches the current filters."
@@ -935,7 +1023,7 @@ function RequestSheet({
                     provider={request.provider}
                     className="size-4 shrink-0"
                   />
-                  {modelName(request.model)}
+                  {modelName(request.model_base ?? request.model)}
                 </span>
               </SheetTitle>
               <SheetDescription>
@@ -982,6 +1070,7 @@ function RequestSheet({
               )}
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
                 <Detail label="Asked for" value={request.model} mono />
+                <Detail label="Effort" value={effortLabel(request.effort)} />
                 <Detail label="Provider" value={request.provider} />
                 <Detail label="Its model" value={request.upstream_model} mono />
                 {request.account_label && (

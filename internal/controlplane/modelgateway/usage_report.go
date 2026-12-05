@@ -210,6 +210,10 @@ type UsageGroup struct {
 	// ID is the key's or the account's id; for a model, its name.
 	ID   string
 	Name string
+	// Base and Effort are a model's base name and the effort its requests asked for (issue #2174): an Antigravity
+	// variant such as gemini-4-neon-high has the base gemini-4-neon and the effort high; any other model is its own
+	// base. Effort is empty when the requests gave none. ID stays the full upstream id the filters use.
+	Base, Effort string
 	UsageCounts
 }
 
@@ -383,19 +387,20 @@ func (s *Service) usageByModel(ctx context.Context, q *store.Queries, since time
 		return nil, fmt.Errorf("reading usage by model: %w", err)
 	}
 
-	out := make([]UsageGroup, 0, len(rows))
+	groups := newUsageGroups()
+
 	for _, r := range rows {
-		out = append(out, UsageGroup{ID: r.Name, Name: r.Name, UsageCounts: UsageCounts{
+		groups.getModel(r.Name, r.Effort).add(UsageCounts{
 			Requests: r.Requests, Failed: r.Failed, Prompt: r.PromptTokens, Cached: r.CachedTokens,
 			EstimatedRequests: r.EstimatedRequests, EstimatedPrompt: r.EstimatedPromptTokens,
 			MeasuredPrompt: r.MeasuredPromptTokens,
 			Completion:     r.CompletionTokens, Reasoning: r.ReasoningTokens, CostMicros: r.CostMicros, Unpriced: r.Unpriced,
 			WebSearches: r.WebSearches, Audio: time.Duration(r.AudioMs) * time.Millisecond,
 			Characters: r.Characters, Images: r.Images,
-		}})
+		})
 	}
 
-	return out, nil
+	return groups.list(), nil
 }
 
 func (s *Service) usageByKey(ctx context.Context, q *store.Queries, since time.Time) ([]UsageGroup, error) {

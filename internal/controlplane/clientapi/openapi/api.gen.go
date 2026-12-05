@@ -6404,6 +6404,9 @@ type GatewayRequest struct {
 	CreatedAt  time.Time `json:"created_at"`
 	DurationMs int64     `json:"duration_ms"`
 
+	// Effort The reasoning effort the request asked for, lower case, else the level an Antigravity variant's name states (issue #2174); absent when it gave none, and for the requests before it was recorded.
+	Effort *string `json:"effort,omitempty"`
+
 	// Error The provider's error, the reason a stream ended early, or the gateway's reason for refusing the request, when available.
 	Error *string `json:"error,omitempty"`
 
@@ -6418,6 +6421,9 @@ type GatewayRequest struct {
 
 	// Model The name the client asked for.
 	Model string `json:"model"`
+
+	// ModelBase The base name of the model asked for when it is an Antigravity effort variant, such as gemini-4-neon for gemini-4-neon-high (issue #2174); absent for any other model.
+	ModelBase *string `json:"model_base,omitempty"`
 
 	// MovedOnReason Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
 	MovedOnReason *string               `json:"moved_on_reason,omitempty"`
@@ -6568,7 +6574,12 @@ type GatewayUsageCounts struct {
 
 // GatewayUsageGroup defines model for GatewayUsageGroup.
 type GatewayUsageGroup struct {
+	// Base For a model, its base name: an Antigravity effort variant such as gemini-4-neon-high has the base gemini-4-neon (issue #2174); any other model is its own base. The id stays the full upstream id.
+	Base   *string            `json:"base,omitempty"`
 	Counts GatewayUsageCounts `json:"counts"`
+
+	// Effort For a model, the reasoning effort its requests asked for, lower case, else the level a variant's name states; a model has one group for each effort. Absent when the requests gave none.
+	Effort *string `json:"effort,omitempty"`
 
 	// Id The key's or the account's id; for a model, its name.
 	Id string `json:"id"`

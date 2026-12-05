@@ -176,7 +176,29 @@ function usage(period: string) {
       {
         id: "claude-opus-5-5",
         name: "claude-opus-5-5",
+        effort: "high",
         counts: counts(201, 2, 11_200_000, 9_800_000, 160_000),
+      },
+      {
+        id: "gemini-4-neon-low",
+        name: "gemini-4-neon-low",
+        base: "gemini-4-neon",
+        effort: "low",
+        counts: counts(12, 0, 1_100_000, 900_000, 20_000),
+      },
+      {
+        id: "gemini-4-neon-medium",
+        name: "gemini-4-neon-medium",
+        base: "gemini-4-neon",
+        effort: "medium",
+        counts: counts(30, 1, 2_400_000, 2_000_000, 50_000),
+      },
+      {
+        id: "gemini-4-neon-high",
+        name: "gemini-4-neon-high",
+        base: "gemini-4-neon",
+        effort: "high",
+        counts: counts(9, 0, 800_000, 600_000, 30_000),
       },
       {
         id: "gpt-6.1-sol",
@@ -280,6 +302,8 @@ const agyTurn = (i: number, over: Record<string, unknown> = {}) =>
     key_id: "gwk_9",
     key_name: "dispatch-7f3k2q9x1m4n8p6r5t0v2w4y6z8",
     model: "antigravity-subscription/gemini-4-neon-high",
+    model_base: "gemini-4-neon",
+    effort: "high",
     provider: "antigravity-subscription",
     upstream_model: "gemini-4-neon-high",
     account_id: "acc_3",
@@ -564,6 +588,21 @@ test("the owner sees what the gateway served today", async ({ page, isMobile }) 
   await expect(page.getByRole("table", { name: "Usage by model" })).toContainText(
     "94% of measured input",
   )
+  await expect(opus).toContainText("High")
+
+  // Three Neon variants are one row with a level for each, and expand to a row for each level (issue #2174).
+  const byModel = page.getByRole("table", { name: "Usage by model" })
+  const neon = byModel.getByRole("row", { name: "gemini-4-neon", exact: true })
+  await expect(neon).toContainText("Gemini 4 Neon")
+  await expect(neon).toContainText("Low, Medium, High")
+  await expect(byModel.getByRole("row", { name: "gemini-4-neon Low" })).toHaveCount(0)
+  await neon.getByRole("button", { name: /Show the efforts of gemini-4-neon/ }).click()
+  await expect(byModel.getByRole("row", { name: "gemini-4-neon Low" })).toContainText(
+    "gemini-4-neon-low",
+  )
+  await expect(byModel.getByRole("row", { name: "gemini-4-neon High" })).toBeVisible()
+  await expect(byModel.getByRole("row", { name: "gpt-6.1-sol" })).toContainText("—")
+  await shot(page, "usage-by-model-effort")
   await page.getByRole("tab", { name: "By Bot and key" }).click()
   await expect(page.getByRole("table", { name: "Usage by Bot and key" })).toContainText(
     "84% of measured input",
@@ -783,6 +822,9 @@ test("the owner tells a native agy worker's turns from the gateway's requests", 
   const turn = requests.getByRole("row", { name: /Gemini 4 Neon/ }).first()
   await expect(turn).toContainText("Worker")
   await expect(turn).toContainText("agy-main")
+  // The variant shows as its base model with its level in its own column (issue #2174).
+  await expect(turn).toContainText("High")
+  await expect(turn).not.toContainText("gemini-4-neon-high")
   await expect(turn).toContainText("dispatch-7f3k2q9x1m4n8p6r5t0v2w4y6z8")
   await expect(requests.getByRole("row", { name: /Claude Opus 5.5/ }).first()).toContainText(
     "Gateway",

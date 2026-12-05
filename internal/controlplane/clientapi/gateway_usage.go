@@ -8,6 +8,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
@@ -129,6 +130,14 @@ func (s *Server) ListGatewayRequests(ctx context.Context, req openapi.ListGatewa
 			item.MovedOnReason = &u.MovedOnReason
 		}
 
+		if u.Effort != "" {
+			item.Effort = &u.Effort
+		}
+
+		if base, _, ok := prices.AntigravityVariant(u.Model); ok {
+			item.ModelBase = &base
+		}
+
 		if u.Refusal != "" {
 			item.Refusal = ptr(openapi.GatewayRequestRefusal(u.Refusal))
 		}
@@ -238,6 +247,14 @@ func toUsageGroups(groups []modelgateway.UsageGroup, accounts map[string]account
 
 	for _, g := range groups {
 		item := openapi.GatewayUsageGroup{Id: g.ID, Name: g.Name, Counts: toUsageCounts(g.UsageCounts)}
+
+		if g.Base != "" {
+			item.Base = ptr(g.Base)
+		}
+
+		if g.Effort != "" {
+			item.Effort = ptr(g.Effort)
+		}
 
 		if a, ok := accounts[g.ID]; ok {
 			runtime := a.runtime
