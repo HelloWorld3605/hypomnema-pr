@@ -1238,6 +1238,9 @@ type PullRequestLookup struct {
 	Checks         string
 	ReviewDecision string
 	ReadAt         sql.NullInt64
+	NextReadAt     sql.NullInt64
+	ReadTries      int64
+	UnreadableAt   sql.NullInt64
 }
 
 type PushOutbox struct {

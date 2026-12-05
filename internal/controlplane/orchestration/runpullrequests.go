@@ -1,11 +1,288 @@
 package orchestration
 
-import "time"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
 
-// The bounds of reading every pull request found for an open Run (issue #2101).
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
+)
+
+// Reading every pull request found for an open Run (issue #2101). A Run finishes once a pull_request escalation
+// says merged or closed for each pull request found for any Dispatch of its Tasks (requestsEnded), but the followed
+// pass reads only the last Dispatch of a succeeded Task, and the ended pass only Tasks that failed or were canceled:
+// a pull request found by an earlier Dispatch (a fix round, a continuation, a last Dispatch that found another one)
+// was never read, and its Run stayed open after it merged. So, as Linear moves an issue to Done when its pull
+// request merges (linear.app/docs/github) and Orca's cleanup reads its holds every pass
+// (src/main/bots/bot-items-cleanup-holds-read.ts), each minute's pass also reads the pull requests that their Run
+// has not seen merged or closed, whichever Dispatch found them, and settles a merged or closed one with the
+// escalation the ended pass writes (settleEndedTaskPullRequest): it wakes the coordinator, holds the Run for the CI on
+// its base (MergedCIWaits), and sends no follow-up to a worker.
+//
+// The reads are bounded and backed off as Coder's gitsync worker reads its chats' pull requests, read at 9023596af7:
+// at most a batch a tick, the stalest first (defaultBatchSize = 50, AcquireStaleChatDiffStatuses;
+// coderd/x/gitsync/worker.go:22,188), an open one read again after a TTL (DiffStatusTTL = 2 min, gitsync.go:25),
+// and one that failed backed off (NoTokenBackoff = 10 min, worker.go:36,235). Coder retries for ever; here a pull
+// request that cannot be read for lookupUnreadableAfter tries in a row stops holding its Run (inference: else one
+// unreadable URL, such as a repository without a token or a deleted one, holds a Run for ever), and the Run's finish
+// names it.
 const (
-	lookupReadsPerPass    = 50
-	lookupReadAgain       = 2 * time.Minute
-	lookupRetryAfter      = 10 * time.Minute
+	// lookupReadsPerPass bounds the pull requests one pass reads this way (Coder's defaultBatchSize): with
+	// lookupReadAgain, at most 1,500 reads an hour, well within GitHub's 5,000 an hour for an App's installation.
+	lookupReadsPerPass = 50
+	// lookupReadAgain is how long an open pull request is left before it is read again (Coder's DiffStatusTTL).
+	lookupReadAgain = 2 * time.Minute
+	// lookupRetryAfter is how long a pull request whose read failed is left before it is tried again (Coder's
+	// NoTokenBackoff).
+	lookupRetryAfter = 10 * time.Minute
+	// lookupUnreadableAfter is how many failed reads in a row mark a pull request unreadable: with lookupRetryAfter,
+	// at least 110 minutes of failures, longer than an outage of the host usually lasts.
 	lookupUnreadableAfter = 12
 )
+
+// lookupRead is what one read of a pull request answered in a pass.
+type lookupRead struct {
+	st  githost.RequestState
+	err error
+}
+
+// rememberReads wraps read so that what it answers about a pull request is kept in reads, by its URL without case:
+// the pass then reads one pull request once, whichever way found it.
+func rememberReads(read ReadPullRequest, reads map[string]lookupRead) ReadPullRequest {
+	return func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		r, st, err := read(ctx, f)
+
+		switch {
+		case err == nil:
+			reads[strings.ToLower(requestURL(f.Kind, r))] = lookupRead{st: st}
+		case errors.Is(err, ErrCannotFollow) && f.Hint != nil:
+			reads[strings.ToLower(requestURL(f.Kind, *f.Hint))] = lookupRead{err: err}
+		}
+
+		return r, st, err
+	}
+}
+
+// lookupGroup is one pull request to read: its URL, and for each open Run that waits for it, the newest Dispatch of
+// the Run that found it, on which its merge or close is written.
+type lookupGroup struct {
+	url  string
+	runs []endedTaskPullRequest
+}
+
+// lookupGroups groups the rows by pull request, in the order of their stalest row, and keeps the first limit.
+func lookupGroups(rows []store.ListUnsettledPullRequestLookupsRow, limit int) []lookupGroup {
+	var groups []lookupGroup
+
+	at := map[string]int{}
+	newest := map[string]int64{}
+
+	for _, row := range rows {
+		key := strings.ToLower(row.Url)
+
+		i, ok := at[key]
+		if !ok {
+			if len(groups) == limit {
+				continue
+			}
+
+			i = len(groups)
+			at[key] = i
+			groups = append(groups, lookupGroup{url: row.Url})
+		}
+
+		e := endedTaskPullRequest{
+			TaskID: row.TaskID, RunID: row.RunID, DispatchID: row.DispatchID, URL: row.Url,
+			Host: row.RepoHost.String, Repo: row.Repo.String,
+		}
+		runKey := key + "\x00" + row.RunID
+
+		j := -1
+
+		for k, r := range groups[i].runs {
+			if r.RunID == row.RunID {
+				j = k
+			}
+		}
+
+		switch {
+		case j < 0:
+			groups[i].runs = append(groups[i].runs, e)
+			newest[runKey] = row.DispatchCreatedAt
+		case row.DispatchCreatedAt > newest[runKey]:
+			groups[i].runs[j] = e
+			newest[runKey] = row.DispatchCreatedAt
+		}
+	}
+
+	return groups
+}
+
+// readRunPullRequests reads, up to lookupReadsPerPass of them, the pull requests found for the Dispatches of open
+// Runs that their Run has not seen merged or closed and that are due, and settles each one that merged or closed.
+// What this pass read already, in reads, is not read again. A failed read is a try, kept on the lookups; the errors
+// returned are the store's and the reads' other than ErrCannotFollow, joined.
+func (s *Service) readRunPullRequests(ctx context.Context, read ReadPullRequest, reads map[string]lookupRead) error {
+	now := s.clock.Now().UnixMilli()
+
+	rows, err := s.read().ListUnsettledPullRequestLookups(ctx, now)
+	if err != nil {
+		return fmt.Errorf("listing the pull requests of open runs to read: %w", err)
+	}
+
+	kindOf := registeredKind(ctx, s.read())
+
+	var errs []error
+
+	for _, g := range lookupGroups(rows, lookupReadsPerPass) {
+		if ctx.Err() != nil {
+			break
+		}
+
+		errs = append(errs, s.readRunPullRequest(ctx, read, reads, kindOf, now, g))
+	}
+
+	return errors.Join(errs...)
+}
+
+func (s *Service) readRunPullRequest(ctx context.Context, read ReadPullRequest, reads map[string]lookupRead,
+	kindOf func(string) (githost.Kind, bool), now int64, g lookupGroup,
+) error {
+	first := g.runs[0]
+	repo := githost.Repo{Host: first.Host, Path: first.Repo}
+
+	kind, known := kindOf(first.Host)
+
+	var hint *githost.Request
+	if known {
+		hint = hintOf(g.url, repo, kindOf)
+	}
+
+	if hint == nil {
+		// Its host is no longer registered, or the URL is not of the Run's repository: it cannot be read.
+		return s.noteRunPullRequestRead(ctx, now, g.url, false)
+	}
+
+	befores := make([]endedPRRead, len(g.runs))
+
+	for i, row := range g.runs {
+		latest, err := s.read().PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
+			RunID: nullString(row.RunID), Url: row.URL,
+		})
+		if err != nil {
+			return fmt.Errorf("reading what run %s's pull request %s did: %w", row.RunID, row.URL, err)
+		}
+
+		states, err := s.read().PullRequestStatesOf(ctx, store.PullRequestStatesOfParams{
+			TaskID: nullString(row.TaskID), DispatchID: nullString(row.DispatchID),
+		})
+		if err != nil {
+			return fmt.Errorf("reading what task %s's pull request did: %w", row.TaskID, err)
+		}
+
+		befores[i] = endedPRRead{checked: true, latestState: latest, eventCount: len(states)}
+	}
+
+	// A pull request another part of this pass read was settled there if it ended: its answer is older than what
+	// was just read of the Run (issue #1843), so it only spares a read here, and an end is left to the next read.
+	got, remembered := reads[strings.ToLower(g.url)]
+	if !remembered {
+		_, st, err := read(ctx, FollowedRequest{
+			TaskID: first.TaskID, RunID: first.RunID, DispatchID: first.DispatchID, Kind: kind, Repo: repo,
+			Hint: hint, Found: true, URL: g.url,
+		})
+		got = lookupRead{st: st, err: err}
+		reads[strings.ToLower(g.url)] = got
+	}
+
+	if got.err != nil {
+		if ctx.Err() != nil {
+			return nil //nolint:nilerr // stopping: the read is not a try
+		}
+
+		if err := s.noteRunPullRequestRead(ctx, now, g.url, false); err != nil {
+			return err
+		}
+
+		if errors.Is(got.err, ErrCannotFollow) {
+			return nil
+		}
+
+		return fmt.Errorf("reading the pull request %s of an open run: %w", g.url, got.err)
+	}
+
+	if err := s.noteRunPullRequestRead(ctx, now, g.url, true); err != nil {
+		return err
+	}
+
+	var errs []error
+
+	for i, row := range g.runs {
+		if err := s.recordPullRequestState(ctx, row.RunID, row.TaskID, row.DispatchID, row.URL, got.st,
+			false); err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		if remembered || (got.st.Status != githost.RequestMerged && got.st.Status != githost.RequestClosed) {
+			continue
+		}
+
+		if _, err := s.settleEndedTaskPullRequest(ctx, row, got.st, befores[i]); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// noteRunPullRequestRead keeps, on every lookup that found url, that a read of it succeeded or failed, and when it
+// is due again.
+func (s *Service) noteRunPullRequestRead(ctx context.Context, now int64, url string, ok bool) error {
+	err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		if ok {
+			return q.NotePullRequestRead(ctx, store.NotePullRequestReadParams{
+				NextReadAt: now + lookupReadAgain.Milliseconds(), Url: url,
+			})
+		}
+
+		return q.NotePullRequestReadFailed(ctx, store.NotePullRequestReadFailedParams{
+			NextReadAt: now + lookupRetryAfter.Milliseconds(), Tries: lookupUnreadableAfter, Now: now, Url: url,
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("noting a read of pull request %s: %w", url, err)
+	}
+
+	return nil
+}
+
+// unreadableRequests lists the pull requests of a Run that the control plane could not read and that it has not
+// seen merged or closed: they no longer hold the Run, and its finish names them.
+func unreadableRequests(ctx context.Context, q *store.Queries, runID string) ([]string, error) {
+	urls, err := q.UnreadablePullRequestURLsOfRun(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("listing the pull requests run %s could not read: %w", runID, err)
+	}
+
+	var out []string
+
+	for _, url := range urls {
+		state, err := q.PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
+			RunID: nullString(runID), Url: url,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reading what run %s's pull request %s did: %w", runID, url, err)
+		}
+
+		if state != string(PullRequestMerged) && state != string(PullRequestClosed) {
+			out = append(out, url)
+		}
+	}
+
+	return out, nil
+}

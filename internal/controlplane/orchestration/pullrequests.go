@@ -634,13 +634,20 @@ func pullRequestWakeText(e store.Event, p map[string]any) string {
 type ReadPullRequest func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error)
 
 // FollowPullRequests reads each pull request to follow once and settles it (with found false, only the branches
-// whose pull request was not found yet). A branch without one is noted, so its lookup window runs from its first
+// whose pull request was not found yet). With found, it then reads the pull requests of open Runs no other part of
+// the pass reads (readRunPullRequests, issue #2101). A branch without one is noted, so its lookup window runs from its first
 // lookup; a pull request found is kept. A read that fails leaves that pull request for the next pass; its error is
 // returned with the others, joined, after every one was tried.
 func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, found bool) error {
 	follow, err := s.PullRequestsToFollow(ctx, found)
 	if err != nil {
 		return err
+	}
+
+	// The minute's pass reads one pull request once, whichever of its parts asks (issue #2101).
+	reads := map[string]lookupRead{}
+	if found {
+		read = rememberReads(read, reads)
 	}
 
 	var errs []error
@@ -717,6 +724,8 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 		if _, err := s.settleEndedTaskPullRequests(ctx, read); err != nil {
 			errs = append(errs, err)
 		}
+
+		errs = append(errs, s.readRunPullRequests(ctx, read, reads))
 	}
 
 	return errors.Join(errs...)

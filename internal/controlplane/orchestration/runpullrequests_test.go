@@ -199,6 +199,11 @@ func TestARunWhoseTaskIsStillAtWorkDoesNotFinishWhenItsPullRequestMerged(t *test
 	p.deliver(t)
 	assert.Equal(t, "merged", lastPullRequestState(t, w), "the merge is recorded on the Dispatch that found it")
 
+	reads := h.exact
+	w.advance(lookupReadAgain)
+	h.follow(t, w)
+	assert.Equal(t, reads, h.exact, "a pull request its Run saw merged is not read again")
+
 	w.advance(24 * 60 * lookupReadAgain)
 	assert.Empty(t, w.sweep(t), "its fix round has not run")
 	assert.Equal(t, TaskReady, w.task(p.task.ID).Status)
@@ -230,6 +235,7 @@ func TestAPullRequestTheControlPlaneCannotReadStopsHoldingTheRunAfterItsTries(t 
 
 	// The repository's token is removed: the followed pass says once that it cannot follow it.
 	h.cannot = true
+	w.advance(lookupReadAgain)
 
 	for try := 1; try < lookupUnreadableAfter; try++ {
 		h.follow(t, w)
@@ -245,6 +251,9 @@ func TestAPullRequestTheControlPlaneCannotReadStopsHoldingTheRunAfterItsTries(t 
 	w.advance(autoFinishAfter)
 	assert.Equal(t, []string{w.run.ID}, w.sweep(t), "unreadable after its tries, it no longer holds the Run")
 	assert.Equal(t, []any{fixPR}, finishedPayload(t, w)["unreadable_pull_requests"], "the finish names it")
+	wakes := undeliveredWakes(t, w, p.chat)
+	require.NotEmpty(t, wakes)
+	assert.Contains(t, wakes[len(wakes)-1], "could not read its pull requests "+fixPR, "and tells the coordinator")
 }
 
 func TestAReadThatSucceedsAgainStartsTheTriesOver(t *testing.T) {
@@ -349,7 +358,8 @@ func reviewOf(t *testing.T, w *world, verdict string) {
 	review := w.tasks(NewTask{
 		Ref: "review-" + verdict, Profile: "reviewer", Spec: "Review pull request: " + fixPR + "\n\nReview the change.",
 	})[0]
-	finishReview(w, review.ID, "**Verdict:** `"+verdict+"`\nMergeable: MERGEABLE\nMerge state: CLEAN\nChecks: PASSING\n", nil)
+	finishReview(w, review.ID,
+		"**Verdict:** `"+verdict+"`\nMergeable: MERGEABLE\nMerge state: CLEAN\nChecks: PASSING\n", nil)
 }
 
 func TestAReviewOfAMergedPullRequestDoesNotHoldTheRun(t *testing.T) {
@@ -380,6 +390,7 @@ func TestAnIncorrectReviewHoldsTheRunUntilItsPullRequestMerges(t *testing.T) {
 	p := newPRRun(t, w)
 	p.follow(t)
 	reviewOf(t, w, "incorrect")
+	require.NotNil(t, w.reviewStall(t), "the board shows the review")
 	p.deliver(t)
 
 	w.advance(24 * 60 * lookupReadAgain)
@@ -391,7 +402,6 @@ func TestAnIncorrectReviewHoldsTheRunUntilItsPullRequestMerges(t *testing.T) {
 	p.deliver(t)
 	w.advance(autoFinishAfter)
 	assert.Equal(t, []string{w.run.ID}, w.sweep(t), "merged anyway: the review asks nothing more")
-	assert.NotNil(t, w.reviewStall(t), "the board still shows the review")
 }
 
 func (w *world) reviewStall(t *testing.T) *ReviewStall {
