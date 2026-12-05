@@ -40,10 +40,8 @@ import {
   listProvidersQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import {
-  applyGatewayModel,
   applyProvider,
   bindAccountEgress,
-  deleteGatewayModel,
   deleteProvider,
   discoverProviderModels,
   getAccountLimits,
@@ -59,7 +57,6 @@ import {
 import type {
   Account,
   AccountLimits,
-  ApplyGatewayModelRequest,
   Audio,
   Decisions,
   Images,
@@ -187,29 +184,6 @@ export function useRefreshGatewayModels() {
   const queryClient = useQueryClient()
 
   return () => queryClient.invalidateQueries({ queryKey: everyCall(listGatewayModelsQueryKey()) })
-}
-
-// useApplyGatewayModel creates or replaces a gateway-table model (alias / combo) and refreshes the gateway model list.
-export function useApplyGatewayModel() {
-  const refresh = useRefreshGatewayModels()
-
-  return useMutation({
-    mutationFn: async ({ model, body }: { model: string; body: ApplyGatewayModelRequest }) =>
-      (await applyGatewayModel({ path: { model }, body, throwOnError: true })).data,
-    onSuccess: refresh,
-  })
-}
-
-// useDeleteGatewayModel removes a gateway-table model and refreshes the gateway model list.
-export function useDeleteGatewayModel() {
-  const refresh = useRefreshGatewayModels()
-
-  return useMutation({
-    mutationFn: async (model: string) => {
-      await deleteGatewayModel({ path: { model }, throwOnError: true })
-    },
-    onSuccess: refresh,
-  })
 }
 
 export function useRefreshAccounts() {
