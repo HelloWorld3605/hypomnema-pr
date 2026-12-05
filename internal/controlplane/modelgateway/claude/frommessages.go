@@ -361,8 +361,9 @@ func toolResult(b blockIn) (string, []any) {
 	return strings.Join(texts, "\n"), images
 }
 
-// toolResultInline keeps a tool_result's text and image blocks together in their original order inside the tool
-// message itself (plain string when text-only, array of text/image_url parts when any image block is present).
+// toolResultInline keeps a tool_result's text (newline-joined as toolResult does) and images inside the tool message
+// itself: a plain string when there are no images, or a joined text part plus image_url parts when any image block is
+// present.
 func toolResultInline(b blockIn) any {
 	var text string
 	if json.Unmarshal(b.Content, &text) == nil {
@@ -375,39 +376,41 @@ func toolResultInline(b blockIn) any {
 	}
 
 	var (
-		parts    []any
-		texts    []string
-		hasImage bool
+		texts  []string
+		images []any
 	)
 
 	for _, c := range blocks {
 		switch c.Type {
 		case "text":
 			texts = append(texts, c.Text)
-			parts = append(parts, item{"type": "text", "text": c.Text})
 		case "image":
-			hasImage = true
-
 			if c.Source != nil && c.Source.Type == "base64" {
 				media := c.Source.MediaType
 				if media == "" {
 					media = "image/png"
 				}
 
-				parts = append(parts, item{"type": "image_url", "image_url": item{
+				images = append(images, item{"type": "image_url", "image_url": item{
 					"url": "data:" + media + ";base64," + c.Source.Data,
 				}})
 			} else {
-				parts = append(parts, item{"type": "image_url"})
+				images = append(images, item{"type": "image_url"})
 			}
 		}
 	}
 
-	if !hasImage {
-		return strings.Join(texts, "\n")
+	joined := strings.Join(texts, "\n")
+	if len(images) == 0 {
+		return joined
 	}
 
-	return parts
+	parts := make([]any, 0, len(images)+1)
+	if joined != "" {
+		parts = append(parts, item{"type": "text", "text": joined})
+	}
+
+	return append(parts, images...)
 }
 
 // collapse makes parts that are all text one string; any other part keeps the

@@ -778,6 +778,25 @@ func TestBuildPromptImageEdgeCases(t *testing.T) {
 		assert.Contains(t, blocks[2].Text, "second tool result")
 		assert.NotContains(t, blocks[2].Text, "[User]")
 	})
+
+	t.Run("tool result newline-joined text with image preserves text boundary", func(t *testing.T) {
+		blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role:       "tool",
+			ToolCallID: "toolu_1",
+			Name:       "measure",
+			Content: json.RawMessage(`[` +
+				`{"type":"text","text":"12\n34"},` +
+				`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pngB64 + `"}}` +
+				`]`),
+		}}}, true)
+
+		require.Len(t, blocks, 3)
+		assert.Contains(t, blocks[0].Text, "<message role=\"tool\" tool_call_id=\"toolu_1\" name=\"measure\">\n12\n34\n"+
+			`[Images delivered in the matching <tool_result id="toolu_1" name="measure"> prompt block]`)
+		assert.NotContains(t, blocks[0].Text, "1234")
+		assert.Equal(t, PromptBlock{Type: "image", Data: pngB64, MimeType: "image/png"}, blocks[1])
+		assert.Contains(t, blocks[2].Text, "</tool_result>")
+	})
 }
 
 // Scenario (issue #2056): gateway turns carry user image_url data URLs and tool-result images as ACP image prompt
