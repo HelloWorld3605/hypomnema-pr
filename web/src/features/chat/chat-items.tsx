@@ -137,7 +137,7 @@ function Meta({
           : "mt-1.5 group-hover/assistant:opacity-100",
       )}
     >
-      {align === "end" && <time>{formatTime(createdAt)}</time>}
+      {align === "end" && <time className="text-faint-foreground">{formatTime(createdAt)}</time>}
       <button
         type="button"
         aria-label="Copy"
@@ -155,7 +155,7 @@ function Meta({
       >
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
       </button>
-      {align === "start" && <time>{formatTime(createdAt)}</time>}
+      {align === "start" && <time className="text-faint-foreground">{formatTime(createdAt)}</time>}
     </div>
   )
 }
@@ -169,7 +169,7 @@ function OwnerMessage({ message }: { message: ChatMessage }) {
       {/* Its files above its text, as t3code's TimelineUserMessageRow.tsx (issue #343). */}
       {files.length > 0 && <MessageFiles chat={message.chat_id} files={files} />}
       {message.text && (
-        <div className="relative max-w-[80%] min-w-0 rounded-2xl bg-message p-3 text-sm leading-relaxed break-words whitespace-pre-wrap text-message-foreground">
+        <div className="relative max-w-[80%] min-w-0 rounded-2xl bg-message px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-message-foreground">
           {message.text}
         </div>
       )}
@@ -232,7 +232,7 @@ function Notice({ message }: { message: ChatMessage }) {
       <span className="chat-plain-surface flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full px-2 py-1">
         <Icon className="size-3 shrink-0" />
         <span className="font-medium">{label}</span>
-        {detail && <span className="max-w-80 truncate opacity-70">·&nbsp;{detail}</span>}
+        {detail && <span className="max-w-80 truncate text-faint-foreground">·&nbsp;{detail}</span>}
       </span>
       <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
     </div>
@@ -456,7 +456,7 @@ function ToolRow({ step }: { step: Extract<Step, { kind: "tool" }> }) {
     <span className="flex shrink-0 items-center gap-1.5">
       {failedCall && <X className="size-3 shrink-0 text-tool-error-icon/60" aria-label="failed" />}
       {time && (
-        <span className="text-2xs text-muted-foreground tabular-nums" aria-label={`took ${time}`}>
+        <span className="text-2xs text-faint-foreground tabular-nums" aria-label={`took ${time}`}>
           {time}
         </span>
       )}

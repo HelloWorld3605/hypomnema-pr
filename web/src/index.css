@@ -61,6 +61,7 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
+  --color-faint-foreground: var(--faint-foreground);
   --color-muted: var(--muted);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary: var(--secondary);
@@ -120,6 +121,7 @@
   --secondary-foreground: var(--color-zinc-800);
   --muted: var(--color-zinc-50);
   --muted-foreground: var(--color-zinc-500);
+  --faint-foreground: #1c1c1c8f;
   --secondary-label: var(--muted-foreground);
   --icon-muted: var(--muted-foreground);
   --message-surface: color-mix(in srgb, var(--color-zinc-200) 55%, var(--color-zinc-100));
@@ -151,9 +153,15 @@
   --sidebar-row-hover: oklch(99.2% 0 0);
   --sidebar-row-active: var(--color-white);
   --chat-content-max-width: 46rem;
+  --chat-top-clearance: 2.5rem;
   --workspace-topbar-height: 52px;
   --glass-blur: 12px;
   --glass-opacity: 80%;
+  /* Glass tokens adapted from Rakazo (packages/ui-web/src/styles.css, Apache-2.0). */
+  --glass-tint: var(--background);
+  --glass-edge: rgb(0 0 0 / 0.04);
+  --glass-shine: transparent;
+  --glass-drop: rgb(0 0 0 / 0.07);
   --app-scrollbar-thumb: rgb(217 217 217);
   /* Hypomnema's own tokens. */
   --link: var(--info-foreground);
@@ -188,18 +196,20 @@
 
 .dark {
   color-scheme: dark;
-  --background: #000;
-  --surface-raised: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+  /* Dark canvas lift and tertiary ink adapted from Rakazo (packages/ui-tokens/src/tokens.css, Apache-2.0). */
+  --background: #0a0a0a;
+  --surface-raised: #161616;
   --foreground: var(--color-neutral-100);
-  --card: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+  --card: #161616;
   --card-foreground: var(--color-neutral-100);
-  --popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+  --popover: #161616;
   --popover-foreground: var(--color-neutral-100);
   --primary: oklch(0.571 0.21 264);
   --secondary: rgb(255 255 255 / 3%);
   --secondary-foreground: var(--color-neutral-100);
   --muted: rgb(255 255 255 / 3%);
   --muted-foreground: var(--color-neutral-400);
+  --faint-foreground: #f5f5f58a;
   --accent: rgb(255 255 255 / 4%);
   --accent-foreground: var(--color-neutral-100);
   --message-surface: color-mix(in srgb, var(--color-neutral-950) 92%, var(--color-white));
@@ -208,13 +218,17 @@
   --border: rgb(255 255 255 / 8%);
   --input: rgb(255 255 255 / 11%);
   --info-foreground: var(--color-blue-400);
-  --sidebar: var(--card);
+  --sidebar: #0a0a0a;
   --sidebar-foreground: var(--foreground);
   --sidebar-accent: var(--accent);
   --sidebar-accent-foreground: var(--color-neutral-100);
   --sidebar-row-hover: var(--accent);
   --sidebar-row-active: var(--accent);
   --glass-blur: 16px;
+  --glass-tint: var(--card);
+  --glass-edge: transparent;
+  --glass-shine: rgb(255 255 255 / 0.1);
+  --glass-drop: rgb(0 0 0 / 0.5);
   --app-scrollbar-thumb: rgb(255 255 255 / 8%);
   --border-strong: rgb(255 255 255 / 20%);
   --status-running: var(--color-blue-400);
@@ -299,6 +313,7 @@
 .chat-background-surface:has(> img[data-chat-background][data-loaded]) {
   --muted-foreground: color-mix(in srgb, var(--foreground) 88%, var(--background));
   --secondary-label: var(--muted-foreground);
+  --faint-foreground: color-mix(in srgb, var(--foreground) 72%, var(--background));
 }
 
 /* Keep a plain surface under status colours and actions outside the photo contrast palette. */
@@ -310,6 +325,31 @@
   margin-inline: auto;
   width: 100%;
   max-width: var(--chat-content-max-width);
+}
+
+/* Masked top blur under the chat header, adapted from Rakazo (apps/web/src/pages/shell/chat/chat-top-fade.css, Apache-2.0). */
+.chat-top-fade {
+  height: var(--chat-top-clearance);
+  background: linear-gradient(
+    to bottom,
+    var(--background) 0%,
+    color-mix(in srgb, var(--background) 60%, transparent) 35%,
+    transparent 100%
+  );
+}
+
+.chat-top-fade::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(20px);
+  mask-image: linear-gradient(to bottom, #000, transparent 50%);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .chat-top-fade::before {
+    backdrop-filter: none;
+  }
 }
 
 .chat-markdown > :first-child {
@@ -388,13 +428,15 @@
 }
 
 .chat-markdown blockquote {
-  border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);
+  border-inline-start: 2px solid color-mix(in srgb, var(--faint-foreground) 60%, transparent);
   padding-inline-start: 0.8rem;
 }
 
+/* Semibold, not bold: adapted from Rakazo (packages/chat-ui/src/markdown.web.css, Apache-2.0). */
 .chat-markdown strong,
+.chat-markdown b,
 .chat-markdown [data-streamdown="strong"] {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .chat-markdown :not(pre) > code,
@@ -536,6 +578,31 @@
     background-position:
       calc(100% + 4.5rem) 0,
       0 0;
+  }
+}
+
+/* Frosted glass surface for floating controls, adapted from Rakazo (packages/ui-web/src/styles.css, Apache-2.0). */
+@utility glass {
+  background-color: color-mix(in srgb, var(--glass-tint) 78%, transparent);
+  backdrop-filter: blur(14px) saturate(180%);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-shine),
+    0 0 0 0.5px var(--glass-edge),
+    0 2px 8px var(--glass-drop);
+  &:where(:hover, [data-active], [aria-pressed="true"], [aria-haspopup][aria-expanded="true"]) {
+    background-image: linear-gradient(var(--accent), var(--accent));
+  }
+  &:where(:hover):where(
+      [data-active],
+      [aria-pressed="true"],
+      [aria-haspopup][aria-expanded="true"]
+    ) {
+    background-image:
+      linear-gradient(var(--accent), var(--accent)), linear-gradient(var(--accent), var(--accent));
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--muted);
+    backdrop-filter: none;
   }
 }
 

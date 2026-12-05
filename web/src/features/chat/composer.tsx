@@ -230,7 +230,7 @@ export function Composer({
       className={cn(
         "relative isolate mx-auto w-full max-w-(--chat-content-max-width)",
         "[--composer-outline:rgb(0_0_0/8%)] [--composer-surface:var(--card)] dark:[--composer-outline:rgb(255_255_255/5%)] dark:[--composer-surface:var(--surface-raised)]",
-        "before:pointer-events-none before:absolute before:inset-0 before:z-0 before:rounded-2xl before:bg-(--composer-surface)/(--glass-opacity) before:backdrop-blur-(--glass-blur)",
+        "before:pointer-events-none before:absolute before:inset-0 before:z-0 before:rounded-[26px] before:bg-(--composer-surface)/(--glass-opacity) before:backdrop-blur-(--glass-blur)",
       )}
       onSubmit={(event) => {
         event.preventDefault()
@@ -259,7 +259,7 @@ export function Composer({
           </Alert>
         </div>
       )}
-      <div className="relative z-10 w-full rounded-2xl shadow-composer after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-(--composer-outline) dark:shadow-none dark:after:inset-shadow-2xs dark:after:inset-shadow-[rgb(255_255_255/3%)]">
+      <div className="relative z-10 w-full rounded-[26px] shadow-composer after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-(--composer-outline) after:transition-colors focus-within:after:border-input dark:shadow-none dark:after:inset-shadow-2xs dark:after:inset-shadow-[rgb(255_255_255/3%)]">
         {attachments && <AttachmentStrip attachments={attachments} />}
         <div className="relative px-4 pt-3.5 pb-2 sm:pt-4">
           <textarea
@@ -322,7 +322,7 @@ export function Composer({
             className="-m-1 block field-sizing-content max-h-52 min-h-[calc(2lh+0.5rem)] w-[calc(100%+0.5rem)] resize-none overflow-y-auto bg-transparent p-1 text-base leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none sm:text-sm"
           />
         </div>
-        <div className="flex min-w-0 items-center justify-end gap-2 px-2 pb-2">
+        <div className="flex min-w-0 items-center justify-end gap-2 px-3 pb-2.5">
           {attachments && (
             <div className="me-auto">
               <button

@@ -52,6 +52,11 @@ export function Conversation({
       resize={view.streamed ? "smooth" : "instant"}
       role="log"
     >
+      <div
+        aria-hidden="true"
+        data-testid="chat-top-fade"
+        className="chat-top-fade pointer-events-none absolute inset-x-0 top-0 z-10 print:hidden"
+      />
       {/* The browser's own scroll anchoring is off: History keeps the place itself, as Safari has none. */}
       <StickToBottom.Content
         scrollClassName="[overflow-anchor:none]"

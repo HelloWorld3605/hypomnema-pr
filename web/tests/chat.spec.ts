@@ -2286,7 +2286,8 @@ test("chat background respects display preferences and follows changes to System
   expect.soft(darkPalette.actual).toEqual(darkPalette.mixed)
   expect.soft(lightPalette.actual).toEqual(lightPalette.mixed)
   expect.soft(light.opacity).toBeGreaterThan(0.1)
-  expect.soft(dark.opacity).toBeGreaterThanOrEqual(0.216172)
+  // Lifted dark canvas (#0a0a0a) yields 0.184175 at WCAG 4.5:1 worst-case contrast.
+  expect.soft(dark.opacity).toBeGreaterThanOrEqual(0.184)
   for (const measured of [dark, light]) {
     expect(measured.opacity).toBeLessThanOrEqual(0.32)
     expect(measured.minimum).toBeGreaterThanOrEqual(4.5)

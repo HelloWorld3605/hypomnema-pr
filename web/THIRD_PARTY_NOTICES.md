@@ -185,6 +185,13 @@ Each adapted file names its source.
   at 7e8c879 (https://github.com/danny-avila/LibreChat, MIT, Copyright (c) 2026 LibreChat). See
   [LibreChat](#librechat). The app's bridge is the MCP Apps extension's own `AppBridge`, a dependency
   (`@modelcontextprotocol/ext-apps`, MIT), not copied.
+- The dark canvas lift, tertiary ink token (`--faint-foreground`), `.glass` utility, `.chat-top-fade` masked blur,
+  chat composer and bubble radii, and markdown `strong` weight in `src/index.css`, `src/features/chat/conversation.tsx`,
+  `src/features/chat/composer.tsx`, `src/features/chat/chat-items.tsx` and `src/components/scroll-to-bottom-button.tsx`
+  are adapted from Rakazo (`packages/ui-tokens/src/tokens.css`, `packages/ui-web/src/styles.css`,
+  `apps/web/src/pages/shell/chat/chat-top-fade.css`, `apps/web/src/pages/shell/composer/composer.tsx`,
+  `apps/web/src/pages/shell/chat/message-view.tsx` and `packages/chat-ui/src/markdown.web.css`), Apache License 2.0,
+  Copyright 2026 Rakazo contributors.
 - The YAML editor of an agent (`src/features/agents/yaml-editor.tsx`, `monaco-environment.ts`, `yaml.worker.js`)
   is adapted from Omnara (frontend/apps/web/src/components/agents/AgentConfigYamlEditor.tsx,
   monacoEnvironment.ts, yaml.worker.js, and src/styles/editor.ts), Apache License 2.0.
