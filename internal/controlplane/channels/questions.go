@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -21,6 +22,8 @@ const (
 	answered      = "Answered."
 	onlyTheOwner  = "Only the owner answers this."
 	questionTitle = "A worker asks"
+	// noticeChoice tells the owner a reply named none of a question's choices, where a kind has no buttons.
+	noticeChoice = "That answer was not taken: quote the question and reply with the number of one of its %d choices."
 	// buttonQuestion and buttonOption are what a choice's button carries.
 	buttonQuestion = "question"
 	buttonOption   = "option"
@@ -75,7 +78,7 @@ func (cn *conn) syncQuestions(ctx context.Context) error {
 			continue
 		}
 
-		ref, err := cn.conn.SendQuestion(ctx, ch.OwnerID, questionCard(q))
+		ref, err := cn.conn.SendQuestion(ctx, ch.OwnerID, cn.questionCard(q))
 		if err != nil {
 			return fmt.Errorf("sending question %s: %w", q.ID, err)
 		}
@@ -110,6 +113,24 @@ func (cn *conn) syncQuestions(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// questionCard is a question as the owner sees it at this Channel's kind:
+// where a card's choices are a numbered list, it says to quote it and reply
+// with one, as OpenClaw's plain-text question says to reply with the number
+// (src/agents/harness/user-input-bridge.ts:226-241).
+func (cn *conn) questionCard(q orchestration.Question) Card {
+	card := questionCard(q)
+
+	switch {
+	case !cn.caps.TextChoices:
+	case len(q.Options) > 0:
+		card.Note = "Quote this message and reply with the number of your choice."
+	default:
+		card.Note = "Quote this message and reply to answer."
+	}
+
+	return card
 }
 
 // questionCard is a question as the owner sees it.
@@ -179,6 +200,47 @@ func (cn *conn) press(ctx context.Context, p Press) string {
 	said, _ := cn.answer(ctx, p.Value[buttonQuestion], orchestration.Answer{Option: &option}, nil)
 
 	return said
+}
+
+// replyAnswer is the answer the owner's reply to a question's card gives: his
+// words. Where the kind sends a card's choices as a numbered list
+// (Capabilities.TextChoices), a question with choices is answered by a reply
+// with a choice's number, or its words, as OpenClaw normalizes a plain-text
+// answer (src/agents/harness/user-input-bridge.ts:341-356); a reply naming
+// none is not taken, and the answer's Text is what he is told then.
+func (cn *conn) replyAnswer(ctx context.Context, questionID, text string) (orchestration.Answer, bool) {
+	if !cn.caps.TextChoices {
+		return orchestration.Answer{Text: text}, true
+	}
+
+	q, err := cn.all.store.GetQuestion(ctx, questionID)
+	if err != nil || len(q.Options) == 0 {
+		return orchestration.Answer{Text: text}, true
+	}
+
+	if option, ok := choiceOf(text, q.Options); ok {
+		return orchestration.Answer{Option: &option}, true
+	}
+
+	return orchestration.Answer{Text: fmt.Sprintf(noticeChoice, len(q.Options))}, false
+}
+
+// choiceOf is the choice a reply names: its one-based number, as the list
+// shows it, or its label in any case (OpenClaw user-input-bridge.ts:345-353).
+func choiceOf(text string, options []orchestration.Option) (int, bool) {
+	text = strings.TrimSpace(text)
+
+	if n, err := strconv.Atoi(text); err == nil && strings.Trim(text, "0123456789") == "" {
+		return n - 1, n >= 1 && n <= len(options)
+	}
+
+	for i, o := range options {
+		if strings.EqualFold(o.Label, text) {
+			return i, true
+		}
+	}
+
+	return 0, false
 }
 
 // answer records the owner's answer and returns what he is told, and why it

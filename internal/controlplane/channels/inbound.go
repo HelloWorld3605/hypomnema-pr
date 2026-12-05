@@ -83,7 +83,14 @@ func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, 
 		if card, err := store.QuestionCardByMessage(ctx, cn.name, m.ReplyTo); err == nil {
 			// The answer marks the reply done in its own write: once the card is closed, a reply handled again
 			// would no longer be taken as an answer and would go to the Bot.
-			said, err := cn.answer(ctx, card.QuestionID, orchestration.Answer{Text: m.Text}, cn.ref(m))
+			a, ok := cn.replyAnswer(ctx, card.QuestionID, m.Text)
+			if !ok {
+				out.notice(cn, m.ChatID, a.Text)
+
+				return nil
+			}
+
+			said, err := cn.answer(ctx, card.QuestionID, a, cn.ref(m))
 			if errors.Is(err, orchestration.ErrChannelMessageDone) {
 				return errHandled
 			}

@@ -50,6 +50,12 @@ type Capabilities struct {
 	// (Lark) drops a group message that does not mention the account before
 	// it is kept, as Hermes and MemoryOS do.
 	GroupContext bool
+	// TextChoices says a card's buttons are sent as a numbered list, as
+	// WhatsApp has no buttons: the owner's reply to a question's card with a
+	// choice's number, or its words, answers with that choice, as OpenClaw
+	// maps a plain-text reply to its one-based option
+	// (src/agents/harness/user-input-bridge.ts:341-356) (issue #2153).
+	TextChoices bool
 }
 
 // Conn is what a Channel does at its service as its account, once open.
