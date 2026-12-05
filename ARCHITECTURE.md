@@ -8484,11 +8484,15 @@ Node (`internal/node`):
   as the offer is sent, refreshed first when it ends within 30 minutes). A profile of runtime `agy` names only a
   provider of kind `antigravity_subscription`, with the model as Google names it (`{provider: antigravity-subscription,
   name: gemini-4-neon-high}`, not the gateway's `<provider>/<model>`). The scheduler picks the first of the control
-  plane's active Antigravity accounts, by position, that does not cool and runs no other agy worker: an account runs
-  one agy worker at a time on any node (`ListAccountsInWorkers` over the unsettled Dispatches), a Task finding none
-  waits as for a cooling account, and the gateway's own Antigravity requests (direct, agy turns and images) leave that
-  account alone meanwhile, refused as one at its limit of requests in flight (`modelgateway.AgyWorkers`); this is the
-  worker's side of #1959's one slot an account, built against today's `antigravity.enter`. Before writing credentials
+  plane's active Antigravity accounts, by position, that does not cool and runs fewer than
+  `AntigravityWorkersPerAccount` (3) agy workers: an account runs up to three at once across nodes (issue #2067;
+  `CountWorkersPerAccount` over the unsettled Dispatches). A Task finding none waits as for a cooling account, with
+  the reason `<entry>: 3 of 3 busy on each account`; busy is never a cooldown (no `account_cooldowns` row). After
+  `EntryFullWait` (2 minutes) from when it became ready (`tasks.updated_at`, or its `not_before` if later), a Task on
+  a role chain goes down its chain as from a rate-limited entry (`placeRoleBackup`). The gateway's own Antigravity
+  requests (direct, agy turns and images) leave an account that runs any agy worker alone meanwhile, refused as one
+  at its limit of requests in flight (`modelgateway.AgyWorkers`, `ListAccountsInWorkers`); the scheduler does not
+  count the gateway's requests in flight, which live in the gateway's memory (#1959). Before writing credentials
   or starting `agy acp`, `Prepare` runs `agy --version` once offline (`agy.CheckWorkerVersion`) and refuses versions
   below `1.5.15` (`agy.WorkerMinimumVersion`, Orca's `outdatedBelow` — older releases end turns while subagents run)
   or unparseable versions with `agy.ErrBinary` (`start_failed`). The node writes the pair
