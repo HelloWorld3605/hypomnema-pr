@@ -147,3 +147,115 @@ func (w *world) updatedAt(taskID string) int64 {
 		Scan(&at))
 	return at
 }
+
+// sizedAgy is a node that runs agy and said its CPUs and memory, with no cap: its CPU limits it (issue #731).
+func (w *world) sizedAgy(name string, cpus int, memory int64) Node {
+	w.t.Helper()
+	n := w.addNode(name, 0, "agy")
+	require.NoError(w.t, w.s.NodeHello(w.t.Context(), n.ID, Hello{
+		WorktreeRoot: "/srv/wt", System: SystemInfo{CPUs: cpus, MemoryBytes: memory},
+		Runtimes: []RuntimeInfo{{Runtime: "agy", Path: "/usr/local/bin/agy", Version: "1.0.0"}},
+	}))
+	return n
+}
+
+// readyTask is the one Task of the list still ready.
+func (w *world) readyTask(tasks []Task) Task {
+	w.t.Helper()
+	var ready []Task
+	for _, task := range tasks {
+		if t := w.task(task.ID); t.Status == TaskReady {
+			ready = append(ready, t)
+		}
+	}
+	require.Len(w.t, ready, 1)
+	return ready[0]
+}
+
+// Review of PR #2068 (issue #2067): both Antigravity accounts run their three workers and both agy hosts are full by
+// CPU (3 cores each, a worker asking 1). The seventh narrow Task's entry is full whatever room the hosts had, so it
+// says so, and after EntryFullWait it goes down its chain to Sonnet, whose node has room, as with free hosts.
+func TestReview2068FullAgyHostsStillFallBack(t *testing.T) {
+	t.Parallel()
+
+	w, _, _ := newAgyChainWorld(t, 2)
+	nodes := []Node{w.sizedAgy("agy_host_1", 3, 16<<30), w.sizedAgy("agy_host_2", 3, 16<<30)}
+	made := make([]NewTask, 2*agyWorkersPerAccount+1)
+	for i := range made {
+		made[i] = NewTask{Ref: string(rune('a' + i)), Kind: "narrow", Spec: "work"}
+	}
+	tasks := w.tasks(made...)
+
+	require.Len(t, w.schedule().Created, 2*agyWorkersPerAccount)
+	seventh := w.readyTask(tasks)
+	const busy = "ag/gemini-4-neon-high: 3 of 3 busy on each account"
+	assert.Equal(t, busy, seventh.WaitingReason, "its entry is full, which the hosts' room does not change")
+
+	w.advance(EntryFullWait - time.Second)
+	w.aliveAll(nodes...)
+	require.Empty(t, w.schedule().Created, "one second short of EntryFullWait it still waits")
+	assert.Equal(t, busy, w.task(seventh.ID).WaitingReason)
+
+	w.advance(time.Second)
+	w.aliveAll(nodes...)
+	next := w.schedule().Created
+	require.Len(t, next, 1, "wait: %s", w.task(seventh.ID).WaitingReason)
+	d := w.dispatchOf(next[0])
+	assert.Equal(t, seventh.ID, d.TaskID)
+	assert.Equal(t, "claude-subscription/claude-sonnet-5-5", d.Model)
+	assert.Zero(t, w.cooldownRows())
+}
+
+// Issue #2067: a Task whose entry still has an account with room, but whose hosts are full, waits for a host
+// (nodes_full) and keeps its model however long it waits: only a full entry goes down the chain.
+func TestANotFullAgyEntryWaitsForAHost(t *testing.T) {
+	t.Parallel()
+
+	w, _, _ := newAgyChainWorld(t, 3)
+	nodes := []Node{w.sizedAgy("agy_host_1", 3, 16<<30), w.sizedAgy("agy_host_2", 3, 16<<30)}
+	made := make([]NewTask, 2*agyWorkersPerAccount+1)
+	for i := range made {
+		made[i] = NewTask{Ref: string(rune('a' + i)), Kind: "narrow", Spec: "work"}
+	}
+	tasks := w.tasks(made...)
+
+	require.Len(t, w.schedule().Created, 2*agyWorkersPerAccount)
+	seventh := w.readyTask(tasks)
+	assert.Equal(t, ReasonNodesFull, seventh.WaitingReason)
+
+	w.advance(3 * time.Minute)
+	w.aliveAll(nodes...)
+	require.Empty(t, w.schedule().Created, "the third account has room: it waits for a host, not another model")
+	assert.Equal(t, ReasonNodesFull, w.task(seventh.ID).WaitingReason)
+}
+
+// Review of PR #2068 (issue #2067): one Antigravity account runs its three workers and the other cools on a used-up
+// quota. The waiting reason says what is true of each: busy on the one, cooling on the other.
+func TestReview2068MixedCooldownText(t *testing.T) {
+	t.Parallel()
+
+	w, accounts := newAgyWorld(t, 2)
+	w.tasks(NewTask{Ref: "first", Profile: "agy-worker", Spec: "first"})
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(created[0]).ConversationID).AccountRef)
+	resets := t0.Add(3 * time.Hour)
+	require.NoError(t, w.finish(w.begin(created[0]), Outcome{
+		Class: FailureRateLimited, ResetsAt: &resets,
+		Result: Result{Summary: "agy: the account is out of use", CoolingCode: CoolingUsageLimit},
+	}))
+
+	made := make([]NewTask, agyWorkersPerAccount+1)
+	for i := range made {
+		ref := string(rune('a' + i))
+		made[i] = NewTask{Ref: ref, Profile: "agy-worker", Spec: ref}
+	}
+	tasks := w.tasks(made...)
+	created = w.schedule().Created
+	require.Len(t, created, agyWorkersPerAccount, "the account that does not cool runs three")
+	for _, id := range created {
+		assert.Equal(t, accounts[1].ID, w.conversation(w.dispatchOf(id).ConversationID).AccountRef)
+	}
+
+	assert.Equal(t, "gemini-4-neon-high: 3 of 3 busy on 1 account, 1 cooling", w.readyTask(tasks).WaitingReason)
+}
