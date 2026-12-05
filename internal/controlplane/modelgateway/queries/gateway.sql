@@ -29,10 +29,10 @@ DELETE FROM gateway_models WHERE name = @name;
 -- name: InsertGatewayKey :exec
 INSERT INTO gateway_keys (id, name, key_hash, key_prefix, models, endpoints, dispatch_id, chat_id, bot_id, created_at,
                           secret_version_id, masked_value, coordinator_token_id,
-                          expires_at, rpm_limit, tpm_limit, token_quota)
+                          expires_at, rpm_limit, tpm_limit, token_quota, omit_error_text)
 VALUES (@id, @name, @key_hash, @key_prefix, @models, @endpoints, @dispatch_id, @chat_id, @bot_id, @now,
         @secret_version_id, @masked_value, @coordinator_token_id,
-        @expires_at, @rpm_limit, @tpm_limit, @token_quota);
+        @expires_at, @rpm_limit, @tpm_limit, @token_quota, @omit_error_text);
 
 -- name: RevokeGatewayKeysOfChat :execrows
 UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason WHERE chat_id = @chat_id AND revoked_at IS NULL;

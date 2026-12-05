@@ -305,7 +305,8 @@ func TestGatewayRouterBenchPrivacyThroughRealGatewayAndKeyScope(t *testing.T) {
 		[]string{modelgateway.AllModels}, []modelgateway.Endpoint{modelgateway.EndpointDecisions})
 	require.NoError(t, err)
 
-	reqBody := `{"state":{"message":"owner probe ` + marker + `"},"questions":{"difficulty":{"type":"choice","instructions":"classify","criteria":{"easy":"e","hard":"h"}}}}`
+	reqBody := `{"state":{"message":"owner probe ` + marker + `"},` +
+		`"questions":{"difficulty":{"type":"choice","instructions":"classify","criteria":{"easy":"e","hard":"h"}}}}`
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gwSrv.URL+"/v1/systemone",
 		strings.NewReader(reqBody))
 	require.NoError(t, err)

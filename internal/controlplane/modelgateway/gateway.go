@@ -139,6 +139,9 @@ type Key struct {
 	TokenQuota *int64
 	// QuotaResetAt is when the token quota watermark was last reset; nil means never reset.
 	QuotaResetAt *time.Time
+	// OmitErrorText suppresses upstream error text and moved-on reasons in gateway_usage rows for this key
+	// (used by offline benchmark keys so private chat turns echoed by upstreams are never persisted, issue #2008).
+	OmitErrorText bool
 }
 
 // KeyPolicy holds optional expiration, rate limits, and token quota for a gateway key
@@ -150,9 +153,9 @@ type KeyPolicy struct {
 	TokenQuota *int64
 }
 
-// OwnerMade reports whether this key belongs to the owner rather than a worker.
+// OwnerMade reports whether this key belongs to the owner rather than a worker or ephemeral benchmark.
 func (k Key) OwnerMade() bool {
-	return k.DispatchID == "" && k.ChatID == "" && k.botID == ""
+	return k.DispatchID == "" && k.ChatID == "" && k.botID == "" && !k.OmitErrorText
 }
 
 // keyPrefixLength is how much of a key is kept in the clear: its kind and six
@@ -747,6 +750,30 @@ func keyEndpointsJSON(endpoints []Endpoint) (sql.NullString, error) {
 	return sql.NullString{String: string(encoded), Valid: true}, nil
 }
 
+// AddBenchmarkKey makes an ephemeral key for offline benchmarks (e.g. router-bench, issue #2008).
+// Unlike AddKey, it requires an explicit non-wildcard list of models, stores no secret in the vault,
+// and marks the key so gateway_usage rows omit upstream error text (keeping only status and outcome).
+func (s *Service) AddBenchmarkKey(
+	ctx context.Context, name string, models []string, endpoints []Endpoint,
+) (Key, string, error) {
+	if !keyNamePattern.MatchString(name) {
+		return Key{}, "", fmt.Errorf("%w: a key's name is lowercase letters, digits and dashes", ErrInvalid)
+	}
+
+	if len(models) == 0 || slices.Contains(models, AllModels) {
+		return Key{}, "", fmt.Errorf("%w: a benchmark key must name explicit models, not %q", ErrInvalid, AllModels)
+	}
+
+	if err := validateKeyAccess(models, endpoints); err != nil {
+		return Key{}, "", err
+	}
+
+	return s.addKey(ctx, name, models, keyOwner{
+		endpoints:     endpoints,
+		omitErrorText: true,
+	})
+}
+
 // AddDispatchKey makes a key for the Dispatch's model and returns its secret.
 // Each resend gets a new key. Earlier keys stay live because the node keeps
 // the first offer it stored for the Dispatch (issue #1500).
@@ -978,6 +1005,8 @@ type keyOwner struct {
 	routing KeyRouting
 	// policy is an owner's key's optional expiration, rate limits, and token quota.
 	policy KeyPolicy
+	// omitErrorText suppresses upstream error text in gateway_usage rows for this key (issue #2008).
+	omitErrorText bool
 }
 
 func (s *Service) addKey(ctx context.Context, name string, models []string, owner keyOwner) (Key, string, error) {
@@ -1043,6 +1072,7 @@ func (s *Service) addKey(ctx context.Context, name string, models []string, owne
 			RpmLimit:           nullInt64(owner.policy.RPMLimit),
 			TpmLimit:           nullInt64(owner.policy.TPMLimit),
 			TokenQuota:         nullInt64(owner.policy.TokenQuota),
+			OmitErrorText:      flag(owner.omitErrorText),
 		}); err != nil {
 			return fmt.Errorf("%w: storing key %q: %w", ErrConflict, name, err)
 		}
@@ -1251,6 +1281,7 @@ func keyFromRow(r store.GatewayKey) (Key, error) {
 		ID: r.ID, Name: r.Name, Models: models, DispatchID: r.DispatchID.String, ChatID: r.ChatID.String,
 		botID: r.BotID.String, MaskedValue: r.MaskedValue,
 		Prefix: r.KeyPrefix, CreatedAt: time.UnixMilli(r.CreatedAt).UTC(),
+		OmitErrorText: r.OmitErrorText != 0,
 	}
 
 	if r.Endpoints.Valid {

@@ -38,8 +38,13 @@ const (
 	// DefaultMaxClearlyWorseShare is the 5% held-out clearly-worse gate bar
 	// (inference, to be confirmed with the owner on the benchmark numbers).
 	DefaultMaxClearlyWorseShare = 0.05
-	// DefaultJudgeModel is the default cross-vendor judge model (Codex).
-	DefaultJudgeModel = "gpt-6.1-sol"
+	// DefaultJudgeModel is the default cross-vendor judge model (OpenAI via Codex subscription).
+	DefaultJudgeModel = "codex-subscription/gpt-6.1-sol"
+
+	// GateStatus values report whether the held-out benchmark proves the shipping gate.
+	GateStatusPass             = "PASS"
+	GateStatusFail             = "FAIL"
+	GateStatusInsufficientData = "INSUFFICIENT_DATA"
 
 	decisionQuestion = "difficulty"
 	maxResponseBytes = 4 << 20
@@ -47,8 +52,12 @@ const (
 	clearlyWorseNote = "5% bar is an inference, to be confirmed with the owner on the numbers"
 )
 
-// DefaultCheapModels is the default fallback list of cheap target models (Sonnet, then Neon medium).
-var DefaultCheapModels = []string{"claude-sonnet-5-5", "gemini-4-neon-medium"}
+// DefaultCheapModels is the default fallback list of cheap target models (Anthropic Sonnet, then Google Neon medium)
+// using full gateway model IDs that resolve on a seeded control plane database.
+var DefaultCheapModels = []string{
+	"claude-subscription/claude-sonnet-5-5",
+	"antigravity-subscription/gemini-4-neon-medium",
+}
 
 // SweepThresholds are the confidence thresholds swept from 0.6 to 0.9
 // (RouteLLM cost-quality curve; omp planner.ts:11-25).
@@ -99,6 +108,8 @@ type SweepRow struct {
 	Threshold            float64 `json:"threshold"`
 	TotalTurns           int     `json:"total_turns"`
 	RoutedToCheap        int     `json:"routed_to_cheap"`
+	JudgedRouted         int     `json:"judged_routed"`
+	UnjudgedRouted       int     `json:"unjudged_routed"`
 	RoutedShare          float64 `json:"routed_share"`
 	ClearlyWorse         int     `json:"clearly_worse"`
 	ClearlyWorseShare    float64 `json:"clearly_worse_share"`
@@ -107,6 +118,8 @@ type SweepRow struct {
 
 // GateSummary evaluates whether the benchmark meets the shipping gate for live routing.
 type GateSummary struct {
+	Status                   string  `json:"status"`
+	Reason                   string  `json:"reason,omitempty"`
 	ChosenThreshold          float64 `json:"chosen_threshold"`
 	HeldOutClearlyWorseShare float64 `json:"held_out_clearly_worse_share"`
 	MaxClearlyWorseShare     float64 `json:"max_clearly_worse_share"`
@@ -205,7 +218,11 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 	}
 
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{}
+		cfg.HTTPClient = &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 
 	turns, err := cfg.Turns(ctx, cfg.N)
@@ -229,7 +246,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 		TurnsSelected:            len(turns),
 		RecordedModels:           recordedModels,
 		EstimatedDecisionCalls:   len(turns),
-		EstimatedMaxGatewayCalls: len(turns) * 3,
+		EstimatedMaxGatewayCalls: len(turns) * (1 + len(cfg.CheapModels) + 1),
 		Gate: GateSummary{
 			MaxClearlyWorseShare: DefaultMaxClearlyWorseShare,
 			ClearlyWorseBarNote:  clearlyWorseNote,
@@ -261,7 +278,9 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 
 	outcomes := make([]turnOutcome, 0, len(turns))
 	latencies := make([]float64, 0, len(turns))
-	consecutiveErrs := 0
+	consecDecisionErrs := 0
+	consecCheapErrs := 0
+	consecJudgeErrs := 0
 
 	for i, turn := range turns {
 		if ctx.Err() != nil {
@@ -271,10 +290,19 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 			break
 		}
 
-		if consecutiveErrs >= cfg.MaxConsecutiveErrors {
+		switch {
+		case consecDecisionErrs >= cfg.MaxConsecutiveErrors:
 			rep.StoppedEarly = true
-			rep.StopReason = fmt.Sprintf("stopped after %d consecutive gateway errors", consecutiveErrs)
+			rep.StopReason = fmt.Sprintf("stopped after %d consecutive decision gateway errors", consecDecisionErrs)
+		case consecCheapErrs >= cfg.MaxConsecutiveErrors:
+			rep.StoppedEarly = true
+			rep.StopReason = fmt.Sprintf("stopped after %d consecutive cheap-target gateway errors", consecCheapErrs)
+		case consecJudgeErrs >= cfg.MaxConsecutiveErrors:
+			rep.StoppedEarly = true
+			rep.StopReason = fmt.Sprintf("stopped after %d consecutive judge gateway errors", consecJudgeErrs)
+		}
 
+		if rep.StoppedEarly {
 			break
 		}
 
@@ -288,7 +316,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 
 		if decErr != nil {
 			rep.DecisionFallbacks++
-			consecutiveErrs++
+			consecDecisionErrs++
 			outcomes = append(outcomes, turnOutcome{})
 
 			cfg.Logger.WarnContext(ctx, "router-bench decision fallback",
@@ -303,7 +331,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 			continue
 		}
 
-		consecutiveErrs = 0
+		consecDecisionErrs = 0
 
 		if decRes.choice != "easy" {
 			rep.DecisionHard++
@@ -328,7 +356,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 
 		if cheapErr != nil {
 			rep.CheapErrors++
-			consecutiveErrs++
+			consecCheapErrs++
 			outcomes = append(outcomes, out)
 
 			cfg.Logger.WarnContext(ctx, "router-bench cheap target failed",
@@ -343,7 +371,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 		}
 
 		rep.CheapAnswered++
-		consecutiveErrs = 0
+		consecCheapErrs = 0
 
 		// 3. Pairwise judge (randomized A/B order).
 		swapped := rng.IntN(2) == 1
@@ -353,7 +381,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 
 		if judgeErr != nil {
 			rep.JudgeErrors++
-			consecutiveErrs++
+			consecJudgeErrs++
 			outcomes = append(outcomes, out)
 
 			cfg.Logger.WarnContext(ctx, "router-bench judge failed",
@@ -367,7 +395,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 			continue
 		}
 
-		consecutiveErrs = 0
+		consecJudgeErrs = 0
 		rep.Judged++
 		out.verdict = verdict
 		out.judged = true
@@ -476,20 +504,27 @@ func callDecision(ctx context.Context, cfg Config, userText string) (decisionRes
 	req.Header.Set("Authorization", "Bearer "+cfg.GatewayKey)
 
 	started := time.Now()
-	resp, err := cfg.HTTPClient.Do(req)
-	latencyMS := float64(time.Since(started)) / float64(time.Millisecond)
+	elapsedMS := func() float64 {
+		return float64(time.Since(started)) / float64(time.Millisecond)
+	}
 
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil {
+		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			return decisionResult{latencyMS: elapsedMS()}, errors.New("decision timeout")
+		}
+
+		return decisionResult{latencyMS: elapsedMS()}, errors.New("decision transport error")
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	latencyMS := elapsedMS()
 	if err != nil {
 		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 			return decisionResult{latencyMS: latencyMS}, errors.New("decision timeout")
 		}
 
-		return decisionResult{latencyMS: latencyMS}, errors.New("decision transport error")
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
-	if err != nil {
 		return decisionResult{latencyMS: latencyMS}, errors.New("reading decision response")
 	}
 
@@ -795,7 +830,10 @@ func finalizeReport(rep *Report, outcomes []turnOutcome, latencies []float64, se
 
 	if rep.TurnsEvaluated > 0 {
 		rep.RoutedShare = float64(rep.DecisionEasy) / float64(rep.TurnsEvaluated)
-		rep.ClearlyWorseShare = float64(rep.VerdictClearly) / float64(rep.TurnsEvaluated)
+		unjudgedEasy := rep.DecisionEasy - rep.Judged
+		if qualityDenom := rep.TurnsEvaluated - unjudgedEasy; qualityDenom > 0 {
+			rep.ClearlyWorseShare = float64(rep.VerdictClearly) / float64(qualityDenom)
+		}
 	}
 
 	if rep.Judged > 0 {
@@ -827,17 +865,43 @@ func finalizeReport(rep *Report, outcomes []turnOutcome, latencies []float64, se
 	rep.Gate.ChosenThreshold = chosen
 	rep.Gate.DecisionP95MS = rep.DecisionP95MS
 
+	var (
+		heldRow    SweepRow
+		hasHeldRow bool
+	)
 	for _, row := range rep.HeldOutSweep {
 		if math.Abs(row.Threshold-chosen) < 1e-9 {
+			heldRow = row
+			hasHeldRow = true
 			rep.Gate.HeldOutClearlyWorseShare = row.ClearlyWorseShare
 
 			break
 		}
 	}
 
-	rep.Gate.Passed = rep.HeldOutTurns > 0 &&
-		rep.Gate.HeldOutClearlyWorseShare <= rep.Gate.MaxClearlyWorseShare &&
-		rep.Gate.DecisionP95MS < rep.Gate.MaxDecisionP95MS
+	switch {
+	case rep.HeldOutTurns == 0 || !hasHeldRow:
+		rep.Gate.Status = GateStatusInsufficientData
+		rep.Gate.Reason = "no held-out turns"
+	case heldRow.JudgedRouted == 0:
+		rep.Gate.Status = GateStatusInsufficientData
+		rep.Gate.Reason = "no judged held-out verdicts at chosen threshold"
+	case rep.Gate.HeldOutClearlyWorseShare > rep.Gate.MaxClearlyWorseShare+1e-12:
+		rep.Gate.Status = GateStatusFail
+		rep.Gate.Reason = "held-out clearly-worse share exceeds bar"
+	case rep.Gate.DecisionP95MS >= rep.Gate.MaxDecisionP95MS:
+		rep.Gate.Status = GateStatusFail
+		rep.Gate.Reason = "decision p95 latency meets or exceeds timeout"
+	case heldRow.UnjudgedRouted > 0 &&
+		float64(heldRow.ClearlyWorse+heldRow.UnjudgedRouted)/float64(heldRow.TotalTurns) >
+			rep.Gate.MaxClearlyWorseShare+1e-12:
+		rep.Gate.Status = GateStatusInsufficientData
+		rep.Gate.Reason = "unjudged held-out turns prevent proving clearly-worse bar"
+	default:
+		rep.Gate.Status = GateStatusPass
+	}
+
+	rep.Gate.Passed = rep.Gate.Status == GateStatusPass
 }
 
 func computeSweep(outcomes []turnOutcome) []SweepRow {
@@ -846,30 +910,42 @@ func computeSweep(outcomes []turnOutcome) []SweepRow {
 
 	for _, th := range SweepThresholds {
 		routed := 0
+		judgedRouted := 0
+		unjudgedRouted := 0
 		worse := 0
 
 		for _, o := range outcomes {
 			if o.choice == "easy" && o.confidence >= th {
 				routed++
-				if o.judged && o.verdict == VerdictClearlyWorse {
-					worse++
+				if o.judged {
+					judgedRouted++
+					if o.verdict == VerdictClearlyWorse {
+						worse++
+					}
+				} else {
+					unjudgedRouted++
 				}
 			}
 		}
 
 		row := SweepRow{
-			Threshold:     th,
-			TotalTurns:    total,
-			RoutedToCheap: routed,
-			ClearlyWorse:  worse,
+			Threshold:      th,
+			TotalTurns:     total,
+			RoutedToCheap:  routed,
+			JudgedRouted:   judgedRouted,
+			UnjudgedRouted: unjudgedRouted,
+			ClearlyWorse:   worse,
 		}
 		if total > 0 {
 			row.RoutedShare = float64(routed) / float64(total)
-			row.ClearlyWorseShare = float64(worse) / float64(total)
 		}
 
-		if routed > 0 {
-			row.ClearlyWorseOfRouted = float64(worse) / float64(routed)
+		if qualityDenom := total - unjudgedRouted; qualityDenom > 0 {
+			row.ClearlyWorseShare = float64(worse) / float64(qualityDenom)
+		}
+
+		if judgedRouted > 0 {
+			row.ClearlyWorseOfRouted = float64(worse) / float64(judgedRouted)
 		}
 
 		rows = append(rows, row)
@@ -879,14 +955,20 @@ func computeSweep(outcomes []turnOutcome) []SweepRow {
 }
 
 // chooseThreshold picks the lowest threshold in [0.6, 0.9] (maximizing cheap share) whose calibration
-// clearly-worse share is within maxWorse. If none qualifies, it returns the most conservative threshold (0.9).
+// clearly-worse share is provably within maxWorse (requiring at least one judged routed turn and bounding
+// unjudged turns conservatively). If none qualifies, it returns the most conservative threshold (0.9).
 func chooseThreshold(calSweep []SweepRow, maxWorse float64) float64 {
 	if len(calSweep) == 0 {
 		return SweepThresholds[len(SweepThresholds)-1]
 	}
 
 	for _, row := range calSweep {
-		if row.ClearlyWorseShare <= maxWorse+1e-12 {
+		if row.JudgedRouted == 0 || row.TotalTurns == 0 {
+			continue
+		}
+
+		worstCase := float64(row.ClearlyWorse+row.UnjudgedRouted) / float64(row.TotalTurns)
+		if row.ClearlyWorseShare <= maxWorse+1e-12 && worstCase <= maxWorse+1e-12 {
 			return row.Threshold
 		}
 	}
@@ -899,9 +981,9 @@ func percentile(sorted []float64, p float64) float64 {
 		return 0
 	}
 
-	idx := min(len(sorted)-1, int(math.Floor(p*float64(len(sorted)))))
+	rank := max(int(math.Ceil(p*float64(len(sorted))))-1, 0)
 
-	return sorted[idx]
+	return sorted[min(rank, len(sorted)-1)]
 }
 
 // FormatReport writes a human-readable aggregate-only summary to w.
@@ -969,15 +1051,26 @@ func FormatReport(w io.Writer, rep Report) error {
 		}
 	}
 
-	gateStatus := "FAIL"
-	if rep.Gate.Passed {
-		gateStatus = "PASS"
+	gateStatus := rep.Gate.Status
+	if gateStatus == "" {
+		gateStatus = GateStatusFail
+		if rep.Gate.Passed {
+			gateStatus = GateStatusPass
+		}
 	}
 
-	fmt.Fprintf(&b, "\ngate: %s (threshold=%.2f, held-out clearly_worse=%.1f%% <= %.1f%% [%s], p95=%.0f ms < %.0f ms)\n",
-		gateStatus, rep.Gate.ChosenThreshold,
-		rep.Gate.HeldOutClearlyWorseShare*100, rep.Gate.MaxClearlyWorseShare*100,
-		rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS)
+	if rep.Gate.Reason != "" && gateStatus != GateStatusPass {
+		fmt.Fprintf(&b, "\ngate: %s (%s; threshold=%.2f, held-out clearly_worse=%.1f%% <= %.1f%% [%s], "+
+			"p95=%.0f ms < %.0f ms)\n",
+			gateStatus, rep.Gate.Reason, rep.Gate.ChosenThreshold,
+			rep.Gate.HeldOutClearlyWorseShare*100, rep.Gate.MaxClearlyWorseShare*100,
+			rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS)
+	} else {
+		fmt.Fprintf(&b, "\ngate: %s (threshold=%.2f, held-out clearly_worse=%.1f%% <= %.1f%% [%s], p95=%.0f ms < %.0f ms)\n",
+			gateStatus, rep.Gate.ChosenThreshold,
+			rep.Gate.HeldOutClearlyWorseShare*100, rep.Gate.MaxClearlyWorseShare*100,
+			rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS)
+	}
 
 	_, err := io.WriteString(w, b.String())
 

@@ -50,6 +50,7 @@ type GatewayKey struct {
 	TpmLimit           sql.NullInt64
 	TokenQuota         sql.NullInt64
 	QuotaResetAt       sql.NullInt64
+	OmitErrorText      int64
 }
 
 type GatewayModel struct {

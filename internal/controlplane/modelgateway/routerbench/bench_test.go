@@ -600,7 +600,7 @@ func TestDryRunMakesZeroModelCalls(t *testing.T) {
 	assert.Equal(t, 5, rep.TurnsSelected)
 	assert.Equal(t, 0, rep.TurnsEvaluated)
 	assert.Equal(t, 5, rep.EstimatedDecisionCalls)
-	assert.Equal(t, 15, rep.EstimatedMaxGatewayCalls)
+	assert.Equal(t, 5*(1+len(routerbench.DefaultCheapModels)+1), rep.EstimatedMaxGatewayCalls)
 	assert.Equal(t, int32(0), httpCalls.Load(), "dry-run must make zero gateway calls")
 }
 
@@ -792,10 +792,12 @@ func TestRepeatedCheapOrJudgeErrorsStopAndNeverPassGate(t *testing.T) {
 			assert.Equal(t, 5, rep.TurnsEvaluated)
 			assert.Equal(t, 0, rep.Judged)
 			assert.False(t, rep.Gate.Passed, "gate must never PASS with zero judged verdicts")
+			assert.Equal(t, routerbench.GateStatusInsufficientData, rep.Gate.Status)
 
 			var human bytes.Buffer
 			require.NoError(t, routerbench.FormatReport(&human, rep))
 			assert.NotContains(t, human.String(), "gate: PASS")
+			assert.Contains(t, human.String(), "gate: INSUFFICIENT_DATA")
 		})
 	}
 }

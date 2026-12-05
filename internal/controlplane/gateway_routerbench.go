@@ -53,11 +53,19 @@ func (o *owner) gatewayRouterBench(ctx context.Context, args []string) error {
 		return fmt.Errorf("%w: --cheap must name at least one model", ErrUsage)
 	}
 
+	judgeModel := strings.TrimSpace(*judge)
+	if judgeModel == "" {
+		judgeModel = routerbench.DefaultJudgeModel
+	}
+
+	decisionModelVal := strings.TrimSpace(*decisionModel)
+
 	key := strings.TrimSpace(*gatewayKey)
 	if !*dryRun && key == "" {
+		allowedModels := uniqueModels(cheapModels, judgeModel, decisionModelVal)
 		name := fmt.Sprintf("router-bench-%d", time.Now().UnixNano())
-		created, secret, err := o.gateway.AddKey(ctx, name,
-			[]string{modelgateway.AllModels},
+		created, secret, err := o.gateway.AddBenchmarkKey(ctx, name,
+			allowedModels,
 			[]modelgateway.Endpoint{modelgateway.EndpointDecisions},
 		)
 		if err != nil {
@@ -97,8 +105,8 @@ func (o *owner) gatewayRouterBench(ctx context.Context, args []string) error {
 		GatewayKey:           key,
 		N:                    *n,
 		CheapModels:          cheapModels,
-		JudgeModel:           strings.TrimSpace(*judge),
-		DecisionModel:        strings.TrimSpace(*decisionModel),
+		JudgeModel:           judgeModel,
+		DecisionModel:        decisionModelVal,
 		Seed:                 *seed,
 		DryRun:               *dryRun,
 		MaxConsecutiveErrors: *maxConsecErr,
@@ -121,6 +129,35 @@ func parseCSVModels(raw string) []string {
 	var out []string
 	for part := range strings.SplitSeq(raw, ",") {
 		if m := strings.TrimSpace(part); m != "" {
+			out = append(out, m)
+		}
+	}
+
+	return out
+}
+
+func uniqueModels(cheap []string, extra ...string) []string {
+	seen := make(map[string]struct{}, len(cheap)+len(extra))
+	out := make([]string, 0, len(cheap)+len(extra))
+
+	for _, m := range cheap {
+		if m == "" {
+			continue
+		}
+
+		if _, ok := seen[m]; !ok {
+			seen[m] = struct{}{}
+			out = append(out, m)
+		}
+	}
+
+	for _, m := range extra {
+		if m == "" {
+			continue
+		}
+
+		if _, ok := seen[m]; !ok {
+			seen[m] = struct{}{}
 			out = append(out, m)
 		}
 	}

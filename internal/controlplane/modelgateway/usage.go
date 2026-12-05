@@ -118,6 +118,8 @@ type Usage struct {
 	failure string
 	// trackTPM says this key has a configured TPM limit so recordUsage updates the in-memory sliding window.
 	trackTPM bool
+	// omitErrorText suppresses upstream error text and moved-on reasons when persisting this row (issue #2008).
+	omitErrorText bool
 }
 
 // firstChunk notes that the first chunk of a streamed answer reached the
@@ -173,7 +175,10 @@ func refusedForPolicy(body []byte) bool {
 
 // recordUsage stores one request's record.
 func (s *Service) recordUsage(ctx context.Context, u Usage) error {
-	if u.Error == "" {
+	if u.omitErrorText {
+		u.Error = ""
+		u.MovedOnReason = ""
+	} else if u.Error == "" {
 		u.Error = defaultError(u.Outcome)
 	}
 
