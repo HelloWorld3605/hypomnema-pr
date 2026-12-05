@@ -434,6 +434,17 @@ func main() {
 				continue
 			}
 
+			// session/load replays the session's history as updates before it answers (ACP loadSession);
+			// FAKE_AGY_LOAD_CHUNKS are the reply chunks it replays (issue #2047).
+			if m.Method == "session/load" {
+				var replayed []string
+				_ = json.Unmarshal([]byte(os.Getenv("FAKE_AGY_LOAD_CHUNKS")), &replayed)
+
+				for _, text := range replayed {
+					chunk(p.SessionID, "agent_message_chunk", text)
+				}
+			}
+
 			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
 		case "session/cancel":
 			var p struct {
