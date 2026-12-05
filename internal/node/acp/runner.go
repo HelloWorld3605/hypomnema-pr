@@ -791,8 +791,12 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	t.mu.Lock()
 	session := t.session
 	t.clearStartupLocked()
-	// Discard any updates replayed during session/load so prior turns' text or tool calls do not taint this turn.
+	// Discard any updates replayed during session/load so prior turns' text or tool calls do not taint this turn,
+	// and a notice classified from them with it (issue #2047; Orca sends replayed updates to history before its
+	// turn failures see them, acp-timeline-translator.ts:194-197,237).
 	t.text.Reset()
+	t.fault = nil
+	t.replyNotice = ""
 	t.turnWorked = false
 	t.promptID = idPrompt
 	t.promptIdle = false
@@ -1097,7 +1101,13 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 			}
 
 			if fault := agy.ChunkFailure(chunk); fault != nil {
-				if t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed {
+				// The first account fault of a turn stands over a later vendor fault line, but a quota wins over
+				// any other in either order, with its reset (issue #2047; Orca's mergeAcpTurnFailureEvidence keeps
+				// usageLimited and usageLimit once seen in a turn, acp-turn-failure-evidence.ts:61-64, and its agy
+				// dialect never marks a notice signed out, antigravity-dialect.ts:286-291). Between two quota
+				// notices the first stands, as before.
+				if t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed ||
+					(fault.Kind == nodeproto.AgyErrQuota && t.fault.Kind != nodeproto.AgyErrQuota) {
 					t.fault = fault
 				}
 
