@@ -98,7 +98,7 @@ flowchart TB
         PI["pi --mode rpc"]
         RO["read-only: prompt.md (instructions, memory),<br/>models.json, settings.json, mcp.json,<br/>the chat's skills folder, AGENTS.md"]
         RW["read-write: the Bot's folder,<br/>the chat's sessions"]
-        MCP["hypomnema mcp: memory, show_artifact, routines,<br/>web_search, web_fetch, generate_image,<br/>audio_transcribe, audio_speak,<br/>muse_ask, muse_chats, muse_messages,<br/>listen_search,<br/>the browser's, the phone's,<br/>superset_* with a Superset account,<br/>whatsapp_*, zalo_* on the owner's turn,<br/>chat_search over its own chats,<br/>label__tool of its remote MCP servers"]
+        MCP["hypomnema mcp: memory, secret_list, secret_read,<br/>show_artifact, routines,<br/>web_search, web_fetch, generate_image,<br/>audio_transcribe, audio_speak,<br/>muse_ask, muse_chats, muse_messages,<br/>listen_search,<br/>the browser's, the phone's,<br/>superset_* with a Superset account,<br/>whatsapp_*, zalo_* on the owner's turn,<br/>chat_search over its own chats,<br/>label__tool of its remote MCP servers"]
     end
     GW["model gateway /v1<br/>the chat's key (hypomnema model-key)"]
 
@@ -4709,9 +4709,10 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
   `SecretMasker`): any non-empty value and each non-empty line of it, trimmed, however short, with their JSON and
   URL forms, overlapping matches as one mask. In a JSON document only string values are masked, never keys, numbers
   or structure. A token set's `scope` is not masked. Where it is masked:
-  - chat messages, text and parts (so a Bot's tool results), and the owner's queued messages (orchestration); a
-    background command's wake-up, its output's start masked as the end of a cut text (`Tail`); an artifact's title
-    and text files, with opaque files and paths containing a read value refused while the masker is active;
+  - chat messages, text and parts (so a Bot's tool results), and the owner's queued messages on both enqueue and
+    dequeue (orchestration); a background command's wake-up, its output's start masked as the end of a cut text
+    (`Tail`); an artifact's title and text files, with opaque files and paths containing a read value refused while
+    the masker is active;
   - a node's reports, in orchestration's write of each and after its receipt's hash was taken from the report as
     sent, so a report sent again gets its receipt whatever was registered meanwhile: transcript items (text and tool
     input strings, a piece of a value before the node's cut note masked with `Head`), questions, results, effects and
@@ -4719,8 +4720,9 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
   - the live frames of a Bot's turn (coordinator): each text and thinking block goes through a `Stream`, which holds
     back what may still become a value, so a value pi writes across two deltas is never sent whole; a tool's output
     is masked before it is cut at 16 KiB;
-  - the memory tool's writes and every tool's answer but `secret_read`'s own (agentapi), and every line of the
-    control plane's log, a list or a struct written as text included.
+  - the memory tool's writes, every tool's answer but `secret_read`'s own, an MCP App's kept arguments, result and
+    page HTML, and an app page's own tool-call results and failures (agentapi), and every line of the control plane's
+    log, including `logger.With` fields and lists or structs written as text.
 - The extension `pi-secret-mask.mts` (`deploy/coordinator`) sends session content to
   `POST /agent/v1/secrets/mask` with Pi's token. It receives only its redacted input. Pi saves the redacted message
   from `message_end`, keeping protocol fields such as role and tool call ID. For the current turn, Pi's
@@ -7652,7 +7654,7 @@ running pi, as its `hypomnema web`, `hypomnema image` and `hypomnema audio` are.
 
 Tool switches (issue #875, [research](docs/research/2026-11-18-tool-presets.md), `internal/shared/agenttool/switches.go`):
 a profile version and a Bot use `preset: full` by default (every family except phone) or `preset: report` (memory,
-artifacts, routines, web and Superset), then `tools` adds and `tools_off` removes; removal wins. A preset or addition
+artifacts, routines, web, Superset and secrets), then `tools` adds and `tools_off` removes; removal wins. A preset or addition
 does not give an agent a tool its kind cannot have or a Connection it cannot use. The migration converts the old
 allowlists to exceptions to `full` so existing access stays the same; unused bootstrap settings start at the default.
 
