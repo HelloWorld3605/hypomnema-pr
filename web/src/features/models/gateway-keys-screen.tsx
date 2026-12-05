@@ -295,7 +295,7 @@ export function KeyValue({ gatewayKey }: { gatewayKey: GatewayKey }) {
     return (
       <div className="grid w-44 min-w-0 gap-1 text-xs text-muted-foreground lg:w-56">
         <code className="block truncate rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs">
-          {formatMaskedKey(gatewayKey)}
+          {gatewayKey.prefix ? `${gatewayKey.prefix}…` : "—"}
         </code>
         <div className="flex items-center gap-1">
           <Popover>
