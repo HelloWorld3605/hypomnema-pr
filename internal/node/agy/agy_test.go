@@ -361,6 +361,38 @@ func TestChunkFailure(t *testing.T) {
 	}
 }
 
+func TestIsNoticePrefix(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{name: "empty", text: "", want: true},
+		{name: "leading spaces", text: "   \t", want: true},
+		{name: "first byte of warning sign", text: "\xe2", want: true},
+		{name: "two bytes of warning sign", text: "\xe2\x9a", want: true},
+		{name: "warning sign alone", text: "⚠", want: true},
+		{name: "warning sign with space", text: "⚠ ", want: true},
+		{name: "warning sign with executor body", text: "⚠ agent executor error: Error 400", want: true},
+		{name: "warning emoji with variation selector rejected", text: "⚠️ Troubleshooting tip", want: false},
+		{name: "partial rebuild lead", text: "Agent connection was lost ", want: true},
+		{name: "full rebuild notice", text: rebuildFailureNoticePrefix + "stream closed", want: true},
+		{name: "partial missing plan model lead", text: "failed to construct executor: ", want: true},
+		{name: "ordinary prose", text: "The test failed because a tool returned exit status 1.", want: false},
+		{name: "diverged A prose", text: "All tests passed.", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, IsNoticePrefix(tt.text))
+		})
+	}
+}
+
 func TestIsDeferredStatus(t *testing.T) {
 	assert.True(t, isDeferredStatus("Checking model and configuration in the background..."))
 	assert.True(t, isDeferredStatus("Memeriksa konfigurasi di latar belakang"))

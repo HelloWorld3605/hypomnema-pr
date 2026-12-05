@@ -801,6 +801,137 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 					"signature (INVALID_ARGUMENT) and input token count exceeds the maximum number of tokens. ", 20),
 			},
 		},
+		// Issue #2141: a vendor notice split across two or more chunks still sets ResumeFailed / ContextOverflow,
+		// while a split quoted notice followed by prose or a partial prefix followed by prose still sets neither.
+		"split vendor notice warning sign plus corrupted thought signature body": {
+			mode:       "chunks",
+			session:    "s-7",
+			env:        []string{agyChunksEnv("⚠ ", strings.TrimPrefix(corruptedSigBanner, "⚠ "))},
+			wantResume: true,
+		},
+		"split vendor notice warning sign without space plus corrupted thought signature body": {
+			mode:       "chunks",
+			session:    "s-7",
+			env:        []string{agyChunksEnv("⚠", strings.TrimPrefix(corruptedSigBanner, "⚠"))},
+			wantResume: true,
+		},
+		"split vendor notice executor prefix plus corrupted thought signature detail": {
+			mode:    "chunks",
+			session: "s-7",
+			env: []string{agyChunksEnv(
+				"⚠ agent executor error: ",
+				strings.TrimPrefix(corruptedSigBanner, "⚠ agent executor error: "),
+			)},
+			wantResume: true,
+		},
+		"split vendor notice warning sign plus context overflow body": {
+			mode:            "chunks",
+			session:         "s-7",
+			env:             []string{agyChunksEnv("⚠ ", strings.TrimPrefix(overflowBanner, "⚠ "))},
+			wantContextOver: true,
+		},
+		"split long corrupted thought signature notice": {
+			mode:       "chunks",
+			session:    "s-7",
+			env:        []string{agyChunksEnv("⚠ ", strings.TrimPrefix(longCorruptedSigBanner, "⚠ "))},
+			wantResume: true,
+		},
+		"split long context overflow notice": {
+			mode:            "chunks",
+			session:         "s-7",
+			env:             []string{agyChunksEnv("⚠ ", strings.TrimPrefix(longOverflowBanner, "⚠ "))},
+			wantContextOver: true,
+		},
+		"split rebuild failure notice across two chunks": {
+			mode:    "chunks",
+			session: "s-7",
+			env: []string{agyChunksEnv(
+				"Agent connection was lost ",
+				"and could not be re-established: Failed to rebuild agent: stream closed",
+			)},
+			wantResume: true,
+		},
+		"split missing plan model notice across two chunks": {
+			mode:       "chunks",
+			session:    "s-7",
+			env:        []string{agyChunksEnv("failed to construct executor: ", "plan model not specified")},
+			wantResume: true,
+		},
+		"prose then split corrupted thought signature notice": {
+			mode:    "chunks",
+			session: "s-7",
+			env: []string{agyChunksEnv(
+				"Running the tests now.\n",
+				"⚠ ",
+				strings.TrimPrefix(corruptedSigBanner, "⚠ "),
+			)},
+			wantResume: true,
+		},
+		"prose then split context overflow notice": {
+			mode:    "chunks",
+			session: "s-7",
+			env: []string{agyChunksEnv(
+				"Running the tests now.\n",
+				"⚠ ",
+				strings.TrimPrefix(overflowBanner, "⚠ "),
+			)},
+			wantContextOver: true,
+		},
+		"split corrupted thought signature notice with trailing whitespace chunks": {
+			mode:    "chunks",
+			session: "s-7",
+			env: []string{agyChunksEnv(
+				"⚠ ",
+				strings.TrimPrefix(corruptedSigBanner, "⚠ ")+"\n",
+				"   \n",
+			)},
+			wantResume: true,
+		},
+		"one-rune chunks of corrupted thought signature notice": {
+			mode:       "chunks",
+			session:    "s-7",
+			env:        []string{agyChunksEnv(splitRunes(corruptedSigBanner)...)},
+			wantResume: true,
+		},
+		"one-rune chunks of context overflow notice": {
+			mode:            "chunks",
+			session:         "s-7",
+			env:             []string{agyChunksEnv(splitRunes(overflowBanner)...)},
+			wantContextOver: true,
+		},
+		"multiple notices in one chunk ending with corrupted thought signature": {
+			mode:       "chunks",
+			session:    "s-7",
+			env:        []string{agyChunksEnv("⚠ agent executor error: transient failure\n" + corruptedSigBanner)},
+			wantResume: true,
+		},
+		"split quoted notice followed by prose after one line break sets neither": {
+			mode:    "chunks",
+			session: "s-7",
+			env: []string{agyChunksEnv(
+				"⚠ ",
+				strings.TrimPrefix(corruptedSigBanner, "⚠ "),
+				"\nThat line means the thought signature was corrupted; I will retry.",
+			)},
+		},
+		"split quoted overflow notice followed by newline chunk then prose sets neither": {
+			mode:    "chunks",
+			session: "s-7",
+			env: []string{agyChunksEnv(
+				"⚠ ",
+				strings.TrimPrefix(overflowBanner, "⚠ "),
+				"\n",
+				"That line means the input was too long; I will trim it.",
+			)},
+		},
+		"split partial warning prefix followed by normal prose sets neither": {
+			mode:    "chunks",
+			session: "s-7",
+			env: []string{agyChunksEnv(
+				"⚠ ",
+				"Troubleshooting tip: prompt is too long means the request exceeded the window.",
+			)},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -816,6 +947,108 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 			assert.Equal(t, c.wantContextOver, f.ContextOverflow, f.Summary)
 		})
 	}
+}
+
+func agyChunksEnv(chunks ...string) string {
+	raw, err := json.Marshal(chunks)
+	if err != nil {
+		panic(err)
+	}
+
+	return "FAKE_AGY_CHUNKS=" + string(raw)
+}
+
+func splitRunes(s string) []string {
+	out := make([]string, 0, len(s))
+	for _, r := range s {
+		out = append(out, string(r))
+	}
+
+	return out
+}
+
+// Issue #2141: direct unit tests for chunk boundaries that JSON transport cannot split (1-byte chunks splitting
+// the 3-byte UTF-8 "⚠" rune), non-swallowing of partial prefixes followed by prose, and tool_call reset boundaries.
+func TestAgyObserveChunkArbitraryByteSplitsAndBoundaries(t *testing.T) {
+	t.Parallel()
+
+	const (
+		corruptedSig = "⚠ agent executor error: generating and executing: Error 400, " +
+			"Message: Corrupted thought signature., Status: INVALID_ARGUMENT"
+		overflow = "⚠ agent executor error: generating and executing: Error 400, " +
+			"Message: The input token count (1050000) exceeds the maximum number of tokens allowed (1048576)., " +
+			"Status: INVALID_ARGUMENT"
+	)
+
+	feedBytes := func(tr *turn, s string) {
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+
+		for i := range len(s) {
+			b := s[i : i+1]
+			if !tr.observeAgyChunkLocked(b) {
+				tr.text.WriteString(b)
+			}
+		}
+	}
+
+	t.Run("1-byte chunks including mid-UTF-8 warning sign set ResumeFailed", func(t *testing.T) {
+		t.Parallel()
+
+		tr := &turn{rt: &ACPRuntime{}, signsIn: true, resume: "s-7", session: "s-7", done: true}
+		feedBytes(tr, "Running tests.\n"+corruptedSig)
+
+		got := tr.Outcome(nodeproto.Exit{Kind: "exited"})
+		assert.Equal(t, "worker_error", got.Class, got.Summary)
+		assert.True(t, got.ResumeFailed, got.Summary)
+		assert.False(t, got.ContextOverflow)
+	})
+
+	t.Run("1-byte chunks including mid-UTF-8 warning sign set ContextOverflow", func(t *testing.T) {
+		t.Parallel()
+
+		tr := &turn{rt: &ACPRuntime{}, signsIn: true, resume: "s-7", session: "s-7", done: true}
+		feedBytes(tr, overflow)
+
+		got := tr.Outcome(nodeproto.Exit{Kind: "exited"})
+		assert.Equal(t, "worker_error", got.Class, got.Summary)
+		assert.True(t, got.ContextOverflow, got.Summary)
+		assert.False(t, got.ResumeFailed)
+	})
+
+	t.Run("partial prefix followed by normal prose does not swallow or corrupt text", func(t *testing.T) {
+		t.Parallel()
+
+		tr := &turn{rt: &ACPRuntime{}, signsIn: true, resume: "s-7", session: "s-7", done: true}
+		const prose = "⚠ Troubleshooting tip: prompt is too long means the request exceeded the window."
+		feedBytes(tr, prose)
+
+		assert.Equal(t, prose, tr.text.String())
+		got := tr.Outcome(nodeproto.Exit{Kind: "exited"})
+		assert.Equal(t, "worker_error", got.Class, got.Summary)
+		assert.False(t, got.ResumeFailed)
+		assert.False(t, got.ContextOverflow)
+		assert.Contains(t, got.Summary, prose)
+	})
+
+	t.Run("tool_call clears an earlier split notice", func(t *testing.T) {
+		t.Parallel()
+
+		tr := &turn{rt: &ACPRuntime{}, signsIn: true, resume: "s-7", session: "s-7", done: true}
+		tr.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"agent_message_chunk",`+
+			`"content":{"type":"text","text":"⚠ "}}}`))
+		tr.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"agent_message_chunk",`+
+			`"content":{"type":"text","text":`+strconv.Quote(strings.TrimPrefix(corruptedSig, "⚠ "))+`}}}`))
+		tr.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"tool_call",`+
+			`"toolCallId":"c1","name":"read_file","kind":"read","status":"in_progress"}}`))
+		tr.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"agent_message_chunk",`+
+			`"content":{"type":"text","text":"Done reading."}}}`))
+
+		got := tr.Outcome(nodeproto.Exit{Kind: "exited"})
+		assert.Equal(t, "worker_error", got.Class, got.Summary)
+		assert.False(t, got.ResumeFailed)
+		assert.False(t, got.ContextOverflow)
+	})
 }
 
 // Scenario (issue #2023, gap 4): a native agy worker classifies each agent_message_chunk on its own against the
@@ -836,6 +1069,13 @@ func TestAnAgyWorkerClassifiesFaultLinesPerChunk(t *testing.T) {
 	}{
 		"text then quota notice": {
 			chunks:      []string{"Running tests.", "⚠ Individual quota reached. Resets in 1h."},
+			class:       "rate_limited",
+			code:        "usage_limit",
+			reset:       time.Hour,
+			wantSummary: "Individual quota reached. Resets in 1h.",
+		},
+		"text then split quota notice with reset in later chunk": {
+			chunks:      []string{"Running tests.\n", "⚠ ", "Individual quota reached.", " Resets in 1h."},
 			class:       "rate_limited",
 			code:        "usage_limit",
 			reset:       time.Hour,

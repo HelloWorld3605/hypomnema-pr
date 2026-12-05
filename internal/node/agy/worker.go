@@ -221,3 +221,33 @@ func IsSessionLostNotice(text string) bool {
 func IsContextOverflowNotice(text string) bool {
 	return IsProviderFailureNotice(text) && contextwindow.Exceeded(text)
 }
+
+// noticeLeads are the trimmed starts of agy's structured notices (provider failure notices, non-"⚠" vendor notices,
+// and missing-plan-model notices). A streaming line whose trimmed prefix cannot match any lead is ordinary prose and
+// does not need to be buffered across chunks (issue #2141).
+var noticeLeads = []string{
+	"⚠ ",
+	rebuildFailureNoticePrefix,
+	"failed to construct executor: plan model not specified",
+	"Agent execution error:",
+	"Agent connection was lost and could not be re-established:",
+	rejectedKeyNotice,
+	"Usage Limit Reached",
+}
+
+// IsNoticePrefix reports whether text (after trimming leading horizontal whitespace) could still become one of agy's
+// structured notices as more chunks arrive on the same line (issue #2141).
+func IsNoticePrefix(text string) bool {
+	s := strings.TrimLeft(text, " \t\r")
+	if s == "" {
+		return true
+	}
+
+	for _, lead := range noticeLeads {
+		if strings.HasPrefix(lead, s) || strings.HasPrefix(s, lead) {
+			return true
+		}
+	}
+
+	return false
+}

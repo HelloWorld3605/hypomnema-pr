@@ -86,6 +86,32 @@ func TestAnAdoptedResumedAgyTurnKeepsResumeFailedOutcome(t *testing.T) {
 	assert.False(t, got.ContextOverflow)
 }
 
+// Scenario (issue #2141): the daemon restarts between the warning sign chunk and the notice body chunk of a split
+// agy session-loss notice. The adopted turn preserves the buffered notice line so the completing chunk still sets
+// ResumeFailed.
+func TestAnAdoptedResumedAgyTurnKeepsSplitNoticeAcrossRestart(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt: rt, signsIn: true, resume: "s-7", session: "s-7", done: true,
+	}
+	before.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"agent_message_chunk",`+
+		`"content":{"type":"text","text":"⚠ "}}}`))
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+
+	after.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"agent_message_chunk",`+
+		`"content":{"type":"text","text":"agent executor error: generating and executing: Error 400, `+
+		`Message: Corrupted thought signature., Status: INVALID_ARGUMENT"}}}`))
+
+	got := after.Outcome(nodeproto.Exit{Kind: "exited"})
+	assert.Equal(t, "worker_error", got.Class, got.Summary)
+	assert.True(t, got.ResumeFailed, got.Summary)
+	assert.False(t, got.ContextOverflow)
+}
+
 func TestAnAdoptedAgyTurnKeepsItsChunkFault(t *testing.T) {
 	t.Parallel()
 
