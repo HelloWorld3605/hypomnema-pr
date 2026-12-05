@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -94,19 +95,20 @@ models: ["claude-sonnet-4-5"]
 
 			return "", fmt.Errorf("unknown secret %s", ref)
 		},
-	).WithKeyVault(testKeyVault(t, db)).WithProviderList(func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
-		ps, err := orch.Profiles().ListProviders(ctx)
-		if err != nil {
-			return nil, err
-		}
+	).WithKeyVault(testKeyVault(t, db)).WithAllowPrivateProviders(true).
+		WithProviderList(func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
+			ps, err := orch.Profiles().ListProviders(ctx)
+			if err != nil {
+				return nil, err
+			}
 
-		out := make([]modelgateway.ProviderInfo, 0, len(ps))
-		for _, p := range ps {
-			out = append(out, toInfo(p))
-		}
+			out := make([]modelgateway.ProviderInfo, 0, len(ps))
+			for _, p := range ps {
+				out = append(out, toInfo(p))
+			}
 
-		return out, nil
-	})
+			return out, nil
+		})
 
 	// Auto-exposed as <provider>/<model> without a gateway_models table row.
 	listed, err := svc.ListModels(t.Context())
@@ -281,6 +283,115 @@ func TestValidateAndDiscoverCompatibleProviders(t *testing.T) {
 	discovered, err := svc.DiscoverCompatibleModels(t.Context(), "oa")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"deepseek-v4", "gpt-5"}, discovered)
+}
+
+// Scenario (issue #2115): compatible-provider probes, discovery, and live inference refuse HTTP redirects without
+// contacting the redirect target or leaking X-Api-Key/Authorization, and live inference blocks loopback/private
+// addresses unless private providers are explicitly allowed.
+func TestCompatibleProvidersBlockRedirectsAndPrivateInferenceByDefault(t *testing.T) {
+	t.Parallel()
+
+	var victimHits atomic.Int32
+	victim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		victimHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer victim.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, victim.URL+"/exfil", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	providers := map[string]modelgateway.ProviderInfo{
+		"redir-anth": {
+			Name: "redir-anth", Kind: profilestore.ProviderAnthropicCompatible,
+			BaseURL: redirector.URL + "/v1", APIKeyRef: "vault:anth",
+			Models: []string{"claude-sonnet-4-5"},
+		},
+		"local-oa": {
+			Name: "local-oa", Kind: profilestore.ProviderOpenAICompatible,
+			BaseURL: victim.URL + "/v1", APIKeyRef: "vault:oa",
+			Models: []string{"gpt-5"},
+		},
+	}
+
+	newSvc := func(allowPrivate bool) *modelgateway.Service {
+		svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
+			func(_ context.Context, name string) (modelgateway.ProviderInfo, error) {
+				if p, ok := providers[name]; ok {
+					return p, nil
+				}
+				return modelgateway.ProviderInfo{}, modelgateway.ErrNotFound
+			},
+			func(_ context.Context, _ string) (string, error) { return "super-secret-key", nil },
+		).WithKeyVault(testKeyVault(t, db)).WithProviderList(func(_ context.Context) ([]modelgateway.ProviderInfo, error) {
+			return []modelgateway.ProviderInfo{providers["redir-anth"], providers["local-oa"]}, nil
+		})
+		if allowPrivate {
+			svc = svc.WithAllowPrivateProviders(true)
+		}
+		return svc
+	}
+
+	// 1. ValidateCompatibleProvider and DiscoverCompatibleModels do not follow 302 redirects or leak X-Api-Key.
+	svc := newSvc(true)
+	res := svc.ValidateCompatibleProvider(t.Context(), modelgateway.ValidateProviderRequest{
+		Kind: profilestore.ProviderAnthropicCompatible, BaseURL: redirector.URL + "/v1", APIKey: "super-secret-key",
+	})
+	assert.False(t, res.Valid)
+	assert.Contains(t, res.Error, "HTTP 302")
+	assert.Zero(t, victimHits.Load(), "ValidateCompatibleProvider must not follow redirects")
+
+	_, err = svc.DiscoverCompatibleModels(t.Context(), "redir-anth")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "HTTP 302")
+	assert.Zero(t, victimHits.Load(), "DiscoverCompatibleModels must not follow redirects")
+
+	// 2. Live inference (/v1/messages) does not follow 302 redirects or leak X-Api-Key.
+	_, keySecret, err := svc.AddKey(t.Context(), "redir-test", []string{"*"}, nil)
+	require.NoError(t, err)
+
+	mux := http.NewServeMux()
+	modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
+		modelgateway.Config{}).Register(mux)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages",
+		jsonReader(t, map[string]any{
+			"model":      "redir-anth/claude-sonnet-4-5",
+			"max_tokens": 8,
+			"messages":   []map[string]string{{"role": "user", "content": "hi"}},
+		}))
+	req.Header.Set("X-Api-Key", keySecret)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusFound, rec.Code)
+	assert.Zero(t, victimHits.Load(), "live inference must not follow redirects")
+
+	// 3. Live inference blocks loopback/private compatible providers when private providers are not allowed.
+	strictSvc := newSvc(false)
+	strictMux := http.NewServeMux()
+	modelgateway.NewServer(strictSvc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
+		modelgateway.Config{}).Register(strictMux)
+
+	strictReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions",
+		jsonReader(t, map[string]any{
+			"model":    "local-oa/gpt-5",
+			"messages": []map[string]string{{"role": "user", "content": "hi"}},
+		}))
+	strictReq.Header.Set("Authorization", "Bearer "+keySecret)
+	strictReq.Header.Set("Content-Type", "application/json")
+	strictRec := httptest.NewRecorder()
+	strictMux.ServeHTTP(strictRec, strictReq)
+
+	assert.Equal(t, http.StatusBadGateway, strictRec.Code)
+	assert.Zero(t, victimHits.Load(), "strict live inference must block loopback compatible providers")
 }
 
 func jsonReader(t *testing.T, v any) io.Reader {

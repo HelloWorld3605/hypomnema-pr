@@ -139,7 +139,9 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 		call.session = claudeSession(key.ID)
 	}
 
-	record := Usage{KeyID: key.ID, Model: model.Name, Stream: call.req.Stream, started: started}
+	record := Usage{
+		KeyID: key.ID, Model: model.Name, Stream: call.req.Stream, started: started, trackTPM: key.hasTPMLimit(),
+	}
 	serving, served := withServed(withKey(r, key))
 	s.passMessages(w, serving, call, model, &record)
 	served.fill(&record)

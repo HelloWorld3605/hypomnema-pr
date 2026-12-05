@@ -85,7 +85,8 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc, tune ...func(*modelgat
 				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
 			}, nil
 		},
-		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).WithKeyVault(testKeyVault(t, db))
+		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).
+		WithKeyVault(testKeyVault(t, db)).WithAllowPrivateProviders(true)
 
 	_, err = svc.ApplyModel(ctx, "name: backup\ntargets: [{provider: p1, model: up-1}]\n")
 	require.NoError(t, err)

@@ -29,7 +29,7 @@ import (
 // provider with the key from the vault, and the owner sees the request in the
 // gateway's usage.
 func TestTheControlPlaneServesAChatRequestWithAKeyFromTheVault(t *testing.T) {
-	t.Parallel()
+	t.Setenv("HYPOMNEMA_ALLOW_PRIVATE_PROVIDERS", "1")
 
 	var authorization atomic.Value
 
