@@ -15479,7 +15479,7 @@ export type GetRoleRoutingChainsError = GetRoleRoutingChainsErrors[keyof GetRole
 
 export type GetRoleRoutingChainsResponses = {
   /**
-   * Stored chains for implementer, architect, explorer and reviewer (empty when none is stored).
+   * Effective chains for implementer, architect, explorer and reviewer.
    */
   200: RoleRoutingChains;
 };

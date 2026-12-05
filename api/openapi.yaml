@@ -5109,15 +5109,15 @@ paths:
   /role-routing/chains:
     get:
       operationId: GetRoleRoutingChains
-      summary: The stored worker role chains by Task kind, with each entry's live provider state
+      summary: The effective worker role chains by Task kind, with each entry's live provider state
       description: >-
-        Decoded from the role routing stored in the control plane's database (never falling back to the built-in
-        default YAML; returns an empty roles list before `roles routing-apply` has stored one), enriched with each
-        entry's full model display name when known and whether its provider has a usable account right now
+        Decoded from the control plane's effective role routing (the same source `GET /role-routing` and the router
+        read: the mapping stored in the database once applied, or the shipped default before the first save), enriched
+        with each entry's full model display name when known and whether its provider has a usable account right now
         (issue #2021).
       responses:
         "200":
-          description: Stored chains for implementer, architect, explorer and reviewer (empty when none is stored).
+          description: Effective chains for implementer, architect, explorer and reviewer.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RoleRoutingChains" }

@@ -68,14 +68,11 @@ func (s *Store) RoleRouting(ctx context.Context) (string, error) {
 	return routingSource(ctx, s.read())
 }
 
-// RoleRoutingChains returns the role routing stored in the database, decoded with the same strict decoder
-// and types that ApplyRoleRouting and RoleChainTx use, ordered by Roles and TaskKinds. When no mapping has
-// been stored yet, it returns an empty slice rather than falling back to the embedded DefaultRoleRouting.
+// RoleRoutingChains returns the effective role routing from the same routingSource that RoleRouting and RoleChainTx
+// read (the stored row in role_routing when applied, otherwise the shipped DefaultRoleRouting), decoded with the same
+// strict decoder and types as ApplyRoleRouting and ordered by Roles and TaskKinds.
 func (s *Store) RoleRoutingChains(ctx context.Context) ([]RoleChains, error) {
-	source, err := s.read().GetRoleRouting(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return []RoleChains{}, nil
-	}
+	source, err := routingSource(ctx, s.read())
 	if err != nil {
 		return nil, err
 	}

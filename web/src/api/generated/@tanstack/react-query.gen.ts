@@ -5223,9 +5223,9 @@ export const putRoleRoutingMutation = (options?: Partial<Options<PutRoleRoutingD
 export const getRoleRoutingChainsQueryKey = (options?: Options<GetRoleRoutingChainsData>) => createQueryKey('getRoleRoutingChains', options);
 
 /**
- * The stored worker role chains by Task kind, with each entry's live provider state
+ * The effective worker role chains by Task kind, with each entry's live provider state
  *
- * Decoded from the role routing stored in the control plane's database (never falling back to the built-in default YAML; returns an empty roles list before `roles routing-apply` has stored one), enriched with each entry's full model display name when known and whether its provider has a usable account right now (issue #2021).
+ * Decoded from the control plane's effective role routing (the same source `GET /role-routing` and the router read: the mapping stored in the database once applied, or the shipped default before the first save), enriched with each entry's full model display name when known and whether its provider has a usable account right now (issue #2021).
  */
 export const getRoleRoutingChainsOptions = (options?: Options<GetRoleRoutingChainsData>) => queryOptions<GetRoleRoutingChainsResponse, GetRoleRoutingChainsError, GetRoleRoutingChainsResponse, ReturnType<typeof getRoleRoutingChainsQueryKey>>({
   queryFn: async ({ queryKey, signal }) => {

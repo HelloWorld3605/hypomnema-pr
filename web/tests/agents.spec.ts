@@ -1014,6 +1014,145 @@ for (const theme of ["light", "dark"] as const) {
       true,
     )
 
+    // Fresh-DB default chain (before any routing-apply save): matches shipped role_routing.yaml on all four roles.
+    const opusFirst = [
+      {
+        runtime: "claude",
+        provider: "claude-subscription",
+        provider_kind: "claude_subscription",
+        model: "claude-opus-5-5",
+        state: "no_account",
+      },
+      {
+        runtime: "codex",
+        provider: "codex-subscription",
+        provider_kind: "codex_subscription",
+        model: "gpt-6.2-sol",
+        state: "no_account",
+      },
+    ]
+    const flashTrial = [
+      {
+        runtime: "claude",
+        provider: "claude-subscription",
+        provider_kind: "claude_subscription",
+        model: "claude-sonnet-5-5",
+        state: "no_account",
+      },
+      {
+        runtime: "omp",
+        provider: "opencode-go",
+        provider_kind: "opencode_go",
+        model: "deepseek-v4.1-flash",
+        display_name: "DeepSeek V4.1 Flash 1017",
+        state: "no_account",
+      },
+      {
+        runtime: "omp",
+        provider: "opencode-go",
+        provider_kind: "opencode_go",
+        model: "glm-5.3-flash",
+        display_name: "GLM-5.3-Flash",
+        state: "no_account",
+      },
+    ]
+    const defaultRoleRoutingChains = [
+      {
+        role: "implementer",
+        chains: [
+          { kind: "broad", effort: "high", entries: opusFirst },
+          { kind: "narrow", effort: "medium", entries: [opusFirst[1], opusFirst[0]] },
+          { kind: "quick", effort: "low", entries: flashTrial },
+        ],
+      },
+      {
+        role: "architect",
+        chains: [
+          { kind: "broad", effort: "high", entries: opusFirst },
+          { kind: "narrow", effort: "high", entries: opusFirst },
+          { kind: "quick", effort: "high", entries: opusFirst },
+        ],
+      },
+      {
+        role: "explorer",
+        chains: [
+          { kind: "broad", effort: "high", entries: flashTrial },
+          { kind: "narrow", effort: "medium", entries: flashTrial },
+          { kind: "quick", effort: "low", entries: flashTrial },
+        ],
+      },
+      {
+        role: "reviewer",
+        chains: (["broad", "narrow", "quick"] as const).map((kind) => ({
+          kind,
+          effort: "high",
+          entries: [
+            opusFirst[1],
+            opusFirst[0],
+            flashTrial[1],
+            {
+              runtime: "omp",
+              provider: "opencode-go",
+              provider_kind: "opencode_go",
+              model: "hy4-flash-free",
+              display_name: "Hy4 flash Free",
+              state: "no_account",
+            },
+          ],
+        })),
+      },
+    ]
+    const defaultRoleProfiles = [
+      implProfile,
+      profile("architect", {
+        description:
+          "Reads reference implementations and this repository, then proposes one architecture without changing files.",
+        runtime: "",
+        model: undefined,
+        provider: undefined,
+        available: undefined,
+        source: "name: architect\ndescription: Proposes one architecture without changing files.\n",
+      }),
+      profile("explorer", {
+        description:
+          "Answers a standalone question with evidence when the relevant files or cause are not yet known.",
+        runtime: "",
+        model: undefined,
+        provider: undefined,
+        available: undefined,
+        source: "name: explorer\ndescription: Answers a standalone question.\n",
+      }),
+      profile("reviewer", {
+        description:
+          "Independently reviews a plan or a pull request against its contract, without making changes.",
+        runtime: "",
+        model: undefined,
+        provider: undefined,
+        available: undefined,
+        source: "name: reviewer\ndescription: Reviews a plan or a pull request.\n",
+      }),
+    ]
+    await page.unroute("**/api/v1/role-routing/chains")
+    await page.route("**/api/v1/profiles", (route) =>
+      route.fulfill({ json: { data: defaultRoleProfiles } }),
+    )
+    await page.route("**/api/v1/role-routing/chains", (route) =>
+      route.fulfill({ json: { roles: defaultRoleRoutingChains } }),
+    )
+    await page.goto("/settings/agents")
+    const freshImpl = page.getByRole("article", { name: "implementer" })
+    await expect(freshImpl.getByRole("region", { name: "Quick chain" })).toContainText(
+      "DeepSeek V4.1 Flash 1017",
+    )
+    await expect(freshImpl.getByRole("region", { name: "Quick chain" })).toContainText(
+      "GLM-5.3-Flash",
+    )
+    await expect(page.getByRole("article", { name: "architect" })).toContainText("Claude Opus 5.5")
+    await shot(page, `agents-2021-default-chain-${theme}`)
+    expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+      true,
+    )
+
     // New agent form when choosing a role name and "By Task kind".
     await page.unroute("**/api/v1/role-routing/chains")
     await page.route("**/api/v1/role-routing/chains", (route) =>
