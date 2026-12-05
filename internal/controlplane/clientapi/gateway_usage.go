@@ -23,6 +23,9 @@ type GatewayUsage interface {
 	UsageRequests(
 		ctx context.Context, period string, filter modelgateway.UsageRequestsFilter, limit, offset int,
 	) ([]modelgateway.Usage, bool, error)
+	UsageByTask(
+		ctx context.Context, period string, filter modelgateway.UsageByTaskFilter, limit, offset int,
+	) ([]modelgateway.TaskUsage, bool, error)
 }
 
 // WithGatewayUsage lets the owner read the gateway's usage.
@@ -153,6 +156,113 @@ func (s *Server) ListGatewayRequests(ctx context.Context, req openapi.ListGatewa
 
 		if u.PricedModel != "" {
 			item.PricedModel = &u.PricedModel
+		}
+
+		out.Data = append(out.Data, item)
+	}
+
+	return out, nil
+}
+
+// ListGatewayUsageTasks answers a page of a period's usage aggregated per Dispatch or Bot chat (issue #2168).
+func (s *Server) ListGatewayUsageTasks(ctx context.Context, req openapi.ListGatewayUsageTasksRequestObject,
+) (openapi.ListGatewayUsageTasksResponseObject, error) {
+	if s.gatewayUsage == nil {
+		return nil, fmt.Errorf("%w: this control plane runs no model gateway", orchestration.ErrUnavailable)
+	}
+
+	filter := modelgateway.UsageByTaskFilter{
+		Model:     val(req.Params.Model),
+		AccountID: val(req.Params.AccountId),
+	}
+
+	rows, more, err := s.gatewayUsage.UsageByTask(
+		ctx, string(req.Params.Period), filter, val(req.Params.Limit), val(req.Params.Offset),
+	)
+	if err != nil {
+		return nil, gatewayKeyError(err)
+	}
+
+	accounts := s.accountNames(ctx)
+	removedBots := map[string]string{}
+
+	for _, r := range rows {
+		if r.Kind == modelgateway.TaskUsageChat && r.BotName == "" && r.BotID != "" {
+			if list, err := s.svc.ListRemovedBots(ctx); err == nil {
+				for _, b := range list {
+					removedBots[b.ID] = b.Name + " (removed)"
+				}
+			}
+
+			break
+		}
+	}
+
+	out := openapi.ListGatewayUsageTasks200JSONResponse{
+		Data:    make([]openapi.GatewayTaskUsage, 0, len(rows)),
+		HasMore: more,
+	}
+
+	for _, r := range rows {
+		item := openapi.GatewayTaskUsage{
+			Id:               r.ID,
+			Kind:             openapi.GatewayTaskUsageKind(r.Kind),
+			Model:            r.Model,
+			ModelCount:       r.ModelCount,
+			Provider:         r.Provider,
+			AccountCount:     r.AccountCount,
+			StartedAt:        r.StartedAt,
+			LastActiveAt:     r.LastActiveAt,
+			DurationMs:       r.Duration.Milliseconds(),
+			Requests:         r.Requests,
+			GatewayRequests:  r.GatewayRequests,
+			WorkerTurns:      r.WorkerTurns,
+			Failed:           r.Failed,
+			PromptTokens:     r.PromptTokens,
+			CachedTokens:     r.CachedTokens,
+			CacheWriteTokens: r.CacheWriteTokens,
+			CompletionTokens: r.CompletionTokens,
+			ReasoningTokens:  r.ReasoningTokens,
+			CostMicros:       r.CostMicros,
+			Unpriced:         r.Unpriced,
+			Running:          r.Running,
+		}
+
+		if r.Runtime != "" {
+			item.Runtime = &r.Runtime
+		}
+
+		if r.Kind == modelgateway.TaskUsageDispatch {
+			if r.TaskID != "" {
+				item.TaskId = &r.TaskID
+			}
+
+			title := cmp.Or(r.TaskTitle, "A removed Task")
+			item.TaskTitle = &title
+
+			if r.Repository != "" {
+				item.Repository = &r.Repository
+			}
+		} else {
+			if r.ChatID != "" {
+				item.ChatId = &r.ChatID
+			}
+
+			title := cmp.Or(r.ChatTitle, "A removed chat")
+			item.ChatTitle = &title
+
+			botName := cmp.Or(r.BotName, removedBots[r.BotID], "A removed Bot")
+			item.BotName = &botName
+		}
+
+		if r.AccountID != "" {
+			item.AccountId = &r.AccountID
+			if a, ok := accounts[r.AccountID]; ok {
+				item.AccountLabel = &a.label
+				if a.runtime != "" {
+					item.AccountRuntime = &a.runtime
+				}
+			}
 		}
 
 		out.Data = append(out.Data, item)

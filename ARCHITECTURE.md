@@ -5446,7 +5446,13 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   owner's. The page shows the totals, the tokens as stacked bars (other input, input from cache, output), a table by
   model, key or account, and the requests, a row opening a sheet with its fields and the provider's message.
   The cache share uses only measured requests in the totals and each group; estimated requests and their input
-  tokens are shown separately but stay in the request, token and cost totals (issue #885).
+  tokens are shown separately but stay in the request, token and cost totals (issue #885). Beside the request list, a
+  "By Task" tab reads `GET /gateway/usage/tasks?period=24h|7d|30d&model=&account_id=&offset=&limit=` (owner-only,
+  newest last-active first, 50 a page with `has_more`, issue #2168, after Orca's recent sessions): one row per Dispatch
+  (with Task title and link, Run repository, runtime, most frequent model, account, started/last active, duration,
+  requests or worker turns, tokens, cost, and a running badge while the Dispatch is active) or Bot chat (with Bot name
+  and chat title link, never bare IDs), aggregating both `gateway` and `worker` sources over the retained 31-day
+  window (with `UsageByKey`'s legacy key-name fallback) and collapsing to cards on phone.
   Its Performance table (issue [#856](https://github.com/kl3inIT/hypomnema/issues/856), after new-api's
   `perf_metrics`, 9router-go's usage by provider and OmniRoute's speed ranking) compares the text models (not
   `web/`, `audio/`, `image/`) by provider and the model it served (`by_provider`) and by subscription account

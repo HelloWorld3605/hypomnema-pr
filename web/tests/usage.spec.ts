@@ -486,6 +486,107 @@ async function fakeServer(page: Page, empty = false, workers = true) {
             : body,
         )
       }
+      case "GET /gateway/usage/tasks": {
+        const model = url.searchParams.get("model") ?? ""
+        const accountId = url.searchParams.get("account_id") ?? ""
+        asked.push(`tasks ${model || "all"} ${accountId || "all"}`)
+        const all = [
+          {
+            id: "dispatch:dsp_demo_1",
+            kind: "dispatch",
+            task_id: "tsk_demo_1",
+            task_title: "Add exponential backoff to charge retries",
+            repository: "acme/payments",
+            runtime: "claude",
+            model: "claude-opus-5-5",
+            model_count: 2,
+            provider: "claude-subscription",
+            account_id: "acc_demo_1",
+            account_label: "work@example.com",
+            account_runtime: "claude",
+            account_count: 1,
+            started_at: iso(now - 38 * 60_000),
+            last_active_at: iso(now - 2 * 60_000),
+            duration_ms: 36 * 60_000,
+            requests: 42,
+            gateway_requests: 42,
+            worker_turns: 0,
+            failed: 1,
+            prompt_tokens: 1_240_000,
+            cached_tokens: 980_000,
+            cache_write_tokens: 84_000,
+            completion_tokens: 38_400,
+            reasoning_tokens: 12_200,
+            cost_micros: 1_840_000,
+            unpriced: 0,
+            running: true,
+          },
+          {
+            id: "dispatch:dsp_demo_2",
+            kind: "dispatch",
+            task_id: "tsk_demo_2",
+            task_title: "Verify webhook HMAC header before JSON decode",
+            repository: "acme/checkout",
+            runtime: "agy",
+            model: "antigravity/gemini-4-neon",
+            model_count: 1,
+            provider: "antigravity",
+            account_id: "acc_demo_2",
+            account_label: "neon@example.com",
+            account_runtime: "agy",
+            account_count: 1,
+            started_at: iso(now - 54 * 60_000),
+            last_active_at: iso(now - 14 * 60_000),
+            duration_ms: 40 * 60_000,
+            requests: 2,
+            gateway_requests: 0,
+            worker_turns: 2,
+            failed: 0,
+            prompt_tokens: 680_000,
+            cached_tokens: 510_000,
+            cache_write_tokens: 42_000,
+            completion_tokens: 24_100,
+            reasoning_tokens: 9_600,
+            cost_micros: 720_000,
+            unpriced: 0,
+            running: false,
+          },
+          {
+            id: "chat:cht_demo_1",
+            kind: "chat",
+            chat_id: "cht_demo_1",
+            chat_title: "Release readiness checklist",
+            bot_name: "Ops Assistant",
+            runtime: "pi",
+            model: "claude-sonnet-5-5",
+            model_count: 1,
+            provider: "claude-subscription",
+            account_id: "acc_demo_1",
+            account_label: "work@example.com",
+            account_runtime: "claude",
+            account_count: 1,
+            started_at: iso(now - 95 * 60_000),
+            last_active_at: iso(now - 25 * 60_000),
+            duration_ms: 70 * 60_000,
+            requests: 9,
+            gateway_requests: 9,
+            worker_turns: 0,
+            failed: 0,
+            prompt_tokens: 185_000,
+            cached_tokens: 120_000,
+            cache_write_tokens: 18_000,
+            completion_tokens: 11_200,
+            reasoning_tokens: 1_800,
+            cost_micros: 310_000,
+            unpriced: 0,
+            running: false,
+          },
+        ]
+        const data = all.filter(
+          (row) => (!model || row.model === model) && (!accountId || row.account_id === accountId),
+        )
+        return json({ data, has_more: false })
+      }
       case "GET /gateway/usage/requests": {
         const failed =
           url.searchParams.get("failed") === "true" || url.searchParams.get("status") === "failed"
@@ -820,6 +921,45 @@ test("with no worker turn the source filter says none matches", async ({ page })
   await expect(empty).toBeVisible()
   await empty.scrollIntoViewIfNeeded()
   await shot(page, "usage-source-empty")
+})
+
+// Scenario (issue #2168): the owner switches to the By Task view next to Requests to compare Dispatches (both
+// gateway requests and native agy worker turns) and Bot chats side by side, on desktop and phone.
+test("the owner compares Tasks and chats in the By Task view", async ({ page, isMobile }) => {
+  const asked = await fakeServer(page)
+  await page.goto("/settings/usage")
+
+  const tab = page.getByRole("tab", { name: "By Task" })
+  await tab.scrollIntoViewIfNeeded()
+  await tab.click()
+
+  if (isMobile) {
+    const cards = page.getByLabel("Usage by Task cards")
+    await expect(cards).toContainText("Add exponential backoff to charge retries")
+    await expect(cards).toContainText("Running")
+    await expect(cards).toContainText("2 turns")
+    await expect(cards).toContainText("Ops Assistant")
+    await expect(cards).toContainText("Release readiness checklist")
+    await expect(cards).not.toContainText("dsp_demo_1")
+    await expect(cards).not.toContainText("tsk_demo_1")
+    await expect(cards).not.toContainText("cht_demo_1")
+    await cards.scrollIntoViewIfNeeded()
+  } else {
+    const table = page.getByRole("table", { name: "Usage by Task" })
+    await expect(table).toContainText("Add exponential backoff to charge retries")
+    await expect(table).toContainText("Running")
+    await expect(table).toContainText("2 turns")
+    await expect(table).toContainText("Ops Assistant")
+    await expect(table).toContainText("Release readiness checklist")
+    await expect(table).not.toContainText("dsp_demo_1")
+    await expect(table).not.toContainText("tsk_demo_1")
+    await expect(table).not.toContainText("cht_demo_1")
+    await table.scrollIntoViewIfNeeded()
+  }
+
+  expect(asked).toContain("tasks all all")
+  expect(await fits(page)).toBe(true)
+  await shot(page, "usage-by-task")
 })
 
 // With nothing served, the page says what will show.
