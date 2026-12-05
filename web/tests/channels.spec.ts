@@ -583,6 +583,13 @@ async function fakeWhatsApp(page: Page) {
   return { calls, scan: () => scanned() }
 }
 
+// quietToasts waits until the toasts a change shows are gone. They cover the page's foot, on a phone the row, and
+// stay while the pointer rests on them: the pointer goes to the WhatsApp section's heading first.
+async function quietToasts(page: Page) {
+  await page.getByRole("heading", { name: "WhatsApp" }).click()
+  await expect(page.locator('[data-slot="toast"]')).toHaveCount(0, { timeout: 15_000 })
+}
+
 // Scenario (issue #2153): the owner links a WhatsApp number of the bot's own. He names the channel, gives his own
 // number, and is shown a QR code to scan with the bot's phone; once it is scanned, the channel is listed, off, its
 // group off and set to answer only a mention or a reply. He switches the group on, then sets it to answer every
@@ -597,8 +604,11 @@ test("the owner links the bot's WhatsApp number and switches its group on", asyn
   await empty.getByRole("button", { name: "Link a number" }).click()
 
   const dialog = page.getByRole("dialog", { name: "Link a WhatsApp number" })
-  await dialog.getByLabel("Name").fill("main")
+  await dialog.getByLabel("Name").fill("support")
   await dialog.getByLabel("Your own WhatsApp number").fill("+1 555 010 0001")
+  await shot(page, "channels-whatsapp-form")
+
+  await dialog.getByLabel("Name").fill("main")
   await dialog.getByRole("button", { name: "Show the code" }).click()
   await expect(dialog.getByRole("alert")).toContainText("A channel has this name already")
 
@@ -621,19 +631,23 @@ test("the owner links the bot's WhatsApp number and switches its group on", asyn
   const desk = card.getByLabel("Group Support desk")
   await expect(desk.getByRole("switch", { name: "Answers here" })).not.toBeChecked()
   await expect(desk.getByRole("switch", { name: "Always answer" })).toBeDisabled()
+  await quietToasts(page)
+  await desk.scrollIntoViewIfNeeded()
+  await shot(page, "channels-whatsapp-group-off")
 
   await desk.getByRole("switch", { name: "Answers here" }).click()
   await expect(desk.getByRole("switch", { name: "Answers here" })).toBeChecked()
   await expect(desk).toContainText("A mention or a reply")
+  await quietToasts(page)
+  await desk.scrollIntoViewIfNeeded()
+  await shot(page, "channels-whatsapp-group-mention")
 
   await desk.getByRole("switch", { name: "Always answer" }).click()
   await expect(desk.getByRole("switch", { name: "Always answer" })).toBeChecked()
   await expect(desk).toContainText("Every message")
   expect(await fits(page)).toBe(true)
-  // The toasts saying so cover the page's foot, on a phone the row, and stay while the pointer rests on them:
-  // the pointer goes to the section's heading, and the picture is taken once they are gone.
-  await page.getByRole("heading", { name: "WhatsApp" }).click()
-  await expect(page.locator('[data-slot="toast"]')).toHaveCount(0, { timeout: 15_000 })
+  await quietToasts(page)
+  await desk.scrollIntoViewIfNeeded()
   await shot(page, "channels-whatsapp-group")
 
   expect(wa.calls).toEqual([
