@@ -16,12 +16,13 @@ func (p *placement) roleCoolingUntil(r resolved) int64 {
 	if r.gateway {
 		return p.gatewayCoolingUntil(r)
 	}
+	accounts, _ := accountsOf(r.runtime)
 	var earliest int64
 	for _, account := range p.accounts {
-		if account.Runtime != r.runtime || AccountStatus(account.Status) != AccountActive || !runsOnNode(account) {
+		if !workerAccount(r.runtime, account) {
 			continue
 		}
-		until := p.cooling[[2]string{r.runtime, account.ID}]
+		until := p.cooling[[2]string{accounts, account.ID}]
 		if until == 0 {
 			return 0
 		}
