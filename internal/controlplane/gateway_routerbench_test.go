@@ -2,13 +2,18 @@ package controlplane
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,9 +21,11 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/routerbench"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 func TestGatewayRouterBenchCLI(t *testing.T) {
@@ -323,4 +330,162 @@ func TestGatewayRouterBenchPrivacyThroughRealGatewayAndKeyScope(t *testing.T) {
 		`SELECT error FROM gateway_usage WHERE key_id = ? LIMIT 1`, ownerKey.ID).Scan(&ownerErrText)
 	require.NoError(t, err)
 	assert.Contains(t, ownerErrText, marker, "non-benchmark owner keys must keep existing error recording")
+}
+
+type benchCodexVendor struct {
+	subscription.Vendor
+}
+
+func (v *benchCodexVendor) Runtime() string { return "codex" }
+
+func (v *benchCodexVendor) Models(context.Context, subscription.Token) ([]subscription.ServedModel, error) {
+	modelName := strings.TrimPrefix(routerbench.DefaultJudgeModel, "codex-subscription/")
+	return []subscription.ServedModel{{Name: modelName, Remaining: -1}}, nil
+}
+
+// TestRouterBenchCodexCooldownPrivacy verifies through the real Codex handler and SQLite that when a
+// benchmark key hits a Codex 429 usage_limit_reached echoing a marker, the cooldown code and duration are
+// still recorded while the marker never appears in any SQLite table or gateway log after revoke.
+func TestRouterBenchCodexCooldownPrivacy(t *testing.T) {
+	t.Parallel()
+
+	const marker = "CODEX-COOLDOWN-PRIVACY-MARKER-99421"
+
+	ctx := t.Context()
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	clock := platform.SystemClock{}
+	var nextID atomic.Int64
+	newID := func(prefix string) string { return fmt.Sprintf("%s_%03d", prefix, nextID.Add(1)) }
+
+	var gwLogs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&gwLogs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	orch := orchestration.New(db, clock, newID)
+	keyring, err := vault.ParseKeyring(keygen(t, "test"), "test")
+	require.NoError(t, err)
+	secrets := vault.New(db, clock, newID, keyring, nil)
+
+	// Register a Codex subscription account in SQLite.
+	account, err := orch.SaveAccountLogin(ctx,
+		orchestration.AccountLogin{Runtime: "codex", ExternalID: "bench-codex", Label: "bench-codex"},
+		func(string) string { return vault.Ref("bench-codex") })
+	require.NoError(t, err)
+	_, err = secrets.Create(ctx, vault.NewSecret{
+		Name: "bench-codex",
+		Kind: vault.KindOAuthTokenSet,
+		Payload: vault.Payload{
+			vault.KeyAccessToken:  "codex-access-token",
+			vault.KeyRefreshToken: "codex-refresh-token",
+		},
+	})
+	require.NoError(t, err)
+
+	fakeCodex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":{"type":"usage_limit_reached","message":"Quota reached for prompt: `+marker+`","resets_in_seconds":1800}}`)
+	}))
+	t.Cleanup(fakeCodex.Close)
+
+	subs := subscription.New(orch, secrets, clock, logger, &benchCodexVendor{})
+	gw := modelgateway.New(db, clock, newID, gatewayProviders(orch),
+		func(context.Context, string) (string, error) { return "", nil })
+
+	mux := http.NewServeMux()
+	modelgateway.NewServer(gw, logger, modelgateway.Config{
+		Subscriptions: gatewayAccounts{subs: subs},
+		CodexBaseURL:  fakeCodex.URL,
+	}).Register(mux)
+	gwSrv := httptest.NewServer(mux)
+	t.Cleanup(gwSrv.Close)
+
+	benchKey, benchSecret, err := gw.AddBenchmarkKey(ctx, "router-bench-codex",
+		[]string{routerbench.DefaultJudgeModel}, nil)
+	require.NoError(t, err)
+
+	before := clock.Now()
+	reqBody := `{"model":"` + routerbench.DefaultJudgeModel + `","messages":[{"role":"user","content":"judge ` + marker + `"}]}`
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gwSrv.URL+"/v1/chat/completions",
+		strings.NewReader(reqBody))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+benchSecret)
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+
+	require.NoError(t, gw.RevokeKey(ctx, benchKey.ID))
+
+	// Cooldown code and duration must still be recorded in account_cooldowns, without upstream text.
+	var untilMs int64
+	var coolCode, coolReason string
+	err = db.QueryRowContext(ctx,
+		`SELECT until, code, reason FROM account_cooldowns WHERE runtime = 'codex' AND account_ref = ?`,
+		account.ID).Scan(&untilMs, &coolCode, &coolReason)
+	require.NoError(t, err)
+	assert.Equal(t, string(modelgateway.CoolingUsageLimit), coolCode)
+	assert.GreaterOrEqual(t, untilMs, before.Add(1700*time.Second).UnixMilli(),
+		"cooldown duration from resets_in_seconds must still be recorded")
+	assert.NotContains(t, coolReason, marker, "account_cooldowns.reason must not persist upstream text for benchmark keys")
+	assert.Empty(t, coolReason)
+
+	// Every table in SQLite must be free of the marker after revoke.
+	assertNoMarkerInSQLite(t, db, marker)
+	assert.NotContains(t, gwLogs.String(), marker, "gateway logs must not contain marker")
+}
+
+func assertNoMarkerInSQLite(t *testing.T, db *sql.DB, marker string) {
+	t.Helper()
+
+	ctx := t.Context()
+	tableRows, err := db.QueryContext(ctx,
+		`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
+	require.NoError(t, err)
+	defer func() { _ = tableRows.Close() }()
+
+	var tables []string
+	for tableRows.Next() {
+		var name string
+		require.NoError(t, tableRows.Scan(&name))
+		tables = append(tables, name)
+	}
+	require.NoError(t, tableRows.Err())
+	require.NotEmpty(t, tables)
+
+	for _, table := range tables {
+		rows, qerr := db.QueryContext(ctx, `SELECT * FROM "`+strings.ReplaceAll(table, `"`, `""`)+`"`)
+		require.NoError(t, qerr)
+		cols, cerr := rows.Columns()
+		require.NoError(t, cerr)
+
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+
+		for rows.Next() {
+			require.NoError(t, rows.Scan(ptrs...))
+			for i, v := range vals {
+				var s string
+				switch x := v.(type) {
+				case string:
+					s = x
+				case []byte:
+					s = string(x)
+				default:
+					continue
+				}
+				assert.NotContains(t, s, marker, "SQLite table %s column %s leaked marker", table, cols[i])
+			}
+		}
+		require.NoError(t, rows.Err())
+		_ = rows.Close()
+	}
 }

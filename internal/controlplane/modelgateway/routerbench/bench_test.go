@@ -832,3 +832,27 @@ func TestPercentileNearestRank(t *testing.T) {
 	assert.Less(t, rep.DecisionP50MS, 50.0,
 		"nearest-rank p50 of [fast, 100ms] must pick the fast latency, not the slow one")
 }
+
+// TestFormatReportShowsScoredDenominator verifies that when some easy turns fail judging, the human
+// summary prints the actual scored denominator instead of claiming "% of evaluated".
+func TestFormatReportShowsScoredDenominator(t *testing.T) {
+	t.Parallel()
+
+	rep := routerbench.Report{
+		TurnsSelected:     2,
+		TurnsEvaluated:    2,
+		Seed:              1,
+		DecisionEasy:      2,
+		CheapAnswered:     2,
+		Judged:            1,
+		JudgeErrors:       1,
+		VerdictClearly:    1,
+		ClearlyWorseShare: 1.0,
+		RoutedShare:       1.0,
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, routerbench.FormatReport(&buf, rep))
+	assert.Contains(t, buf.String(), "100.0% of 1 scored")
+	assert.NotContains(t, buf.String(), "100.0% of evaluated")
+}
