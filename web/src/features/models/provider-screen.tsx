@@ -63,12 +63,15 @@ import { Meter } from "@/components/meter"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
 import { SettingsPage, SettingsSection } from "@/components/settings-page"
+import { usePrivacyMask } from "@/hooks/use-privacy"
+import { formatAccountLabel } from "@/lib/privacy"
 import { said } from "@/lib/said"
 import { since } from "@/lib/time"
 
 import { AccountSignInDialog, type SignInRuntime } from "./account-sign-in"
 import { DiscoverModelsDialog } from "./discover-models-dialog"
 import { EditApiProviderDialog } from "./edit-api-provider"
+import { PrivacyToggle } from "./privacy-toggle"
 import {
   accountRefused,
   accountState,
@@ -238,6 +241,7 @@ function SubscriptionDetail({
       description={subscription.account}
       actions={
         <>
+          <PrivacyToggle />
           <AccountSignInDialog
             runtime={subscription.runtime as SignInRuntime}
             name={subscription.name}
@@ -529,9 +533,12 @@ function AccountRow({
   last: boolean
   subscription: Subscription
 }) {
+  const { masked } = usePrivacyMask()
   const refresh = useRefreshAccounts()
   const subscription = owner.name
   const state = accountState(account)
+  const displayLabel = formatAccountLabel(account.label, masked)
+  const displayEmail = account.email ? formatAccountLabel(account.email, masked) : undefined
 
   const move = useMutation({
     mutationFn: (direction: "up" | "down") =>
@@ -585,11 +592,11 @@ function AccountRow({
         </span>
         <ItemContent>
           <ItemTitle>
-            {account.label}
-            {account.email && account.email !== account.label && (
+            {displayLabel}
+            {displayEmail && account.email !== account.label && (
               <span className="inline-flex items-center gap-1 font-normal text-muted-foreground">
                 <Mail className="size-3" aria-hidden />
-                {account.email}
+                {displayEmail}
               </span>
             )}
           </ItemTitle>
@@ -656,7 +663,7 @@ function AccountRow({
                     Remove
                   </Button>
                 }
-                title={`Remove ${account.label}${account.email ? ` (${account.email})` : ""}?`}
+                title={`Remove ${displayLabel}${displayEmail ? ` (${displayEmail})` : ""}?`}
                 consequence={`Its sign-in is deleted from Hypomnema. Work that runs under it now ends with an error; later work uses the next ${subscription} account.`}
                 action="Remove"
                 run={() => removeAccount({ path: { account_id: account.id } })}

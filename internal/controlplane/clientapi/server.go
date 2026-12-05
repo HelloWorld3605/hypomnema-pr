@@ -219,6 +219,10 @@ type GatewayModels interface {
 	Resolve(ctx context.Context, m modelgateway.Model) (modelgateway.Resolved, error)
 	// ResolveAll is Resolve of each model, in their order.
 	ResolveAll(ctx context.Context, models []modelgateway.Model) ([]modelgateway.Resolved, error)
+	ApplyModelSpec(
+		ctx context.Context, name string, targets []modelgateway.Target, a modelgateway.Attributes,
+	) (modelgateway.Model, error)
+	DeleteModel(ctx context.Context, name string) error
 	SetAttributes(ctx context.Context, name string, a modelgateway.Attributes) (modelgateway.Model, error)
 	// ServedName is the full name a subscription's vendor gives one of its models (Qoder, issue #1750).
 	ServedName(ctx context.Context, kind, upstream string) (string, bool)

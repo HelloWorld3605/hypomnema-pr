@@ -243,6 +243,16 @@ func (servedModels) ResolveAll(_ context.Context, models []modelgateway.Model) (
 
 func (servedModels) ServedName(context.Context, string, string) (string, bool) { return "", false }
 
+func (servedModels) ApplyModelSpec(
+	context.Context, string, []modelgateway.Target, modelgateway.Attributes,
+) (modelgateway.Model, error) {
+	return modelgateway.Model{}, modelgateway.ErrNotFound
+}
+
+func (servedModels) DeleteModel(context.Context, string) error {
+	return modelgateway.ErrNotFound
+}
+
 func (servedModels) SetAttributes(context.Context, string, modelgateway.Attributes) (modelgateway.Model, error) {
 	return modelgateway.Model{}, modelgateway.ErrNotFound
 }

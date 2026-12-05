@@ -1,4 +1,10 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { useState } from "react"
 
 import "@/api/client"
@@ -34,8 +40,10 @@ import {
   listProvidersQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import {
+  applyGatewayModel,
   applyProvider,
   bindAccountEgress,
+  deleteGatewayModel,
   deleteProvider,
   discoverProviderModels,
   getAccountLimits,
@@ -49,7 +57,9 @@ import {
   validateProvider,
 } from "@/api/generated/sdk.gen"
 import type {
+  Account,
   AccountLimits,
+  ApplyGatewayModelRequest,
   Audio,
   Decisions,
   Images,
@@ -178,6 +188,29 @@ export function useRefreshGatewayModels() {
   return () => queryClient.invalidateQueries({ queryKey: everyCall(listGatewayModelsQueryKey()) })
 }
 
+// useApplyGatewayModel creates or replaces a gateway-table model (alias / combo) and refreshes the gateway model list.
+export function useApplyGatewayModel() {
+  const refresh = useRefreshGatewayModels()
+
+  return useMutation({
+    mutationFn: async ({ model, body }: { model: string; body: ApplyGatewayModelRequest }) =>
+      (await applyGatewayModel({ path: { model }, body, throwOnError: true })).data,
+    onSuccess: refresh,
+  })
+}
+
+// useDeleteGatewayModel removes a gateway-table model and refreshes the gateway model list.
+export function useDeleteGatewayModel() {
+  const refresh = useRefreshGatewayModels()
+
+  return useMutation({
+    mutationFn: async (model: string) => {
+      await deleteGatewayModel({ path: { model }, throwOnError: true })
+    },
+    onSuccess: refresh,
+  })
+}
+
 export function useRefreshAccounts() {
   const queryClient = useQueryClient()
 
@@ -190,6 +223,18 @@ export function useAccountLimits(accountId: string, enabled: boolean) {
     ...getAccountLimitsOptions({ path: { account_id: accountId } }),
     enabled,
     refetchInterval: 60_000,
+  })
+}
+
+// useAllAccountLimits reads the limits of every signed-in subscription account for the cross-provider overview,
+// sharing the exact generated query keys with ProviderScreen.
+export function useAllAccountLimits(accounts: Account[]) {
+  return useQueries({
+    queries: accounts.map((account) => ({
+      ...getAccountLimitsOptions({ path: { account_id: account.id } }),
+      enabled: account.sign_in === "active",
+      refetchInterval: 60_000,
+    })),
   })
 }
 
