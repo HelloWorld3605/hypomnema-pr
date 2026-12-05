@@ -2,7 +2,6 @@ package orchestration
 
 import (
 	"database/sql"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,11 +15,9 @@ import (
 func openMigratedTB(tb testing.TB) *sql.DB {
 	tb.Helper()
 
-	ctx := tb.Context()
-	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: filepath.Join(tb.TempDir(), "plan", "test.db")})
+	db, err := sqlitetest.Open(tb.Context(), sqlite.Config{Path: sqlitetest.Migrated(tb, Migrate)})
 	require.NoError(tb, err)
 	tb.Cleanup(func() { _ = db.Close() })
-	require.NoError(tb, Migrate(ctx, db))
 
 	return db
 }

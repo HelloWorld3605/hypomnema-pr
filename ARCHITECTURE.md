@@ -28,7 +28,7 @@ flowchart TB
         D["daemon<br/>node/daemon"]
         W["workers under a shim: Claude Code,<br/>Codex, omp, opencode, agy (node/runner)"]
     end
-    PROV["subscription accounts: Codex, Claude, Antigravity;<br/>OpenAI-compatible providers"]
+    PROV["subscription accounts: Codex, Claude, Antigravity;<br/>OpenAI- and Anthropic-compatible providers"]
     EXT["Google, Lark, Superset, AWS"]
 
     OW -- "/api/v1" --> CAPI
@@ -52,7 +52,7 @@ flowchart TB
 | Binary | Commands | What it does today |
 |---|---|---|
 | `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `doctor`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci`, `secret` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; `doctor [--json]` (`internal/controlplane/doctor`, issue #511) inspects the running install read-only (control plane readiness, `control.sock`, disk, SQLite/vault, coordinator sync/sudoers, pinned tools, nodes/CLIs, connections, open alerts); the other commands are the owner's and the coordinators' (below) |
-| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
+| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit (Linux) or launchd LaunchAgent plist (macOS); `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
 
 Configuration comes from the environment: `HYPOMNEMA_HTTP_ADDR` (default `127.0.0.1:8080`),
 `HYPOMNEMA_DATABASE_PATH` (required, absolute), `HYPOMNEMA_LOG_LEVEL`, `HYPOMNEMA_LOG_FORMAT` (`json` or `text`),
@@ -435,8 +435,10 @@ sequenceDiagram
   Task's end or a merge, can still add a follow-up or a review Task. The pass is made once at startup and after
   each of the minute's pull-request passes (`pullrequests.go`); it runs the same transition as `runs finish`
   (`transitionRun`, one `run.finished` event), and a Run finished or canceled by hand is not touched. A pull
-  request that is not followed (no token) and that only a report's evidence names keeps its Run open for the
-  coordinator or the owner.
+  request that only a report's evidence names (no lookup row yet, such as a repository without a token or an ended
+  Task) is also recorded on `pull_request_lookups` (`seedReportPullRequests`, issue #2128), so the minute's pass
+  reads it, settles it if it merges or closes, or marks it unreadable after 12 tries instead of holding its Run
+  for ever.
 - A follow-up (issue #666, `orchestration/followups.go`, migration 00101) asks more of a succeeded Task, or of one
   blocked at a Gate (issue #714), of an open Run whose worker's Conversation is still open: the note is kept in `task_follow_ups` (every one, in order, with
   who asked: the owner or the coordinator, by the token), the failure count is reset, and the Task goes from
@@ -689,7 +691,8 @@ sequenceDiagram
 - A node updates itself (issue #69, after Nezha's agent, `cmd/agent/main.go`): the control plane names where
   the node's releases are at each hello (`HYPOMNEMA_NODE_RELEASE_URL`, the latest GitHub release by default), and
   its own version (issue #783, [research](docs/research/2026-11-17-node-update-interval.md), after Tailscale's
-  `ClientVersion` and Coder's version header). A node of a released version that systemd runs looks there 30 s
+  `ClientVersion` and Coder's version header). A node of a released version run by systemd (`INVOCATION_ID`) on Linux
+  or by launchd (`XPC_SERVICE_NAME=com.hypomnema.node`) on macOS (issue #2154) looks there 30 s
   after it starts, then at a random interval of one to two days (`update_every_minutes` in its configuration sets
   another), and at once after a hello whose control plane runs a newer release than the node: the control plane
   restarts when it updates itself, so its nodes say hello again and take the release within minutes. While the
@@ -697,11 +700,12 @@ sequenceDiagram
   for, as at each reconnect of a failing link, waits for that, and only a newer one looks at once. When the
   release is newer it
   downloads it, requires the SHA-256 its manifest names and the version the binary itself reports, as the install
-  script does, renames it over its own binary and ends with a failure, which makes systemd start the new one.
+  script does, renames it over its own binary and ends with a failure, which makes systemd or launchd start the new
+  one.
   It does not end while a terminal is open, nor while a start of its phone is asked or under way, which it looks at
   again after the download and waits for (issue #545); workers are kept across the restart by their shims. A node
-  built from a commit, a node not run by systemd, and one with `disable_auto_update` in its configuration keep
-  their version.
+  built from a commit, a node not run by systemd or launchd, and one with `disable_auto_update` in its configuration
+  keep their version.
 - A terminal on a node, from the web (issue #116, [research](docs/research/2026-11-10-web-terminal.md); after
   Coder's reconnecting PTY, read for behaviour and not copied since it is AGPL, and Nezha's IOStream):
   - The node keeps shells by session id (`internal/node/terminal`): the node user's own shell on a pseudo-terminal
@@ -4927,7 +4931,7 @@ flowchart LR
     K["key check: Bearer or x-api-key<br/>gateway_keys, the models it may use"]
     CHAT["chat routes: /v1/chat/completions,<br/>/v1/messages, /v1/responses, /v1/models"]
     MT["model table: a public name,<br/>its targets in order (gateway_models)"]
-    OC["openai_compatible providers<br/>key in the vault (vault:name)"]
+    OC["openai_compatible and anthropic_compatible providers<br/>key in the vault (vault:name)"]
     SUB["built-in providers: codex-, claude-,<br/>antigravity-subscription"]
     ACC["subscription accounts: a session's home account,<br/>ranked (rank.go), reserve last, cooldowns;<br/>next account on 401, 402, 403, 429, 502-504"]
     WS["web search chain: keyed providers in the owner's order,<br/>then the keyless ring, then Codex, Claude, Antigravity"]
@@ -4950,10 +4954,11 @@ flowchart LR
 ```
 
 The model gateway (`internal/controlplane/modelgateway`, issue #20,
-[decision](docs/decisions/2026-11-10-model-gateway.md)) serves chat to clients that speak OpenAI's API, from
-OpenAI-compatible providers the owner declares and from six built-in providers, the owner's Codex, Antigravity and
-Claude subscriptions, OpenCode Go, OpenCode Free and Qoder, searches the web and reads pages, makes images, and asks
-OpenRouter's decision models (below). Other provider formats and other capabilities do not exist yet.
+[decision](docs/decisions/2026-11-10-model-gateway.md)) serves chat on OpenAI's Chat Completions, Responses, and
+Anthropic's Messages APIs, from OpenAI-compatible and Anthropic-compatible providers the owner declares and from six
+built-in providers, the owner's Codex, Antigravity and Claude subscriptions, OpenCode Go, OpenCode Free and Qoder,
+searches the web and reads pages, makes images, transcribes and synthesizes audio, and asks OpenRouter's decision
+models (below).
 - Nodes are an egress pool for the gateway (issue #1825; from 9router-go's proxy pools, `internal/db/settings.go:112-124`,
   `internal/db/proxyPools.go:18-28`, `internal/handlers/chat/connections.go:117-230`,
   `internal/handlers/chat/proxy_cooldown.go`). One switch per provider (`gateway_egress_providers`), off by default:
@@ -4987,7 +4992,7 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   `/node/v1/agy?stream=`, reads one `AgyRequest` (the client's OpenAI chat body, the model, the token pair) and writes
   `AgyEvent`s (text, thinking, tool call, done or error). The gateway sets no limit on an Antigravity account's
   requests in flight, agy or direct, chat or images (owner, 2026-12-05, issue #1959): any number go at once, and a 429
-  rests that model of the account for the wait Google names (or the waits above) and the request moves to the next
+  rests that model's quota group on the account (issue #2127, below) for the wait Google names (or the waits above) and the request moves to the next
   account, as CLIProxyAPI, opencode-antigravity-auth, omp and the Hermes plugins do; 9router-go's serial slot of one
   request an account with a queue (`internal/handlers/chat/antigravity_connlimit.go`) is not followed. An account a
   native agy worker runs takes the gateway's requests too. The node (`internal/node/agy`) writes the pair as agy's file token store into the
@@ -5031,8 +5036,8 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
   the model's name there) in the order tried. Applying a name again replaces it. A target must name a provider of a
-  kind the gateway has an adapter for (`openai_compatible`, `codex_subscription`, `antigravity_subscription`,
-  `claude_subscription`, `opencode_go`, `opencode_free`, `qoder`) and
+  kind the gateway has an adapter for (`openai_compatible`, `anthropic_compatible`, `codex_subscription`,
+  `antigravity_subscription`, `claude_subscription`, `opencode_go`, `opencode_free`, `qoder`) and
   a model that provider offers, so a model that cannot
   be served is refused when applied.
 - The gateway serves every model of every subscription under `<provider>/<model>`, such as
@@ -5257,7 +5262,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   Claude Code above all (`ANTHROPIC_BASE_URL` the gateway's origin, `ANTHROPIC_API_KEY` a gateway key). They try a
   model's targets in order, the next on a refusal whose cooling code moves on (below). An `opencode_go` target whose model OpenCode
   serves on Messages is passed the body as sent but for the model's name, under the provider's keys (issue #854),
-  and its answer comes back as Anthropic's does below. A `claude_subscription` target is passed the request:
+  and its answer comes back as Anthropic's does below. An `anthropic_compatible` target is likewise passed the
+  `/v1/messages` body directly with its model name substituted and sanitized `custom_headers` (and on
+  `/v1/chat/completions` translates to Anthropic Messages with `Plain: true` and back, `modelgateway/anthropic_compatible.go`). A `claude_subscription` target is passed the request:
   - The body is passed on as sent but for the model's name (`modelgateway/claude`, `PassThrough`). A client that is
     Claude Code is detected by CLIProxyAPI's strong signals (`X-App: cli`, a plausible `claude-cli/` User-Agent, a
     `claude-code-` beta and a valid `metadata.user_id`; count_tokens omits the last, and the measured Haiku helpers
@@ -5424,10 +5431,16 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   creation and last use (the later of its last authentication, written at most hourly, and its latest usage row);
   the keys of a Dispatch or a chat are only counted
   (`live_worker_keys`), and each key's `endpoints` (every kind for a key not limited), `accounts` (absent for every
-  account) and `search_order`. `POST /gateway/keys` `{name, models?, endpoints?, accounts?, search_order?}` answers
+  account) and `search_order`. `POST /gateway/keys` `{name, models?, endpoints?, accounts?, search_order?, expires_at?, rpm_limit?, tpm_limit?, token_quota?}` answers
   the value once, `endpoints` left out for every kind and empty for none; `PATCH` takes `accounts: ["*"]` for every
-  account again and `search_order: []` for the order of Settings; `DELETE /gateway/keys/{id}` revokes one the owner
-  made. All are the owner's. The page shows its own origin with `/v1` as the base URL. Since issue #1277 a key is
+  account again and `search_order: []` for the order of Settings, and updates or clears the policy fields;
+  `POST /gateway/keys/{id}/rotate` replaces an owner-made key's secret in place (rotating its vault version when
+  configured) and returns the new secret once without changing its id, routing, policy or usage;
+  `DELETE /gateway/keys/{id}` revokes one the owner
+  made. All are the owner's. Per-key policies (`modelgateway/key_limits.go`): an expired key (`expires_at`) is refused
+  401; `rpm_limit` and `tpm_limit` are enforced in-memory over 1-minute sliding windows (bounded to 10,000 tracked keys
+  with expired-entry sweeps and oldest-first eviction, issue #2115), returning 429 with `Retry-After`; cumulative
+  `token_quota` returns 429 once reached. The page shows its own origin with `/v1` as the base URL. Since issue #1277 a key is
   made and edited in one sheet at the right side (`gateway-key-sheet.tsx`, 560px, the whole width on a phone; as
   Bifrost's and new-api's key sheets): the name, then Models as "Every model / Only these" with a chip multiselect
   grouped by provider (`gateway-model-picker.tsx`, the shadcn combobox), Besides chat as one row of toggle chips
@@ -5446,9 +5459,13 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   key counts every chat key of a Bot under the Bot, which a chat's key names (`gateway_keys.bot_id`), every Dispatch
   key under "Workers", and each key the owner made under its name, issue
   [#626](https://github.com/kl3inIT/hypomnema/issues/626)) and
-  `GET /gateway/usage/requests?period=&failed=&offset=&limit=` (the requests, newest first, 50 a page, `has_more`). A
+  `GET /gateway/usage/requests?period=&failed=&status=&source=&provider=&model=&key_id=&account_id=&search=&offset=&limit=`
+  (the requests, newest first, 50 a page, `has_more`, with multi-facet filtering by status `all|ok|failed|retried`,
+  source `all|gateway|worker` including native agy worker turns from issue #2118, provider, model, key, account and
+  search text, `web/src/features/models/request-logs-state.ts`). A
   request failed when it was refused, got no answer or was cut short; a client that left did not fail. Both are the
-  owner's. The page shows the totals, the tokens as stacked bars (other input, input from cache, output), a table by
+  owner's. A 1-click Privacy Toggle (`web/src/features/models/privacy-toggle.tsx`) masks account emails and labels
+  across the Models, Provider and Usage screens for screen sharing. The page shows the totals, the tokens as stacked bars (other input, input from cache, output), a table by
   model, key or account, and the requests, a row opening a sheet with its fields and the provider's message.
   The cache share uses only measured requests in the totals and each group; estimated requests and their input
   tokens are shown separately but stay in the request, token and cost totals (issue #885).
@@ -5547,8 +5564,23 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   of a provider reaches the client with its status and body. When no target can be reached
   the answer is 502; the gateway's own refusals are 401 (key), 403 (the key may not use the model), 400 (the model
   is not declared, or the body is wrong) and 413.
-- A provider is of one of two sorts. An `openai_compatible` one is data the owner declares (a base URL, a key in the
-  vault, its models), and its adapter passes the request and the answer through. The owner removes a declared
+- Per-model circuit breakers (`modelgateway/modelbreaker.go`, issue #1984, from 9router-go): each `(provider,
+  upstreamModel)` pair tracks consecutive model-wide upstream failures (excluding 4xx caller faults and per-account
+  401/402/403/429/quota). At 5 failures the breaker opens (`closed` → `open` → `half_open` single-probe admission) with
+  a 30 s base cooldown doubling per failed cycle up to 10 min (bounded registry of 4,096 entries, 30 min idle
+  eviction), fast-skipping tripped targets to the next target or Bot fallback without cycling every account. The owner
+  inspects tripped/half-open breakers via `GET /gateway/breakers` and resets one or all via `POST
+  /gateway/breakers/reset` (`clientapi/gateway_breakers.go`), surfaced in the Circuit Breakers panel on the Models page
+  (`web/src/features/models/circuit-breakers.tsx`).
+- A provider is of one of two sorts. A declared compatible provider (`openai_compatible` or `anthropic_compatible`) is
+  data the owner declares (a base URL, a key in the vault, its models, and optional `custom_headers` validated and
+  sanitized to strip gateway-owned/hop-by-hop headers and control characters). Compatible provider URLs and HTTP calls
+  enforce SSRF protection (`profilestore.ValidateProviderURLWithLookup`, dial-time IP checks, redirects disabled;
+  localhost/private/LAN URLs are refused unless `HYPOMNEMA_ALLOW_PRIVATE_PROVIDERS` or `ALLOW_PRIVATE_NETWORKING` is
+  set, and cloud metadata IPs are always blocked; issue #2115). The owner can test connectivity and credentials with
+  `POST /providers/validate` (`modelgateway/compatible_probe.go`, probing `/models` plus a minimal inference call when
+  a model is available) and discover upstream models with `POST /providers/{name}/discover-models`
+  (`web/src/features/models/discover-models-dialog.tsx`). The owner removes a declared
   provider with `providers rm` (`DELETE /providers/{name}`, issue #610); one a bot, a chat, a profile version or a
   gateway model's target still names is kept, with what uses it in the error, and its models go with it. A built-in one is seeded by a
   migration and has an adapter of its own, which translates both ways and handles everything specific to its vendor;
@@ -5738,8 +5770,11 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     nothing is changed unless the owner sets them; only the system instruction is touched, as CLIProxyAPI does.
     Hypomnema ships no default rules and does no automatic cloaking (9router disabled its own).
   - Antigravity counts its quota in groups, Gemini, Claude & GPT and Gemini 4 Argon, each with a five-hour and a
-    weekly window that every model of the group draws on (issue #576). On a 429, when the account's limits say a
-    window of the model's group is used up, the model waits on that account until the window resets, whatever
+    weekly window that every model of the group draws on (issue #576). In-memory cooldowns and soft-quota reserve
+    checks (`nearQuota`) are scoped by quota group (`modelgateway/antigravity_quota_group.go`, issue #2127, from Orca
+    `agy-quota-group.ts`): Gemini/Gemma/`tab_` models share `gemini`, Claude/GPT/o1/o3/o4 share `3p`, and unknown
+    models apply to `all`. On a 429, when the account's limits say a
+    window of the model's group is used up, that quota group waits on that account until the window resets, whatever
     Google's answer named; 9router-go blocks a group's models the same way
     (`internal/handlers/chat/antigravity_quota.go`, `IsAntigravityModelBlocked`).
   - A Claude or Codex account with a tenth or less of its whole quota left is kept in reserve
@@ -7968,7 +8003,11 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
   then the binary, refuses one whose SHA-256 or version differs from the manifest or whose URL is not https, and
   runs `hypomnema-node install`. That copies the binary into the node's home, takes the token from
   `HYPOMNEMA_NODE_TOKEN` or asks for it on the terminal, writes the configuration, says hello once, and on Linux
-  installs and starts a systemd user unit. Linux and macOS, amd64 and arm64.
+  installs and starts a systemd user unit, or on macOS installs and starts a per-user launchd LaunchAgent
+  (`~/Library/LaunchAgents/com.hypomnema.node.plist`, validated with `plutil -lint`, bootstrapped into `gui/<uid>`,
+  logging to `<home>/logs/node.log`; issue #2154). On macOS the LaunchAgent runs only while its user is logged in
+  (automatic login after a reboot is blocked while FileVault is on), and macOS local-network privacy may block a
+  LaunchAgent from hosts on the local network. Linux and macOS, amd64 and arm64.
 - Releases: a tag `v*` runs `.github/workflows/release.yml`, which builds the node for those four platforms with
   their manifests (`make release-node`), and the control plane, with the web client in it, for linux-amd64 and
   linux-arm64 with manifests `controlplane-<platform>.txt` in the same format (`make release-controlplane`), and
@@ -9010,15 +9049,17 @@ Node (`internal/node`):
 
 ### Node disk policy (issue #859)
 
-- The node measures bytes available to its user (`Bavail`, not capacity minus used) on the worktree volume. In
-  `config.json`, `disk.floor_bytes` defaults to 5 GiB, `disk.trim_percent` to 15 and `disk.target_percent` to 20.
+- The node measures bytes available to its user (`Bavail`, not capacity minus used) and free inodes
+  (`diskguard/inodes_unix.go`, issue #2082) on the worktree volume. In
+  `config.json`, `disk.floor_bytes` defaults to 5 GiB, `disk.trim_percent` to 15, `disk.target_percent` to 20, and
+  `disk.floor_inodes` to 250,000 (`diskguard.DefaultFloorInodes`).
   The floor must be positive and `0 < trim_percent < target_percent <= 100`. The effective trim threshold and
   target are each the greater of the configured floor and their share of the volume. Exactly at the floor still
-  takes work. The node measures again before recording an accept and before starting a new worker, including
+  takes work; dropping below either `floor_bytes` or `floor_inodes` refuses new work and triggers cache trimming. The node measures again before recording an accept and before starting a new worker, including
   after a replayed accept. Disk probes time out off the message loop. A declined offer keeps its Conversation,
   answered Gate and recovery or handoff note, and does not count as a backup turn.
-- The hello enables the policy for an upgraded node. The heartbeat reports available bytes, the floor, effective
-  trim threshold; the control plane dates samples on receipt. Migration `00141_node_disk.sql` keeps these
+- The hello enables the policy for an upgraded node. The heartbeat reports available bytes, free inodes, the floors,
+  and effective trim threshold; the control plane dates samples on receipt. Migration `00141_node_disk.sql` keeps these
   fields independently of CPU and RAM. A missing sample or one at least 30 seconds old blocks new work on
   a policy-enabled node. Old nodes that
   have never advertised the policy still take work. Machines shows the age and thresholds, “Not measured” for a
@@ -9084,8 +9125,17 @@ Node (`internal/node`):
   of every Dispatch the control plane accepted there and takes a missing run directory for one not proven stopped,
   so a run directory removed whole kept its worktree forever (issue #2099). A live process with the Dispatch's tag
   still keeps it.
-- Below the trim threshold, with protected paths confirmed, the node trims standard Go build cache entries, and
-  golangci-lint's, which keeps Go's layout and trim rule, on the affected mount, each only at its tool's default
+- Every worker runtime shares a language-agnostic cache root at `<nodeHome>/cache` (`runner/cache_env.go`, on the same
+  filesystem as default worktrees so pnpm hardlinks/reflinks stay zero-copy): `XDG_CACHE_HOME` (`xdg`), `GOCACHE`
+  (`go-build`), `GOMODCACHE` (`go-mod`), `GOLANGCI_LINT_CACHE` (`golangci-lint`), `PNPM_CONFIG_STORE_DIR`
+  (`pnpm-store`), `npm_config_cache` (`npm`), `COREPACK_HOME` (`corepack`), `UV_CACHE_DIR` (`uv`),
+  `UV_PYTHON_INSTALL_DIR` (`uv-python`), `PIP_CACHE_DIR` (`pip`), `CARGO_HOME` (`cargo`), `RUSTUP_HOME` (`rustup`),
+  `CCACHE_DIR` (`ccache`), and `PLAYWRIGHT_BROWSERS_PATH` (`ms-playwright`). Non-empty operator overrides on the
+  daemon's environment are preserved, while per-worker state (`HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_STATE_HOME`, auth/session stores) remains isolated per worker.
+- Below the trim threshold or below `floor_inodes`, with protected paths confirmed, the node trims Go build cache
+  entries and golangci-lint's, which keeps Go's layout and trim rule, on the affected mount, at both
+  `<nodeHome>/cache/{go-build,golangci-lint}` and each tool's default
   place for the worker's user: `os.UserCacheDir()/go-build` (`cmd/go/internal/cache/default.go:80-88`) and
   `os.UserCacheDir()/golangci-lint` (golangci-lint's `internal/go/cache/default.go:78-86`). A cache that `GOCACHE`,
   Go's env file or `GOLANGCI_LINT_CACHE` puts anywhere else may be a directory a mistaken setting points at, so it
@@ -9099,16 +9149,19 @@ Node (`internal/node`):
   executable; anything else there is never deleted. It removes entries older than five days
   plus one hour in oldest-first order, skips entries that changed after inspection, and remeasures in batches
   until it reaches the target. It checks for an idle node before invoking native
-  `pnpm store prune` on the default worker store. It rejects symlinks and cross-mount entries and confines the
+  `pnpm store prune` on the shared and default worker stores. It rejects symlinks and cross-mount entries and confines the
   command with the same platform sandbox; the worker's `dlx` cache is not pruned. The pnpm store must be on the affected mount.
-  Go module, toolchain
-  and fuzz caches are not touched. Playwright's own GC remains part of its browser install, not this sweep.
-  When the volume is still below its trim threshold after that, the node trims the same Go and golangci-lint
+  Go module (`go-mod`), toolchain
+  and fuzz caches are not touched.
+  When the volume is still below its trim threshold or low on inodes after that, the node trims the same Go and golangci-lint
   caches again, oldest first, down to entries unused for 2 hours, and stops once it has the target (issue #1017). Go
   refreshes an entry's mtime on use at most once an hour (`mtimeInterval`), so that pass, as Go's own trim, adds
   that hour: it takes only entries whose mtime is over 3 hours old, and a build in progress keeps its entries; Go
-  documents its cache as safe to remove (`go help cache`). There is no size cap: free space is the one
-  control, as Buildkite's low-disk prune and GitHub's runner warning trigger on free space.
+  documents its cache as safe to remove (`go help cache`). If room is still needed, `trimSharedCaches` evicts the
+  remaining regenerable shared caches under `<nodeHome>/cache` (`uv`, `pip`, `npm`, `ccache`, `xdg`, `corepack`,
+  `cargo`, `rustup`, `uv-python`, `ms-playwright`) oldest-first by mtime while skipping files modified within the last
+  hour (`mtimeInterval`) and keeping `go-mod` protected (issue #2119). There is no size cap: free space and free
+  inodes are the controls, as Buildkite's low-disk prune and GitHub's runner warning trigger on free space.
   If the eligible cleanup cannot make enough room, the warning (`node.disk_blocked`) and admission floor remain,
   and the heartbeats after that trim say so (`disk.blocked`) while the volume stays below its floor; a heartbeat
   that finds it at or above the floor clears that, and so does one during a trim for what the trim found, so a
@@ -9126,8 +9179,9 @@ Node (`internal/node`):
   (`util/workqueue/queue.go:210-221,243-264,306-319`). The policy does not
   protect free space on a separate cache or temp volume.
 - The node does not sweep shared `/tmp` or `os.TempDir()`. Dispatch cleanup is limited to its own temporary directory.
-- Each pass also removes a Conversation's regenerable folder, `conversations/<conversation>/codex/.tmp` (Codex's
-  plugins copy, unused since workers run with `features.plugins=false`), only when no Dispatch of the node's state
+- Each pass also removes a Conversation's regenerable folders (`conversations/<conversation>/codex/.tmp` — Codex's
+  plugins copy, unused since workers run with `features.plugins=false` — plus legacy per-Conversation build/package
+  caches under `agy/` and `opencode/` accumulated before shared caches, issue #2082), only when no Dispatch of the node's state
   that has not ended names the Conversation and no process names its directory in its command line or environment
   or has its working directory or an open file there (Linux `/proc`; elsewhere it is kept); both are checked again
   right before the removal; the first `/proc` scan is one for all the pass's Conversations (issue #1517). The
@@ -9136,10 +9190,12 @@ Node (`internal/node`):
   while no start the node makes uses `CLONE_NEWUSER`, which none does: with it Go forks without vfork and lets the
   lock go before the child's exec (`syscall/exec_linux.go:308`; issue #1555). Each scan, 25 to 80 ms measured,
   delays the node's process starts by as long; a pass takes one for all its Conversations and one more for each
-  folder it removes, an accepted cost (issue #1555). The rest
-  of a Conversation, its CLI's sessions and databases, stays (issue #1472).
+  folder it removes, an accepted cost (issue #1555). In addition, `cleanConversationDirs` (`daemon/conversations.go`,
+  issue #2119) evicts inactive Conversation directories (`<nodeHome>/conversations/cnv_*`) older than 14 days
+  (`defaultConversationRetention`) or exceeding the 4 GiB physical disk budget (`defaultConversationMaxBytes`, trimming
+  oldest-first down to 80% high-water), skipping any Conversation referenced by an active Dispatch or live process.
 - Each pass writes one record, `cleanup-report.json` in the node home: per class (`dispatch-temp`, `worktree`,
-  `conversation-temp`, `dispatch-run`, `go-cache`, and `pnpm-store` for a prune an unproven stop held back), what it removed (count
+  `conversation-temp`, `conversation-dir`, `dispatch-run`, `go-cache`, and `pnpm-store` for a prune an unproven stop held back), what it removed (count
   and bytes), what it kept and why (`in-use`, `open-run`, `dirty`, the words of Hermes' `keep-*`,
   `hermes_cli/worktree_sweep.py:213,290`, and `stop-unproven: <why>`, issue #1705), what failed and
   what it did not look at, by ids, never file names. A failed folder is also logged once a pass
@@ -10165,7 +10221,7 @@ internal/controlplane/videos/compose  a take made into one MP4: scenes, dead tim
 internal/controlplane/webui    serves the embedded web client
 internal/controlplane/webpush  Web Push: the VAPID key pair in the vault, and the sender that pushes what waits on the owner to his devices
 internal/e2e               tests only: the control plane's node API with the node daemon
-internal/node             package node: configuration, CLI detection, init, check, run with the registry of runtimes, and the systemd unit
+internal/node             package node: configuration, CLI detection, init, check, run with the registry of runtimes, systemd unit and macOS launchd plist
 internal/node/bridge      the mailbox between a worker's tools and the Supervisor: questions, answers, the final report
 internal/node/runner      the Supervisor: every worker's shim, journal and offset, bridge, stop and release, over a Runtime per CLI; the worker's prompt
 internal/node/claude      the Claude Code runtime: credentials, worker environment, stream-JSON, permission replies, outcome, and its transcript decoder

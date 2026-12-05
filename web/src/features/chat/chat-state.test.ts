@@ -354,4 +354,21 @@ describe("history read in pages", () => {
     expect(chatItems(partial, {}, setups).map((i) => i.kind)).toEqual(["owner"])
     expect(chatItems(whole, {}, setups).map((i) => i.kind)).toEqual(["routine-setup", "owner"])
   })
+
+  test("hides LLM-only background command wakes from chat items", () => {
+    const view = run(
+      { type: "message", message: msg({ role: "owner", text: "run checks" }) },
+      {
+        type: "message",
+        message: msg({
+          role: "system",
+          kind: "wake",
+          text: "Background command bg_0123456789ab exited with code 0 after 12s:\ndone",
+        }),
+      },
+      { type: "message", message: msg({ role: "coordinator", text: "All green." }) },
+    )
+
+    expect(chatItems(view).map((i) => i.kind)).toEqual(["owner", "reply"])
+  })
 })

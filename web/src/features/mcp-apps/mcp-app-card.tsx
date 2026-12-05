@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react"
 
 import { callMcpAppTool } from "@/api/generated/sdk.gen"
 import type { McpApp, McpAppCard } from "@/api/generated/types.gen"
+import { PanelErrorBoundary } from "@/components/panel-error-boundary"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,6 +26,14 @@ import { appSandbox, firstAppHeight, useMCPApp } from "./mcp-app-state"
 // title and server over its page, live in a sandboxed frame at the chat's width, as tall as the page asks within its
 // bounds. It is read from what the control plane kept, so a reload or the chat opened again shows it as it was.
 export function MCPAppView({ chat, card }: { chat: string; card: McpAppCard }) {
+  return (
+    <PanelErrorBoundary name={card.title} resetKey={card.id}>
+      <MCPAppViewInner chat={chat} card={card} />
+    </PanelErrorBoundary>
+  )
+}
+
+function MCPAppViewInner({ chat, card }: { chat: string; card: McpAppCard }) {
   const app = useMCPApp(chat, card.id)
   const showBorder = app.data?.prefers_border !== false
 

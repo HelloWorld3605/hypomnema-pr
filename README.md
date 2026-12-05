@@ -140,7 +140,10 @@ By hand:
    A Claude Code profile names a provider of kind `model_gateway`, and its worker gets only its Dispatch's key. A
    fresh install's starting profiles already do: the provider `model-gateway` and its Claude models come with it,
    so nothing else is applied by hand.
-6. Run the daemon: `hypomnema-node run`. To keep it running, `hypomnema-node service` prints a systemd user unit.
+6. Run the daemon: `hypomnema-node run`. To keep it running, `hypomnema-node service` prints a systemd user unit on
+   Linux or a launchd LaunchAgent plist on macOS (`hypomnema-node install` installs and starts it automatically on both).
+   On macOS, a LaunchAgent runs only while its user is logged in (automatic login after a reboot is blocked while
+   FileVault is on), and macOS local-network privacy may block a LaunchAgent from hosts on the local network.
 
 To change a node's token, make a new one with `hypomnema nodes token add <node> <name>`, put it in the node's
 configuration, restart the node, then revoke the old one (`hypomnema nodes token list <node>`,

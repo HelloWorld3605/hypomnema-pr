@@ -305,7 +305,7 @@ func chatMessageList(msgs []orchestration.ChatMessage, after int64, display orch
 	out := openapi.ListChatMessages200JSONResponse{Data: make([]openapi.ChatMessage, 0, len(msgs)), NextAfter: after}
 
 	for _, m := range msgs {
-		if shown, ok := coordinator.ShownMessage(display, m); ok {
+		if shown, ok := shownChatMessage(display, m); ok {
 			out.Data = append(out.Data, toChatMessage(shown))
 		}
 
@@ -545,7 +545,7 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 		}
 
 		for _, m := range msgs {
-			visible, ok := coordinator.ShownMessage(display, m)
+			visible, ok := shownChatMessage(display, m)
 			if !ok {
 				after = m.Seq
 

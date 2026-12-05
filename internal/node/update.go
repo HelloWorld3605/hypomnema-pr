@@ -26,8 +26,8 @@ import (
 // release manifest of this platform names a version, a URL and a SHA-256; the download must have that hash and
 // must itself report that version before it replaces anything.
 //
-// Changed from Nezha: the node updates only when systemd runs it, since ending is a restart only there; and not
-// while a terminal is open, whose shell would end with the node. Workers are kept across a restart by their shims.
+// Changed from Nezha: the node updates only when systemd or launchd runs it, since ending is a restart only there; and
+// not while a terminal is open, whose shell would end with the node. Workers are kept across a restart by their shims.
 
 const (
 	// The interval between checks is random in this range (Nezha: 1440 to 2880 minutes).

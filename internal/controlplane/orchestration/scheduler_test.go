@@ -1105,22 +1105,30 @@ func TestAClaudeCodeTaskWithoutTheGatewayIsNotPlaced(t *testing.T) {
 func TestTheOverflowMigrationKeepsTheConversations(t *testing.T) {
 	t.Parallel()
 
-	w := newSchedWorld(t)
-	tasks := w.tasks(specs(2)...)
-	overflowed, c := w.start(tasks[0].ID)
-	require.NoError(t, w.finish(c, Outcome{
-		Class: FailureWorkerError, ContextOverflow: true, Result: Result{Summary: "out of the context window"},
-	}))
-	open := w.dispatch(tasks[1].ID)
-
-	migrations, err := provider(w.db)
-	require.NoError(t, err)
+	ctx := t.Context()
 	version := migrationVersion(t, "_conversation_context_overflow.sql")
+	db, migrations := databaseAt(t, version)
+
+	for _, stmt := range []string{
+		`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at) VALUES ('run_1', 'o', 'open', 'owner', 1, 1)`,
+		`INSERT INTO tasks (id, run_id, position, profile, spec, status, created_at, updated_at)
+		 VALUES ('tsk_1', 'run_1', 1, 'implementer', 'a', 'ready', 1, 1),
+		        ('tsk_2', 'run_1', 2, 'implementer', 'b', 'running', 1, 1)`,
+		`INSERT INTO conversations (id, task_id, node_id, worktree, runtime, account_ref, status, close_reason, created_at, updated_at)
+		 VALUES ('cnv_1', 'tsk_1', 'node_a', '/w', 'claude', 'acct', 'closed', 'context_overflow', 1, 1),
+		        ('cnv_2', 'tsk_2', 'node_a', '/w', 'claude', 'acct', 'open', NULL, 1, 1)`,
+		`INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, failure_class, epoch, created_at, updated_at)
+		 VALUES ('dsp_1', 'tsk_1', 'cnv_1', 'node_a', 'failed', 'worker_error', 1, 1, 1),
+		        ('dsp_2', 'tsk_2', 'cnv_2', 'node_a', 'running', NULL, 1, 1, 1)`,
+	} {
+		_, err := db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
 
 	reasons := func() map[string]string {
 		t.Helper()
 
-		rows, err := w.db.QueryContext(t.Context(), `SELECT d.id, coalesce(c.close_reason, c.status)
+		rows, err := db.QueryContext(ctx, `SELECT d.id, coalesce(c.close_reason, c.status)
 			FROM dispatches d JOIN conversations c ON c.id = d.conversation_id`)
 		require.NoError(t, err)
 		defer func() { _ = rows.Close() }()
@@ -1135,18 +1143,18 @@ func TestTheOverflowMigrationKeepsTheConversations(t *testing.T) {
 
 		return out
 	}
-	assert.Equal(t, map[string]string{overflowed.ID: "context_overflow", open.ID: "open"}, reasons())
+	assert.Equal(t, map[string]string{"dsp_1": "context_overflow", "dsp_2": "open"}, reasons())
 
-	_, err = migrations.DownTo(t.Context(), version-1)
+	_, err := migrations.DownTo(ctx, version-1)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{overflowed.ID: "superseded", open.ID: "open"}, reasons())
+	assert.Equal(t, map[string]string{"dsp_1": "superseded", "dsp_2": "open"}, reasons())
 
-	_, err = migrations.UpTo(t.Context(), version)
+	_, err = migrations.UpTo(ctx, version)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{overflowed.ID: "superseded", open.ID: "open"}, reasons())
+	assert.Equal(t, map[string]string{"dsp_1": "superseded", "dsp_2": "open"}, reasons())
 
 	var violations int
-	require.NoError(t, w.db.QueryRowContext(t.Context(), "SELECT count(*) FROM pragma_foreign_key_check").
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM pragma_foreign_key_check").
 		Scan(&violations))
 	assert.Zero(t, violations)
 }

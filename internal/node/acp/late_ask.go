@@ -144,7 +144,7 @@ func (t *turn) parkOrDeliverLateAsk(ctx context.Context, w *runner.Worker) bool 
 		t.lateAskBy = time.Now().Add(cmp.Or(t.lateAskDeadline, agyLateAskDeadline))
 	}
 	t.text.Reset()
-	t.replyNotice = ""
+	t.resetNoticeStateLocked()
 	t.turnWorked = false
 	t.mu.Unlock()
 
@@ -277,7 +277,7 @@ func (t *turn) startLatePromptLocked() {
 	t.executeCalls = nil
 	t.lateAskBy = time.Time{}
 	t.text.Reset()
-	t.replyNotice = ""
+	t.resetNoticeStateLocked()
 	t.fault = nil
 	t.turnWorked = false
 	t.nudges = 0

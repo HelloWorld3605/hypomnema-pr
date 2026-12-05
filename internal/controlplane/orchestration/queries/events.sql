@@ -139,6 +139,20 @@ WHERE t.run_id = @run_id AND l.url <> '';
 SELECT d.id, d.result FROM dispatches d JOIN tasks t ON t.id = d.task_id
 WHERE t.run_id = @run_id AND d.result IS NOT NULL AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-';
 
+-- name: ListUnlookedReportDispatches :many
+-- Non-reviewer Dispatches of open Runs with a repository whose report may name a pull request that has no
+-- pull_request_lookups URL yet (issue #2128).
+SELECT d.id AS dispatch_id, d.result, r.repo_host, r.repo
+FROM dispatches d
+JOIN tasks t ON t.id = d.task_id
+JOIN runs r ON r.id = t.run_id
+LEFT JOIN pull_request_lookups l ON l.dispatch_id = d.id
+WHERE r.status = 'open'
+  AND coalesce(r.repo, '') <> '' AND coalesce(r.repo_host, '') <> ''
+  AND d.result IS NOT NULL
+  AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-'
+  AND (l.dispatch_id IS NULL OR l.url = '');
+
 -- name: PullRequestLatestState :one
 -- What the Run's last pull_request escalation about a pull request said (issue #1802): merged, closed, reopened,
 -- or another state of a follow; '' when none was written.
