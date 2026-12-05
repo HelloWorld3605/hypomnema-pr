@@ -599,3 +599,200 @@ func TestReview2065DownRenamesTasksCreatedAfterUp(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT profile FROM tasks WHERE id = 'tsk_after_up'`).Scan(&profile))
 	assert.Equal(t, "planner", profile)
 }
+
+// Scenario (issue #2097): if the owner hard-deleted a custom "architect" profile before migration 00256 Up while
+// "planner" still existed, 00256 is immutable once merged and its Down would mislabel that deleted profile's
+// historical rows as "planner". The documented pre-/post-Down SQL in docs/role-routing.md preserves the deleted
+// custom architect's historical memories, memory_notes, setup_changes, bot_versions, bots.workers and tasks while
+// still returning migrated planner rows and post-Up architect rows to "planner".
+func TestDownManualStepPreservesDeletedCustomArchitectHistory(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	version := migrationVersion(t, "_rename_planner_to_architect.sql")
+	db, p := databaseAt(t, version-1)
+
+	const upgradeTS = 500
+
+	// Seed pre-migration state: planner profile exists, custom architect was hard-deleted (no profiles row),
+	// leaving historical architect rows with timestamps < upgradeTS.
+	seed := []string{
+		`INSERT INTO profiles (name, current_version_id, created_at, updated_at) VALUES ('planner', 'pfv_p1', 100, 100)`,
+		`INSERT INTO profile_versions (id, profile, version, source, digest, description, runtime, preset, created_at)
+		 VALUES ('pfv_p1', 'planner', 1, 'name: planner' || char(10), 'd', 'Planner.', 'claude', 'report', 100)`,
+		`INSERT INTO chats (id, title, created_at, updated_at)
+		 VALUES ('cht_hist', 'Setup', 100, 100)`,
+		`INSERT INTO memories (kind, name, memory, updated_at)
+		 VALUES ('agent', 'architect', 'Custom architect memory before delete.', 150)`,
+		`INSERT INTO memory_notes (kind, name, path, text, updated_at)
+		 VALUES ('agent', 'architect', 'custom.md', 'Custom architect note.', 150)`,
+		`INSERT INTO setup_changes (id, chat_id, kind, name, action, before, after, created_at)
+		 VALUES ('sc_custom_arch', 'cht_hist', 'profile', 'architect', 'removed', 'pfv_old_arch', '', 160)`,
+		`UPDATE bots SET workers = 'implementer,architect', updated_at = 160 WHERE id = 'bot_mainaaaaaaaaaaaaaaaaaaaaaa'`,
+		`INSERT INTO bot_versions (id, bot_id, version, settings, source, saved_by, created_at)
+		 VALUES ('btv_custom_arch', 'bot_mainaaaaaaaaaaaaaaaaaaaaaa', 1,
+		         '{"name":"coordinator","workers":{"limited":true,"names":["implementer","architect"]}}',
+		         'save', 'owner', 160)`,
+		`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at)
+		 VALUES ('run_hist', 'History', 'open', 'owner', 100, 100)`,
+		`INSERT INTO tasks (id, run_id, position, profile, spec, status, kind, created_at, updated_at)
+		 VALUES ('tsk_custom_arch', 'run_hist', 1, 'architect', 'Old custom architect task', 'succeeded', 'broad', 150, 160),
+		        ('tsk_planner_pre', 'run_hist', 2, 'planner', 'Pre-up planner task', 'ready', 'broad', 170, 170)`,
+	}
+	for _, q := range seed {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err, q)
+	}
+
+	_, err := p.UpTo(ctx, version)
+	require.NoError(t, err)
+
+	// Post-Up rows created under the migrated architect profile (timestamps >= upgradeTS).
+	postUp := []string{
+		`INSERT INTO memory_notes (kind, name, path, text, updated_at)
+		 VALUES ('agent', 'architect', 'post_up.md', 'Created after Up.', 600)`,
+		`INSERT INTO setup_changes (id, chat_id, kind, name, action, before, after, created_at)
+		 VALUES ('sc_post_up', 'cht_hist', 'profile', 'architect', 'changed', 'pfv_p1', 'pfv_p2', 600)`,
+		`INSERT INTO bot_versions (id, bot_id, version, settings, source, saved_by, created_at)
+		 VALUES ('btv_post_up', 'bot_mainaaaaaaaaaaaaaaaaaaaaaa', 2,
+		         '{"name":"coordinator","workers":{"limited":true,"names":["implementer","architect"]}}',
+		         'save', 'owner', 600)`,
+		`INSERT INTO tasks (id, run_id, position, profile, spec, status, kind, created_at, updated_at)
+		 VALUES ('tsk_post_up', 'run_hist', 3, 'architect', 'Created after Up', 'ready', 'broad', 600, 600)`,
+	}
+	for _, q := range postUp {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err, q)
+	}
+
+	// Step 1 (docs/role-routing.md): capture deleted custom architect history before Down.
+	preDown := []struct {
+		query string
+		args  []any
+	}{
+		{`CREATE TABLE rollback_00256_custom_architect (
+		      kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (kind, id)
+		  ) STRICT`, nil},
+		{`INSERT INTO rollback_00256_custom_architect (kind, id)
+		  SELECT 'memory', 'agent' FROM memories
+		  WHERE kind = 'agent' AND name = 'architect' AND updated_at < ?
+		    AND NOT EXISTS (
+		        SELECT 1 FROM planner_to_architect_migration WHERE kind = 'memory' AND id = 'agent'
+		    )`, []any{upgradeTS}},
+		{`INSERT INTO rollback_00256_custom_architect (kind, id)
+		  SELECT 'memory_note', path FROM memory_notes
+		  WHERE kind = 'agent' AND name = 'architect' AND updated_at < ?
+		    AND path NOT IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'memory_note')`, []any{upgradeTS}},
+		{`INSERT INTO rollback_00256_custom_architect (kind, id)
+		  SELECT 'setup_change', id FROM setup_changes
+		  WHERE kind = 'profile' AND name = 'architect' AND created_at < ?
+		    AND id NOT IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'setup_change')`, []any{upgradeTS}},
+		{`INSERT INTO rollback_00256_custom_architect (kind, id)
+		  SELECT 'bot_version', id FROM bot_versions
+		  WHERE created_at < ?
+		    AND json_type(settings, '$.workers.names') = 'array'
+		    AND EXISTS (SELECT 1 FROM json_each(bot_versions.settings, '$.workers.names') WHERE value = 'architect')
+		    AND id NOT IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'bot_version')`, []any{upgradeTS}},
+		{`INSERT INTO rollback_00256_custom_architect (kind, id)
+		  SELECT 'bot_workers', id FROM bots
+		  WHERE updated_at < ?
+		    AND workers IS NOT NULL
+		    AND instr(',' || workers || ',', ',architect,') > 0
+		    AND id NOT IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'bot_workers')`, []any{upgradeTS}},
+		{`INSERT INTO rollback_00256_custom_architect (kind, id)
+		  SELECT 'task', id FROM tasks
+		  WHERE profile = 'architect' AND created_at < ?
+		    AND id NOT IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'task')`, []any{upgradeTS}},
+	}
+	for _, st := range preDown {
+		_, err := db.ExecContext(ctx, st.query, st.args...)
+		require.NoError(t, err, st.query)
+	}
+
+	// Step 2: run Down past 00256.
+	_, err = p.DownTo(ctx, version-1)
+	require.NoError(t, err)
+
+	// Confirm the 00256 Down behavior reproduced before restore: historical rows were mislabeled as planner.
+	var mislabeledSC string
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT name FROM setup_changes WHERE id = 'sc_custom_arch'`).Scan(&mislabeledSC))
+	assert.Equal(t, "planner", mislabeledSC)
+
+	// Step 3 (docs/role-routing.md): restore recorded custom architect history and drop helper table.
+	postDown := []string{
+		`UPDATE memories SET name = 'architect'
+		 WHERE kind = 'agent' AND name = 'planner'
+		   AND EXISTS (SELECT 1 FROM rollback_00256_custom_architect WHERE kind = 'memory' AND id = 'agent')
+		   AND NOT EXISTS (SELECT 1 FROM memories WHERE kind = 'agent' AND name = 'architect')`,
+		`UPDATE memory_notes SET name = 'architect'
+		 WHERE kind = 'agent' AND name = 'planner'
+		   AND path IN (SELECT id FROM rollback_00256_custom_architect WHERE kind = 'memory_note')
+		   AND NOT EXISTS (
+		       SELECT 1 FROM memory_notes m2
+		       WHERE m2.kind = 'agent' AND m2.name = 'architect' AND m2.path = memory_notes.path
+		   )`,
+		`UPDATE setup_changes SET name = 'architect'
+		 WHERE id IN (SELECT id FROM rollback_00256_custom_architect WHERE kind = 'setup_change')`,
+		`UPDATE bot_versions
+		 SET settings = json_set(settings, '$.workers.names', json((
+		     SELECT json_group_array(CASE WHEN value = 'planner' THEN 'architect' ELSE value END)
+		     FROM (SELECT value FROM json_each(bot_versions.settings, '$.workers.names') ORDER BY key)
+		 )))
+		 WHERE id IN (SELECT id FROM rollback_00256_custom_architect WHERE kind = 'bot_version')
+		   AND json_type(settings, '$.workers.names') = 'array'
+		   AND EXISTS (SELECT 1 FROM json_each(bot_versions.settings, '$.workers.names') WHERE value = 'planner')
+		   AND NOT EXISTS (SELECT 1 FROM json_each(bot_versions.settings, '$.workers.names') WHERE value = 'architect')`,
+		`UPDATE bots
+		 SET workers = substr(
+		     replace(',' || workers || ',', ',planner,', ',architect,'),
+		     2,
+		     length(replace(',' || workers || ',', ',planner,', ',architect,')) - 2
+		 )
+		 WHERE id IN (SELECT id FROM rollback_00256_custom_architect WHERE kind = 'bot_workers')
+		   AND workers IS NOT NULL
+		   AND instr(',' || workers || ',', ',planner,') > 0
+		   AND instr(',' || workers || ',', ',architect,') = 0`,
+		`UPDATE tasks SET profile = 'architect'
+		 WHERE id IN (SELECT id FROM rollback_00256_custom_architect WHERE kind = 'task')`,
+		`DROP TABLE rollback_00256_custom_architect`,
+	}
+	for _, q := range postDown {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err, q)
+	}
+
+	// Verify deleted custom architect history is preserved as architect.
+	var memName, noteName, scName, bvSettings, botWorkers, taskProf string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT name FROM memories WHERE kind = 'agent'`).Scan(&memName))
+	assert.Equal(t, "architect", memName)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT name FROM memory_notes WHERE path = 'custom.md'`).Scan(&noteName))
+	assert.Equal(t, "architect", noteName)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT name FROM setup_changes WHERE id = 'sc_custom_arch'`).Scan(&scName))
+	assert.Equal(t, "architect", scName)
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT settings FROM bot_versions WHERE id = 'btv_custom_arch'`).Scan(&bvSettings))
+	assert.Contains(t, bvSettings, `"architect"`)
+	assert.NotContains(t, bvSettings, `"planner"`)
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT workers FROM bots WHERE id = 'bot_mainaaaaaaaaaaaaaaaaaaaaaa'`).Scan(&botWorkers))
+	assert.Equal(t, "implementer,architect", botWorkers)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT profile FROM tasks WHERE id = 'tsk_custom_arch'`).Scan(&taskProf))
+	assert.Equal(t, "architect", taskProf)
+
+	// Verify migrated planner profile and post-Up rows returned to planner.
+	var profileName, postNote, postSC, postBV, preTask, postTask string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT name FROM profiles WHERE name = 'planner'`).Scan(&profileName))
+	assert.Equal(t, "planner", profileName)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT name FROM memory_notes WHERE path = 'post_up.md'`).Scan(&postNote))
+	assert.Equal(t, "planner", postNote)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT name FROM setup_changes WHERE id = 'sc_post_up'`).Scan(&postSC))
+	assert.Equal(t, "planner", postSC)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT settings FROM bot_versions WHERE id = 'btv_post_up'`).Scan(&postBV))
+	assert.Contains(t, postBV, `"planner"`)
+	assert.NotContains(t, postBV, `"architect"`)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT profile FROM tasks WHERE id = 'tsk_planner_pre'`).Scan(&preTask))
+	assert.Equal(t, "planner", preTask)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT profile FROM tasks WHERE id = 'tsk_post_up'`).Scan(&postTask))
+	assert.Equal(t, "planner", postTask)
+}
