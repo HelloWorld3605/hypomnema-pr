@@ -7430,7 +7430,7 @@ type MCPAppCSP struct {
 type MCPAppCard struct {
 	Id string `json:"id"`
 
-	// Server The server's Connection label, mcp:<server>.
+	// Server The server's Connection label (the <server> part of mcp:<server>).
 	Server string `json:"server"`
 	Title  string `json:"title"`
 

@@ -14347,7 +14347,7 @@ components:
       required: [id, server, tool, title]
       properties:
         id: { type: string }
-        server: { type: string, description: "The server's Connection label, mcp:<server>." }
+        server: { type: string, description: "The server's Connection label (the <server> part of mcp:<server>)." }
         tool: { type: string, description: The tool's own name on its server. }
         title: { type: string }
     MCPAppCSP:

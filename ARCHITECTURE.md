@@ -525,7 +525,13 @@ sequenceDiagram
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,
   then daily, are returned as escalations. Three unclaimed Dispatches expiring on a node within 30 min mark it
   unavailable and raise `node_unavailable`, even if it holds running claims (issue #858, after Nezha's windowed
-  offline rule and Kubernetes' unreachable taint). Nothing is killed.
+  offline rule and Kubernetes' unreachable taint). Nothing is killed. A question to the coordinator of an open Run
+  left open for 1 h (`CoordinatorQuestionWait`) raises one `question_reminder` escalation with reason
+  `unanswered_by_coordinator`, which wakes the Run's chat once more, and is kept in `question_reminders`; one still
+  open and the coordinator's 1 h after that wake is forwarded to the owner, as `questions forward` does (its
+  `question.forwarded` event says `"by": "control_plane"`), so the owner's Inbox counts it and the owner's
+  reminders take over (issue #2091, after oh-my-opencode's capped idle re-injection,
+  `docs/guide/orchestration.md:178`). Each happens once per question, a restart included.
 - A worker that loops is judged from its transcript (issue #359, after OpenMausBot's runtime contract, OpenHands'
   `StuckDetector` and Gemini CLI's loop detection): progress for the stall timer is a tool result that succeeded.
   The same tool with the same input failing with the same text three times in a
@@ -3925,14 +3931,14 @@ flowchart LR
       `text/html;profile=mcp-app` (`mcpclient/apps.go`). A tool whose `_meta.ui.resourceUri` (or the older
       `_meta["ui/resourceUri"]`) is a `ui://` address has an app; a tool whose `visibility` leaves out `model` is not
       listed to agents, and one that leaves out `app` is not callable from its page. When a Bot's pi (not a worker)
-      calls such a tool, the control plane answers the agent as for any tool and, after, reads the page with
-      `resources/read` from the same server with the same credential: exactly one content of that type, at most
-      2 MiB, UTF-8, the server's headers hidden in it, its `_meta.ui` (CSP origins, `prefersBorder`) from the
-      content or else the resource listing. Another type, a larger page or none at the address is logged
+      calls such a tool, the control plane answers the agent as for any tool and, asynchronously after (10 s timeout),
+      reads the page with `resources/read` from the same server with the same credential: exactly one content of that
+      type, at most 2 MiB, UTF-8, the server's headers hidden in it, its `_meta.ui` (CSP origins, `prefersBorder`) from
+      the content or else the resource listing. Another type, a larger page or none at the address is logged
       (`agentapi.mcp_app_refused`) and changes nothing of the tool's result. A page shown is kept with the call's
-      arguments and result (at most 6 MiB in all) in `mcp_apps`, its HTML once by SHA-256 in `mcp_app_pages`, and a
-      system message of kind `mcp_app` in the chat (`orchestration.KeepMCPApp`); it lives as long as the chat and
-      is deleted with it. The web chat shows it under pi's work (`web/src/features/mcp-apps`): `GET
+      arguments and result (at most 6 MiB per app, 32 apps and 64 MiB per chat) in `mcp_apps`, its HTML once by SHA-256
+      in `mcp_app_pages`, and a system message of kind `mcp_app` in the chat (`orchestration.KeepMCPApp`); it lives as
+      long as the chat and is deleted with it. The web chat shows it under pi's work (`web/src/features/mcp-apps`): `GET
       /chats/{id}/mcp-apps/{app}` gives the app and a token address `/api/v1/mcp-app-frames/<token>` (an hour after
       its last use, as an artifact's frame), which serves the HTML with a header policy `sandbox allow-scripts
       allow-forms`, `default-src 'none'`, inline script and style, the declared https/wss origins only, never
@@ -3944,8 +3950,8 @@ flowchart LR
       in a new tab without referrer) and `tools/call`. A page's tool call goes to `POST
       /chats/{id}/mcp-apps/{app}/tools/call` and is made by the control plane as the chat's Bot
       (`agentapi.CallMCPApp`): only a tool of the app's own server that the Bot is still given, that the server's
-      include and exclude lists let through and whose visibility includes `app`, decided by the owner's allow, ask
-      or never on the same approval card, and logged as `agentapi.mcp_call`. Not built: `ui/message`,
+      include and exclude lists let through and whose visibility includes `app` (re-checked after any approval wait),
+      decided by the owner's allow, ask or never on the same approval card, and logged as `agentapi.mcp_call`. Not built: `ui/message`,
       `ui/update-model-context`, resource reads from the page, display modes other than inline, permissions
       (camera, microphone), and a rate limit on a page's calls.
     - Not done in the code (#1772, step 9): connecting Context7 on zm and allowing its tools, which the owner does
@@ -4969,8 +4975,12 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   a ban takes the account out of use for 24 hours, a refused token is refreshed once and the turn sent again, then the
   account rests for a new sign-in; a refusal and an unknown model rest nothing. A failure before the first event is a
   status the gateway fails over on, never a 200. A node without agy is left out for 10 minutes; with no node the answer
-  is a 503 and nothing rests. agy reports no token usage: the request is recorded without token counts or a cost, not with the gateway's estimate. Text
-  only: images are not sent. On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
+  is a 503 and nothing rests. agy reports no token usage: the request is recorded without token counts or a cost, not with the gateway's estimate. When
+  agy declares `agentCapabilities.promptCapabilities.image` (verified offline on agy 1.5.24), user and tool-result
+  inline base64 images up to `agenttool.MaxInlineImage` (5 MiB) are sent as ACP `image` prompt blocks in transcript
+  order (with tool-result images kept on their own tool result through `/v1/messages` and framed with omp's
+  `<tool_result>` reference); otherwise, or for oversized or unsupported images, a short text marker is sent instead,
+  and text-only chats stay unchanged (issue #2056). On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
   on a node (never `--disable-slash-commands`), its groups' 5-hour and weekly buckets read as the direct summary's.
   The control plane still logs accounts in, refreshes them and reads their model lists through Cloud Code. `agy` is one
   of the fleet's agent CLIs (below); `hypomnema gateway antigravity-mode` and the Antigravity card's "Served by" set
@@ -8281,6 +8291,25 @@ The owner's commands:
   head. The coordinator's `Still disputed` section is not written by the control plane. Creating a reviewer-profile
   Task whose spec names a pull request and a `Head:` that a reviewer Task of an open Run, not ended, already reviews
   is refused (409) naming that Task, whoever made either.
+  The same minute's pass takes the step after a verdict (issue #2091, `orchestration/reviewrounds.go`), where only
+  the coordinator did before and a pull request waited for it up to 109 hours: oh-my-opencode repeats a review round
+  after any rejection, run by the system (`docs/guide/agent-model-matching.md:124`), and Claude Code's `/steward`
+  carries a pull request until it merges. Going by the newest verdict, not blocked, of the head read (a later
+  verdict of an older head, such as a review run again, does not hide it), an `incorrect` one below the review round limit (the limit as above) gets one Task continuing the followed Task
+  (`continues`, with its profile, kind, runtime, model and effort, in its Run), whose spec is `Pull request:` and
+  `Head:`, the standing rules (fix every P1, a failing test first, merge the base on a conflict, regenerate
+  generated files, push with `publish_branch`, do not merge nor turn on auto-merge), `## Findings (review Task
+  <id>)` with that review's summary word for word, and the spec the change was made from. A `correct` one, at a
+  head green as the review start judges it (`reviewDue`), open, not a draft, without a conflict and with auto-merge
+  off, sends the followed Task a follow-up asking it to turn auto-merge on if its spec permits it; after that a
+  conflict or a failed check is the armed auto-merge follow-ups'. Each step is written once per pull request, head
+  and step in `review_rounds`, in the transaction that takes it, so a second read, a restart or a fix Task the owner
+  canceled never repeats it, and the coordinator is woken by one `escalation` of kind `review_round` (`state`
+  `fix_round` or `auto_merge`, `pull_request`, `head`, `review_task`, and `fix_task`, `follow_up`, or why it was
+  refused), to know, not to act. Nothing is done while the Run is not open, the followed Task has not succeeded,
+  another Task of an open Run pushes to the branch (not ended, or succeeded after it), a reviewer Task of an open
+  Run naming the pull request has not ended, or the read is stale by the rule above. The review wake-up of an
+  `incorrect` or `correct` verdict tells the coordinator so.
   GitHub auto-merge can require `hypomnema/review` along with CI (issue #1937,
   [CI runbook](docs/ci.md)). Signed GitHub pull-request deliveries observe the head on open, push and
   reopen. The follower also observes open worker heads. A worker head stays `pending` until the

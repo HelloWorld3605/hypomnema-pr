@@ -26,12 +26,17 @@ import { appSandbox, firstAppHeight, useMCPApp } from "./mcp-app-state"
 // bounds. It is read from what the control plane kept, so a reload or the chat opened again shows it as it was.
 export function MCPAppView({ chat, card }: { chat: string; card: McpAppCard }) {
   const app = useMCPApp(chat, card.id)
+  const showBorder = app.data?.prefers_border !== false
 
   return (
     <div className="pb-4">
       <section
         aria-label={`App: ${card.title}`}
-        className="w-full min-w-0 overflow-hidden rounded-xl border bg-card shadow-xs"
+        className={
+          showBorder
+            ? "w-full min-w-0 overflow-hidden rounded-xl border bg-card shadow-xs"
+            : "w-full min-w-0 overflow-hidden rounded-xl bg-card"
+        }
       >
         <header className="flex min-w-0 items-center gap-2 border-b px-3 py-2">
           <AppWindow className="size-4 shrink-0 text-icon-muted" aria-hidden="true" />

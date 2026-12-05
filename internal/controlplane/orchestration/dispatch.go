@@ -1335,6 +1335,10 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 			return err
 		}
 
+		if err := remindCoordinatorQuestions(ctx, q, now, &out); err != nil {
+			return err
+		}
+
 		for _, e := range out.Escalations {
 			if err := emitEscalation(ctx, q, now, e); err != nil {
 				return err
@@ -1367,6 +1371,10 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		OR EXISTS (SELECT 1 FROM dispatches
 			WHERE status = 'running' AND overrun_at IS NULL AND started_at + waited_ms + ?5 <= coalesce(waiting_since, ?2))
 		OR EXISTS (SELECT 1 FROM questions WHERE status = 'open' AND addressed_to = 'owner' AND remind_at <= ?2)
+		OR EXISTS (SELECT 1 FROM questions q WHERE q.status = 'open' AND q.addressed_to = 'coordinator'
+			AND q.created_at <= ?12 AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id))
+		OR EXISTS (SELECT 1 FROM question_reminders m JOIN questions q ON q.id = m.question_id
+			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= ?12)
 		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
 		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
 		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
@@ -1388,6 +1396,7 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		now-UnknownTimeout.Milliseconds(),
 		now-ZombieNoProgressAfter.Milliseconds(),
 		now-WorkerErrorFirstProgress.Milliseconds(),
+		now-CoordinatorQuestionWait.Milliseconds(),
 	).Scan(&work)
 
 	return work, err

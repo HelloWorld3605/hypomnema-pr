@@ -111,6 +111,10 @@ const (
 	// reference reminds). A Gate never expires (Orca, Omnara).
 	ReminderFirst = time.Hour
 	ReminderEvery = 24 * time.Hour
+	// CoordinatorQuestionWait: a question to the coordinator left open this long wakes the coordinator once more,
+	// and one still open as long again after that is forwarded to the owner (issue #2091; oh-my-opencode re-injects
+	// an idle session's prompt a capped number of times, docs/guide/orchestration.md:178).
+	CoordinatorQuestionWait = time.Hour
 	// MaxQuestionText, MaxAnswerText and MaxOptions bound a question and its
 	// answer (inferred; Omnara caps an answer at 50 KB). A question's bounds
 	// are declared in nodeproto, which the worker's tools check too (issue

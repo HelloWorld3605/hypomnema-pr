@@ -89,3 +89,26 @@ WHERE id IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) AND result IS NOT 
 -- name: CountOpenOwnerQuestionsOfRun :one
 -- The questions a Run's workers ask the owner and he has not answered (issue #1802).
 SELECT count(*) FROM questions WHERE run_id = @run_id AND status = 'open' AND addressed_to = 'owner';
+
+-- name: CoordinatorQuestionsToRemind :many
+-- The open questions to the coordinator, of open Runs, asked at or before asked_before, that the control plane has
+-- not woken the coordinator about again (issue #2091).
+SELECT q.id, q.dispatch_id, q.task_id, q.run_id FROM questions q JOIN runs r ON r.id = q.run_id
+WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND q.created_at <= CAST(@asked_before AS INTEGER)
+  AND r.status = 'open'
+  AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id)
+ORDER BY q.created_at, q.id;
+
+-- name: CoordinatorQuestionsToForward :many
+-- The open questions to the coordinator, of open Runs, that the control plane woke the coordinator about again at or
+-- before reminded_before (issue #2091): they go to the owner.
+SELECT q.id, q.dispatch_id, q.task_id, q.run_id, q.mode FROM questions q
+JOIN runs r ON r.id = q.run_id
+JOIN question_reminders m ON m.question_id = q.id
+WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= CAST(@reminded_before AS INTEGER)
+  AND r.status = 'open'
+ORDER BY m.at, q.id;
+
+-- name: RecordQuestionReminder :exec
+-- The control plane woke the coordinator again about an open question (issue #2091).
+INSERT INTO question_reminders (question_id, at) VALUES (@question_id, @at) ON CONFLICT (question_id) DO NOTHING;
