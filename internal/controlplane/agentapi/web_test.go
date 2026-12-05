@@ -1,7 +1,6 @@
 package agentapi_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -104,7 +103,7 @@ func gatewayWorld(t *testing.T, withBrowser bool, runtimes map[string]string) (*
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	w := &world{t: t, svc: orchestration.New(db, platform.SystemClock{}, platform.NewID), logs: &bytes.Buffer{},
+	w := &world{t: t, svc: orchestration.New(db, platform.SystemClock{}, platform.NewID), logs: &lockedBuffer{},
 		browser: &sharedBrowser{}}
 	web, images := &fakeWeb{}, &fakeImages{}
 
