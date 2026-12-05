@@ -304,9 +304,11 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 				return err
 			}
 			// Its entry's accounts only run as many other workers as they may (issue #2067): it says so, and goes down
-			// its chain once it has waited EntryFullWait (placeRoleBackup), whether or not its hosts are full too: the
-			// entry has no room before a host does. A wait that does not end by itself is left as it was.
-			full := spec == nil && resolvesByItself(reason) && !r.gateway && p.full(r.runtime)
+			// its chain once it has waited EntryFullWait (placeRoleBackup), whether or not its hosts are full or low
+			// on memory too (issue #2074): the entry has no room before a host does. Other waits that do not end by
+			// themselves are left as they were.
+			full := spec == nil && !r.gateway && p.full(r.runtime) &&
+				(resolvesByItself(reason) || reason == ReasonNodesLowMemory)
 
 			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
 			// (issue #1336).
