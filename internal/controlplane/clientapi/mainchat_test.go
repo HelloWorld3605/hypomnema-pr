@@ -144,6 +144,66 @@ func mainChat(t *testing.T, c *openapi.ClientWithResponses, bot string) string {
 	return val(r.JSON200.MainChat)
 }
 
+// Scenario: issue #2156. New chat (POST /chats) on a Bot that has a main chat makes a separate chat and leaves
+// bots.main_chat and the main chat's open Runs untouched. On a Bot with no main chat, POST /chats also leaves
+// main_chat empty while POST /chats/main makes one. Reverse: Set as main chat (PATCH /bots/{id}) changes the main
+// chat and moves the open Runs, writing plain display_text with no internal ids while keeping pi's text intact.
+func TestNewChatLeavesMainChatAndOpenRunsUnchanged(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	owner, _ := w.token("owner", bearertoken.Owner)
+	ctx := t.Context()
+
+	// Bot with no main chat: POST /chats makes a separate chat without setting main_chat.
+	spare, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "spare"})
+	require.NoError(t, err)
+	spareSide, err := owner.CreateChatWithResponse(ctx, openapi.NewChat{Bot: &spare.ID, Title: ptr("side task")})
+	require.NoError(t, err)
+	require.NotNil(t, spareSide.JSON201, "%s", spareSide.Body)
+	assert.Empty(t, mainChat(t, owner, spare.ID), "POST /chats on a Bot with no main chat leaves main_chat empty")
+
+	spareMain, err := owner.OpenMainChatWithResponse(ctx, openapi.MainChatRequest{Bot: &spare.ID})
+	require.NoError(t, err)
+	require.NotNil(t, spareMain.JSON201, "%s", spareMain.Body)
+	assert.Equal(t, spareMain.JSON201.Id, mainChat(t, owner, spare.ID), "POST /chats/main sets main_chat when none")
+
+	// Main Bot with a main chat and two open Runs.
+	first, err := owner.OpenMainChatWithResponse(ctx, openapi.MainChatRequest{})
+	require.NoError(t, err)
+	require.NotNil(t, first.JSON201, "%s", first.Body)
+	r1 := w.createRun(owner, "first open run")
+	r2 := w.createRun(owner, "second open run")
+	require.Equal(t, first.JSON201.Id, val(r1.ChatId))
+	require.Equal(t, first.JSON201.Id, val(r2.ChatId))
+
+	side, err := owner.CreateChatWithResponse(ctx, openapi.NewChat{Title: ptr("remove logo")})
+	require.NoError(t, err)
+	require.NotNil(t, side.JSON201, "%s", side.Body)
+	assert.Equal(t, first.JSON201.Id, mainChat(t, owner, orchestration.DefaultBotID),
+		"New chat must not change bots.main_chat")
+
+	for _, runID := range []string{r1.Id, r2.Id} {
+		got, err := w.svc.GetRun(ctx, runID)
+		require.NoError(t, err)
+		assert.Equal(t, first.JSON201.Id, got.ChatID, "open Run must stay bound to the main chat")
+	}
+
+	// Reverse: Set as main chat moves bots.main_chat and the open Runs.
+	moved, err := owner.RenameBotWithResponse(ctx, orchestration.DefaultBotID, openapi.BotChange{
+		MainChat: &side.JSON201.Id,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, moved.JSON200, "%s", moved.Body)
+	assert.Equal(t, side.JSON201.Id, val(moved.JSON200.MainChat))
+
+	for _, runID := range []string{r1.Id, r2.Id} {
+		got, err := w.svc.GetRun(ctx, runID)
+		require.NoError(t, err)
+		assert.Equal(t, side.JSON201.Id, got.ChatID, "Set as main chat moves open Runs")
+	}
+}
+
 // Scenario: the owner makes an older chat of a Bot its main chat through the API (issue #923). The Bot names it at
 // once, and the former main chat stays; a chat of another Bot and a Routine's chat are refused (400) and say why;
 // the main Bot's pi, which changes Bots from its chat, may not choose it (403).

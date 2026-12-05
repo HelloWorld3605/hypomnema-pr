@@ -1649,6 +1649,45 @@ func TestChatWritesToTheBotsMainChat(t *testing.T) {
 	assert.NotEqual(t, freshID, startedID)
 }
 
+// Scenario: issue #2156. `chat --new` and `chat /new` make separate chats without changing the Bot's main chat;
+// `chats main <chat>` is what moves the main chat.
+func TestChatNewAndSlashNewKeepTheMainChat(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldWith(t, nil)
+	w.login(t, bearertoken.Owner)
+
+	var bot openapi.Bot
+	w.jsonCmd(t, &bot, "", "bots", "set", "planner")
+
+	first, err := w.cmd(t, "chat", "--bot", bot.Id, "initial topic")
+	require.NoError(t, err)
+	mainID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(first)[1]
+
+	fresh, err := w.cmd(t, "chat", "--bot", bot.Id, "--new", "side task")
+	require.NoError(t, err)
+	freshID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(fresh)[1]
+	assert.NotEqual(t, mainID, freshID)
+
+	w.jsonCmd(t, &bot, "", "bots", "show", bot.Id)
+	assert.Equal(t, mainID, val(bot.MainChat), "--new must not change the Bot's main chat")
+
+	slash, err := w.cmd(t, "chat", "--bot", bot.Id, "/new")
+	require.NoError(t, err)
+	slashID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(slash)[1]
+	assert.NotEqual(t, mainID, slashID)
+	assert.NotContains(t, slash, "you: /new")
+
+	w.jsonCmd(t, &bot, "", "bots", "show", bot.Id)
+	assert.Equal(t, mainID, val(bot.MainChat), "/new must not change the Bot's main chat")
+
+	// Reverse: chats main moves the main chat to the chosen chat.
+	_, err = w.cmd(t, "chats", "main", freshID)
+	require.NoError(t, err)
+	w.jsonCmd(t, &bot, "", "bots", "show", bot.Id)
+	assert.Equal(t, freshID, val(bot.MainChat), "chats main changes the Bot's main chat")
+}
+
 // Scenario: the owner makes an older chat of a Bot its main chat from the terminal (issue #923). chats main moves the
 // main chat to it, and the next message with no chat named goes there; a Lark chat is refused and leaves it.
 func TestChatsMainSetsTheBotsMainChat(t *testing.T) {

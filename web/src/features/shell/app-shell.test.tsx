@@ -88,6 +88,7 @@ test("the Inbox place shows the server's count of what needs the owner", async (
 
   const places = await screen.findByRole("navigation", { name: "Places" })
   const links = Array.from(places.querySelectorAll("a"), (a) => a.textContent)
-  expect(links.slice(0, 2)).toEqual(["New chat", expect.stringMatching(/^Inbox/)])
+  expect(links).not.toContain("New chat")
+  expect(links[0]).toMatch(/^Inbox/)
   expect(await screen.findByLabelText("4 need you")).toBeInTheDocument()
 })
