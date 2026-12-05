@@ -382,3 +382,150 @@ func TestNotFullAgyEntryLowMemoryHostWaits(t *testing.T) {
 	require.Len(t, out.Escalations, 1)
 	assert.Equal(t, ReasonNodesLowMemory, out.Escalations[0].Reason)
 }
+
+// Issue #2092: a Task resuming a session bound to its own account keeps that account's wait reason (usage_limit when
+// its account rests on quota, accounts_cooling when its account is busy) and does not take the entry-wide full reason
+// or its EntryFullWait fall-down; Tasks not bound to an account keep both.
+func TestResumedTaskBoundToOwnAccountVsFullEntry(t *testing.T) {
+	t.Parallel()
+
+	answerGate := func(t *testing.T, w *world, taskID string) {
+		t.Helper()
+		open, err := w.s.ListQuestions(t.Context(), QuestionFilter{TaskID: taskID})
+		require.NoError(t, err)
+		require.Len(t, open, 1)
+		_, err = w.s.AnswerQuestion(t.Context(), open[0].ID, AddressOwner, Answer{Option: choice(0)})
+		require.NoError(t, err)
+	}
+
+	t.Run("two accounts: resumed keeps usage_limit, fresh shows busy and falls down", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts, nodes := newAgyChainWorld(t, 2, "node_agy")
+		resumed := w.tasks(NewTask{Ref: "resumed", Kind: "narrow", Spec: "work"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(created[0]).ConversationID).AccountRef)
+
+		gate := mergeGate()
+		require.NoError(t, w.finish(w.begin(created[0]), Outcome{Gate: &gate}))
+
+		// Meanwhile account A hits usage_limit and account B runs agyWorkersPerAccount workers.
+		quotaHit := w.tasks(NewTask{Ref: "quota", Kind: "narrow", Spec: "work"})[0]
+		quotaCreated := w.schedule().Created
+		require.Len(t, quotaCreated, 1)
+		require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(quotaCreated[0]).ConversationID).AccountRef)
+		resets := t0.Add(3 * time.Hour)
+		require.NoError(t, w.finish(w.begin(quotaCreated[0]), Outcome{
+			Class:    FailureRateLimited,
+			ResetsAt: &resets,
+			Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
+		}))
+		_ = quotaHit
+
+		busySpecs := make([]NewTask, agyWorkersPerAccount)
+		for i := range busySpecs {
+			busySpecs[i] = NewTask{Ref: string(rune('a' + i)), Kind: "narrow", Spec: "work"}
+		}
+		w.tasks(busySpecs...)
+		busyCreated := w.schedule().Created
+		require.Len(t, busyCreated, agyWorkersPerAccount)
+		for _, id := range busyCreated {
+			assert.Equal(t, accounts[1].ID, w.conversation(w.dispatchOf(id).ConversationID).AccountRef)
+		}
+
+		// Owner answers the Gate so resumed returns to ready bound to account A; a fresh Task also arrives.
+		answerGate(t, w, resumed.ID)
+		fresh := w.tasks(NewTask{Ref: "fresh", Kind: "narrow", Spec: "work"})[0]
+
+		require.Empty(t, w.schedule().Created)
+		assert.Equal(t, ReasonUsageLimit, w.task(resumed.ID).WaitingReason,
+			"resumed Task bound to cooling account A keeps usage_limit")
+		assert.Equal(t, "ag/gemini-4-neon-high: 3 of 3 busy on 1 account, 1 cooling", w.task(fresh.ID).WaitingReason,
+			"unbound Task reports the full entry")
+
+		// After EntryFullWait, only the unbound Task falls down its chain; the resumed Task stays on account A.
+		w.advance(EntryFullWait)
+		w.aliveAll(nodes...)
+		next := w.schedule().Created
+		require.Len(t, next, 1)
+		d := w.dispatchOf(next[0])
+		assert.Equal(t, fresh.ID, d.TaskID)
+		assert.Equal(t, "claude-subscription/claude-sonnet-5-5", d.Model)
+		require.NotNil(t, d.ChainEntry)
+		assert.Equal(t, 2, *d.ChainEntry)
+
+		assert.Equal(t, TaskReady, w.task(resumed.ID).Status)
+		assert.Equal(t, ReasonUsageLimit, w.task(resumed.ID).WaitingReason)
+	})
+
+	t.Run("one account busy: resumed stays on own account, fresh shows busy and falls down", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts, nodes := newAgyChainWorld(t, 1, "node_agy")
+		resumed := w.tasks(NewTask{Ref: "resumed", Kind: "narrow", Spec: "work"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(created[0]).ConversationID).AccountRef)
+
+		gate := mergeGate()
+		require.NoError(t, w.finish(w.begin(created[0]), Outcome{Gate: &gate}))
+
+		// Three workers fill the sole account while resumed is paused at its Gate.
+		busySpecs := make([]NewTask, agyWorkersPerAccount)
+		for i := range busySpecs {
+			busySpecs[i] = NewTask{Ref: string(rune('a' + i)), Kind: "narrow", Spec: "work"}
+		}
+		w.tasks(busySpecs...)
+		require.Len(t, w.schedule().Created, agyWorkersPerAccount)
+
+		answerGate(t, w, resumed.ID)
+		fresh := w.tasks(NewTask{Ref: "fresh", Kind: "narrow", Spec: "work"})[0]
+
+		require.Empty(t, w.schedule().Created)
+		assert.Equal(t, ReasonAccountsCooling, w.task(resumed.ID).WaitingReason,
+			"resumed Task bound to busy account keeps its own-account wait")
+		assert.Equal(t, "ag/gemini-4-neon-high: 3 of 3 busy on each account", w.task(fresh.ID).WaitingReason,
+			"unbound Task reports the full entry")
+
+		w.advance(EntryFullWait)
+		w.aliveAll(nodes...)
+		next := w.schedule().Created
+		require.Len(t, next, 1)
+		d := w.dispatchOf(next[0])
+		assert.Equal(t, fresh.ID, d.TaskID)
+		assert.Equal(t, "claude-subscription/claude-sonnet-5-5", d.Model)
+		require.NotNil(t, d.ChainEntry)
+		assert.Equal(t, 2, *d.ChainEntry)
+
+		assert.Equal(t, TaskReady, w.task(resumed.ID).Status)
+		assert.Equal(t, ReasonAccountsCooling, w.task(resumed.ID).WaitingReason)
+	})
+
+	t.Run("one account on quota: resumed keeps usage_limit", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts := newAgyWorld(t, 1)
+		resumed := w.tasks(NewTask{Ref: "resumed", Profile: "agy-worker", Spec: "work"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(created[0]).ConversationID).AccountRef)
+
+		gate := mergeGate()
+		require.NoError(t, w.finish(w.begin(created[0]), Outcome{Gate: &gate}))
+
+		w.tasks(NewTask{Ref: "quota", Profile: "agy-worker", Spec: "work"})
+		quotaCreated := w.schedule().Created
+		require.Len(t, quotaCreated, 1)
+		resets := t0.Add(3 * time.Hour)
+		require.NoError(t, w.finish(w.begin(quotaCreated[0]), Outcome{
+			Class:    FailureRateLimited,
+			ResetsAt: &resets,
+			Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
+		}))
+
+		answerGate(t, w, resumed.ID)
+		require.Empty(t, w.schedule().Created)
+		assert.Equal(t, ReasonUsageLimit, w.task(resumed.ID).WaitingReason)
+	})
+}
