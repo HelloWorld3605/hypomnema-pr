@@ -41,22 +41,22 @@ func newAgyWorld(t *testing.T, accounts int) (*world, []Account) {
 
 // Scenario: agy Tasks under an Antigravity subscription (issue #1956). Each runs under one of the control plane's
 // Antigravity accounts, which no gateway stands in for: the Dispatch names the model as Google does, and the
-// Conversation the account. An account runs one agy worker at a time, on any node, and the gateway reads it as busy
-// meanwhile: a third Task waits, as for a cooling account, until a worker ends, then takes the account it freed.
+// Conversation the account. An account runs at most 3 agy workers at once, on any node (owner, 2026-12-05; #2067),
+// and the gateway reads it as busy meanwhile: a fourth Task waits, as for a cooling account, until a worker ends,
+// then takes the account it freed.
 func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 	t.Parallel()
 
-	w, accounts := newAgyWorld(t, 2)
+	w, accounts := newAgyWorld(t, 1)
 	made := w.tasks(
 		NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
 		NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
 		NewTask{Ref: "c", Profile: "agy-worker", Spec: "c"},
+		NewTask{Ref: "d", Profile: "agy-worker", Spec: "d"},
 	)
 
 	created := w.schedule().Created
-	require.Len(t, created, 2, "two accounts, two workers")
-
-	under := map[string]string{}
+	require.Len(t, created, 3, "one account, three workers")
 
 	for _, id := range created {
 		d := w.dispatchOf(id)
@@ -64,22 +64,18 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 
 		conv := w.conversation(d.ConversationID)
 		assert.Equal(t, "agy", conv.Runtime)
-		under[conv.AccountRef] = w.task(d.TaskID).Spec
+		assert.Equal(t, accounts[0].ID, conv.AccountRef)
 	}
-
-	assert.Len(t, under, 2, "one worker an account")
-	assert.Contains(t, under, accounts[0].ID)
-	assert.Contains(t, under, accounts[1].ID)
 
 	held, err := w.s.AgyWorkerAccounts(t.Context())
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{accounts[0].ID, accounts[1].ID}, held, "the gateway counts both busy")
+	assert.Equal(t, []string{accounts[0].ID}, held, "the gateway counts the account busy, once")
 
 	profile, err := w.s.Profiles().GetProfile(t.Context(), "agy-worker")
 	require.NoError(t, err)
 	require.NotNil(t, profile.Availability)
-	assert.Equal(t, ReasonAccountsCooling, profile.Availability.Reason, "both accounts run a worker")
-	assert.Nil(t, profile.Availability.At, "they free when their workers end, at no known time")
+	assert.Equal(t, ReasonAccountsCooling, profile.Availability.Reason, "the account runs its 3 workers")
+	assert.Nil(t, profile.Availability.At, "it frees when a worker ends, at no known time")
 
 	var waiting []string
 
@@ -89,10 +85,8 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []string{ReasonAccountsCooling}, waiting, "the third waits for an account, which frees by itself")
+	assert.Equal(t, []string{ReasonAccountsCooling}, waiting, "the fourth waits for a slot, which frees by itself")
 
-	first := w.dispatchOf(created[0])
-	freed := w.conversation(first.ConversationID).AccountRef
 	require.NoError(t, w.finish(w.begin(created[0]), success("done")))
 
 	next := w.schedule().Created
@@ -100,11 +94,7 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 
 	d := w.dispatchOf(next[0])
 	assert.Empty(t, w.task(d.TaskID).WaitingReason)
-	assert.Equal(t, freed, w.conversation(d.ConversationID).AccountRef)
-
-	held, err = w.s.AgyWorkerAccounts(t.Context())
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{accounts[0].ID, accounts[1].ID}, held)
+	assert.Equal(t, accounts[0].ID, w.conversation(d.ConversationID).AccountRef)
 }
 
 // Scenario: an agy worker ends rate_limited with the cooling code agy's words gave (issue #1956). Its account, the
