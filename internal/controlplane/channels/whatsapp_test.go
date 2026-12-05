@@ -427,3 +427,60 @@ func TestAWhatsAppGroupKeepsWhatWasSaidAsContextOnce(t *testing.T) {
 	assert.Equal(t, "owner: [+15550100001]: anything else?", w.texts(chat)[2],
 		"context once shown is forgotten")
 }
+
+// waQuoting is a person writing to the bot's number, quoting one of its messages, as WhatsApp's reply does.
+func waQuoting(id string, from types.JID, text, quoted string) *events.Message {
+	e := waDirect(id, from, text)
+	e.Message = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: new(text), ContextInfo: &waE2E.ContextInfo{StanzaID: new(quoted), Participant: new(waBot.String())},
+	}}
+
+	return e
+}
+
+// Scenario (issue #2153, review of PR #2184): a worker's question with choices reaches the owner on WhatsApp as a
+// message listing them by number, which says to quote it and reply with one; WhatsApp has no buttons. His quoted
+// reply with a number past the choices is not taken: he is told how to answer, and the question stays open. His
+// quoted reply with a choice's number answers with that choice, as OpenClaw maps a numeric reply to its one-based
+// option (src/agents/harness/user-input-bridge.ts:341-356).
+func TestTheOwnerAnswersAQuestionsChoiceOnWhatsAppByItsNumber(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.linkWhatsApp(t)
+
+	w.asks.ask(orchestration.Question{
+		ID: "q_1", Text: "Which database?", Options: []orchestration.Option{{Label: "Postgres"}, {Label: "SQLite"}},
+	})
+
+	require.Eventually(t, func() bool {
+		_, err := w.orch.Channels().QuestionCardByMessage(t.Context(), waChannel, "BOT1")
+
+		return err == nil
+	}, eventual, tick)
+	require.Len(t, w.phone.texts(), 1)
+	assert.Equal(t, waOwner.String()+": *A worker asks*\n\nWhich database?\n\n1. Postgres\n2. SQLite\n\n"+
+		"_Quote this message and reply with the number of your choice._", w.phone.texts()[0],
+		"the choices are numbered, and the message says how to answer")
+
+	w.phone.receive(waQuoting("01", waOwner, "3", "BOT1"))
+	require.Eventually(t, func() bool { return len(w.phone.texts()) == 2 }, eventual, tick)
+	assert.Equal(t, waOwner.String()+": That answer was not taken: quote the question and reply with the number "+
+		"of one of its 2 choices.", w.phone.texts()[1], "a number past the choices is not taken")
+
+	q, err := w.asks.GetQuestion(t.Context(), "q_1")
+	require.NoError(t, err)
+	assert.Equal(t, orchestration.QuestionOpen, q.Status, "and the question stays open")
+
+	w.phone.receive(waQuoting("02", waOwner, " 2 ", "BOT1"))
+	require.Eventually(t, func() bool {
+		q, err = w.asks.GetQuestion(t.Context(), "q_1")
+
+		return err == nil && q.Status != orchestration.QuestionOpen
+	}, eventual, tick)
+	require.NotNil(t, q.Answer)
+	require.NotNil(t, q.Answer.Option)
+	assert.Equal(t, 1, *q.Answer.Option, "the number answers with its choice")
+	assert.Empty(t, q.Answer.Text)
+	assert.Empty(t, w.larkChats(), "an answer is not a message for the Bot")
+}
