@@ -157,7 +157,7 @@ type endpoint struct {
 	replay   []string
 	requests []ceRequest
 	keys     []string
-	// served runs after each answer, with the number of requests so far.
+	// served runs for each request before its answer is written, with the number of requests so far.
 	served func(n int)
 }
 
@@ -242,7 +242,7 @@ func (e *endpoint) serve(w http.ResponseWriter, r *http.Request) {
 	e.mu.Unlock()
 
 	if served != nil {
-		defer served(n)
+		served(n)
 	}
 
 	w.Header().Set("Content-Type", "application/x-amz-json-1.1")

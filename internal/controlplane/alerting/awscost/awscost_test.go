@@ -97,7 +97,7 @@ func (w *world) connect(connection string) {
 	}))
 }
 
-func (w *world) collect() []alerting.Finding {
+func (w *world) collectRaw() alerting.Collected {
 	w.t.Helper()
 
 	got, err := w.source.Collect(w.t.Context(), alerting.Read{Connection: w.connection})
@@ -106,6 +106,24 @@ func (w *world) collect() []alerting.Finding {
 	for _, f := range got.Findings {
 		assert.Equal(w.t, got.Scope["account"], f.Labels["account"], "a finding is of the account read")
 	}
+
+	return got
+}
+
+func (w *world) collect() []alerting.Finding {
+	w.t.Helper()
+
+	got := w.collectRaw()
+	require.NoError(w.t, got.Failed, "expected Cost Explorer read to succeed")
+
+	return got.Findings
+}
+
+func (w *world) collectFailed() []alerting.Finding {
+	w.t.Helper()
+
+	got := w.collectRaw()
+	require.Error(w.t, got.Failed, "expected Cost Explorer read to fail")
 
 	return got.Findings
 }
@@ -178,7 +196,8 @@ func TestTheFirstReadAsksForThirtyDaysInOneRequest(t *testing.T) {
 	assert.Equal(t, []string{mainAccount}, w.ce.accountsAsked(), "read with the Connection's session")
 
 	stored := w.costs(mainAccount, monthBack, morning)
-	assert.Len(t, days(stored), 30)
+	require.Len(t, days(stored), 30)
+	require.NotEmpty(t, stored)
 	assert.Equal(t, day(firstDay), stored[0].Day)
 	assert.Equal(t, day(lastDay), stored[len(stored)-1].Day)
 
@@ -196,7 +215,9 @@ func TestLaterReadsAskOnlyForTheLastCompleteDay(t *testing.T) {
 	w.ce.bill(mainAccount).daily(ec2, 10, monthBack, morning.AddDate(0, 0, 5))
 
 	w.collect()
-	firstRead := w.costs(mainAccount, firstDay, firstDay)[0].ReadAt
+	storedFirst := w.costs(mainAccount, firstDay, firstDay)
+	require.Len(t, storedFirst, 1, "first day should be stored after initial collect")
+	firstRead := storedFirst[0].ReadAt
 
 	w.clock.advance(6 * time.Hour)
 	w.collect()
@@ -211,7 +232,9 @@ func TestLaterReadsAskOnlyForTheLastCompleteDay(t *testing.T) {
 	assert.Equal(t, "2026-12-03", asked[1].TimePeriod.End)
 
 	assert.Len(t, days(w.costs(mainAccount, monthBack, morning.AddDate(0, 0, 5))), 31)
-	assert.Equal(t, firstRead, w.costs(mainAccount, firstDay, firstDay)[0].ReadAt, "a stored day is not read again")
+	storedFirstAgain := w.costs(mainAccount, firstDay, firstDay)
+	require.Len(t, storedFirstAgain, 1, "first day should remain stored")
+	assert.Equal(t, firstRead, storedFirstAgain[0].ReadAt, "a stored day is not read again")
 }
 
 // Scenario: Cost Explorer's recorded answer comes in two pages. Both are asked, the second with the first's
@@ -270,7 +293,7 @@ func TestTheCapOfTwentyRequestsADayCountsPages(t *testing.T) {
 	b.daily(s3, 1, monthBack, morning)
 	w.ce.pageSize = 2
 
-	found := w.collect()
+	found := w.collectFailed()
 	assert.Len(t, w.ce.asked(), awscost.MaxPaidRequests, "30 pages wanted, 20 asked")
 	assert.Empty(t, w.costs(mainAccount, monthBack, morning), "a partial answer is not stored")
 
@@ -278,7 +301,7 @@ func TestTheCapOfTwentyRequestsADayCountsPages(t *testing.T) {
 	assert.Equal(t, awscost.RuleReadFailed, found[0].Rule)
 	assert.Contains(t, found[0].Blocks[0].Text, "the cap of 20 paid Cost Explorer requests a day was reached")
 
-	w.collect()
+	w.collectFailed()
 	assert.Len(t, w.ce.asked(), awscost.MaxPaidRequests, "the cap holds for the day")
 	assert.Equal(t, awscost.MaxPaidRequests, w.settings().PaidRequests)
 }
@@ -401,8 +424,8 @@ func TestAFailedReadKeepsTheLastDataMarkedStale(t *testing.T) {
 	w.clock.advance(24 * time.Hour)
 	w.ce.fail("LimitExceededException")
 
-	found := w.collect()
-	assert.Equal(t, []string{mainAccount + " read-failed warning", rise}, kinds(found))
+	found := w.collectFailed()
+	require.Equal(t, []string{mainAccount + " read-failed warning", rise}, kinds(found))
 
 	failed := found[slices.IndexFunc(found, func(f alerting.Finding) bool { return f.Rule == awscost.RuleReadFailed })]
 	assert.Contains(t, failed.Blocks[0].Text, "LimitExceededException: Rate exceeded")
@@ -497,7 +520,7 @@ func TestAProlongedFailureKeepsTheLastRise(t *testing.T) {
 
 	for day := 1; day <= 21; day++ {
 		w.clock.advance(24 * time.Hour)
-		assert.Equal(t, []string{mainAccount + " read-failed warning", rise}, kinds(w.collect()),
+		assert.Equal(t, []string{mainAccount + " read-failed warning", rise}, kinds(w.collectFailed()),
 			"day %d of the failure", day)
 	}
 }
