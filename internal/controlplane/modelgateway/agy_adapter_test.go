@@ -275,6 +275,64 @@ func TestAgyTurnTokensAreRecorded(t *testing.T) {
 	}
 }
 
+// Issue #2118: the gateway's own agy request is recorded once, as the gateway's, as before; a native agy worker's turn
+// with the same tokens on the same model is a row of its own, the worker's, with the same tokens and cost, priced
+// the same way. Recording the turn again adds nothing, to the rows or to the daily ledger, and the source filter
+// tells the two apart.
+func TestAWorkersAgyTurnIsPricedAsTheGatewaysOwn(t *testing.T) {
+	t.Parallel()
+
+	spent := nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8}
+	turn := append(append([]nodeproto.AgyEvent{}, helloTurn[:len(helloTurn)-1]...),
+		nodeproto.AgyEvent{Kind: nodeproto.AgyDone, Tokens: &spent})
+	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	require.Equal(t, http.StatusOK, status, body)
+
+	gateway := g.lastUsage(t)
+	assert.Equal(t, modelgateway.UsageSourceGateway, gateway.Source)
+	require.NotNil(t, gateway.CostMicros, "the gateway prices its agy request")
+
+	worker := modelgateway.WorkerTurn{
+		Turn: 1, At: time.Now().Add(-time.Minute), Duration: 30 * time.Second, Provider: "antigravity-subscription",
+		UpstreamModel: "gemini-3.8-flash-high", AccountID: "acc_1", Usage: spent,
+	}
+	for range 2 {
+		require.NoError(t, g.svc.RecordWorkerTurn(t.Context(), "dsp_1", worker))
+	}
+
+	rows, _, err := g.svc.UsageRequests(t.Context(), "24h", modelgateway.UsageRequestsFilter{}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "the gateway's request and the worker's turn, once each")
+	assert.Equal(t, gateway.ID, rows[0].ID)
+
+	row := rows[1]
+	assert.Equal(t, modelgateway.UsageSourceWorker, row.Source)
+	assert.Equal(t, "antigravity-subscription/gemini-3.8-flash-high", row.Model)
+	assert.Equal(t, "acc_1", row.AccountID)
+	assert.Equal(t, gateway.Tokens, row.Tokens)
+	assert.Equal(t, gateway.CostMicros, row.CostMicros)
+	assert.Equal(t, gateway.PricedModel, row.PricedModel)
+
+	for source, want := range map[modelgateway.UsageSource]string{
+		modelgateway.UsageSourceGateway: gateway.ID, modelgateway.UsageSourceWorker: row.ID,
+	} {
+		only, _, err := g.svc.UsageRequests(t.Context(), "24h", modelgateway.UsageRequestsFilter{Source: source}, 50, 0)
+		require.NoError(t, err)
+		require.Len(t, only, 1, source)
+		assert.Equal(t, want, only[0].ID, source)
+	}
+
+	for _, period := range []string{"24h", "90d"} {
+		report, err := g.svc.Usage(t.Context(), period, 0)
+		require.NoError(t, err)
+		assert.Equal(t, int64(2), report.Totals.Requests, "%s: each counted once", period)
+		assert.Equal(t, 2*(*gateway.CostMicros), report.Totals.CostMicros, period)
+	}
+}
+
 // failingStreamWriter fails on the first body write to simulate a client disconnecting mid-stream.
 type failingStreamWriter struct {
 	header http.Header

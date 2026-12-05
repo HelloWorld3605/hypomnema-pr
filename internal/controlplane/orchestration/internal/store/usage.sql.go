@@ -70,7 +70,8 @@ SELECT d.id, d.task_id,
        CAST(COALESCE(json_extract(d.result, '$.usage.input'), 0) AS INTEGER) AS reported_input,
        CAST(COALESCE(json_extract(d.result, '$.usage.output'), 0) AS INTEGER) AS reported_output,
        CAST(COALESCE(json_extract(d.result, '$.usage.cache_read'), 0) AS INTEGER) AS reported_cache_read,
-       CAST(COALESCE(json_extract(d.result, '$.usage.cache_write'), 0) AS INTEGER) AS reported_cache_write
+       CAST(COALESCE(json_extract(d.result, '$.usage.cache_write'), 0) AS INTEGER) AS reported_cache_write,
+       CAST(COALESCE(json_extract(d.result, '$.usage.reasoning'), 0) AS INTEGER) AS reported_reasoning
 FROM dispatches d
 JOIN tasks t ON t.id = d.task_id
 LEFT JOIN dispatch_usage k ON k.dispatch_id = d.id
@@ -83,6 +84,7 @@ LEFT JOIN (
     FROM gateway_keys gk JOIN gateway_usage u ON u.key_id = gk.id
     WHERE gk.dispatch_id IN (SELECT d2.id FROM dispatches d2 JOIN tasks t2 ON t2.id = d2.task_id
                              WHERE t2.id = ?1 OR t2.run_id = ?2)
+      AND u.source = 'gateway'
     GROUP BY gk.dispatch_id
 ) l ON l.dispatch_id = d.id
 WHERE t.id = ?1 OR t.run_id = ?2
@@ -117,6 +119,7 @@ type ListDispatchUsageRow struct {
 	ReportedOutput       int64
 	ReportedCacheRead    int64
 	ReportedCacheWrite   int64
+	ReportedReasoning    int64
 }
 
 // Each Dispatch of a Task, or of every Task of a Run, with what the gateway's request rows still say of it (live),
@@ -153,6 +156,7 @@ func (q *Queries) ListDispatchUsage(ctx context.Context, arg ListDispatchUsagePa
 			&i.ReportedOutput,
 			&i.ReportedCacheRead,
 			&i.ReportedCacheWrite,
+			&i.ReportedReasoning,
 		); err != nil {
 			return nil, err
 		}
@@ -218,7 +222,7 @@ func (q *Queries) ListFailedDispatchesOfTask(ctx context.Context, arg ListFailed
 const listKeysThatUsedAccounts = `-- name: ListKeysThatUsedAccounts :many
 SELECT DISTINCT k.name
 FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
-WHERE u.created_at >= ?1 AND u.account_id IN (/*SLICE:accounts*/?)
+WHERE u.created_at >= ?1 AND u.account_id IN (/*SLICE:accounts*/?) AND u.source = 'gateway'
 ORDER BY k.name
 `
 
@@ -272,7 +276,7 @@ SELECT k.dispatch_id, COUNT(*), SUM(u.prompt_tokens), SUM(u.completion_tokens), 
        SUM(u.cost_micros IS NULL AND u.prompt_tokens + u.completion_tokens + u.web_searches + u.audio_ms + u.characters > 0),
        CAST(?1 AS INTEGER)
 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
-WHERE k.dispatch_id = CAST(?2 AS TEXT)
+WHERE k.dispatch_id = CAST(?2 AS TEXT) AND u.source = 'gateway'
 GROUP BY k.dispatch_id
 ON CONFLICT (dispatch_id) DO UPDATE SET
     requests = excluded.requests, prompt_tokens = excluded.prompt_tokens,
@@ -288,7 +292,8 @@ type RecordDispatchUsageParams struct {
 
 // What a Dispatch, a Task and a Run used (issue #856). The model gateway records each request on the key it was
 // sent with, and a Dispatch's worker has keys of its own (gateway_keys.dispatch_id), so a Dispatch's requests are
-// found through its keys. These queries read the gateway's tables and write only dispatch_usage.
+// found through its keys. These queries read the gateway's tables and write only dispatch_usage. A row the worker
+// reported (source worker, issue #2118) is not a gateway request: its tokens are in the Dispatch's reported usage.
 // The Dispatch's totals when it settles, kept after the request rows are purged. Nothing is written for a Dispatch
 // that sent the gateway nothing.
 func (q *Queries) RecordDispatchUsage(ctx context.Context, arg RecordDispatchUsageParams) error {

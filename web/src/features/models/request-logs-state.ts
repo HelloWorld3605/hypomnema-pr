@@ -1,4 +1,9 @@
-import type { CoolingCode, GatewayRequest, GatewayUsage } from "@/api/generated/types.gen"
+import type {
+  CoolingCode,
+  GatewayRequest,
+  GatewayRequestSource,
+  GatewayUsage,
+} from "@/api/generated/types.gen"
 import { modelName } from "@/lib/model-name"
 
 import { duration, money, outcome, rate, units, type Tone } from "./usage-state"
@@ -6,8 +11,13 @@ import { duration, money, outcome, rate, units, type Tone } from "./usage-state"
 // RequestStatusFilter is the status facet for the Request Logs bar (learned from OmniRoute RequestLoggerV2.tsx).
 export type RequestStatusFilter = "all" | "ok" | "failed" | "retried"
 
+// RequestSourceFilter is who recorded the rows shown: the gateway for its requests, or a worker that calls its model
+// from its node, the native agy worker, for its turns (issue #2118).
+export type RequestSourceFilter = "all" | GatewayRequestSource
+
 export type RequestLogsFilter = {
   status: RequestStatusFilter
+  source: RequestSourceFilter
   provider: string
   model: string
   keyId: string
@@ -17,6 +27,7 @@ export type RequestLogsFilter = {
 
 export const emptyRequestLogsFilter: RequestLogsFilter = {
   status: "all",
+  source: "all",
   provider: "",
   model: "",
   keyId: "",
@@ -27,6 +38,7 @@ export const emptyRequestLogsFilter: RequestLogsFilter = {
 export function countActiveRequestFilters(filter: RequestLogsFilter): number {
   let count = 0
   if (filter.status !== "all") count += 1
+  if (filter.source !== "all") count += 1
   if (filter.provider !== "") count += 1
   if (filter.model !== "") count += 1
   if (filter.keyId !== "") count += 1
@@ -101,6 +113,19 @@ export function deriveRequestFilterOptions(
       .map(([value, label]) => ({ value, label }))
       .sort(byLabel),
   }
+}
+
+// sourceLabel names who recorded a row (issue #2118): the gateway for a request it served, or the worker for a turn
+// its node reported, which never went through the gateway.
+export function sourceLabel(source: GatewayRequestSource): string {
+  return source === "worker" ? "Worker" : "Gateway"
+}
+
+// sourceTitle says what a source means, for its badge's tooltip and the filter.
+export function sourceTitle(source: GatewayRequestSource): string {
+  return source === "worker"
+    ? "A turn of a worker that calls its model from its node (agy), reported by the node when the turn ended."
+    : "A request the model gateway served."
 }
 
 // coolingCodeLabel translates a gateway cooling code into plain words.
@@ -196,6 +221,7 @@ export function buildRequestCopyText(request: GatewayRequest): string {
   const lines: string[] = [
     `Request ID: ${request.id}`,
     `Time: ${request.created_at}`,
+    `Source: ${sourceLabel(request.source)} (${request.source})`,
     `Outcome: ${o.label} (${request.outcome})`,
     `HTTP Status: ${request.status > 0 ? String(request.status) : "None"}`,
     `Asked for: ${request.model}`,

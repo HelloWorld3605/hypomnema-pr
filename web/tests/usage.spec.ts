@@ -266,11 +266,49 @@ const request = (i: number, over: Record<string, unknown> = {}) => ({
   cost_micros: 9_120,
   priced_model: "claude-opus-5-5",
   estimated: false,
+  source: "gateway",
   duration_ms: 2400,
   ttft_ms: 610,
   tokens_per_second: 230.8,
   ...over,
 })
+
+// Two turns of a native agy worker (issue #2118): agy called Google from the node, which reported each turn's
+// consumption as it ended; the gateway never saw them.
+const agyTurn = (i: number, over: Record<string, unknown> = {}) =>
+  request(i, {
+    key_id: "gwk_9",
+    key_name: "dispatch-7f3k2q9x1m4n8p6r5t0v2w4y6z8",
+    model: "antigravity-subscription/gemini-4-neon-high",
+    provider: "antigravity-subscription",
+    upstream_model: "gemini-4-neon-high",
+    account_id: "acc_3",
+    account_label: "agy-main",
+    stream: false,
+    source: "worker",
+    prompt_tokens: 51_240,
+    cached_tokens: 50_000,
+    completion_tokens: 300,
+    reasoning_tokens: 120,
+    cache_write_tokens: 40,
+    cache_write_1h_tokens: 0,
+    cost_micros: 31_400,
+    priced_model: "gemini-4-neon",
+    duration_ms: 61_000,
+    ttft_ms: undefined,
+    tokens_per_second: undefined,
+    ...over,
+  })
+
+const agyTurns = [
+  agyTurn(10),
+  agyTurn(11, {
+    prompt_tokens: 70_800,
+    cached_tokens: 70_000,
+    completion_tokens: 90,
+    duration_ms: 9_000,
+  }),
+]
 
 const usageLimitError = "The usage limit has been reached. Try again in 2 hours."
 
@@ -417,7 +455,7 @@ const kinds = [
   }),
 ]
 
-async function fakeServer(page: Page, empty = false) {
+async function fakeServer(page: Page, empty = false, workers = true) {
   const asked: string[] = []
 
   await page.route("**/api/v1/**", async (route) => {
@@ -452,7 +490,9 @@ async function fakeServer(page: Page, empty = false) {
         const failed =
           url.searchParams.get("failed") === "true" || url.searchParams.get("status") === "failed"
         const offset = Number(url.searchParams.get("offset") ?? 0)
+        const source = url.searchParams.get("source")
         asked.push(`requests ${failed ? "failed" : "all"} ${offset}`)
+        if (source) asked.push(`source ${source}`)
         const truncated = request(3, {
           key_name: "chat-pi",
           model: "claude-sonnet",
@@ -463,15 +503,24 @@ async function fakeServer(page: Page, empty = false) {
           outcome: "truncated",
           error: "no event for 5m",
         })
-        const all = [request(1), refused, truncated, ...kinds, noAccount, policyRefusal]
+        const all = [
+          request(1),
+          refused,
+          truncated,
+          ...kinds,
+          ...(workers ? agyTurns : []),
+          noAccount,
+          policyRefusal,
+        ]
+        const data = failed
+          ? [refused, truncated, kinds[2], policyRefusal]
+          : offset === 0
+            ? all
+            : [request(60)]
 
         return json({
-          data: failed
-            ? [refused, truncated, kinds[2], policyRefusal]
-            : offset === 0
-              ? all
-              : [request(60)],
-          has_more: !failed && offset === 0,
+          data: source ? data.filter((r) => r.source === source) : data,
+          has_more: !failed && offset === 0 && !source,
         })
       }
       case "GET /tasks":
@@ -527,7 +576,7 @@ test("the owner sees what the gateway served today", async ({ page, isMobile }) 
   await expect(page.getByLabel("Totals")).toContainText("API cost")
 
   const requests = page.getByRole("table", { name: "Requests" })
-  await expect(requests.getByRole("row")).toHaveCount(12)
+  await expect(requests.getByRole("row")).toHaveCount(14)
   await expect(requests).toContainText(policyRefusal.error)
   await expect(page.getByRole("heading", { name: "Safety refusals" })).toHaveCount(0)
   await expect(requests).toContainText("Refused")
@@ -718,6 +767,59 @@ test("the owner pages to older requests", async ({ page }) => {
   await expect(page.getByRole("table", { name: "Requests" }).getByRole("row")).toHaveCount(2)
   await expect(page.getByRole("button", { name: "Newer" })).toBeEnabled()
   expect(asked).toContain("requests all 50")
+})
+
+// Scenario (issue #2118): a native agy worker's turns are rows beside the gateway's requests, each with the account
+// it ran under, its tokens and its cost, and the source says the worker reported it. The source filter narrows the
+// list to the worker's turns or to the gateway's requests.
+test("the owner tells a native agy worker's turns from the gateway's requests", async ({
+  page,
+  isMobile,
+}) => {
+  const asked = await fakeServer(page)
+  await page.goto("/settings/usage")
+
+  const requests = page.getByRole("table", { name: "Requests" })
+  const turn = requests.getByRole("row", { name: /Gemini 4 Neon/ }).first()
+  await expect(turn).toContainText("Worker")
+  await expect(turn).toContainText("agy-main")
+  await expect(turn).toContainText("dispatch-7f3k2q9x1m4n8p6r5t0v2w4y6z8")
+  await expect(requests.getByRole("row", { name: /Claude Opus 5.5/ }).first()).toContainText(
+    "Gateway",
+  )
+  // The Source column, scrolled to where the table overflows a narrow screen.
+  await turn.getByText("Worker").scrollIntoViewIfNeeded()
+  await shot(page, "usage-worker-rows")
+
+  const source = page.getByRole("combobox", { name: "Filter by source" })
+  await source.click()
+  await page.getByRole("option", { name: "Worker" }).click()
+  await expect(requests.getByRole("row")).toHaveCount(3)
+  await expect(requests).not.toContainText("Gateway")
+  expect(asked).toContain("source worker")
+  await expect(page.getByRole("button", { name: "Clear filters (1)" })).toBeVisible()
+  await requests.getByText("Worker").first().scrollIntoViewIfNeeded()
+  if (isMobile) await source.scrollIntoViewIfNeeded()
+  await shot(page, "usage-source-worker")
+
+  await source.click()
+  await page.getByRole("option", { name: "Gateway" }).click()
+  await expect(requests).not.toContainText("Worker")
+  expect(asked).toContain("source gateway")
+  expect(await fits(page)).toBe(true)
+})
+
+// Scenario (issue #2118): with no native agy worker in the period, filtering to the workers' turns says none matches.
+test("with no worker turn the source filter says none matches", async ({ page }) => {
+  await fakeServer(page, false, false)
+  await page.goto("/settings/usage")
+
+  await page.getByRole("combobox", { name: "Filter by source" }).click()
+  await page.getByRole("option", { name: "Worker" }).click()
+  const empty = page.getByText("No request matches the current filters.")
+  await expect(empty).toBeVisible()
+  await empty.scrollIntoViewIfNeeded()
+  await shot(page, "usage-source-empty")
 })
 
 // With nothing served, the page says what will show.

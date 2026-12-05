@@ -364,6 +364,7 @@ export function useGatewayRequests(
       query: {
         period,
         status: filter.status === "all" ? undefined : filter.status,
+        source: filter.source === "all" ? undefined : filter.source,
         provider: filter.provider || undefined,
         model: filter.model || undefined,
         key_id: filter.keyId || undefined,

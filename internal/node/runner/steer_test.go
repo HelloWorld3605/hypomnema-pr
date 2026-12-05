@@ -49,6 +49,7 @@ func (r *steerTestReporter) AnswerReceived(context.Context, string) error       
 func (r *steerTestReporter) PublishedHead(context.Context, nodeproto.PublishedHead) error {
 	return nil
 }
+func (r *steerTestReporter) TurnUsage(context.Context, nodeproto.TurnUsage) error { return nil }
 func (r *steerTestReporter) Finished(context.Context, nodeproto.Finished) error   { return nil }
 func (r *steerTestReporter) Exited(context.Context, *nodeproto.Checkpoint) error  { return nil }
 func (r *steerTestReporter) Stopped(context.Context, *nodeproto.Checkpoint) error { return nil }

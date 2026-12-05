@@ -959,6 +959,61 @@ func (q *Queries) InsertGatewayUsage(ctx context.Context, arg InsertGatewayUsage
 	return err
 }
 
+const insertWorkerUsage = `-- name: InsertWorkerUsage :execrows
+INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
+                           prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
+                           account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
+                           source, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, 0, 1, 'ok', 0,
+        ?6, ?7, ?8, ?9, 0, ?10,
+        ?11, '', ?12, 0, ?13, ?14, 'worker', ?15)
+ON CONFLICT (id) DO NOTHING
+`
+
+type InsertWorkerUsageParams struct {
+	ID               string
+	KeyID            string
+	Model            string
+	Provider         string
+	UpstreamModel    string
+	PromptTokens     int64
+	CompletionTokens int64
+	CachedTokens     int64
+	ReasoningTokens  int64
+	DurationMs       int64
+	AccountID        string
+	CacheWriteTokens int64
+	CostMicros       sql.NullInt64
+	PricedModel      string
+	CreatedAt        int64
+}
+
+// A turn of a worker that called its model from its node (issue #2118), under an id its Dispatch and turn make, so a
+// report sent again writes nothing: none when the row is there.
+func (q *Queries) InsertWorkerUsage(ctx context.Context, arg InsertWorkerUsageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertWorkerUsage,
+		arg.ID,
+		arg.KeyID,
+		arg.Model,
+		arg.Provider,
+		arg.UpstreamModel,
+		arg.PromptTokens,
+		arg.CompletionTokens,
+		arg.CachedTokens,
+		arg.ReasoningTokens,
+		arg.DurationMs,
+		arg.AccountID,
+		arg.CacheWriteTokens,
+		arg.CostMicros,
+		arg.PricedModel,
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const listAllGatewayKeyAccounts = `-- name: ListAllGatewayKeyAccounts :many
 SELECT ka.key_id, ka.account_id, a.runtime FROM gateway_key_accounts ka JOIN accounts a ON a.id = ka.account_id
 ORDER BY ka.key_id, a.runtime, a.position, a.id
@@ -1467,7 +1522,7 @@ func (q *Queries) ListGatewaySearchUsage(ctx context.Context, since string) ([]G
 }
 
 const listGatewayUsage = `-- name: ListGatewayUsage :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?1
 `
 
@@ -1504,6 +1559,7 @@ type ListGatewayUsageRow struct {
 	CoolingCode        string
 	Refusal            string
 	MovedOnReason      string
+	Source             string
 	KeyName            string
 }
 
@@ -1549,6 +1605,7 @@ func (q *Queries) ListGatewayUsage(ctx context.Context, rowLimit int64) ([]ListG
 			&i.CoolingCode,
 			&i.Refusal,
 			&i.MovedOnReason,
+			&i.Source,
 			&i.KeyName,
 		); err != nil {
 			return nil, err
@@ -1680,7 +1737,7 @@ func (q *Queries) ListPerformanceSamples(ctx context.Context, since int64) ([]Li
 }
 
 const listUsageRequests = `-- name: ListUsageRequests :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 WHERE u.created_at >= ?1
   AND (CAST(?2 AS INTEGER) = 0 OR u.outcome IN ('upstream_error', 'transport_error', 'truncated'))
   AND (
@@ -1694,17 +1751,18 @@ WHERE u.created_at >= ?1
   AND (CAST(?5 AS TEXT) = '' OR u.model = CAST(?5 AS TEXT))
   AND (CAST(?6 AS TEXT) = '' OR u.key_id = CAST(?6 AS TEXT))
   AND (CAST(?7 AS TEXT) = '' OR u.account_id = CAST(?7 AS TEXT))
+  AND (CAST(?8 AS TEXT) = '' OR u.source = CAST(?8 AS TEXT))
   AND (
-    CAST(?8 AS TEXT) = ''
-    OR INSTR(LOWER(u.model), LOWER(CAST(?8 AS TEXT))) > 0
-    OR INSTR(LOWER(u.upstream_model), LOWER(CAST(?8 AS TEXT))) > 0
-    OR INSTR(LOWER(u.provider), LOWER(CAST(?8 AS TEXT))) > 0
-    OR INSTR(LOWER(k.name), LOWER(CAST(?8 AS TEXT))) > 0
-    OR INSTR(LOWER(u.error), LOWER(CAST(?8 AS TEXT))) > 0
-    OR INSTR(LOWER(u.moved_on_reason), LOWER(CAST(?8 AS TEXT))) > 0
-    OR INSTR(LOWER(u.id), LOWER(CAST(?8 AS TEXT))) > 0
+    CAST(?9 AS TEXT) = ''
+    OR INSTR(LOWER(u.model), LOWER(CAST(?9 AS TEXT))) > 0
+    OR INSTR(LOWER(u.upstream_model), LOWER(CAST(?9 AS TEXT))) > 0
+    OR INSTR(LOWER(u.provider), LOWER(CAST(?9 AS TEXT))) > 0
+    OR INSTR(LOWER(k.name), LOWER(CAST(?9 AS TEXT))) > 0
+    OR INSTR(LOWER(u.error), LOWER(CAST(?9 AS TEXT))) > 0
+    OR INSTR(LOWER(u.moved_on_reason), LOWER(CAST(?9 AS TEXT))) > 0
+    OR INSTR(LOWER(u.id), LOWER(CAST(?9 AS TEXT))) > 0
   )
-ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?10 OFFSET ?9
+ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?11 OFFSET ?10
 `
 
 type ListUsageRequestsParams struct {
@@ -1715,6 +1773,7 @@ type ListUsageRequestsParams struct {
 	Model      string
 	KeyID      string
 	AccountID  string
+	Source     string
 	Search     string
 	RowOffset  int64
 	RowLimit   int64
@@ -1753,6 +1812,7 @@ type ListUsageRequestsRow struct {
 	CoolingCode        string
 	Refusal            string
 	MovedOnReason      string
+	Source             string
 	KeyName            string
 }
 
@@ -1765,6 +1825,7 @@ func (q *Queries) ListUsageRequests(ctx context.Context, arg ListUsageRequestsPa
 		arg.Model,
 		arg.KeyID,
 		arg.AccountID,
+		arg.Source,
 		arg.Search,
 		arg.RowOffset,
 		arg.RowLimit,
@@ -1809,6 +1870,7 @@ func (q *Queries) ListUsageRequests(ctx context.Context, arg ListUsageRequestsPa
 			&i.CoolingCode,
 			&i.Refusal,
 			&i.MovedOnReason,
+			&i.Source,
 			&i.KeyName,
 		); err != nil {
 			return nil, err

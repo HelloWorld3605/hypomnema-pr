@@ -80,6 +80,7 @@ func (s *Server) ListGatewayRequests(ctx context.Context, req openapi.ListGatewa
 		KeyID:      val(req.Params.KeyId),
 		AccountID:  val(req.Params.AccountId),
 		Search:     val(req.Params.Search),
+		Source:     modelgateway.UsageSource(val(req.Params.Source)),
 	}
 
 	rows, more, err := s.gatewayUsage.UsageRequests(ctx, string(req.Params.Period), filter,
@@ -98,6 +99,7 @@ func (s *Server) ListGatewayRequests(ctx context.Context, req openapi.ListGatewa
 			Outcome: openapi.GatewayRequestOutcome(u.Outcome), Status: u.Status,
 			PromptTokens: u.Tokens.Prompt, CachedTokens: u.Tokens.Cached, CompletionTokens: u.Tokens.Completion,
 			ReasoningTokens: u.Tokens.Reasoning, Estimated: u.Tokens.Estimated, DurationMs: u.Duration.Milliseconds(),
+			Source: openapi.GatewayRequestSource(cmp.Or(u.Source, modelgateway.UsageSourceGateway)),
 		}
 
 		if u.TTFT != nil {

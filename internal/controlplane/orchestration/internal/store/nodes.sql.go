@@ -104,7 +104,7 @@ SELECT EXISTS (
     SELECT 1 FROM dispatches d
     WHERE d.conversation_id = ?1
       AND (EXISTS (SELECT 1 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
-                   WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account')
+                   WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account' AND u.source = 'gateway')
            OR EXISTS (SELECT 1 FROM dispatch_usage du
                       WHERE du.dispatch_id = d.id AND du.prompt_tokens + du.completion_tokens > 0)))
 `
@@ -868,7 +868,7 @@ func (q *Queries) ListActiveCooldowns(ctx context.Context, now int64) ([]ListAct
 const listAnsweredGatewayModels = `-- name: ListAnsweredGatewayModels :many
 SELECT d.model, CAST(max(u.created_at) AS INTEGER) AS answered_at
 FROM dispatches d CROSS JOIN gateway_keys k ON k.dispatch_id = d.id CROSS JOIN gateway_usage u ON u.key_id = k.id
-WHERE d.created_at >= ?1 AND u.outcome = 'ok' AND d.model IS NOT NULL
+WHERE d.created_at >= ?1 AND u.outcome = 'ok' AND u.source = 'gateway' AND d.model IS NOT NULL
 GROUP BY d.model
 `
 
@@ -909,7 +909,7 @@ SELECT DISTINCT c.runtime, CAST(d.model AS TEXT) AS model
 FROM dispatches d JOIN conversations c ON c.id = d.conversation_id
 WHERE d.task_id = ?1 AND d.model IS NOT NULL
   AND (EXISTS (SELECT 1 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
-               WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account')
+               WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account' AND u.source = 'gateway')
        OR EXISTS (SELECT 1 FROM dispatch_usage du
                   WHERE du.dispatch_id = d.id AND du.prompt_tokens + du.completion_tokens > 0))
 `

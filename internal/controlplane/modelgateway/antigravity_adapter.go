@@ -72,7 +72,7 @@ type antigravityState struct {
 	identity *cloudcode.Identity
 
 	mu        sync.Mutex
-	waiting   map[string]Rest             // account and model to when it is free, and why it waits
+	waiting   map[string]Rest             // account and quota group (gemini, 3p, all) to when it is free, and why it waits
 	slots     map[string]*antigravitySlot // account to the request running and those waiting
 	queueWait time.Duration
 	// refusals are request bodies Antigravity refused with 429, by fingerprint, until when they are answered
@@ -129,17 +129,45 @@ func (a *antigravityState) enter(
 }
 
 func (a *antigravityState) cooling(account, model string, now time.Time) time.Time {
+	return a.groupRest(account, antigravityQuotaGroup(model), now).Until
+}
+
+// groupRest returns the active cooldown for (account, group), checking the
+// account-wide "all" bucket too; when group is "all", any cooling group blocks
+// (From: Orca f696224dc28, src/main/antigravity/agy-quota-group.ts:68-87).
+func (a *antigravityState) groupRest(account string, group agyQuotaGroup, now time.Time) Rest {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	key := account + "\x00" + model
-	if until := a.waiting[key].Until; until.After(now) {
-		return until
+	active := func(g agyQuotaGroup) Rest {
+		key := agyCooldownKey(account, g)
+		rest := a.waiting[key]
+		if !rest.Until.After(now) {
+			delete(a.waiting, key)
+
+			return Rest{}
+		}
+
+		return rest
 	}
 
-	delete(a.waiting, key)
+	best := active(agyGroupAll)
 
-	return time.Time{}
+	if group == agyGroupAll {
+		for _, g := range []agyQuotaGroup{agyGroupGemini, agyGroup3P} {
+			if r := active(g); r.Until.After(best.Until) {
+				best = r
+			}
+		}
+
+		return best
+	}
+
+	if r := active(group); r.Until.After(best.Until) {
+		best = r
+	}
+
+	return best
 }
 
 func (a *antigravityState) acquire(ctx context.Context, account string) antigravityEntry {
@@ -228,15 +256,13 @@ func (a *antigravityState) wait(account, model string, rest Rest) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if key := account + "\x00" + model; rest.Until.After(a.waiting[key].Until) {
+	if key := agyCooldownKey(account, antigravityQuotaGroup(model)); rest.Until.After(a.waiting[key].Until) {
 		a.waiting[key] = rest
 	}
 }
 
-func (a *antigravityState) modelReset(account, model string) Rest {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.waiting[account+"\x00"+model]
+func (a *antigravityState) modelReset(account, model string, now time.Time) Rest {
+	return a.groupRest(account, antigravityQuotaGroup(model), now)
 }
 
 func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall) (*http.Response, error) {
@@ -249,7 +275,7 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 
 	// An account near the end of its quota for this model is used after the others.
 	nearQuota := func(token AccountToken) bool { return s.accountState.nearQuota(token.AccountID, model, now) }
-	modelReset := func(account string) Rest { return s.antigravity.modelReset(account, model) }
+	modelReset := func(account string) Rest { return s.antigravity.modelReset(account, model, s.svc.clock.Now()) }
 
 	// Antigravity carries no per-account prompt cache through the gateway, so it
 	// round-robins (session empty) and leans on nearQuota ranking instead.

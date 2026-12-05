@@ -355,3 +355,35 @@ func TestACopyQueuedBeforeAReattachsAnswerIsNotSentAtTheOldEpoch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, pending, 1, "only the answered reattach is left, for its own acknowledgement")
 }
+
+// Scenario (issue #2118): a turn's usage goes as the turn ends, in the outbox under the id its Dispatch and turn
+// make, so the same turn reported again, as after a restart, is the same report and the control plane records it
+// once.
+func TestATurnsUsageIsOneReportPerTurn(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := openState(t)
+	d := runningAtOne(t, db, newWithdrawRunner(), true)
+
+	out, err := d.openOut(ctx)
+	require.NoError(t, err)
+	drain(t, out)
+
+	worker := d.worker("dsp_1")
+	turn := nodeproto.TurnUsage{Turn: 1, Usage: nodeproto.Usage{Input: 10, Output: 2}}
+	require.NoError(t, worker.TurnUsage(ctx, turn))
+	require.NoError(t, worker.TurnUsage(ctx, turn))
+	require.NoError(t, worker.TurnUsage(ctx, nodeproto.TurnUsage{Turn: 2, Usage: nodeproto.Usage{Output: 1}}))
+
+	sent := drain(t, out)
+	require.NotEmpty(t, sent)
+
+	ids := map[string]bool{}
+	for _, r := range sent {
+		assert.Equal(t, nodeproto.ReportTurnUsage, r.Kind)
+		ids[r.ReportID] = true
+	}
+
+	assert.Equal(t, map[string]bool{TurnUsageReportID("dsp_1", 1): true, TurnUsageReportID("dsp_1", 2): true}, ids)
+}
