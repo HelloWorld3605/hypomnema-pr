@@ -80,8 +80,11 @@ func Detached(dir string, seq int) bool {
 }
 
 // Delivery is the session/prompt request that carries a detached question's late result to the worker (issue
-// #2096): the session it was sent on and its JSON-RPC request id.
+// #2096): the turn that sent it, the session it was sent on and its JSON-RPC request id. The turn tells this turn's
+// markers from those an earlier turn left in a reused bridge directory, whose session and request ids may be the
+// same.
 type Delivery struct {
+	Turn    string `json:"turn"`
 	Session string `json:"session"`
 	Prompt  int    `json:"prompt"`
 }

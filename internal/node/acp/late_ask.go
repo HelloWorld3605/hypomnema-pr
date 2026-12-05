@@ -234,7 +234,7 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 	bridgeDir := bridge.Dir(w.Dir())
 
 	t.mu.Lock()
-	session := t.session
+	session, turnID := t.session, t.turnID
 	reqID := t.nextPromptIDLocked()
 	t.startLatePromptLocked()
 	t.mu.Unlock()
@@ -251,7 +251,8 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 	// A daemon that stops after the send never sends it again, and the one that adopts the worker reads the request
 	// id from the marker even when its checkpoint is older (catchUpLateDelivery). A send that fails takes the marker
 	// back and re-parks the session, so the next Poll tries again.
-	if err := bridge.MarkDelivered(bridgeDir, late.seq, bridge.Delivery{Session: session, Prompt: reqID}); err != nil {
+	delivery := bridge.Delivery{Turn: turnID, Session: session, Prompt: reqID}
+	if err := bridge.MarkDelivered(bridgeDir, late.seq, delivery); err != nil {
 		t.reparkLateAsk(ctx, w, err)
 
 		return
@@ -291,10 +292,11 @@ func (t *turn) reparkLateAsk(ctx context.Context, w *runner.Worker, err error) {
 	w.Report(ctx, err)
 }
 
-// catchUpLateDelivery brings an adopted native agy turn up to the newest late ask result the bridge says was sent
-// on its session (issue #2096): the daemon that sent it may have stopped before its checkpoint kept the prompt's
-// request id, and agy's answer to that prompt would then be skipped. It runs once, on the adopted turn's first line
-// or poll, before any line of the journal is read, and reports whether the turn changed.
+// catchUpLateDelivery brings an adopted native agy turn up to the newest late ask result the bridge says it sent
+// (issue #2096): the daemon that sent it may have stopped before its checkpoint kept the prompt's request id, and
+// agy's answer to that prompt would then be skipped. Only a marker this turn wrote counts, on its session: one an
+// earlier turn left in a reused bridge directory never moves it. It runs once, on the adopted turn's first line or
+// poll, before any line of the journal is read, and reports whether the turn changed.
 func (t *turn) catchUpLateDelivery(w *runner.Worker) bool {
 	t.mu.Lock()
 	if !t.adopted || !t.signsIn || t.lateDeliveryRead || w == nil {
@@ -304,10 +306,10 @@ func (t *turn) catchUpLateDelivery(w *runner.Worker) bool {
 	}
 
 	t.lateDeliveryRead = true
-	session := t.session
+	session, turnID := t.session, t.turnID
 	t.mu.Unlock()
 
-	if session == "" {
+	if session == "" || turnID == "" {
 		return false
 	}
 
@@ -321,7 +323,7 @@ func (t *turn) catchUpLateDelivery(w *runner.Worker) bool {
 	newest := 0
 
 	for _, q := range qs {
-		if d, ok := bridge.DeliveredIn(bridgeDir, q.Seq); ok && d.Session == session {
+		if d, ok := bridge.DeliveredIn(bridgeDir, q.Seq); ok && d.Turn == turnID && d.Session == session {
 			newest = max(newest, d.Prompt)
 		}
 	}

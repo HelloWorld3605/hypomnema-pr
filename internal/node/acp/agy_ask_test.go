@@ -495,7 +495,9 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(said, "late prompt "))
 		delivery, ok := bridge.DeliveredIn(bridgeDir, asked.seq)
 		assert.True(t, ok)
-		assert.Equal(t, bridge.Delivery{Session: "s-1", Prompt: idNudgeBase}, delivery)
+		assert.NotEmpty(t, delivery.Turn)
+		assert.Equal(t, "s-1", delivery.Session)
+		assert.Equal(t, idNudgeBase, delivery.Prompt)
 	})
 
 	t.Run("refused question ends with reason", func(t *testing.T) {
