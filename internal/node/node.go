@@ -396,7 +396,8 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			return found
 		},
 		Terminal: terminals, Commands: commands, Agy: agyTurns, Checkpoints: all.supervisor.Worktrees,
-		Device: cfg.Device, KVM: CanUseKVM, Phone: phoneSays, WatchPhone: watchPhone, Takes: takes,
+		WorktreeDiff: all.supervisor.Worktrees,
+		Device:       cfg.Device, KVM: CanUseKVM, Phone: phoneSays, WatchPhone: watchPhone, Takes: takes,
 		TempIsolation: isolation.Hello(),
 		MemoryLimit:   memory.Hello(), WorkerMemoryMax: ceiling.Apply, BootID: boot,
 	}, db, all, logger)

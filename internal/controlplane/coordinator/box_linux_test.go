@@ -100,6 +100,7 @@ func newBoxWorld(t *testing.T, bwrap string) *boxWorld {
 	write(t, filepath.Join(root, "lib", "pi-image-eviction.mts"), "export default function () {}\n", 0o600)
 	write(t, filepath.Join(root, "lib", "pi-read-run.mts"), "export default function () {}\n", 0o600)
 	write(t, filepath.Join(root, "lib", "pi-background.mts"), "export default function () {}\n", 0o600)
+	write(t, filepath.Join(root, "lib", "pi-secret-mask.mts"), "export default function () {}\n", 0o600)
 
 	// The control plane's CLI, as the launcher calls it before pi starts. `bots show` names the main Bot as
 	// coordinator and the Bot of the id `+otherBot+` as other, whose directory had that name before ids.
@@ -170,6 +171,8 @@ if touch "$H/tools/envs/documents/x" 2> /dev/null; then echo documents=writable;
 		"read_files=/usr/local/lib/hypomnema/pi-read-run.mts": "read_files=" + filepath.Join(root, "lib", "pi-read-run.mts"),
 		"background=/usr/local/lib/hypomnema/pi-background.mts": "background=" + filepath.Join(root, "lib",
 			"pi-background.mts"),
+		"secrets=/usr/local/lib/hypomnema/pi-secret-mask.mts": "secrets=" + filepath.Join(root, "lib",
+			"pi-secret-mask.mts"),
 	} {
 		require.Equal(t, 1, strings.Count(text, "\n"+from+"\n"), "the launcher says %s once", from)
 		text = strings.Replace(text, "\n"+from+"\n", "\n"+to+"\n", 1)
@@ -263,6 +266,7 @@ func TestPiRunsInItsBoxWithItsOwnToken(t *testing.T) {
 		"--append-system-prompt "+filepath.Join(w.home, "run", "cht_mine", "prompt.md")+
 		" --skill "+filepath.Join(w.home, "run", "cht_mine", "skills")+
 		" --extension "+filepath.Join(w.root, "lib", "pi-background.mts")+
+		" --extension "+filepath.Join(w.root, "lib", "pi-secret-mask.mts")+
 		" --extension "+filepath.Join(w.root, "lib", "pi-image-eviction.mts"), seen["args"])
 	assert.Equal(t, "persona of "+orchestration.DefaultBotID, seen["prompt"])
 	assert.Equal(t, work, seen["cwd"], "the main Bot works where pi always worked, the path its sessions record")
@@ -318,6 +322,8 @@ func TestReadRunLauncherMountsPrivateNotesAndNoShell(t *testing.T) {
 	assert.Contains(t, seen["args"], "--no-approve --no-extensions")
 	assert.Contains(t, seen["args"], "--extension builtin:mcp --extension builtin:codemode ")
 	assert.Contains(t, seen["args"], "--tools routine_read,routine_write,routine_edit,codemode,mcp__hypomnema__*")
+	assert.Contains(t, seen["args"], " --extension "+filepath.Join(w.root, "lib", "pi-secret-mask.mts"),
+		"a read run's session keeps values out too")
 	assert.NotContains(t, seen["args"], " --skill ")
 	assert.NoFileExists(t, filepath.Join(w.home, "work", "written"))
 	assert.FileExists(t, filepath.Join(w.home, "run", "cht_mine", "notes", "written"))

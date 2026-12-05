@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -383,6 +384,12 @@ func (s *Server) authenticateAs(w http.ResponseWriter, r *http.Request, fail err
 	}
 
 	k, err := s.svc.Authenticate(r.Context(), secret)
+	if errors.Is(err, ErrKeyExpired) {
+		fail(w, http.StatusUnauthorized, typeAuthentication, "expired_api_key", "gateway key has expired")
+
+		return Key{}, false
+	}
+
 	if errors.Is(err, ErrUnauthorized) {
 		fail(w, http.StatusUnauthorized, typeAuthentication, "invalid_api_key", "unknown or revoked gateway key")
 
@@ -395,6 +402,33 @@ func (s *Server) authenticateAs(w http.ResponseWriter, r *http.Request, fail err
 		fail(w, http.StatusInternalServerError, typeServer, "internal_error", "internal error")
 
 		return Key{}, false
+	}
+
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if err := s.svc.CheckKeyLimits(r.Context(), k); err != nil {
+			var limitErr *KeyLimitError
+			if errors.As(err, &limitErr) {
+				if limitErr.RetryAfter > 0 {
+					secs := max(1, int(math.Ceil(limitErr.RetryAfter.Seconds())))
+					w.Header().Set("Retry-After", strconv.Itoa(secs))
+				}
+
+				code := "rate_limit_exceeded"
+				if limitErr.Kind == KeyLimitTokenQuota {
+					code = "token_quota_exceeded"
+				}
+
+				fail(w, http.StatusTooManyRequests, typeRateLimit, code, limitErr.Error())
+
+				return Key{}, false
+			}
+
+			s.logger.ErrorContext(r.Context(), "the model gateway failed",
+				slog.String("event", "modelgateway.limit_check_failed"), slog.String("error", err.Error()))
+			fail(w, http.StatusInternalServerError, typeServer, "internal_error", "internal error")
+
+			return Key{}, false
+		}
 	}
 
 	return k, true

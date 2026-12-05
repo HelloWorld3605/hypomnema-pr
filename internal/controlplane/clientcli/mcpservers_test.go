@@ -62,7 +62,9 @@ func TestTheOwnerAddsListsAndRemovesMCPServers(t *testing.T) {
 		"integrations", "mcp", "add", "context7", "--url", remote.URL+"/mcp", "--headers-file", "-")
 	require.NoError(t, err, out)
 	assert.Equal(t, "mcp:context7 at "+remote.URL+"/mcp is connected (2026-07-28), 2 tools: query-docs, "+
-		"resolve-library-id\noff for chats; turn it on with `hypomnema integrations chats mcp:context7 on`\n", out)
+		"resolve-library-id\noff for chats; turn it on with `hypomnema integrations chats mcp:context7 on`\n"+
+		"a worker is given mcp:context7 only when its Run names it; give it to every worker with `hypomnema "+
+		"integrations mcp set context7 --workers on`\n", out)
 
 	var added map[string]any
 
@@ -72,7 +74,17 @@ func TestTheOwnerAddsListsAndRemovesMCPServers(t *testing.T) {
 		"state": "connected", "protocol": "2026-07-28", "tools": []any{"query-docs", "resolve-library-id"},
 		"headers": []any{"Authorization"}, "auth": "headers", "connect_timeout_seconds": 10.0, "call_timeout_seconds": 120.0,
 		"checked_at": added["mcp"].(map[string]any)["checked_at"], //nolint:forcetypeassert // test
+		"workers":    false,
 	}, added["mcp"], "the headers kept; the JSON names them only")
+
+	// The owner gives it to every worker (#1772, PR 9), its address and headers kept.
+	_, err = w.cmd(t, "integrations", "mcp", "set", "context7")
+	require.ErrorContains(t, err, "pass --workers on|off, --chats on|off or both")
+
+	out, err = w.cmd(t, "integrations", "mcp", "set", "context7", "--workers", "on")
+	require.NoError(t, err, out)
+	assert.Equal(t, "every worker is given mcp:context7, its tools as you set them (`integrations actions "+
+		"mcp:context7`)\n", out)
 
 	out, err = w.cmdIn(t, "Authorization: Bearer wrong\n",
 		"integrations", "mcp", "add", "other", "--url", remote.URL+"/mcp", "--headers-file", "-",
@@ -96,7 +108,7 @@ func TestTheOwnerAddsListsAndRemovesMCPServers(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	require.Len(t, lines, 2, out)
 	assert.Equal(t, "context7\t"+remote.URL+"/mcp\tis connected (2026-07-28), 2 tools: query-docs, "+
-		"resolve-library-id\tconnect 10s, call 120s\theaders Authorization", lines[0])
+		"resolve-library-id\tconnect 10s, call 120s\theaders Authorization\tworkers", lines[0])
 	assert.True(t, strings.HasPrefix(lines[1], "other\t"+remote.URL+"/mcp\tneeds a sign-in: "), lines[1])
 	assert.True(t, strings.HasSuffix(lines[1], "\tconnect 5s, call 60s\theaders Authorization"), lines[1])
 

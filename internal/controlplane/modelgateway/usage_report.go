@@ -402,10 +402,21 @@ func (s *Service) usageByAccount(ctx context.Context, q *store.Queries, since ti
 	return out, nil
 }
 
+// UsageRequestsFilter narrows a page of gateway requests (learned from OmniRoute RequestLoggerV2.tsx).
+type UsageRequestsFilter struct {
+	FailedOnly bool
+	Status     string
+	Provider   string
+	Model      string
+	KeyID      string
+	AccountID  string
+	Search     string
+}
+
 // UsageRequests returns a page of a period's requests, newest first, and
 // whether older ones follow (LiteLLM's has_more).
 func (s *Service) UsageRequests(
-	ctx context.Context, period string, failedOnly bool, limit, offset int,
+	ctx context.Context, period string, filter UsageRequestsFilter, limit, offset int,
 ) ([]Usage, bool, error) {
 	p, ok := UsagePeriods[period]
 	if !ok {
@@ -416,13 +427,27 @@ func (s *Service) UsageRequests(
 		return nil, false, fmt.Errorf("%w: the requests are kept 31 days; the period is 24h, 7d or 30d", ErrInvalid)
 	}
 
+	switch filter.Status {
+	case "", "all", "ok", "failed", "retried":
+	default:
+		return nil, false, fmt.Errorf("%w: status must be all, ok, failed or retried", ErrInvalid)
+	}
+
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 
 	rows, err := s.read().ListUsageRequests(ctx, store.ListUsageRequestsParams{
-		Since: s.clock.Now().Add(-p.Span).UnixMilli(), FailedOnly: flag(failedOnly),
-		RowLimit: int64(limit + 1), RowOffset: int64(max(offset, 0)),
+		Since:      s.clock.Now().Add(-p.Span).UnixMilli(),
+		FailedOnly: flag(filter.FailedOnly),
+		Status:     filter.Status,
+		Provider:   strings.TrimSpace(filter.Provider),
+		Model:      strings.TrimSpace(filter.Model),
+		KeyID:      strings.TrimSpace(filter.KeyID),
+		AccountID:  strings.TrimSpace(filter.AccountID),
+		Search:     strings.TrimSpace(filter.Search),
+		RowLimit:   int64(limit + 1),
+		RowOffset:  int64(max(offset, 0)),
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("listing usage: %w", err)

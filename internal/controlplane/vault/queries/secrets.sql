@@ -31,8 +31,22 @@ WHERE id = @id;
 DELETE FROM secrets WHERE id = @id;
 
 -- name: ListSecretVersions :many
-SELECT v.*, s.kind AS secret_kind FROM secret_versions v JOIN secrets s ON s.id = v.secret_id
-ORDER BY v.secret_id, v.version_number;
+SELECT * FROM vault_versions_for_crypto ORDER BY secret_id, version_number;
+
+-- name: GetVersionForMask :one
+SELECT * FROM vault_versions_for_crypto WHERE id = @id;
+
+-- name: DestroyUnusedMaskVersions :exec
+DELETE FROM vault_mask_versions
+WHERE NOT EXISTS (
+    SELECT 1 FROM vault_mask_read_contexts r
+    WHERE r.version_id = vault_mask_versions.id AND (r.settled_at IS NULL OR r.settled_at >= @settled_before)
+);
+
+-- name: RewrapMaskVersion :exec
+UPDATE vault_mask_versions SET key_id = @key_id, encrypted_dek = @encrypted_dek,
+                               encrypted_dek_nonce = @encrypted_dek_nonce
+WHERE id = @id;
 
 -- name: RewrapSecretVersion :exec
 UPDATE secret_versions SET key_id = @key_id, encrypted_dek = @encrypted_dek,

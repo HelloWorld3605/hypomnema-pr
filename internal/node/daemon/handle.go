@@ -90,6 +90,8 @@ func (d *Daemon) handle(ctx context.Context, msg nodeproto.Message) error {
 		return d.answerFiles(msg.Payload) //nolint:contextcheck // answered on the daemon's own context
 	case nodeproto.TypeCheckpointRequest:
 		return d.answerCheckpoint(msg.Payload) //nolint:contextcheck // answered on the daemon's own context
+	case nodeproto.TypeWorktreeDiffRequest:
+		return d.answerWorktreeDiff(msg.Payload) //nolint:contextcheck // answered on the daemon's own context
 	case nodeproto.TypeDeviceStart, nodeproto.TypeDeviceStop:
 		d.phone(msg.Type)
 

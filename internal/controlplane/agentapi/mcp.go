@@ -88,15 +88,59 @@ func (s *Server) mcpLabels(ctx context.Context, a agent) ([]string, error) {
 // mcpToolList is the tools of the servers an agent is given. A server that cannot be read takes none of the agent's
 // other tools away.
 func (s *Server) mcpToolList(ctx context.Context, a agent) []agenttool.BrowserTool {
+	var out []agenttool.BrowserTool
+
+	s.eachMCPTool(ctx, a, func(_ string, t integration.MCPTool) {
+		out = append(out, agenttool.BrowserTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
+	})
+
+	return out
+}
+
+// mcpGuideTools are the names of the servers' tools the "Tools" block counts for an agent: those it lists, less the
+// ones the owner set to never, which are refused at every call (serviceproxy's answerOf), so a line never tells the
+// agent to call one (review of PR #2024). A tool that asks still runs once he approves, and is counted.
+func (s *Server) mcpGuideTools(ctx context.Context, a agent) []string {
+	var out []string
+
+	// The answers of each server, read once; nil for one that could not be read, whose tools are not counted, since
+	// which of them are refused is not known.
+	policies := map[string]map[string]string{}
+
+	s.eachMCPTool(ctx, a, func(label string, t integration.MCPTool) {
+		set, read := policies[label]
+		if !read {
+			var err error
+
+			if set, err = s.store.ActionPolicies(ctx, integration.MCPID, label); err != nil {
+				s.logger.WarnContext(ctx, "an MCP server's answers could not be read",
+					slog.String("event", "agentapi.mcp_policies_failed"),
+					slog.String("connection", orchestration.Use(integration.MCPID, label)),
+					slog.String("error", err.Error()))
+
+				set = nil
+			}
+
+			policies[label] = set
+		}
+
+		if set != nil && set[t.Tool] != orchestration.PolicyNever {
+			out = append(out, t.Name)
+		}
+	})
+
+	return out
+}
+
+// eachMCPTool calls each with each tool for the model of the servers an agent is given, and its server's label.
+func (s *Server) eachMCPTool(ctx context.Context, a agent, each func(label string, t integration.MCPTool)) {
 	labels, err := s.mcpLabels(ctx, a)
 	if err != nil {
 		s.logger.WarnContext(ctx, "the MCP servers of an agent could not be read",
 			slog.String("event", "agentapi.mcp_failed"), slog.String("error", err.Error()))
 
-		return nil
+		return
 	}
-
-	var out []agenttool.BrowserTool
 
 	for _, label := range labels {
 		tools, err := s.remote.MCPTools(ctx, label)
@@ -111,16 +155,11 @@ func (s *Server) mcpToolList(ctx context.Context, a agent) []agenttool.BrowserTo
 
 		for _, t := range tools {
 			// A tool for the app only is never an agent's (apps.mdx "Visibility").
-			if !t.ForModel() {
-				continue
+			if t.ForModel() {
+				each(label, t)
 			}
-
-			out = append(out, agenttool.BrowserTool{Name: t.Name, Description: t.Description,
-				InputSchema: t.InputSchema})
 		}
 	}
-
-	return out
 }
 
 // mcpCall runs a remote server's tool for an agent that may use its server now, once the owner's answer for the tool

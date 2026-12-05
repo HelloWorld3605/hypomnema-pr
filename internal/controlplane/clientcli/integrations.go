@@ -76,6 +76,10 @@ func connectionNote(c openapi.IntegrationConnection) string {
 		note += " chats"
 	}
 
+	if c.Mcp != nil && c.Mcp.Workers {
+		note += " workers"
+	}
+
 	return note
 }
 

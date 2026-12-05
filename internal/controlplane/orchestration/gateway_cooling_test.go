@@ -117,7 +117,7 @@ func TestRoleGatewayAliasHandsOffInTheSameWorktree(t *testing.T) {
 	response := w.askGateway(service, mux, first, "/v1/responses", `{"model":%q,"input":"work"}`)
 	require.Equal(t, http.StatusTooManyRequests, response.Code, response.Body.String())
 	assert.Equal(t, "3600", response.Header().Get("Retry-After"))
-	requests, _, err := service.UsageRequests(ctx, "24h", false, 5, 0)
+	requests, _, err := service.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{}, 5, 0)
 	require.NoError(t, err)
 	require.Len(t, requests, 1)
 	assert.Equal(t, 1, requests[0].Attempts, "the Responses route cannot use the healthy Claude target")
@@ -321,7 +321,9 @@ func TestCodexStreamUsageLimitDoesNotLoop(t *testing.T) {
 			row := w.db.QueryRowContext(t.Context(), "SELECT count(*) FROM dispatches WHERE task_id = ?", task.ID)
 			require.NoError(t, row.Scan(&dispatches))
 			assert.Equal(t, int(3*time.Hour/scenario.wait), dispatches)
-			failed, _, err := service.UsageRequests(t.Context(), "24h", true, 10, 0)
+			failed, _, err := service.UsageRequests(
+				t.Context(), "24h", modelgateway.UsageRequestsFilter{FailedOnly: true}, 10, 0,
+			)
 			require.NoError(t, err)
 			require.Len(t, failed, dispatches)
 			for _, usage := range failed {

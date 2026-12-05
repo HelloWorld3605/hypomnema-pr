@@ -1,7 +1,10 @@
 import { useMutation } from "@tanstack/react-query"
 import { Plug, RefreshCw } from "lucide-react"
 
-import { checkIntegrationConnectionMutation } from "@/api/generated/@tanstack/react-query.gen"
+import {
+  checkIntegrationConnectionMutation,
+  patchIntegrationConnectionMutation,
+} from "@/api/generated/@tanstack/react-query.gen"
 import { deleteIntegrationConnection } from "@/api/generated/sdk.gen"
 import type {
   Integration,
@@ -15,6 +18,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
+import { said } from "@/lib/said"
 
 import { AgentActions } from "./agent-actions"
 import { McpServerDialog } from "./mcp-server-dialog"
@@ -78,6 +83,9 @@ export function McpServerCard({
           <ErrorAlert error={check.error} />
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t pt-3">
             <ChatsSwitch service={service} connection={connection} />
+            {status && (
+              <WorkersSwitch service={service} connection={connection} on={status.workers} />
+            )}
             <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
               {status?.auth === "oauth" && status.state !== "fetching_tools" && (
                 <McpSignInDialog service={service} connection={connection} />
@@ -122,6 +130,54 @@ export function McpServerCard({
         </div>
       </CardContent>
     </Card>
+  )
+}
+
+// WorkersSwitch gives a server to every worker (issue #1772, PR 9), beside its card's "Use in chats" and drawn as it
+// is: each Dispatch made after it is on is given the server with its Run's Connections, its tools keeping their
+// answers. Claude Code and Codex give their user-level MCP servers to every session the same way.
+function WorkersSwitch({
+  service,
+  connection,
+  on,
+}: {
+  service: Integration
+  connection: IntegrationConnection
+  on: boolean
+}) {
+  const refresh = useRefreshServices()
+  const id = `workers-${service.id}-${connection.label}`
+
+  const change = useMutation({
+    ...patchIntegrationConnectionMutation(),
+    onSuccess: async (_, { body: { workers } }) => {
+      await refresh()
+      said(
+        workers
+          ? `Every worker gets ${connection.label}`
+          : `A worker gets ${connection.label} only when its Run names it`,
+      )
+    },
+  })
+
+  return (
+    <span className="flex items-center gap-2 text-xs text-muted-foreground">
+      <label htmlFor={id} className="whitespace-nowrap">
+        Give to workers
+      </label>
+      <Switch
+        id={id}
+        size="sm"
+        checked={on}
+        disabled={change.isPending}
+        onCheckedChange={(workers) =>
+          change.mutate({
+            path: { integration: service.id, label: connection.label },
+            body: { workers },
+          })
+        }
+      />
+    </span>
   )
 }
 

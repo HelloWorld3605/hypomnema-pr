@@ -8,9 +8,10 @@ import type { Routine, RoutineSchedule } from "@/api/generated/types.gen"
 // Changed: the choices are the ones the server's schedule has (every N minutes, or a cron expression with its
 // time zone); its words and next times come from the server, not from a cron parser in the page.
 
-export type Choice = "hourly" | "daily" | "weekdays" | "weekly" | "minutes" | "cron"
+export type Choice = "none" | "hourly" | "daily" | "weekdays" | "weekly" | "minutes" | "cron"
 
 export const choices: { value: Choice; label: string }[] = [
+  { value: "none", label: "Events only" },
   { value: "hourly", label: "Hourly" },
   { value: "daily", label: "Daily" },
   { value: "weekdays", label: "Weekdays" },
@@ -98,13 +99,19 @@ export function draftOf(routine: Pick<Routine, "every_minutes" | "cron" | "timez
     }
   }
 
-  const minutes = routine.every_minutes ?? 60
+  if (!routine.every_minutes) {
+    return { ...draft, choice: "none" }
+  }
+
+  const minutes = routine.every_minutes
 
   return minutes === 60 ? { ...draft, choice: "hourly" } : { ...draft, choice: "minutes", minutes }
 }
 
 // scheduleOf is what the server is sent for a draft.
 export function scheduleOf(draft: Draft): RoutineSchedule {
+  if (draft.choice === "none") return {}
+
   const [hour, minute] = draft.time.split(":").map(Number)
   const at = `${minute || 0} ${hour || 0}`
 
@@ -125,4 +132,5 @@ export function scheduleOf(draft: Draft): RoutineSchedule {
 }
 
 // usesZone: only a cron schedule has a time zone.
-export const usesZone = (choice: Choice) => choice !== "hourly" && choice !== "minutes"
+export const usesZone = (choice: Choice) =>
+  choice !== "none" && choice !== "hourly" && choice !== "minutes"

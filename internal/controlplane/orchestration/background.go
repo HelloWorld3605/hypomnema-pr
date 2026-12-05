@@ -109,6 +109,14 @@ func (s *Service) EndBackground(ctx context.Context, chatID string, e Background
 			ran = time.Duration(now-started) * time.Millisecond
 		}
 
+		// The output is kept masked (issue #1785); when it is the end of a longer output, a piece of a value at its
+		// start is masked too.
+		if e.OutputFile != "" {
+			e.Output = s.mask.Tail(e.Output)
+		} else {
+			e.Output = s.mask.String(e.Output)
+		}
+
 		return wakeForBackground(ctx, q, chatID, endedText(e, ran), now)
 	})
 	if err != nil {
@@ -135,7 +143,7 @@ func (s *Service) LoseBackground(ctx context.Context, chatID, id, why, file stri
 
 		woke = true
 
-		return wakeForBackground(ctx, q, chatID, lostText(id, millis(started), why, file), now)
+		return wakeForBackground(ctx, q, chatID, s.mask.String(lostText(id, millis(started), why, file)), now)
 	})
 	if err != nil {
 		return false, fmt.Errorf("reporting background command %s of chat %s lost: %w", id, chatID, err)

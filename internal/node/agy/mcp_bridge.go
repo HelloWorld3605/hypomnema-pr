@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -35,13 +34,11 @@ type MCPBridge struct {
 	listener net.Listener
 	tools    []MCPTool
 	calls    chan MCPCall
-	seeded   map[string]string // tool name -> the result the client already sent
-	mu       sync.Mutex
 	next     atomic.Int64
 }
 
 // StartMCPBridge binds an ephemeral loopback port and serves tools until Close.
-func StartMCPBridge(ctx context.Context, tools []MCPTool, seeded map[string]string) (*MCPBridge, error) {
+func StartMCPBridge(ctx context.Context, tools []MCPTool) (*MCPBridge, error) {
 	var lc net.ListenConfig
 
 	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
@@ -49,7 +46,7 @@ func StartMCPBridge(ctx context.Context, tools []MCPTool, seeded map[string]stri
 		return nil, fmt.Errorf("mcp loopback listen: %w", err)
 	}
 
-	b := &MCPBridge{listener: ln, tools: tools, calls: make(chan MCPCall, 32), seeded: seeded}
+	b := &MCPBridge{listener: ln, tools: tools, calls: make(chan MCPCall, 32)}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", b.handleMCP)
@@ -119,25 +116,15 @@ func (b *MCPBridge) handleMCP(w http.ResponseWriter, r *http.Request) {
 			args = []byte("{}")
 		}
 
-		// A result the client already sent is given back without a new call: the client ran this tool on an
-		// earlier turn, and a new call on a fresh session would go round forever.
-		text := "tool call accepted; result delivered on the next turn"
-
-		b.mu.Lock()
-		seeded, hasSeed := b.seeded[params.Name]
-		b.mu.Unlock()
-
-		if hasSeed {
-			text = seeded
-		} else {
-			select {
-			case b.calls <- MCPCall{
-				ID: fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), b.next.Add(1)), Name: params.Name, Args: args,
-			}:
-			default:
-			}
+		// Every call is new and goes to the client: earlier rounds reach agy only as history in the prompt.
+		select {
+		case b.calls <- MCPCall{
+			ID: fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), b.next.Add(1)), Name: params.Name, Args: args,
+		}:
+		default:
 		}
 
+		text := "tool call accepted; result delivered on the next turn"
 		result = map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
 	default:
 		result = map[string]any{}

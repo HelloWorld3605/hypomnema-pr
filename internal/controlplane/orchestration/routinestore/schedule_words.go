@@ -112,7 +112,7 @@ const RoutineSchedulePreviewRuns = 3
 // PreviewSchedule checks a schedule as PutRoutine would and says it in words
 // with its next times, counted from now as for a new Routine.
 func (s *Store) PreviewSchedule(everyMinutes int, expr, zone string) (SchedulePreview, error) {
-	sched, err := scheduleOf(everyMinutes, strings.TrimSpace(expr), strings.TrimSpace(zone))
+	sched, err := scheduleOf(everyMinutes, strings.TrimSpace(expr), strings.TrimSpace(zone), false)
 	if err != nil {
 		return SchedulePreview{}, err
 	}

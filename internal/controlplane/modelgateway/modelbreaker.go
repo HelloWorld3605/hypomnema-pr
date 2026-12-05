@@ -2,6 +2,7 @@ package modelgateway
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,9 +43,23 @@ const (
 
 	maxModelBreakerEntries = 4096
 	modelBreakerIdleTTL    = 30 * time.Minute
+	maxBreakerErrorBytes   = 512
 
 	codeModelCircuitOpen = "model_circuit_open"
 )
+
+// ModelBreakerStatus is a point-in-time snapshot of one tripped or half-open model circuit breaker.
+type ModelBreakerStatus struct {
+	Provider      string
+	Model         string
+	State         string
+	Failures      int
+	Cycles        int
+	RetryAfter    time.Duration
+	CooldownUntil time.Time
+	LastFailure   time.Time
+	LastError     string
+}
 
 // modelBreakerOptions configures a modelBreakers registry; zero values use defaults.
 type modelBreakerOptions struct {
@@ -88,6 +103,8 @@ func (o modelBreakerOptions) cooldownFor(cycle int) time.Duration {
 // modelBreaker tracks admission state for one (provider, upstreamModel) pair.
 type modelBreaker struct {
 	mu               sync.Mutex
+	provider         string
+	model            string
 	opts             modelBreakerOptions
 	state            modelBreakerState
 	failures         int
@@ -96,6 +113,7 @@ type modelBreaker struct {
 	halfOpenInFlight bool
 	halfOpenAt       time.Time
 	lastFailure      time.Time
+	lastError        string
 	now              func() time.Time
 }
 
@@ -166,15 +184,19 @@ func (b *modelBreaker) recordSuccess() {
 	b.until = time.Time{}
 	b.halfOpenInFlight = false
 	b.halfOpenAt = time.Time{}
+	b.lastError = ""
 }
 
-// recordFailure charges one model-wide upstream failure.
-func (b *modelBreaker) recordFailure() {
+// recordFailure charges one model-wide upstream failure with an optional error summary.
+func (b *modelBreaker) recordFailure(reason string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	now := b.now()
 	b.lastFailure = now
+	if reason = trimBreakerError(reason); reason != "" {
+		b.lastError = reason
+	}
 
 	switch b.state {
 	case breakerHalfOpen:
@@ -193,6 +215,55 @@ func (b *modelBreaker) recordFailure() {
 			b.until = now.Add(b.opts.cooldownFor(b.cycles))
 		}
 	}
+}
+
+func trimBreakerError(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= maxBreakerErrorBytes {
+		return s
+	}
+	return s[:maxBreakerErrorBytes]
+}
+
+// snapshot reports the breaker's status if it is currently tripped (open or half-open).
+func (b *modelBreaker) snapshot(now time.Time) (ModelBreakerStatus, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.state == breakerClosed {
+		return ModelBreakerStatus{}, false
+	}
+
+	st := ModelBreakerStatus{
+		Provider:    b.provider,
+		Model:       b.model,
+		State:       string(b.state),
+		Failures:    b.failures,
+		Cycles:      b.cycles,
+		LastFailure: b.lastFailure,
+		LastError:   b.lastError,
+	}
+
+	switch b.state {
+	case breakerClosed:
+		return ModelBreakerStatus{}, false
+	case breakerOpen:
+		if now.Before(b.until) {
+			st.RetryAfter = b.until.Sub(now)
+			st.CooldownUntil = b.until
+		} else {
+			st.State = string(breakerHalfOpen)
+		}
+	case breakerHalfOpen:
+		if b.halfOpenInFlight {
+			probeWindow := b.opts.cooldownFor(max(b.cycles, 1))
+			if rem := probeWindow - now.Sub(b.halfOpenAt); rem > 0 {
+				st.RetryAfter = rem
+			}
+		}
+	}
+
+	return st, true
 }
 
 // releaseProbe releases an in-flight half-open probe when the request ended without a
@@ -260,6 +331,8 @@ func (r *modelBreakers) getOrCreate(provider, upstreamModel string) *modelBreake
 	}
 	r.evictLocked()
 	b := newModelBreaker(r.now, r.opts)
+	b.provider = provider
+	b.model = upstreamModel
 	r.entries[key] = b
 	return b
 }
@@ -325,10 +398,102 @@ func (r *modelBreakers) recordSuccess(provider, upstreamModel string) {
 }
 
 func (r *modelBreakers) recordFailure(provider, upstreamModel string) {
+	r.recordFailureWithReason(provider, upstreamModel, "")
+}
+
+func (r *modelBreakers) recordFailureWithReason(provider, upstreamModel, reason string) {
 	if r == nil {
 		return
 	}
-	r.getOrCreate(provider, upstreamModel).recordFailure()
+	r.getOrCreate(provider, upstreamModel).recordFailure(reason)
+}
+
+func (r *modelBreakers) list() []ModelBreakerStatus {
+	if r == nil {
+		return nil
+	}
+	now := r.now()
+	r.mu.Lock()
+	out := make([]ModelBreakerStatus, 0)
+	for _, b := range r.entries {
+		if st, ok := b.snapshot(now); ok {
+			out = append(out, st)
+		}
+	}
+	r.mu.Unlock()
+
+	slices.SortFunc(out, func(a, b ModelBreakerStatus) int {
+		return cmp.Or(cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.Model, b.Model))
+	})
+	return out
+}
+
+func (r *modelBreakers) reset(provider, upstreamModel string) bool {
+	if r == nil {
+		return false
+	}
+	key := modelBreakerKey(provider, upstreamModel)
+	r.mu.Lock()
+	b, ok := r.entries[key]
+	if ok {
+		delete(r.entries, key)
+	}
+	r.mu.Unlock()
+	if !ok {
+		return false
+	}
+	wasActive := b.currentState() != breakerClosed
+	b.recordSuccess()
+	return wasActive
+}
+
+func (r *modelBreakers) resetAll() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	entries := make([]*modelBreaker, 0, len(r.entries))
+	for k, b := range r.entries {
+		entries = append(entries, b)
+		delete(r.entries, k)
+	}
+	r.mu.Unlock()
+
+	resetCount := 0
+	for _, b := range entries {
+		if b.currentState() != breakerClosed {
+			resetCount++
+		}
+		b.recordSuccess()
+	}
+	return resetCount
+}
+
+// ListModelBreakers returns every currently tripped (open or half-open) model circuit breaker,
+// ordered by provider then model.
+func (s *Server) ListModelBreakers() []ModelBreakerStatus {
+	if s == nil {
+		return nil
+	}
+	return s.modelBreakers.list()
+}
+
+// ResetModelBreaker clears the circuit breaker for one (provider, model) pair so the next request
+// is admitted immediately. It reports whether a tripped breaker was reset.
+func (s *Server) ResetModelBreaker(provider, model string) bool {
+	if s == nil {
+		return false
+	}
+	return s.modelBreakers.reset(provider, model)
+}
+
+// ResetAllModelBreakers clears every model circuit breaker and returns how many tripped breakers
+// were reset.
+func (s *Server) ResetAllModelBreakers() int {
+	if s == nil {
+		return 0
+	}
+	return s.modelBreakers.resetAll()
 }
 
 func (r *modelBreakers) releaseProbe(provider, upstreamModel string) {
@@ -376,7 +541,7 @@ func (s *Server) noteBreakerOutcome(
 	}
 	if err != nil {
 		if isBreakerFailureError(err) {
-			s.modelBreakers.recordFailure(provider, upstreamModel)
+			s.modelBreakers.recordFailureWithReason(provider, upstreamModel, err.Error())
 			return
 		}
 		if probe {
@@ -395,7 +560,11 @@ func (s *Server) noteBreakerOutcome(
 		return
 	}
 	if isBreakerFailureResponse(resp.StatusCode, code) {
-		s.modelBreakers.recordFailure(provider, upstreamModel)
+		reason := fmt.Sprintf("HTTP %d", resp.StatusCode)
+		if code != "" {
+			reason = fmt.Sprintf("HTTP %d (%s)", resp.StatusCode, code)
+		}
+		s.modelBreakers.recordFailureWithReason(provider, upstreamModel, reason)
 		return
 	}
 	if probe {

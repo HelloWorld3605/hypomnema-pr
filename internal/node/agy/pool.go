@@ -214,6 +214,10 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 		return err
 	}
 
+	if err := e.dir.WriteRelayAgent(); err != nil {
+		return err
+	}
+
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), poolHandshakeTTL)
 	defer cancel()
 

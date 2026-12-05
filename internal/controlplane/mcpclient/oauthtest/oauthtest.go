@@ -1,6 +1,7 @@
 // Package oauthtest is a stand-in for an OAuth 2.1 authorization server and for a remote MCP server it protects, for
 // the tests of MCP sign-ins (issue #1772, decision 4). The authorization server checks what a real one checks: the
-// client (a Client ID Metadata Document's address, or a client registered with it), the redirect URI, PKCE S256 with
+// client (a Client ID Metadata Document's address, or a client registered with it, by hand or at its registration
+// endpoint of RFC 7591), the redirect URI, PKCE S256 with
 // the verifier against the challenge, the resource indicator, and a refresh token it gave; it answers with its issuer
 // in the browser's return when told to. The MCP server refuses a request without an access token the authorization
 // server gave, with the WWW-Authenticate of RFC 9728 that names its protected resource metadata.
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +38,9 @@ type AuthServer struct {
 	NoPKCE bool
 	// Clients are the clients registered with it, by id: their secret, empty for a public client.
 	Clients map[string]string
+	// Registration says it has a registration endpoint (RFC 7591), which registers a public client with the redirect
+	// URIs it is sent; a link of that client must name one of them.
+	Registration bool
 	// AccessTTL is how long an access token lasts, as expires_in; zero says nothing.
 	AccessTTL time.Duration
 	// NoRefreshToken gives no refresh token; RefuseRefresh refuses every refresh with invalid_grant; Echo puts what
@@ -46,12 +51,14 @@ type AuthServer struct {
 	// RefreshDelay is how long a refresh takes.
 	RefreshDelay time.Duration
 
-	n         int
-	codes     map[string]consent
-	access    map[string]bool
-	refresh   map[string]string
-	refreshes int
-	exchanges []url.Values
+	n             int
+	registrations int
+	redirects     map[string][]string
+	codes         map[string]consent
+	access        map[string]bool
+	refresh       map[string]string
+	refreshes     int
+	exchanges     []url.Values
 }
 
 // consent is an authorization the browser gave: what its code is bound to.
@@ -65,12 +72,13 @@ func NewAuthServer(t *testing.T) *AuthServer {
 
 	a := &AuthServer{
 		Clients: map[string]string{}, codes: map[string]consent{}, access: map[string]bool{},
-		refresh: map[string]string{},
+		refresh: map[string]string{}, redirects: map[string][]string{},
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", a.metadata)
 	mux.HandleFunc("POST /token", a.token)
+	mux.HandleFunc("POST /register", a.register)
 	a.Server = httptest.NewTLSServer(mux)
 	t.Cleanup(a.Close)
 
@@ -86,14 +94,55 @@ func (a *AuthServer) metadata(w http.ResponseWriter, _ *http.Request) {
 		methods = nil
 	}
 
-	answer(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		"issuer": a.URL, "authorization_endpoint": a.URL + "/authorize", "token_endpoint": a.URL + "/token",
 		"response_types_supported": []string{"code"}, "code_challenge_methods_supported": methods,
 		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
 		"token_endpoint_auth_methods_supported":          []string{"client_secret_post", "none"},
 		"client_id_metadata_document_supported":          a.MetadataDocument,
 		"authorization_response_iss_parameter_supported": a.Iss,
+	}
+	if a.Registration {
+		body["registration_endpoint"] = a.URL + "/register"
+	}
+
+	answer(w, http.StatusOK, body)
+}
+
+// register registers a public client with the redirect URIs it is sent (RFC 7591 §3).
+func (a *AuthServer) register(w http.ResponseWriter, r *http.Request) {
+	var asked struct {
+		RedirectURIs            []string `json:"redirect_uris"`
+		TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if !a.Registration || json.NewDecoder(r.Body).Decode(&asked) != nil || len(asked.RedirectURIs) == 0 ||
+		asked.TokenEndpointAuthMethod != "none" {
+		answer(w, http.StatusBadRequest, map[string]any{"error": "invalid_client_metadata"})
+
+		return
+	}
+
+	a.n++
+	a.registrations++
+	id := fmt.Sprintf("registered-%d", a.n)
+	a.Clients[id] = ""
+	a.redirects[id] = asked.RedirectURIs
+
+	answer(w, http.StatusCreated, map[string]any{
+		"client_id": id, "redirect_uris": asked.RedirectURIs, "token_endpoint_auth_method": "none",
 	})
+}
+
+// Registrations counts the clients its registration endpoint registered.
+func (a *AuthServer) Registrations() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.registrations
 }
 
 // Consent is the owner's consent in the browser: the link is checked as the authorization endpoint checks it, and
@@ -123,6 +172,8 @@ func (a *AuthServer) Consent(link string) (url.Values, error) {
 		return nil, fmt.Errorf("no state")
 	case !registered && !(a.MetadataDocument && strings.HasPrefix(client, "https://")):
 		return nil, fmt.Errorf("unknown client %q", client)
+	case a.redirects[client] != nil && !slices.Contains(a.redirects[client], q.Get("redirect_uri")):
+		return nil, fmt.Errorf("redirect_uri %q is not registered for client %q", q.Get("redirect_uri"), client)
 	}
 
 	a.n++

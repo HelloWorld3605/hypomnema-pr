@@ -302,8 +302,8 @@ func (s *Service) saveRefreshed(ctx context.Context, c *claim, r Refreshed) (Ope
 				return fmt.Errorf("pointing secret %q at its new version: %w", c.row.Name, err)
 			}
 
-			// A refresh token is dead once it was exchanged, so only the
-			// version before the new one is kept beside it.
+			// Keep only the last spent token beside the current one in the live vault. The deletion trigger
+			// retains envelopes needed to redact agent output separately.
 			if err := q.DeleteSecretVersionsBefore(ctx, store.DeleteSecretVersionsBeforeParams{
 				SecretID: c.row.ID, VersionNumber: c.version.VersionNumber,
 			}); err != nil {

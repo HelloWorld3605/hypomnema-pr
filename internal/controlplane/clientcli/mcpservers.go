@@ -63,6 +63,10 @@ func integrationsMCPAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return errors.New("--events is on or off")
 	}
 
+	if body.Workers, err = workersChoice(fs); err != nil {
+		return err
+	}
+
 	if file := str(fs, "headers-file"); file != "" {
 		raw, err := e.read(file)
 		if err != nil {
@@ -91,6 +95,77 @@ func integrationsMCPAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	return e.print(fs, c, func() {
 		e.printf("mcp:%s at %s %s\n", c.Label, val(c.Address), mcpState(c.Mcp))
 		printChats(ctx, e, mcpServers, c.Label, c.Chats)
+		printWorkers(e, c)
+	})
+}
+
+// workersChoice reads --workers, the owner's switch that gives a server to every worker (issue #1772, PR 9): on, off,
+// or nil when he made none, and the server keeps its own (a new one starts off).
+func workersChoice(fs *flag.FlagSet) (*bool, error) {
+	switch workers := str(fs, "workers"); workers {
+	case "":
+		return nil, nil //nolint:nilnil // No choice is an answer, not a failure.
+	case "on", "off":
+		return new(workers == "on"), nil
+	default:
+		return nil, errors.New("--workers is on or off")
+	}
+}
+
+// printWorkers says whether a server is given to every worker.
+func printWorkers(e *env, c *openapi.IntegrationConnection) {
+	if c.Mcp == nil {
+		return
+	}
+
+	if c.Mcp.Workers {
+		e.printf("every worker is given mcp:%s, its tools as you set them (`integrations actions mcp:%s`)\n",
+			c.Label, c.Label)
+	} else {
+		e.printf("a worker is given mcp:%s only when its Run names it; give it to every worker with "+
+			"`hypomnema integrations mcp set %s --workers on`\n", c.Label, c.Label)
+	}
+}
+
+// integrationsMCPSet changes the switches of a server already added, keeping its address and headers: whether it is
+// given to every worker (--workers) and whether Bots may use it in chats (--chats), as `integrations chats` does.
+func integrationsMCPSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	name := fs.Arg(0)
+
+	chats, err := chatsChoice(fs)
+	if err != nil {
+		return err
+	}
+
+	workers, err := workersChoice(fs)
+	if err != nil {
+		return err
+	}
+
+	if chats == nil && workers == nil {
+		return errors.New("pass --workers on|off, --chats on|off or both")
+	}
+
+	resp, err := e.api.PatchIntegrationConnectionWithResponse(ctx, mcpServers, name,
+		openapi.ConnectionUse{Chats: chats, Workers: workers})
+	if err != nil {
+		return fmt.Errorf("changing mcp:%s: %w", name, err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("changing mcp:"+name, resp.StatusCode(), resp.JSONDefault)
+	}
+
+	c := resp.JSON200
+
+	return e.print(fs, c, func() {
+		if chats != nil {
+			printChats(ctx, e, mcpServers, c.Label, c.Chats)
+		}
+
+		if workers != nil {
+			printWorkers(e, c)
+		}
 	})
 }
 
@@ -266,6 +341,10 @@ func integrationsMCPList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 			if c.Chats {
 				line += "\tchats"
+			}
+
+			if c.Mcp != nil && c.Mcp.Workers {
+				line += "\tworkers"
 			}
 
 			e.printf("%s\n", line)

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,12 +21,18 @@ import (
 )
 
 var (
-	out     = bufio.NewWriter(os.Stdout)
-	outMu   sync.Mutex
-	prompts int
-	cancels = map[string]chan struct{}{}
-	mu      sync.Mutex
+	out       = bufio.NewWriter(os.Stdout)
+	outMu     sync.Mutex
+	prompts   int
+	cancels   = map[string]chan struct{}{}
+	permResps = map[string]chan permOutcome{}
+	mu        sync.Mutex
 )
+
+type permOutcome struct {
+	Outcome  string `json:"outcome"`
+	OptionID string `json:"optionId"`
+}
 
 func write(format string, args ...any) {
 	outMu.Lock()
@@ -51,8 +58,33 @@ func logLine(line string) {
 	}
 }
 
+func fakeVersion(mode string) string {
+	if v, ok := os.LookupEnv("FAKE_AGY_VERSION"); ok {
+		return v
+	}
+
+	if mode == "old" {
+		return "1.4.0"
+	}
+
+	return "1.5.23"
+}
+
 func main() {
 	mode := os.Getenv("FAKE_AGY_MODE")
+
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		version := fakeVersion(mode)
+		logLine("version " + version)
+
+		if os.Getenv("FAKE_AGY_VERSION_EXIT") != "" {
+			os.Exit(1)
+		}
+
+		fmt.Println(version)
+
+		return
+	}
 
 	if len(os.Args) > 1 && os.Args[1] == "-p" {
 		logLine("usage " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME"))
@@ -64,6 +96,10 @@ func main() {
 		}
 
 		return
+	}
+
+	if path := os.Getenv("FAKE_AGY_PID"); path != "" {
+		_ = os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600)
 	}
 
 	logLine("start " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME") + " GEMINI_API_KEY=" +
@@ -85,6 +121,9 @@ func main() {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
+			Result struct {
+				Outcome permOutcome `json:"outcome"`
+			} `json:"result"`
 		}
 
 		if json.Unmarshal([]byte(line), &m) != nil {
@@ -95,13 +134,20 @@ func main() {
 
 		switch m.Method {
 		case "initialize":
-			version := "1.5.23"
-			if mode == "old" {
-				version = "1.4.0"
+			if mode == "stall-init" {
+				logLine("initialize")
+				select {}
+			}
+
+			version := fakeVersion(mode)
+
+			caps := `"loadSession":true`
+			if os.Getenv("FAKE_AGY_CAP_RESUME") != "" {
+				caps += `,"sessionCapabilities":{"resume":{}}`
 			}
 
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server",`+
-				`"version":%q},"agentCapabilities":{"loadSession":true}}}`, id, version)
+				`"version":%q},"agentCapabilities":{%s}}}`, id, version, caps)
 		case "session/new":
 			var p struct {
 				Cwd        string `json:"cwd"`
@@ -125,6 +171,10 @@ func main() {
 			}
 
 			logLine("session/new " + sid + " cwd=" + p.Cwd + " tools=" + tools[sid])
+			if mode == "stall-session" {
+				select {}
+			}
+
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":%q}}`, id, sid)
 		case "session/set_model":
 			var p struct {
@@ -133,6 +183,9 @@ func main() {
 
 			_ = json.Unmarshal(m.Params, &p)
 			logLine("set_model " + p.ModelID)
+			if mode == "stall-model" {
+				select {}
+			}
 
 			if mode == "unknown-model" {
 				write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Unknown model ID: %s"}}`, id, p.ModelID)
@@ -141,7 +194,7 @@ func main() {
 			}
 
 			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
-		case "session/load":
+		case "session/load", "session/resume":
 			var p struct {
 				SessionID  string `json:"sessionId"`
 				MCPServers []struct {
@@ -155,7 +208,18 @@ func main() {
 				tools[p.SessionID] = p.MCPServers[0].Args[2]
 			}
 
-			logLine("session/load " + p.SessionID)
+			logLine(m.Method + " " + p.SessionID)
+			if mode == "stall-session" {
+				select {}
+			}
+
+			if errMsg := os.Getenv("FAKE_AGY_RESUME_ERROR"); errMsg != "" {
+				write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":%q,"data":%q}}`,
+					id, errMsg, errMsg+": "+p.SessionID)
+
+				continue
+			}
+
 			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
 		case "session/cancel":
 			var p struct {
@@ -187,7 +251,7 @@ func main() {
 				text = p.Prompt[0].Text
 			}
 
-			logLine("prompt " + p.SessionID)
+			logLine(fmt.Sprintf("prompt %s %q", p.SessionID, text))
 
 			cancelled := make(chan struct{})
 
@@ -196,6 +260,19 @@ func main() {
 			mu.Unlock()
 
 			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], tools[p.SessionID], cancelled)
+		case "":
+			if len(m.ID) == 0 {
+				continue
+			}
+
+			mu.Lock()
+			ch := permResps[id]
+			delete(permResps, id)
+			mu.Unlock()
+
+			if ch != nil {
+				ch <- m.Result.Outcome
+			}
 		}
 	}
 }
@@ -204,9 +281,66 @@ func end(id, stop string) {
 	write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q}}`, id, stop)
 }
 
+func fakeChunks() []string {
+	var chunks []string
+	_ = json.Unmarshal([]byte(os.Getenv("FAKE_AGY_CHUNKS")), &chunks)
+
+	return chunks
+}
+
 func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cancelled chan struct{}) {
 	switch mode {
+	case "permission":
+		reqRaw := os.Getenv("FAKE_AGY_PERMISSION_REQ")
+		if reqRaw == "" {
+			reqRaw = `{"sessionId":"` + sid + `","toolCall":{"toolCallId":"call_1","title":"Run command: ls","kind":"execute","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		}
+
+		ch := make(chan permOutcome, 1)
+
+		mu.Lock()
+		permResps["77"] = ch
+		mu.Unlock()
+
+		write(`{"jsonrpc":"2.0","id":77,"method":"session/request_permission","params":%s}`, reqRaw)
+
+		select {
+		case resp := <-ch:
+			logLine(strings.TrimSpace("permission " + resp.Outcome + " " + resp.OptionID))
+
+			if resp.Outcome == "selected" {
+				if os.Getenv("FAKE_AGY_NO_FINISH") != "1" {
+					_ = bridge.Finish(toolsDir, bridge.Final{
+						Summary: "permission " + resp.OptionID,
+					})
+				}
+
+				end(id, "end_turn")
+
+				return
+			}
+
+			end(id, "cancelled")
+		case <-cancelled:
+			logLine("permission cancelled-by-turn")
+			end(id, "cancelled")
+		case <-time.After(90 * time.Second):
+			// Must clearly outlast the acp tests' agyPermissionWait (60 s): the runtime's deadline or the test's own
+			// assertion fails first, never this timeout hiding it.
+			logLine("permission fake-timeout")
+			end(id, "cancelled")
+		}
 	case "worker":
+		if delay, err := time.ParseDuration(os.Getenv("FAKE_AGY_PROMPT_DELAY")); err == nil && delay > 0 {
+			select {
+			case <-cancelled:
+				end(id, "cancelled")
+
+				return
+			case <-time.After(delay):
+			}
+		}
+
 		chunk(sid, "agent_message_chunk", "Done.")
 
 		if err := bridge.Finish(toolsDir, bridge.Final{
@@ -217,7 +351,37 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 
 		end(id, "end_turn")
 	case "banner":
+		if prefix := os.Getenv("FAKE_AGY_BANNER_PREFIX"); prefix != "" {
+			chunk(sid, "agent_message_chunk", prefix)
+		}
+
 		chunk(sid, "agent_message_chunk", os.Getenv("FAKE_AGY_BANNER"))
+
+		if suffix := os.Getenv("FAKE_AGY_BANNER_SUFFIX"); suffix != "" {
+			chunk(sid, "agent_message_chunk", suffix)
+		}
+
+		end(id, "end_turn")
+	case "prompt-error":
+		write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":%q}}`,
+			id, os.Getenv("FAKE_AGY_PROMPT_ERROR"))
+	case "chunks":
+		for _, text := range fakeChunks() {
+			chunk(sid, "agent_message_chunk", text)
+		}
+
+		end(id, "end_turn")
+	case "worker-chunks":
+		for _, text := range fakeChunks() {
+			chunk(sid, "agent_message_chunk", text)
+		}
+
+		if err := bridge.Finish(toolsDir, bridge.Final{
+			Summary: "added the button", Evidence: []nodeproto.Evidence{{Kind: "pull_request", Ref: "o/r#7"}},
+		}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
 		end(id, "end_turn")
 	case "status":
 		if strings.Contains(text, "Continue and finish") {
@@ -229,6 +393,52 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 		end(id, "end_turn")
 	case "status-always":
 		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		end(id, "end_turn")
+	case "worker-status-then-finish":
+		if n == 1 {
+			chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+			end(id, "end_turn")
+
+			return
+		}
+
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Read file: main.go","kind":"read","status":"in_progress"}}}`, sid)
+		chunk(sid, "agent_message_chunk", "Done.")
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "finished after nudge"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
+		end(id, "end_turn")
+	case "worker-status-then-work":
+		if n == 1 {
+			chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+			end(id, "end_turn")
+
+			return
+		}
+
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Read file: main.go","kind":"read","status":"in_progress"}}}`, sid)
+		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		end(id, "end_turn")
+	case "worker-status-with-tool":
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Edit file: runner.go","kind":"edit","status":"in_progress"}}}`, sid)
+		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		end(id, "end_turn")
+	case "worker-status-with-report":
+		chunk(sid, "agent_message_chunk",
+			"Checking model and configuration in the background...\nUpdated runner.go and verified the tests.")
+		end(id, "end_turn")
+	case "worker-status-with-finish":
+		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "shipped fix"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
 		end(id, "end_turn")
 	case "thinking":
 		chunk(sid, "agent_thought_chunk", "let me think")
@@ -273,6 +483,18 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 		case <-cancelled:
 			end(id, "cancelled")
 		case <-time.After(20 * time.Second):
+			end(id, "end_turn")
+		}
+	case "native":
+		// A built-in tool of agy's own: a command run on the node.
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Run command: ls","kind":"execute","status":"in_progress"}}}`, sid)
+
+		select {
+		case <-cancelled:
+			end(id, "cancelled")
+		case <-time.After(5 * time.Second):
+			chunk(sid, "agent_message_chunk", "ran it")
 			end(id, "end_turn")
 		}
 	case "tool":

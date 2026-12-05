@@ -31,8 +31,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	// The time zones are in the binary: a Routine's cron expression names one,
 	// and the server may carry none.
@@ -64,6 +67,257 @@ const (
 	AccessRead = "read"
 )
 
+// The delivery of a run to its Routine's destinations outside Hypomnema (issue #1890), as OpenClaw records an
+// announce's (docs/automation/cron-jobs/delivery.md: Delivered, Not delivered, Unknown, and an empty output whose
+// send is suppressed with deliverySuppressionReason "empty"), for each destination and for the run as a whole. A run
+// of a Routine that delivers nowhere records none.
+const (
+	DeliveryDelivered    = "delivered"
+	DeliveryNotDelivered = "not_delivered"
+	DeliveryUnknown      = "unknown"
+	DeliveryEmpty        = "empty"
+)
+
+// DeliverNone is what the owner gives to deliver nowhere.
+const DeliverNone = "none"
+
+// DeliverIntegrations are the Integrations a Routine delivers to: WhatsApp (issue #1890) and Zalo (its row 7), each
+// through the owner's own account.
+var DeliverIntegrations = []string{"whatsapp", "zalo"}
+
+// MaxDeliveredText bounds what a run delivers, in characters: Hermes's WhatsApp limit
+// (gateway/platforms/whatsapp_common.py L57-58, MAX_MESSAGE_LENGTH 4096, "practical UX limit, not the ~65K protocol
+// max"). A longer output is not delivered, rather than cut or split.
+const MaxDeliveredText = 4096
+
+// MaxAttachmentBytes bounds the one file a script run delivers (issue #1890, row 8): the largest a destination
+// takes, OpenClaw's outbound cap for WhatsApp media (extensions/whatsapp/src/accounts.ts L48,
+// DEFAULT_WHATSAPP_MEDIA_MAX_MB 50) and Hypomnema's Zalo file bound (messaging/zalo/media.go, maxFileBytes 50 MiB,
+// after zaloclaw). A larger file is not given to the control plane, and its run says so.
+const MaxAttachmentBytes = 50 << 20
+
+// Destination is a chat outside Hypomnema a script Routine's output is delivered to (issue #1890), through the
+// owner's Connection named by Integration and Label: OpenClaw's delivery.channel, accountId and to
+// (src/cron/delivery-defaults.ts L52-76). The zero Destination is none.
+type Destination struct {
+	Integration string
+	Label       string
+	Chat        string
+}
+
+// None says the Routine delivers nowhere outside.
+func (d Destination) None() bool { return d == Destination{} }
+
+// String is the destination as the owner writes it, "whatsapp:main:<chat id>"; empty for none.
+func (d Destination) String() string {
+	if d.None() {
+		return ""
+	}
+
+	return d.Integration + ":" + d.Label + ":" + d.Chat
+}
+
+// ParseDestination reads a destination as the owner writes it, <integration>:<label>:<chat>; "none", or nothing, is
+// none.
+func ParseDestination(s string) (Destination, error) {
+	s = strings.TrimSpace(s)
+	if s == "" || s == DeliverNone {
+		return Destination{}, nil
+	}
+
+	d := destinationOf(s)
+
+	switch {
+	case !slices.Contains(DeliverIntegrations, d.Integration):
+		return Destination{}, fmt.Errorf("%w: a routine delivers to %s:<label>:<chat id>, or none",
+			storeerr.ErrInvalid, strings.Join(DeliverIntegrations, ", "))
+	case d.Label == "" || d.Chat == "" || len(d.Label) > 64 || len(d.Chat) > 128 ||
+		strings.ContainsFunc(d.Label+d.Chat, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || r == ','
+		}):
+		return Destination{}, fmt.Errorf("%w: a destination is <integration>:<label>:<chat id>, such as "+
+			"whatsapp:main:120363000000000000@g.us or zalo:main:<group id>", storeerr.ErrInvalid)
+	}
+
+	return d, nil
+}
+
+// destinationOf splits a destination that was checked when it was kept.
+func destinationOf(s string) Destination {
+	if s == "" {
+		return Destination{}
+	}
+
+	integration, rest, _ := strings.Cut(s, ":")
+	label, chat, _ := strings.Cut(rest, ":")
+
+	return Destination{Integration: integration, Label: label, Chat: chat}
+}
+
+// Destinations is a Routine's list of destinations, in the owner's order (issue #1890, row 6): Hermes's deliver,
+// which names several targets, each resolved and sent to (cron/scheduler_delivery.py, _resolve_delivery_targets).
+// Empty is none.
+type Destinations []Destination
+
+// None says the Routine delivers nowhere outside.
+func (l Destinations) None() bool { return len(l) == 0 }
+
+// String is the list as it is kept and as the owner writes it, the destinations joined by commas; empty for none.
+func (l Destinations) String() string {
+	out := make([]string, len(l))
+	for i, d := range l {
+		out[i] = d.String()
+	}
+
+	return strings.Join(out, ",")
+}
+
+// Strings is each destination as the owner writes it.
+func (l Destinations) Strings() []string {
+	out := make([]string, len(l))
+	for i, d := range l {
+		out[i] = d.String()
+	}
+
+	return out
+}
+
+// ParseDestinations reads the owner's list: each item one destination or several joined by commas, as a repeated
+// --deliver flag and a comma-separated one give it. "none" alone, or nothing, is none. A destination named twice is
+// kept once, at its first place, as Hermes dedups its targets by platform and chat
+// (cron/scheduler_delivery.py, _resolve_delivery_targets).
+func ParseDestinations(items ...string) (Destinations, error) {
+	var parts []string
+
+	for _, item := range items {
+		for part := range strings.SplitSeq(item, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				parts = append(parts, part)
+			}
+		}
+	}
+
+	if len(parts) == 1 && parts[0] == DeliverNone {
+		return Destinations{}, nil
+	}
+
+	out := Destinations{}
+
+	for _, part := range parts {
+		if part == DeliverNone {
+			return nil, fmt.Errorf("%w: none stands alone: it stops a routine delivering anywhere",
+				storeerr.ErrInvalid)
+		}
+
+		d, err := ParseDestination(part)
+		if err != nil {
+			return nil, err
+		}
+
+		if !slices.ContainsFunc(out, func(o Destination) bool {
+			return o.Integration == d.Integration && o.Chat == d.Chat
+		}) {
+			out = append(out, d)
+		}
+	}
+
+	return out, nil
+}
+
+// destinationsOf splits a list that was checked when it was kept.
+func destinationsOf(s string) Destinations {
+	out := Destinations{}
+
+	for part := range strings.SplitSeq(s, ",") {
+		if part != "" {
+			out = append(out, destinationOf(part))
+		}
+	}
+
+	return out
+}
+
+// Delivery is how a run's output went to one destination: To as the owner wrote it, and Delivery, which is empty
+// while its send has not ended, with the error of one not delivered or unknown.
+type Delivery struct {
+	To       string `json:"to"`
+	Delivery string `json:"delivery"`
+	Error    string `json:"error,omitempty"`
+}
+
+// DeliveryOfAll is a run's delivery as a whole, from each destination's: not delivered when one was not, so that a
+// destination that failed counts as a failed run as the one destination did; else unknown when one may or may not
+// have been, which is neither a failure nor a recovery (OpenClaw, delivery.md); else delivered when one was; else
+// empty. A send that never ended (a restart) is unknown.
+func DeliveryOfAll(ds []Delivery) string {
+	if len(ds) == 0 {
+		return ""
+	}
+
+	has := func(state string) bool {
+		return slices.ContainsFunc(ds, func(d Delivery) bool { return d.Delivery == state })
+	}
+
+	switch {
+	case has(DeliveryNotDelivered):
+		return DeliveryNotDelivered
+	case has(DeliveryUnknown) || has(""):
+		return DeliveryUnknown
+	case has(DeliveryDelivered):
+		return DeliveryDelivered
+	}
+
+	return DeliveryEmpty
+}
+
+// DeliveryFailure says why the destinations that were not delivered, or whose delivery is unknown, were not, one
+// "to: why" each, joined by "; ".
+func DeliveryFailure(ds []Delivery) string {
+	var out []string
+
+	for _, d := range ds {
+		if d.Delivery == DeliveryNotDelivered || d.Delivery == DeliveryUnknown {
+			out = append(out, d.To+": "+d.Error)
+		}
+	}
+
+	return strings.Join(out, "; ")
+}
+
+func deliveriesJSON(ds []Delivery) (string, error) {
+	if len(ds) == 0 {
+		return "", nil
+	}
+
+	raw, err := json.Marshal(ds)
+	if err != nil {
+		return "", fmt.Errorf("keeping a run's deliveries: %w", err)
+	}
+
+	return string(raw), nil
+}
+
+func deliveriesOf(raw string) []Delivery {
+	var out []Delivery
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &out)
+	}
+
+	return out
+}
+
+// DeliverableText is what a run's output delivers: the output trimmed, or why it is not delivered. Empty text with
+// no reason sends nothing (OpenClaw's empty suppression).
+func DeliverableText(output string) (text, refusal string) {
+	text = strings.TrimSpace(output)
+
+	if n := utf8.RuneCountInString(text); n > MaxDeliveredText {
+		return "", fmt.Sprintf("the output is %d characters; a delivered message is at most %d", n, MaxDeliveredText)
+	}
+
+	return text, ""
+}
+
 // RoutineState says whether a Routine runs.
 type RoutineState string
 
@@ -89,6 +343,7 @@ const (
 const (
 	StartedBySchedule = "schedule"
 	StartedByHand     = "manual"
+	StartedByEvent    = "event"
 )
 
 // Limits of a Routine.
@@ -179,6 +434,8 @@ type Routine struct {
 	EveryMinutes int
 	Cron         string
 	Timezone     string
+	// Triggers are declarative event rules that start the Routine outside (or instead of) a schedule (issue #1983).
+	Triggers []EventTrigger
 	// Timeout is a script's limit; PromptTimeout for a prompt Routine
 	// without one, whose turn has PromptTimeout whatever its script's limit.
 	Timeout time.Duration
@@ -192,6 +449,12 @@ type Routine struct {
 	// when Announce is set.
 	ChatID   string
 	Announce bool
+	// Deliver is where a script Routine's output goes outside Hypomnema, the owner's list (issue #1890); a
+	// delivered output is not told in ChatID too (OpenClaw, docs/automation/cron-jobs/delivery.md L44).
+	// DeliverApproved says the owner's approval of it holds: he set it at the Routine's revision, and nothing it
+	// runs, or when, changed since (as a RoutineGrant).
+	Deliver         Destinations
+	DeliverApproved bool
 	// NextRunAt is nil for a Routine that does not run.
 	NextRunAt *time.Time
 	// Failures counts the runs that failed in a row.
@@ -237,25 +500,38 @@ type RoutineRun struct {
 	// ResumesRunID is the run a restart of the control plane cut that this run catches up, and is told of (issue
 	// #1170); empty for any other run.
 	ResumesRunID string
+	// Delivery is how the run's output went to its Routine's destinations as a whole (DeliveryDelivered and the
+	// others, DeliveryOfAll), and Deliveries how it went to each. A live run's Deliveries are kept before the sends
+	// send starts so that restart recovery can recognize an unconfirmed send.
+	Delivery   string
+	Deliveries []Delivery
+	// Event is the event that started the run (or the latest event folded into it), and EventKeys are earlier
+	// event keys folded/coalesced into this run for deduplication (issue #1983).
+	Event     *IncomingEvent
+	EventKeys []string
 }
 
 // RoutineSpec is what a Routine is made or changed with.
 type RoutineSpec struct {
-	Bot            string      `json:"-"`
-	Name           string      `json:"-"`
-	Kind           RoutineKind `json:"kind"`
-	Access         string      `json:"access,omitempty"`
-	Prompt         string      `json:"prompt,omitempty"`
-	Script         string      `json:"script,omitempty"`
-	ScriptText     string      `json:"script_text,omitempty"`
-	BuiltinCheck   string      `json:"builtin_check,omitempty"`
-	EveryMinutes   int         `json:"every_minutes,omitempty"`
-	Cron           string      `json:"cron,omitempty"`
-	Timezone       string      `json:"timezone,omitempty"`
-	TimeoutSeconds int         `json:"timeout_seconds,omitempty"`
-	Summary        string      `json:"summary,omitempty"`
-	ChatID         string      `json:"chat_id,omitempty"`
-	Announce       bool        `json:"announce"`
+	Bot            string         `json:"-"`
+	Name           string         `json:"-"`
+	Kind           RoutineKind    `json:"kind"`
+	Access         string         `json:"access,omitempty"`
+	Prompt         string         `json:"prompt,omitempty"`
+	Script         string         `json:"script,omitempty"`
+	ScriptText     string         `json:"script_text,omitempty"`
+	BuiltinCheck   string         `json:"builtin_check,omitempty"`
+	EveryMinutes   int            `json:"every_minutes,omitempty"`
+	Cron           string         `json:"cron,omitempty"`
+	Timezone       string         `json:"timezone,omitempty"`
+	Triggers       []EventTrigger `json:"triggers,omitempty"`
+	TimeoutSeconds int            `json:"timeout_seconds,omitempty"`
+	Summary        string         `json:"summary,omitempty"`
+	ChatID         string         `json:"chat_id,omitempty"`
+	Announce       bool           `json:"announce"`
+	// Deliver is a new list of destinations, the owner's alone; nil keeps the one the Routine has, as a Bot's change
+	// and an undo do. It is never in an undo's record.
+	Deliver *Destinations `json:"-"`
 }
 
 // RoutineAuthor is who makes or changes a Routine.
@@ -304,6 +580,11 @@ type RunResult struct {
 	// Interrupted says the run was ended by a restart of the control plane:
 	// it is recorded as failed and is no failure of the Routine.
 	Interrupted bool
+	// Delivery and Deliveries record how a succeeded run's output went to its Routine's destinations, as a whole
+	// (DeliveryOfAll) and to each (issue #1890). Not delivered counts as a failure of the Routine, as a failed run does; unknown is neither a
+	// failure nor a recovery (OpenClaw, delivery.md: "unknown delivery outcomes do not establish recovery").
+	Delivery   string
+	Deliveries []Delivery
 }
 
 // Settled is what a run's end did to its Routine.
@@ -395,6 +676,7 @@ func routineFromRow(r store.Routine) Routine {
 		Failures: int(r.Failures), Skipped: int(r.Skipped), LastSkippedAt: storeutil.OptionalMillis(r.LastSkippedAt),
 		CreatedBy: r.CreatedBy, CanUndo: undoOf(r) != nil, ResumeRunID: r.ResumeRunID.String,
 		CreatedAt: storeutil.Millis(r.CreatedAt), UpdatedAt: storeutil.Millis(r.UpdatedAt),
+		Deliver: destinationsOf(r.Deliver), DeliverApproved: r.Deliver != "" && r.DeliverRevision == r.Revision,
 	}
 }
 
@@ -429,6 +711,7 @@ func routineRunFromRow(r store.RoutineRun) RoutineRun {
 		Output: r.Output, Error: r.Error, ChatID: r.ChatID.String, Access: r.Access,
 		Prompt: r.Prompt, Script: r.Script, ScriptText: r.ScriptText, BuiltinCheck: r.BuiltinCheck,
 		Timeout: time.Duration(r.TimeoutSeconds) * time.Second, ResumesRunID: r.ResumesRunID.String,
+		Delivery: r.Delivery, Deliveries: deliveriesOf(r.Deliveries),
 	}
 
 	if r.ExitCode.Valid {
@@ -436,11 +719,31 @@ func routineRunFromRow(r store.RoutineRun) RoutineRun {
 		out.ExitCode = &code
 	}
 
+	if r.EventPayloadJson != "" {
+		var ev IncomingEvent
+		if err := json.Unmarshal([]byte(r.EventPayloadJson), &ev); err == nil {
+			out.Event = &ev
+		}
+	} else if r.EventSource != "" || r.EventKind != "" || r.EventKey != "" {
+		out.Event = &IncomingEvent{
+			Source:  r.EventSource,
+			Kind:    r.EventKind,
+			Key:     r.EventKey,
+			Subject: r.EventSubject,
+		}
+	}
+
+	out.EventKeys = unmarshalStringSlice(r.EventKeysJson)
+
 	return out
 }
 
 // ScheduleWords says a Routine's schedule as the owner reads it.
 func ScheduleWords(r Routine) string {
+	if r.Cron == "" && r.EveryMinutes == 0 {
+		return "on events"
+	}
+
 	if r.Cron != "" {
 		return cronWords(r.Cron, r.Timezone)
 	}
@@ -491,7 +794,15 @@ type schedule struct {
 	zone   *time.Location
 }
 
-func scheduleOf(everyMinutes int, expr, zone string) (schedule, error) {
+func (s schedule) hasSchedule() bool {
+	return s.cron != nil || s.every > 0
+}
+
+func scheduleOf(everyMinutes int, expr, zone string, hasTriggers bool) (schedule, error) {
+	if everyMinutes == 0 && expr == "" && zone == "" && hasTriggers {
+		return schedule{}, nil
+	}
+
 	switch {
 	case everyMinutes != 0 && expr != "":
 		return schedule{}, fmt.Errorf("%w: a schedule is every N minutes or a cron expression, not both", storeerr.ErrInvalid)
@@ -499,7 +810,7 @@ func scheduleOf(everyMinutes int, expr, zone string) (schedule, error) {
 		return schedule{}, fmt.Errorf("%w: a time zone goes with a cron expression", storeerr.ErrInvalid)
 	case expr == "":
 		if everyMinutes < MinRoutineMinutes || everyMinutes > MaxRoutineMinutes {
-			return schedule{}, fmt.Errorf("%w: a Routine runs every %d to %d minutes, or by a cron expression",
+			return schedule{}, fmt.Errorf("%w: a Routine runs every %d to %d minutes, by a cron expression, or on events",
 				storeerr.ErrInvalid, MinRoutineMinutes, MaxRoutineMinutes)
 		}
 
@@ -553,7 +864,11 @@ func (s schedule) notBefore(t time.Time) time.Time {
 }
 
 func scheduleOfRow(r store.Routine) (schedule, error) {
-	s, err := scheduleOf(int(r.EveryMinutes.Int64), r.Cron.String, r.Timezone.String)
+	if !r.EveryMinutes.Valid && !r.Cron.Valid && !r.Timezone.Valid {
+		return schedule{}, nil
+	}
+
+	s, err := scheduleOf(int(r.EveryMinutes.Int64), r.Cron.String, r.Timezone.String, false)
 	if err != nil {
 		return s, err
 	}
@@ -571,7 +886,14 @@ func checkRoutine(n RoutineSpec) (RoutineSpec, schedule, error) {
 	n.Summary = strings.Join(strings.Fields(n.Summary), " ")
 	n.Cron = strings.Join(strings.Fields(n.Cron), " ")
 
-	sched, err := scheduleOf(n.EveryMinutes, n.Cron, n.Timezone)
+	triggers, trigErr := CheckTriggers(n.Triggers)
+	if trigErr != nil {
+		return n, schedule{}, trigErr
+	}
+
+	n.Triggers = triggers
+
+	sched, err := scheduleOf(n.EveryMinutes, n.Cron, n.Timezone, len(n.Triggers) > 0)
 
 	switch {
 	case n.Access != "" && n.Access != AccessFull && n.Access != AccessRead:
@@ -673,7 +995,7 @@ func nullTime(t time.Time) sql.NullInt64 { return sql.NullInt64{Int64: t.UnixMil
 // what an "always for this Routine" was given for.
 func sameWork(a, b RoutineSpec) bool {
 	return a.Kind == b.Kind && a.Prompt == b.Prompt && a.Script == b.Script && a.ScriptText == b.ScriptText &&
-		a.BuiltinCheck == b.BuiltinCheck && sameSchedule(a, b)
+		a.BuiltinCheck == b.BuiltinCheck && sameSchedule(a, b) && sameTriggers(a.Triggers, b.Triggers)
 }
 
 func sameSchedule(a, b RoutineSpec) bool {
@@ -699,6 +1021,10 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 		return Routine{}, fmt.Errorf("%w: a routine's run cannot make or change routines", storeerr.ErrConflict)
 	case by.Bot && n.Access != "":
 		return Routine{}, fmt.Errorf("%w: only the owner sets routine access", storeerr.ErrInvalid)
+	case by.Bot && n.Deliver != nil:
+		// Setting a destination is the owner's standing approval of what the Routine sends there (issue #1890; OpenClaw
+		// takes delivery fields from the job's trusted creator, src/cron/delivery-defaults.ts L24-31).
+		return Routine{}, fmt.Errorf("%w: only the owner sets where a routine delivers", storeerr.ErrInvalid)
 	case by.Bot && n.BuiltinCheck != "":
 		return Routine{}, fmt.Errorf("%w: only the owner sets a built-in pre-run check", storeerr.ErrInvalid)
 	case by.Bot && n.ChatID == "":
@@ -719,7 +1045,11 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 				n.Access = AccessFull
 			}
 
-			return insertRoutine(ctx, q, now, id, n, sched, by)
+			if err := deliversScript(n, nil); err != nil {
+				return err
+			}
+
+			return insertRoutine(ctx, q, now, id, n, sched, by, s.newID)
 		}
 
 		if err != nil {
@@ -727,9 +1057,17 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 		}
 
 		id = row.ID
+		beforeTriggers, err := loadTriggers(ctx, q, row.ID)
+		if err != nil {
+			return err
+		}
+
 		if n.Access == "" {
 			n.Access = row.Access
-			if by.Bot && !sameWork(specOfRow(row), n) {
+			beforeSpec := specOfRow(row)
+			beforeSpec.Triggers = beforeTriggers
+
+			if by.Bot && !sameWork(beforeSpec, n) {
 				n.Access = AccessFull
 			}
 			if n.Access == AccessRead && n.Kind != RoutinePrompt {
@@ -737,7 +1075,11 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 			}
 		}
 
-		return updateRoutine(ctx, q, now, row, n, sched, by.Bot)
+		if err := deliversScript(n, destinationsOf(row.Deliver)); err != nil {
+			return err
+		}
+
+		return updateRoutine(ctx, q, now, row, beforeTriggers, n, sched, by.Bot, s.newID)
 	})
 	if err != nil {
 		return Routine{}, fmt.Errorf("saving routine %s of bot %s: %w", n.Name, n.Bot, err)
@@ -769,6 +1111,23 @@ func (s *Store) SetRoutineAccess(ctx context.Context, id, access string) (Routin
 	}
 
 	return s.GetRoutine(ctx, id)
+}
+
+// deliversScript refuses a destination outside Hypomnema for a Routine that is not a script alone: only what a
+// script printed is delivered, never words a model wrote (issue #1890; OpenClaw's command and script jobs announce
+// their output). had is the list the Routine has, which a spec without one keeps.
+func deliversScript(n RoutineSpec, had Destinations) error {
+	to := had
+	if n.Deliver != nil {
+		to = *n.Deliver
+	}
+
+	if !to.None() && n.Kind != RoutineScript {
+		return fmt.Errorf("%w: only a script routine's output is delivered outside Hypomnema; set its destination "+
+			"to none first", storeerr.ErrInvalid)
+	}
+
+	return nil
 }
 
 // routineRefs checks that a spec's Bot and chat exist, and for a Bot that
@@ -815,17 +1174,22 @@ func undoJSON(now int64, before *RoutineSpec) (sql.NullString, error) {
 }
 
 func insertRoutine(ctx context.Context, q *store.Queries, now int64, id string, n RoutineSpec, sched schedule,
-	by RoutineAuthor,
+	by RoutineAuthor, newID func(prefix string) string,
 ) error {
 	var (
-		anchor sql.NullInt64
-		undo   sql.NullString
-		author = "owner"
+		anchor  sql.NullInt64
+		nextRun sql.NullInt64
+		undo    sql.NullString
+		author  = "owner"
 	)
 
-	if sched.cron == nil {
-		sched.anchor = storeutil.Millis(now).Add(sched.every)
-		anchor = nullTime(sched.anchor)
+	if sched.hasSchedule() {
+		if sched.cron == nil {
+			sched.anchor = storeutil.Millis(now).Add(sched.every)
+			anchor = nullTime(sched.anchor)
+		}
+
+		nextRun = nullTime(sched.next(storeutil.Millis(now)))
 	}
 
 	if by.Bot {
@@ -838,38 +1202,56 @@ func insertRoutine(ctx context.Context, q *store.Queries, now int64, id string, 
 		author = "bot"
 	}
 
-	return q.InsertRoutine(ctx, store.InsertRoutineParams{
+	if err := q.InsertRoutine(ctx, store.InsertRoutineParams{
 		ID: id, Bot: n.Bot, Name: n.Name, Kind: string(n.Kind), Prompt: n.Prompt, Script: n.Script,
 		ScriptText: n.ScriptText, BuiltinCheck: n.BuiltinCheck, EveryMinutes: nullInt(n.EveryMinutes), AnchorAt: anchor,
 		Cron: nullString(n.Cron), Timezone: nullString(n.Timezone), TimeoutSeconds: int64(n.TimeoutSeconds),
 		Summary: n.Summary, ChatID: nullString(n.ChatID), Announce: boolInt(n.Announce),
-		NextRunAt: nullTime(sched.next(storeutil.Millis(now))), CreatedBy: author, Undo: undo, Now: now, Access: n.Access,
-	})
+		NextRunAt: nextRun, CreatedBy: author, Undo: undo, Now: now, Access: n.Access,
+		Deliver: deliverOf(n.Deliver),
+	}); err != nil {
+		return err
+	}
+
+	return replaceTriggersTx(ctx, q, now, id, n.Triggers, newID)
+}
+
+// deliverOf is a spec's list as it is kept; none when it names none.
+func deliverOf(d *Destinations) string {
+	if d == nil {
+		return ""
+	}
+
+	return d.String()
 }
 
 // updateRoutine changes a Routine to a spec. byBot records what undoes it.
-func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.Routine, n RoutineSpec, sched schedule,
-	byBot bool,
+func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.Routine, beforeTriggers []EventTrigger,
+	n RoutineSpec, sched schedule, byBot bool, newID func(prefix string) string,
 ) error {
 	before := specOfRow(row)
+	before.Triggers = beforeTriggers
 	p := store.UpdateRoutineParams{
 		ID: row.ID, Kind: string(n.Kind), Prompt: n.Prompt, Script: n.Script, ScriptText: n.ScriptText,
 		BuiltinCheck: n.BuiltinCheck, EveryMinutes: nullInt(n.EveryMinutes), AnchorAt: row.AnchorAt,
 		Cron: nullString(n.Cron), Timezone: nullString(n.Timezone), TimeoutSeconds: int64(n.TimeoutSeconds),
 		Revision: row.Revision, Summary: n.Summary, ChatID: nullString(n.ChatID), Announce: boolInt(n.Announce),
-		NextRunAt: row.NextRunAt, Now: now, Access: n.Access,
+		NextRunAt: row.NextRunAt, Now: now, Access: n.Access, Deliver: row.Deliver, DeliverRevision: row.DeliverRevision,
 	}
 
 	if !sameSchedule(before, n) {
 		p.AnchorAt = sql.NullInt64{}
+		p.NextRunAt = sql.NullInt64{}
 
-		if sched.cron == nil {
-			sched.anchor = storeutil.Millis(now).Add(sched.every)
-			p.AnchorAt = nullTime(sched.anchor)
-		}
+		if sched.hasSchedule() {
+			if sched.cron == nil {
+				sched.anchor = storeutil.Millis(now).Add(sched.every)
+				p.AnchorAt = nullTime(sched.anchor)
+			}
 
-		if row.State == string(RoutineOn) {
-			p.NextRunAt = nullTime(sched.next(storeutil.Millis(now)))
+			if row.State == string(RoutineOn) {
+				p.NextRunAt = nullTime(sched.next(storeutil.Millis(now)))
+			}
 		}
 	}
 
@@ -883,6 +1265,16 @@ func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 		}
 	}
 
+	// The owner's list is his approval of the Routine as it is after this change, and of exactly that list. A change
+	// without one keeps the list and the revision it was approved at: a new revision leaves that approval stale
+	// (issue #1890).
+	if n.Deliver != nil {
+		p.Deliver, p.DeliverRevision = n.Deliver.String(), p.Revision
+		if n.Deliver.None() {
+			p.DeliverRevision = 0
+		}
+	}
+
 	if byBot {
 		var err error
 
@@ -891,7 +1283,15 @@ func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 		}
 	}
 
-	return q.UpdateRoutine(ctx, p)
+	if err := q.UpdateRoutine(ctx, p); err != nil {
+		return err
+	}
+
+	if !sameTriggers(beforeTriggers, n.Triggers) {
+		return replaceTriggersTx(ctx, q, now, row.ID, n.Triggers, newID)
+	}
+
+	return nil
 }
 
 // UndoRoutine undoes a Bot's last change of a Routine: one it made is
@@ -926,12 +1326,17 @@ func (s *Store) UndoRoutine(ctx context.Context, id string) (r Routine, removed 
 			before.Access = row.Access
 		}
 
-		sched, err := scheduleOf(before.EveryMinutes, before.Cron, before.Timezone)
+		sched, err := scheduleOf(before.EveryMinutes, before.Cron, before.Timezone, len(before.Triggers) > 0)
 		if err != nil {
 			return err
 		}
 
-		return updateRoutine(ctx, q, now, row, before, sched, false)
+		currentTriggers, err := loadTriggers(ctx, q, row.ID)
+		if err != nil {
+			return err
+		}
+
+		return updateRoutine(ctx, q, now, row, currentTriggers, before, sched, false, s.newID)
 	})
 	if err != nil {
 		return Routine{}, false, nil, fmt.Errorf("undoing the change of routine %s: %w", id, err)
@@ -948,17 +1353,28 @@ func (s *Store) UndoRoutine(ctx context.Context, id string) (r Routine, removed 
 
 // GetRoutine returns one Routine.
 func (s *Store) GetRoutine(ctx context.Context, id string) (Routine, error) {
-	row, err := s.read().GetRoutine(ctx, id)
+	q := s.read()
+
+	row, err := q.GetRoutine(ctx, id)
 	if err != nil {
 		return Routine{}, storeutil.NotFound(err, "routine", id)
 	}
 
-	return routineFromRow(row), nil
+	out := routineFromRow(row)
+
+	out.Triggers, err = loadTriggers(ctx, q, id)
+	if err != nil {
+		return Routine{}, err
+	}
+
+	return out, nil
 }
 
 // ListRoutines returns the Routines, the oldest first.
 func (s *Store) ListRoutines(ctx context.Context, f RoutineFilter) ([]Routine, error) {
-	rows, err := s.read().ListRoutines(ctx, store.ListRoutinesParams{Bot: f.Bot, ChatID: f.ChatID})
+	q := s.read()
+
+	rows, err := q.ListRoutines(ctx, store.ListRoutinesParams{Bot: f.Bot, ChatID: f.ChatID})
 	if err != nil {
 		return nil, fmt.Errorf("listing routines: %w", err)
 	}
@@ -966,6 +1382,11 @@ func (s *Store) ListRoutines(ctx context.Context, f RoutineFilter) ([]Routine, e
 	out := make([]Routine, len(rows))
 	for i, r := range rows {
 		out[i] = routineFromRow(r)
+
+		out[i].Triggers, err = loadTriggers(ctx, q, r.ID)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return out, nil
@@ -1043,7 +1464,9 @@ func (s *Store) switchRoutine(ctx context.Context, id string, to RoutineState, r
 				return err
 			}
 
-			p.NextRunAt = nullTime(sched.next(storeutil.Millis(now)))
+			if sched.hasSchedule() {
+				p.NextRunAt = nullTime(sched.next(storeutil.Millis(now)))
+			}
 		} else {
 			p.Failures, p.AlertedAt = row.Failures, row.AlertedAt
 		}
@@ -1064,7 +1487,14 @@ func GetRoutineTx(ctx context.Context, q *store.Queries, id string) (Routine, er
 		return Routine{}, storeutil.NotFound(err, "routine", id)
 	}
 
-	return routineFromRow(row), nil
+	out := routineFromRow(row)
+
+	out.Triggers, err = loadTriggers(ctx, q, id)
+	if err != nil {
+		return Routine{}, err
+	}
+
+	return out, nil
 }
 
 // LiveRunTx is the run of a Routine that still goes or waits, read with the
@@ -1081,10 +1511,43 @@ func LiveRunTx(ctx context.Context, q *store.Queries, routineID string) (*Routin
 // hand, is that catch-up, and the only one (issue #1170).
 func StartRunTx(ctx context.Context, q *store.Queries, now int64, r Routine, id, by, chatID string,
 ) (StartedRun, error) {
+	return StartEventRunTx(ctx, q, now, r, id, by, chatID, nil, nil)
+}
+
+// StartEventRunTx records a run of a Routine that has none live, optionally carrying its triggering event
+// and folded/coalesced event keys (issue #1983).
+func StartEventRunTx(ctx context.Context, q *store.Queries, now int64, r Routine, id, by, chatID string,
+	ev *IncomingEvent, eventKeys []string,
+) (StartedRun, error) {
+	var (
+		eventSource, eventKind, eventKey, eventSubject, eventPayloadJSON string
+		eventKeysJSON                                                    string
+	)
+
+	if ev != nil {
+		eventSource = ev.Source
+		eventKind = ev.Kind
+		eventKey = ev.Key
+		eventSubject = ev.Subject
+
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			return StartedRun{}, fmt.Errorf("marshaling event payload for run %s: %w", id, err)
+		}
+
+		eventPayloadJSON = string(raw)
+	}
+
+	if len(eventKeys) > 0 {
+		eventKeysJSON = marshalStringSlice(eventKeys)
+	}
+
 	if err := q.InsertRoutineRun(ctx, store.InsertRoutineRunParams{
 		ID: id, RoutineID: r.ID, StartedBy: by, Now: now, ChatID: nullString(chatID), Access: cmp.Or(r.Access, AccessFull),
 		Prompt: r.Prompt, Script: r.Script, ScriptText: r.ScriptText, BuiltinCheck: r.BuiltinCheck,
 		TimeoutSeconds: int64(r.Timeout / time.Second), ResumesRunID: nullString(r.ResumeRunID),
+		EventSource: eventSource, EventKind: eventKind, EventKey: eventKey, EventSubject: eventSubject,
+		EventPayloadJson: eventPayloadJSON, EventKeysJson: eventKeysJSON,
 	}); err != nil {
 		return StartedRun{}, fmt.Errorf("recording a run of routine %s: %w", r.ID, err)
 	}
@@ -1103,6 +1566,56 @@ func StartRunTx(ctx context.Context, q *store.Queries, now int64, r Routine, id,
 	}
 
 	return StartedRun{Routine: r, Run: routineRunFromRow(run)}, nil
+}
+
+// FoldEventTx folds incoming (and any extraKeys already coalesced with it) into an existing live event run
+// (Orca automation-trigger-runs.ts:191).
+func FoldEventTx(ctx context.Context, q *store.Queries, live RoutineRun, incoming IncomingEvent, extraKeys ...string,
+) (RoutineRun, error) {
+	var current IncomingEvent
+	if live.Event != nil {
+		current = *live.Event
+	}
+
+	latest, keys := FoldEvent(current, live.EventKeys, incoming)
+	for _, k := range extraKeys {
+		if k != "" && k != latest.Key && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+
+	if len(keys) > MaxRunEventKeys {
+		keys = keys[len(keys)-MaxRunEventKeys:]
+	}
+
+	raw, err := json.Marshal(latest)
+	if err != nil {
+		return RoutineRun{}, fmt.Errorf("marshaling folded event for run %s: %w", live.ID, err)
+	}
+
+	n, err := q.FoldRoutineRunEvent(ctx, store.FoldRoutineRunEventParams{
+		ID:               live.ID,
+		EventSource:      latest.Source,
+		EventKind:        latest.Kind,
+		EventKey:         latest.Key,
+		EventSubject:     latest.Subject,
+		EventPayloadJson: string(raw),
+		EventKeysJson:    marshalStringSlice(keys),
+	})
+	if err != nil {
+		return RoutineRun{}, fmt.Errorf("folding event into run %s: %w", live.ID, err)
+	}
+
+	if n != 1 {
+		return RoutineRun{}, fmt.Errorf("%w: run %s has ended", storeerr.ErrConflict, live.ID)
+	}
+
+	row, err := q.GetRoutineRun(ctx, live.ID)
+	if err != nil {
+		return RoutineRun{}, fmt.Errorf("reading folded run %s: %w", live.ID, err)
+	}
+
+	return routineRunFromRow(row), nil
 }
 
 // OpenRunChatTx gives a live run the chat the caller opened for it in the
@@ -1322,7 +1835,14 @@ func (s *Store) LiveRoutineRuns(ctx context.Context) ([]StartedRun, error) {
 			return nil, fmt.Errorf("reading routine %s: %w", r.RoutineID, err)
 		}
 
-		out = append(out, StartedRun{Routine: routineFromRow(routine), Run: routineRunFromRow(r)})
+		rtn := routineFromRow(routine)
+
+		rtn.Triggers, err = loadTriggers(ctx, q, routine.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, StartedRun{Routine: rtn, Run: routineRunFromRow(r)})
 	}
 
 	return out, nil
@@ -1388,10 +1908,81 @@ func CheckRunResult(r RunResult) error {
 	return nil
 }
 
+// BeginDelivery records the script's result and the sends it is about to make, result.Deliveries with no outcome
+// yet, before any reaches its service, while deliver, the list the run read, is still the one the owner approved for
+// the Routine at approvedRevision: a list changed since in any way (a destination added, removed or moved) refuses
+// it. A restart then reads a send that has no outcome as unknown, as Hermes recovers a claimed send
+// (cron/delivery_queue.py).
+func (s *Store) BeginDelivery(ctx context.Context, runID string, approvedRevision int, deliver Destinations,
+	result RunResult,
+) error {
+	deliveries, err := deliveriesJSON(result.Deliveries)
+	if err != nil {
+		return err
+	}
+
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		n, err := q.BeginRoutineDelivery(ctx, store.BeginRoutineDeliveryParams{
+			ID: runID, ApprovedRevision: int64(approvedRevision), Deliver: deliver.String(), Deliveries: deliveries,
+			Output: KeptOutput(result.Output), ExitCode: nullCode(result.ExitCode),
+		})
+		if err != nil {
+			return fmt.Errorf("recording the delivery attempt: %w", err)
+		}
+
+		if n != 1 {
+			return fmt.Errorf("%w: the run, or the destinations the owner approved, changed before delivery",
+				storeerr.ErrConflict)
+		}
+
+		return nil
+	})
+}
+
+// RecordDeliveries keeps the outcome of each send of a live run so far.
+func (s *Store) RecordDeliveries(ctx context.Context, runID string, ds []Delivery) error {
+	deliveries, err := deliveriesJSON(ds)
+	if err != nil {
+		return err
+	}
+
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		if _, err := q.RecordRoutineDeliveries(ctx, store.RecordRoutineDeliveriesParams{
+			ID: runID, Deliveries: deliveries,
+		}); err != nil {
+			return fmt.Errorf("recording run %s's deliveries: %w", runID, err)
+		}
+
+		return nil
+	})
+}
+
+// LastDeliveries is each destination's last outcome: the deliveries of the newest ended run of the Routine that
+// delivered or tried to, with that run's id and start; none when no run has.
+func (s *Store) LastDeliveries(ctx context.Context, routineID string) (runID string, at time.Time, ds []Delivery,
+	err error,
+) {
+	row, err := s.read().LastRoutineDeliveries(ctx, routineID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", time.Time{}, nil, nil
+	}
+
+	if err != nil {
+		return "", time.Time{}, nil, fmt.Errorf("reading routine %s's last deliveries: %w", routineID, err)
+	}
+
+	return row.ID, storeutil.Millis(row.StartedAt), deliveriesOf(row.Deliveries), nil
+}
+
 // EndRunTx ends a run with the caller's queries. A run ends once: ending it
 // again is a conflict. The caller then refuses what the run still asked the
 // owner and applies the end to the Routine with SettleRunTx.
 func EndRunTx(ctx context.Context, q *store.Queries, now int64, runID string, r RunResult) error {
+	deliveries, err := deliveriesJSON(r.Deliveries)
+	if err != nil {
+		return err
+	}
+
 	if _, err := q.GetRoutineRun(ctx, runID); err != nil {
 		return storeutil.NotFound(err, "routine run", runID)
 	}
@@ -1399,6 +1990,7 @@ func EndRunTx(ctx context.Context, q *store.Queries, now int64, runID string, r 
 	n, err := q.FinishRoutineRun(ctx, store.FinishRoutineRunParams{
 		ID: runID, State: string(r.State), Now: sql.NullInt64{Int64: now, Valid: true},
 		ExitCode: nullCode(r.ExitCode), Output: KeptOutput(r.Output), Error: r.Error,
+		Delivery: r.Delivery, Deliveries: deliveries,
 	})
 	if err != nil {
 		return fmt.Errorf("ending run %s: %w", runID, err)
@@ -1450,6 +2042,11 @@ func SettleRunTx(ctx context.Context, q *store.Queries, now int64, runID string,
 
 	out.Routine = routineFromRow(row)
 
+	out.Routine.Triggers, err = loadTriggers(ctx, q, row.ID)
+	if err != nil {
+		return Settled{}, err
+	}
+
 	return out, nil
 }
 
@@ -1472,19 +2069,24 @@ func settleRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 	switch {
 	case r.State == RunStopped:
 		return nil
-	case r.State == RunSucceeded:
+	case r.State == RunSucceeded && r.Delivery == DeliveryUnknown:
+		// A send that may or may not have reached the chat is neither a failure nor a recovery (OpenClaw,
+		// docs/automation/cron-jobs/delivery.md: "Skipped runs and unknown delivery outcomes do not establish
+		// recovery").
+		return nil
+	case r.State == RunSucceeded && r.Delivery != DeliveryNotDelivered:
 		p.Failures, p.AlertedAt = 0, sql.NullInt64{}
 	case r.Interrupted:
 		// The run is no failure. Its time was missed: the Routine is due now, and its next run is told what was cut
 		// (OpenClaw, src/cron/run-prompt.ts L84-87) and checks what was done before it does it again.
-		if on && !catchUp {
+		if on && !catchUp && sched.hasSchedule() {
 			p.NextRunAt = sql.NullInt64{Int64: now, Valid: true}
 			p.ResumeRunID = sql.NullString{String: out.Run.ID, Valid: true}
 		}
 	default:
 		p.Failures++
 
-		if on {
+		if on && sched.hasSchedule() {
 			natural := sched.next(storeutil.Millis(now))
 			if row.NextRunAt.Valid && row.NextRunAt.Int64 > now {
 				natural = storeutil.Millis(row.NextRunAt.Int64)
@@ -1501,7 +2103,7 @@ func settleRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 		if p.Failures >= RoutinePauseAfter && on {
 			p.State, p.NextRunAt, out.Paused = string(RoutinePaused), sql.NullInt64{}, true
 			p.PausedReason = fmt.Sprintf("paused after %d failed runs in a row; the last: %s", p.Failures,
-				firstLine(r.Error))
+				firstLine(cmp.Or(r.Error, DeliveryFailure(r.Deliveries))))
 		}
 	}
 
@@ -1595,6 +2197,21 @@ func (s *Store) RevokeRoutineGrant(ctx context.Context, routineID, integration, 
 	}
 
 	return nil
+}
+
+// LiveRunOfKey is the live run of the Routine whose launcher was given key: what that launcher gives for the run is
+// the run's. A key of no live run of the Routine is not found.
+func (s *Store) LiveRunOfKey(ctx context.Context, routineID, key string) (string, error) {
+	routine, run, err := askerRun(s.read().LiveRoutineRunOfKey(ctx, nullString(bearertoken.Hash(key))))
+	if err != nil {
+		return "", err
+	}
+
+	if key == "" || run == "" || routine != routineID {
+		return "", fmt.Errorf("%w: routine %s has no live run with that key", storeerr.ErrNotFound, routineID)
+	}
+
+	return run, nil
 }
 
 // RunOfKeyHashTx identifies the live Routine run whose launcher claimed the key.
