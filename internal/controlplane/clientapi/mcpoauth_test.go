@@ -142,3 +142,85 @@ func TestOnlyTheOwnerSignsInToAnMCPServer(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, status, "the same return again finds no sign-in")
 	assert.Contains(t, body, "no sign-in waits for this answer")
 }
+
+// Scenario (#1772, PR 9): an authorization server that does not send its issuer back. The metadata document of a
+// server's own callback is served at the shared one's address with the callback's id after it; an id that is not one
+// has none. The browser comes back to the server's own callback page, where the owner's session completes the
+// sign-in without an issuer.
+func TestAServerThatSendsNoIssuerComesBackToItsOwnCallbackPage(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	as := oauthtest.NewAuthServer(t)
+	as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, false })
+	res := oauthtest.NewResource(t, as, "search")
+
+	base, ok := as.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+
+	svc := integration.New(w.svc, w.secrets, platform.SystemClock{}, platform.NewID, integration.MCP()).
+		WithMCP(mcpclient.New("test", base, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.1/32")))).
+		WithMCPOAuth("https://hypomnema.example")
+	t.Cleanup(svc.CloseMCP)
+	w.srv.WithIntegrations(svc)
+
+	owner, _ := w.token("owner", bearertoken.Owner)
+	_, ownerSecret, err := w.svc.AddToken(ctx, "owner-browser", bearertoken.Owner)
+	require.NoError(t, err)
+
+	id := mcpclient.CallbackID(res.URL + "/mcp")
+
+	get := func(path, secret string) (int, string) {
+		t.Helper()
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.url+path, nil)
+		require.NoError(t, err)
+
+		if secret != "" {
+			req.Header.Set("Authorization", "Bearer "+secret)
+		}
+
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+
+		defer resp.Body.Close() //nolint:errcheck // test
+
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		return resp.StatusCode, string(body)
+	}
+
+	status, body := get(integration.MCPClientMetadataPath+"/"+id, "")
+	require.Equal(t, http.StatusOK, status, body)
+
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &doc))
+	assert.Equal(t, "https://hypomnema.example"+integration.MCPClientMetadataPath+"/"+id, doc["client_id"])
+	assert.Equal(t, []any{"https://hypomnema.example" + integration.MCPCallbackPath + "/" + id}, doc["redirect_uris"])
+
+	status, _ = get(integration.MCPClientMetadataPath+"/not-an-id", "")
+	assert.Equal(t, http.StatusNotFound, status)
+
+	oauth := openapi.NewAccountConnectionAuthOauth
+	address := res.URL + "/mcp"
+
+	added, err := owner.PutIntegrationConnectionWithResponse(ctx, integration.MCPID, "docs",
+		openapi.NewAccountConnection{Address: &address, Auth: &oauth})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, added.StatusCode(), string(added.Body))
+
+	begun, err := owner.BeginIntegrationSignInWithResponse(ctx, integration.MCPID, openapi.NewSignIn{Label: "docs"})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, begun.StatusCode(), string(begun.Body))
+
+	back, err := as.Consent(begun.JSON200.Url)
+	require.NoError(t, err)
+	require.Empty(t, back.Get("iss"))
+
+	status, body = get(integration.MCPCallbackPath+"/"+id+"?"+back.Encode(), ownerSecret)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, "mcp:docs</code> is\nconnected")
+}

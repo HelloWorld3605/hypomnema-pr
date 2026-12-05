@@ -501,6 +501,93 @@ test("a Routine's panel shows its facts, script, Approval, grants and runs a pag
   )
 })
 
+// Scenario (issue #1890): a script Routine the owner has deliver to a WhatsApp group and a Zalo group shows each
+// destination with how its last delivery went, and each run says what became of its output: delivered, not delivered
+// with where and why, or maybe delivered. One changed since he set the list says it sends nothing until he sets it
+// again.
+test("a Routine that delivers outside shows where, and each run's delivery", async () => {
+  const group = "whatsapp:main:120363000000000001@g.us"
+  const zalo = "zalo:main:7000000000000000001"
+  server(
+    [
+      routine("rtn_stats", {
+        script: "stats.sh",
+        deliver: [group, zalo],
+        deliver_approved: true,
+        last_run: run("rrn_3"),
+        last_delivery_run_id: "rrn_3",
+        last_deliveries: [
+          { to: group, delivery: "delivered" },
+          { to: zalo, delivery: "not_delivered", error: "zalo: the session is not connected" },
+        ],
+      }),
+    ],
+    {
+      runs: [
+        run("rrn_3", {
+          routine_id: "rtn_stats",
+          output: "Hôm qua: 12 đơn",
+          delivery: "not_delivered",
+          deliveries: [
+            { to: group, delivery: "delivered" },
+            { to: zalo, delivery: "not_delivered", error: "zalo: the session is not connected" },
+          ],
+        }),
+        run("rrn_2", {
+          routine_id: "rtn_stats",
+          started_at: minutes(-80),
+          output: "Hôm qua: 11 đơn",
+          delivery: "delivered",
+          deliveries: [
+            { to: group, delivery: "delivered" },
+            { to: zalo, delivery: "delivered" },
+          ],
+        }),
+        run("rrn_1", {
+          routine_id: "rtn_stats",
+          started_at: minutes(-140),
+          delivery: "unknown",
+          deliveries: [
+            { to: group, delivery: "delivered" },
+            { to: zalo, delivery: "unknown", error: "timed out" },
+          ],
+        }),
+      ],
+    },
+  )
+  open("/routines?open=rtn_stats")
+
+  const panel = await screen.findByRole("complementary", { name: "Routine" })
+  const p = within(panel)
+  expect(await p.findByTestId("routine-deliver")).toHaveTextContent("Sent by itself to")
+  const targets = (await p.findAllByTestId("routine-target")).map((r) => r.textContent)
+  expect(targets).toEqual([
+    "WhatsApp main · 120363000000000001@g.us✓ Last: Delivered",
+    "Zalo main · 7000000000000000001✗ Last: Not delivered: zalo: the session is not connected",
+  ])
+  const lines = (await p.findAllByTestId("run")).map((r) => r.textContent)
+  expect(lines[0]).toContain(
+    "Not delivered: Zalo main · 7000000000000000001: zalo: the session is not connected",
+  )
+  expect(lines[1]).toContain("Delivered: Hôm qua: 11 đơn")
+  expect(lines[2]).toContain("Maybe delivered")
+})
+
+test("a Routine changed since its destinations were set says it sends nothing", async () => {
+  server([
+    routine("rtn_changed", {
+      deliver: ["whatsapp:main:120363000000000001@g.us"],
+      deliver_approved: false,
+    }),
+  ])
+  open("/routines?open=rtn_changed")
+
+  const panel = await screen.findByRole("complementary", { name: "Routine" })
+  expect(await within(panel).findByTestId("routine-deliver")).toHaveTextContent(
+    "Not sent: it changed since you set it. Set it again to send.",
+  )
+})
+
 // Scenario: the owner makes a Routine from the page: weekdays at 7:30 in Ho Chi Minh City, a prompt. The form shows
 // the server's words and next three runs, and refuses a schedule the server refuses before it is sent.
 test("a Routine is made from the form with a quick choice, its words and next runs from the server", async () => {

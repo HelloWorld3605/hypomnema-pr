@@ -34,6 +34,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/artifactpack"
@@ -433,6 +434,10 @@ func (s *Server) Register(mux *http.ServeMux) error {
 	return nil
 }
 
+// maxAttachmentBody bounds a script run's file as its launcher gives it (AttachRoutineFile): the file in base64 and
+// the rest of the request.
+const maxAttachmentBody = (routinestore.MaxAttachmentBytes+2)/3*4 + 64<<10
+
 // bodyLimit is what a request's body may hold: a skill's archive
 // (skillpack.MaxArchive) and an artifact's files (artifactpack.MaxBody) are
 // the bodies over the default.
@@ -455,6 +460,11 @@ func bodyLimit(r *http.Request) int64 {
 
 	if r.Method == http.MethodPost && r.URL.Path == BasePath+"/meetings" {
 		return meetings.MaxRecording
+	}
+
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, BasePath+"/routines/") &&
+		strings.HasSuffix(r.URL.Path, "/attachment") {
+		return maxAttachmentBody
 	}
 
 	return maxBodyBytes
