@@ -89,6 +89,27 @@ func waitCmd(t testing.TB, cmd *exec.Cmd, d time.Duration, desc string) error {
 	}
 }
 
+// killAndReapCmd kills a started command and waits up to d for it to be reaped, recording an error if it does not exit.
+func killAndReapCmd(t testing.TB, cmd *exec.Cmd, d time.Duration, desc string) {
+	t.Helper()
+
+	if cmd.Process == nil {
+		return
+	}
+	pid := cmd.Process.Pid
+	_ = cmd.Process.Kill()
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+		t.Errorf("%s: timed out after %s waiting for %s (pid %d) to exit after kill", t.Name(), d, desc, pid)
+	}
+}
+
 // runCmd runs name with args under a fixed deadline d and fails the test with its name if it hangs.
 func runCmd(t testing.TB, d time.Duration, desc, name string, args ...string) (*exec.Cmd, error) {
 	t.Helper()

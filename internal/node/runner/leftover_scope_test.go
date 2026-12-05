@@ -161,8 +161,7 @@ func deadShim(t *testing.T, dir, mode string) (int, int) {
 	helperReaped := false
 	t.Cleanup(func() {
 		if !helperReaped {
-			_ = helper.Process.Kill()
-			_ = helper.Wait()
+			killAndReapCmd(t, helper, 2*time.Second, "session helper")
 		}
 	})
 
@@ -750,9 +749,8 @@ func TestReadLineBoundedReapsKilledChildOnTimeout(t *testing.T) {
 	require.NoError(t, cmd.Start())
 	pid := cmd.Process.Pid
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
 		if cmd.ProcessState == nil {
-			_ = cmd.Wait()
+			killAndReapCmd(t, cmd, 2*time.Second, "stuck child")
 		}
 	})
 
