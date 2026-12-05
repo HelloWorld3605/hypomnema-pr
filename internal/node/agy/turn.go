@@ -728,19 +728,26 @@ func launchSpec(bin string, dir *AccountDir) commandSpec {
 	return commandSpec{bin: bin, dir: dir, env: append(env, homeEnv(home)...)}
 }
 
-// homeEnv are the variables that put agy on a home: the home in HOME and the XDG folders, the file token store forced
-// (SSH_CONNECTION), no browser and its updater off.
-func homeEnv(home string) []string {
+// workerHomeEnv are the variables that put a native agy worker on its Conversation's home: HOME, USERPROFILE, and
+// the XDG config/data/state folders stay isolated per Conversation so OAuth tokens and crash-recovery stores never
+// collide, while XDG_CACHE_HOME is left to the node's shared cache environment.
+func workerHomeEnv(home string) []string {
 	return []string{
 		"HOME=" + home,
 		"USERPROFILE=" + home,
 		"SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22",
 		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
-		"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
+		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"),
 		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
 		"BROWSER=" + noBrowser(),
 		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
 	}
+}
+
+// homeEnv are the variables that put a gateway agy turn on a home: the home in HOME and all XDG folders, the file
+// token store forced (SSH_CONNECTION), no browser and its updater off.
+func homeEnv(home string) []string {
+	return append(workerHomeEnv(home), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
 }
 
 // acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, an optional custom agent
@@ -772,9 +779,9 @@ func stripped(key string) bool {
 	}
 
 	switch k {
-	case "HOME", "USERPROFILE", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
-		"XDG_STATE_HOME", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "GEMINI_API_KEY", "GCLOUD_PROJECT",
-		"CLOUDSDK_CORE_PROJECT", "ANTIGRAVITY_APP_DATA_DIR":
+	case "HOME", "USERPROFILE", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+		"XDG_CACHE_HOME", "XDG_STATE_HOME", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "GEMINI_API_KEY",
+		"GCLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "ANTIGRAVITY_APP_DATA_DIR":
 		return true
 	}
 
