@@ -45,9 +45,10 @@ Routines, Inbox workflows, and media/meeting pipelines.
   memory tool is not offered, for every kind.
 - **The bot's own WhatsApp number is a Channel, never the owner's number.** `channels/whatsapp` links it as a device by
   QR, with its session in `whatsapp-channels.db`, which `messaging/whatsapp.Sessions` opens and which refuses
-  `whatsapp.db`: a Channel never opens, changes or logs out the owner's session. A WhatsApp reply is sent once when it
-  ends (no edits), a question is a plain message whose choices are numbered, answered by quoting it with a choice's
-  number or label, or with words when it has none, and a linked-again device is used from the next start.
+  `whatsapp.db`, under its name or a hard link: a Channel never opens, changes or logs out the owner's session. A
+  WhatsApp reply is sent once when it ends (no edits), a question is a plain message whose choices are numbered,
+  answered by quoting it with a choice's number or label, or with words when it has none, and a linked-again device
+  is used from the next start.
 
 ## Linked messaging accounts and Inbox
 
