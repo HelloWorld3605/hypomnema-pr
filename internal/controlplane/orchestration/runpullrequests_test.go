@@ -338,3 +338,67 @@ func finishedPayload(t *testing.T, w *world) map[string]any {
 
 	return p
 }
+
+// Issue #2101, cause A: the review on the Run's last Task event holds the Run only while it is a stall: waiting for
+// the owner, or an incorrect verdict while its pull request is open.
+
+// reviewOf runs a reviewer Task of fixPR to its verdict.
+func reviewOf(t *testing.T, w *world, verdict string) {
+	t.Helper()
+
+	review := w.tasks(NewTask{
+		Ref: "review-" + verdict, Profile: "reviewer", Spec: "Review pull request: " + fixPR + "\n\nReview the change.",
+	})[0]
+	finishReview(w, review.ID, "**Verdict:** `"+verdict+"`\nMergeable: MERGEABLE\nMerge state: CLEAN\nChecks: PASSING\n", nil)
+}
+
+func TestAReviewOfAMergedPullRequestDoesNotHoldTheRun(t *testing.T) {
+	t.Parallel()
+
+	for _, verdict := range []string{"correct", "unknown"} {
+		t.Run(verdict, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			p := newPRRun(t, w)
+			*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
+			p.follow(t)
+			reviewOf(t, w, verdict)
+			require.NotNil(t, w.reviewStall(t), "the board still shows the review")
+
+			p.deliver(t)
+			w.advance(autoFinishAfter)
+			assert.Equal(t, []string{w.run.ID}, w.sweep(t))
+		})
+	}
+}
+
+func TestAnIncorrectReviewHoldsTheRunUntilItsPullRequestMerges(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	p.follow(t)
+	reviewOf(t, w, "incorrect")
+	p.deliver(t)
+
+	w.advance(24 * 60 * lookupReadAgain)
+	assert.Empty(t, w.sweep(t), "its pull request is open")
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+
+	*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
+	p.follow(t)
+	p.deliver(t)
+	w.advance(autoFinishAfter)
+	assert.Equal(t, []string{w.run.ID}, w.sweep(t), "merged anyway: the review asks nothing more")
+	assert.NotNil(t, w.reviewStall(t), "the board still shows the review")
+}
+
+func (w *world) reviewStall(t *testing.T) *ReviewStall {
+	t.Helper()
+
+	r, err := w.s.GetRun(t.Context(), w.run.ID)
+	require.NoError(t, err)
+
+	return r.ReviewStall
+}
