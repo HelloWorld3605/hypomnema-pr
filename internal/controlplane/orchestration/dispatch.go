@@ -409,6 +409,12 @@ func (s *Service) Heartbeat(ctx context.Context, call NodeCall) (Beat, error) {
 			return Beat{}, fmt.Errorf("%w: dispatch %s is %s or its lease ran out", ErrConflict, d.ID, d.Status)
 		}
 
+		if call.BackgroundWork && DispatchStatus(d.Status) == DispatchRunning {
+			if _, err := q.MarkProgress(ctx, store.MarkProgressParams{Now: now, ID: d.ID, Epoch: d.Epoch}); err != nil {
+				return Beat{}, fmt.Errorf("recording background work progress of %s: %w", d.ID, err)
+			}
+		}
+
 		rows, err := q.ListUndeliveredAnswers(ctx, d.ID)
 		if err != nil {
 			return Beat{}, fmt.Errorf("reading the answers for %s: %w", d.ID, err)

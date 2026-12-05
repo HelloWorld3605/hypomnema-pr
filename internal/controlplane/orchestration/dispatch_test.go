@@ -954,6 +954,46 @@ func TestStallAndOverrunAreEscalatedNotKilled(t *testing.T) {
 	assert.Equal(t, DispatchRunning, w.dispatchOf(d.ID).Status)
 }
 
+// Scenario (issue #2057): a running Dispatch whose heartbeat reports active background work refreshes progress_at so
+// StallAfter does not escalate while a silent backgrounded command runs. Once background work ends, StallAfter
+// resumes normally; MaxDuration still escalates EscalationOverrun even if background work never finishes.
+func TestBackgroundWorkHeartbeatRefreshesProgressWithoutBypassingOverrun(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+	d, c := w.start(task.ID)
+
+	beat := func(step time.Duration, background bool) {
+		w.advance(step)
+		call := w.again(c)
+		call.BackgroundWork = background
+		_, err := w.s.Heartbeat(t.Context(), call)
+		require.NoError(t, err)
+	}
+
+	// Silent background work running past StallAfter must not escalate.
+	for range int(StallAfter/time.Minute) + 5 {
+		beat(time.Minute, true)
+		assert.Empty(t, w.reap().Escalations)
+	}
+	assert.Nil(t, w.dispatchOf(d.ID).StalledAt)
+
+	// Once background work stops, plain heartbeats no longer refresh progress_at and StallAfter fires.
+	for range int(StallAfter / time.Minute) {
+		beat(time.Minute, false)
+	}
+	assert.Equal(t, []Escalation{{Kind: EscalationStalled, DispatchID: d.ID, NodeID: w.node.ID}}, w.reap().Escalations)
+	assert.NotNil(t, w.dispatchOf(d.ID).StalledAt)
+
+	// Background work cannot bypass MaxDuration.
+	elapsed := 2*StallAfter + 5*time.Minute
+	for rem := MaxDuration - elapsed + time.Minute; rem > 0; rem -= time.Minute {
+		beat(time.Minute, true)
+	}
+	assert.Contains(t, w.reap().Escalations, Escalation{Kind: EscalationOverrun, DispatchID: d.ID, NodeID: w.node.ID})
+}
+
 // Scenario: nobody can tell what an unknown Dispatch did. Its effects show
 // the push that was intended but not confirmed; an effect is recorded once.
 func TestAnUnknownDispatchKeepsItsEffects(t *testing.T) {
