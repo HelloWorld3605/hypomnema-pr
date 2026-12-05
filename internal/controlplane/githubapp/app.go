@@ -875,8 +875,9 @@ func (a *App) FindRequest(ctx context.Context, kind githost.Kind, repo githost.R
 	defer cancel()
 
 	r, st, err := githost.FindRequest(ctx, a.client.HTTP, kind, repo, branch, hint, token.Value)
-	if err != nil && !errors.Is(err, githost.ErrNoRequest) {
-		// What GitHub answers may repeat the token: it never reaches a log.
+	if err != nil && strings.Contains(err.Error(), token.Value) {
+		// What GitHub answers may repeat the token: it never reaches a log. An error without it keeps what it is,
+		// such as githost.ErrRequestGone (issue #2101).
 		err = errors.New(strings.ReplaceAll(err.Error(), token.Value, "[token]"))
 	}
 

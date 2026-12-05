@@ -416,9 +416,13 @@ sequenceDiagram
   earlier Dispatch of a succeeded Task, such as a fix round's, or one of a Task still at work) is read by the
   minute's pass too (`readRunPullRequests`, issue #2101), at most 50 pull requests a pass, the stalest first, an
   open one again after 2 minutes and a failed read after 10 (Coder's `defaultBatchSize`, `DiffStatusTTL` and
-  `NoTokenBackoff`, `coderd/x/gitsync/worker.go:22,36`, `gitsync.go:25`), each read once a pass, and a merge or a
-  close is written as the same escalation on the newest Dispatch of the Run that found it, with no follow-up; one
-  that fails 12 reads in a row (no token, a deleted repository) is marked unreadable on `pull_request_lookups`
+  `NoTokenBackoff`, `coderd/x/gitsync/worker.go:22,36`, `gitsync.go:25`), each read once a pass whichever part of
+  it reads, and a merge or a close is written as the same escalation on the newest Dispatch of the Run that found
+  it, with no follow-up, guarded by what the store said before the pass read anything (the App's merged or closed
+  delivery settles such a lookup too, so a reopening makes it open again); a read that succeeds anywhere in the pass
+  starts its tries over, a 5xx, 429 or timeout is no try, and one that shows 12 times in a row that the pull request
+  cannot be read (no token, HTTP 404 or 410, GitHub's `NOT_FOUND`: `githost.ErrRequestGone`) is marked unreadable
+  on `pull_request_lookups`
   (`next_read_at`, `read_tries`, `unreadable_at`), no longer holds the Run, and is named in its `run.finished`
   event (`unreadable_pull_requests`) and the coordinator's wake-up; no succeeded Task whose branch was not looked up yet
   (no lookup row and no settled report, or a lookup window still running); no merge recorded in the last hour

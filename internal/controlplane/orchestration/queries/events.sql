@@ -217,9 +217,21 @@ ORDER BY coalesce(l.next_read_at, 0), l.since, l.dispatch_id;
 UPDATE pull_request_lookups SET read_tries = 0, unreadable_at = NULL, next_read_at = CAST(@next_read_at AS INTEGER)
 WHERE lower(url) = lower(CAST(@url AS TEXT));
 
+-- name: ResetPullRequestReadTries :exec
+-- Another part of the pass read the pull request at url (issue #2101): its failed tries start over, and when it is due
+-- stays as it was.
+UPDATE pull_request_lookups SET read_tries = 0, unreadable_at = NULL
+WHERE lower(url) = lower(CAST(@url AS TEXT)) AND (read_tries > 0 OR unreadable_at IS NOT NULL);
+
+-- name: PostponePullRequestRead :exec
+-- The host failed to answer about the pull request at url, saying nothing of it (issue #2101): no try, due again at
+-- next_read_at.
+UPDATE pull_request_lookups SET next_read_at = CAST(@next_read_at AS INTEGER)
+WHERE lower(url) = lower(CAST(@url AS TEXT)) AND unreadable_at IS NULL;
+
 -- name: NotePullRequestReadFailed :exec
--- A read of the pull request at url failed (issue #2101): one more try, due again at next_read_at; at @tries it is
--- marked unreadable.
+-- A read showed the pull request at url cannot be read (issue #2101): one more try, due again at next_read_at; at
+-- @tries in a row it is marked unreadable.
 UPDATE pull_request_lookups SET read_tries = read_tries + 1, next_read_at = CAST(@next_read_at AS INTEGER),
     unreadable_at = CASE WHEN read_tries + 1 >= CAST(@tries AS INTEGER) THEN CAST(@now AS INTEGER) ELSE NULL END
 WHERE lower(url) = lower(CAST(@url AS TEXT)) AND unreadable_at IS NULL;

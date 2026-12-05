@@ -577,8 +577,8 @@ type NotePullRequestReadFailedParams struct {
 	Url        string
 }
 
-// A read of the pull request at url failed (issue #2101): one more try, due again at next_read_at; at @tries it is
-// marked unreadable.
+// A read showed the pull request at url cannot be read (issue #2101): one more try, due again at next_read_at; at
+// @tries in a row it is marked unreadable.
 func (q *Queries) NotePullRequestReadFailed(ctx context.Context, arg NotePullRequestReadFailedParams) error {
 	_, err := q.db.ExecContext(ctx, notePullRequestReadFailed,
 		arg.NextReadAt,
@@ -642,6 +642,23 @@ func (q *Queries) OpenMergedCIWaits(ctx context.Context) ([]OpenMergedCIWaitsRow
 		return nil, err
 	}
 	return items, nil
+}
+
+const postponePullRequestRead = `-- name: PostponePullRequestRead :exec
+UPDATE pull_request_lookups SET next_read_at = CAST(?1 AS INTEGER)
+WHERE lower(url) = lower(CAST(?2 AS TEXT)) AND unreadable_at IS NULL
+`
+
+type PostponePullRequestReadParams struct {
+	NextReadAt int64
+	Url        string
+}
+
+// The host failed to answer about the pull request at url, saying nothing of it (issue #2101): no try, due again at
+// next_read_at.
+func (q *Queries) PostponePullRequestRead(ctx context.Context, arg PostponePullRequestReadParams) error {
+	_, err := q.db.ExecContext(ctx, postponePullRequestRead, arg.NextReadAt, arg.Url)
+	return err
 }
 
 const pullRequestEscalationOf = `-- name: PullRequestEscalationOf :one
@@ -862,6 +879,18 @@ func (q *Queries) RecordPullRequestState(ctx context.Context, arg RecordPullRequ
 		arg.ReviewDecision,
 		arg.ReadAt,
 	)
+	return err
+}
+
+const resetPullRequestReadTries = `-- name: ResetPullRequestReadTries :exec
+UPDATE pull_request_lookups SET read_tries = 0, unreadable_at = NULL
+WHERE lower(url) = lower(CAST(?1 AS TEXT)) AND (read_tries > 0 OR unreadable_at IS NOT NULL)
+`
+
+// Another part of the pass read the pull request at url (issue #2101): its failed tries start over, and when it is due
+// stays as it was.
+func (q *Queries) ResetPullRequestReadTries(ctx context.Context, url string) error {
+	_, err := q.db.ExecContext(ctx, resetPullRequestReadTries, url)
 	return err
 }
 

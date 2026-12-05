@@ -644,10 +644,20 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 		return err
 	}
 
-	// The minute's pass reads one pull request once, whichever of its parts asks (issue #2101).
-	reads := map[string]lookupRead{}
+	// The minute's pass reads one pull request once, whichever of its parts asks, and what the store says of the
+	// pull requests of open Runs to read is taken before it reads anything (issue #2101).
+	var (
+		reads = map[string]lookupRead{}
+		due   []lookupGroup
+		now   = s.clock.Now().UnixMilli()
+	)
+
 	if found {
 		read = rememberReads(read, reads)
+
+		if due, err = s.runPullRequestsDue(ctx, now); err != nil {
+			return err
+		}
 	}
 
 	var errs []error
@@ -725,7 +735,7 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 			errs = append(errs, err)
 		}
 
-		errs = append(errs, s.readRunPullRequests(ctx, read, reads))
+		errs = append(errs, s.readRunPullRequests(ctx, read, reads, due, now))
 	}
 
 	return errors.Join(errs...)
@@ -810,6 +820,16 @@ func (s *Service) SettleClosedPullRequest(ctx context.Context, r githost.Request
 		}
 
 		settled += ended
+
+		// The pull request found by any other Dispatch of an open Run, as the minute's pass would settle it on its
+		// next read (issue #2101): a reopening then finds it settled closed and makes it open again, and a read made
+		// meanwhile is stale.
+		found, err := s.settleFoundClosedPullRequest(ctx, requestURL(kind, r), st)
+		if err != nil {
+			return settled, err
+		}
+
+		settled += found
 	}
 
 	return settled, nil
