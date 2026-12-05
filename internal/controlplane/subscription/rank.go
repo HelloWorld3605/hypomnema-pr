@@ -57,9 +57,16 @@ type standing struct {
 	fiveDrain, fiveUsed    float64
 }
 
-// standingOf reads an account's windows as omp's ranking reads them.
-func (s *Service) standingOf(id string, now time.Time) standing {
+// standingOf reads an account's windows as omp's ranking reads them. For
+// Antigravity, only the windows matching model's quota group are considered so
+// gemini and Claude & GPT buckets never cross-contaminate soft-quota reserve or
+// ranking (From: Orca f696224dc28, agy-quota-group.ts:230-258).
+func (s *Service) standingOf(runtime, id, model string, now time.Time) standing {
 	st := standing{reserve: s.inReserve(id, now)}
+
+	if runtime == antigravityRuntime {
+		return s.antigravityStanding(id, model, now, st)
+	}
 
 	for _, w := range s.windowsFor(id, now) {
 		used := w.UsedPercent / 100
@@ -70,6 +77,48 @@ func (s *Service) standingOf(id string, now time.Time) standing {
 			st.hot = used >= hotUsed
 		case WindowWeek:
 			st.measured, st.weekUsed, st.weekDrain = true, used, requiredDrain(used, w.ResetsAt, 7*24*time.Hour, now)
+		}
+	}
+
+	return st
+}
+
+// antigravityStanding reads only the Antigravity windows matching model's quota
+// group (or all groups when the model's group is unknown). Any matching window
+// within reserveLeft (10 %) of exhaustion puts the account in reserve for that
+// group without affecting other groups.
+func (s *Service) antigravityStanding(id, model string, now time.Time, st standing) standing {
+	group := quotaGroupOf(model)
+
+	var fiveSeen, weekSeen bool
+
+	for _, w := range s.windowsFor(id, now) {
+		if group != "" && !strings.HasSuffix(w.Name, " ("+group+")") {
+			continue
+		}
+
+		used := w.UsedPercent / 100
+		if 1-used <= reserveLeft {
+			st.reserve = true
+		}
+
+		switch {
+		case strings.HasPrefix(w.Name, WindowFiveHours+" ("):
+			st.measured = true
+			if !fiveSeen || used > st.fiveUsed {
+				fiveSeen = true
+				st.fiveUsed, st.fiveDrain = used, requiredDrain(used, w.ResetsAt, 5*time.Hour, now)
+			}
+
+			if used >= hotUsed {
+				st.hot = true
+			}
+		case strings.HasPrefix(w.Name, WindowWeek+" ("):
+			st.measured = true
+			if !weekSeen || used > st.weekUsed {
+				weekSeen = true
+				st.weekUsed, st.weekDrain = used, requiredDrain(used, w.ResetsAt, 7*24*time.Hour, now)
+			}
 		}
 	}
 
@@ -132,10 +181,10 @@ func compareStanding(a, b standing) int {
 // the sibling be measured; the reserve here moved a conversation before this
 // ranking, and still does); otherwise the accounts are ranked, ties kept in
 // the order given.
-func (s *Service) rank(runtime, session string, ordered []Account, now time.Time) []Account {
+func (s *Service) rank(runtime, model, session string, ordered []Account, now time.Time) []Account {
 	standings := make(map[string]standing, len(ordered))
 	for _, a := range ordered {
-		standings[a.ID] = s.standingOf(a.ID, now)
+		standings[a.ID] = s.standingOf(runtime, a.ID, model, now)
 	}
 
 	if home, ok := s.warmPin(runtime, session, now); ok {
