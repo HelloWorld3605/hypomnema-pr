@@ -19,6 +19,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/agy"
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
+	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
@@ -167,6 +168,59 @@ func TestAFollowUpOfAnAgyWorkerLoadsItsSession(t *testing.T) {
 	assert.Contains(t, said, "session/load s-7")
 	assert.NotContains(t, said, "session/new")
 	assert.Contains(t, said, "set_model gemini-4-neon-high")
+}
+
+// Scenario: issue #2079. Two native agy workers of two Conversations on one node build with the node user's own Go
+// build and module caches, golangci-lint's, npm's and pnpm's, the same for both, where the node's disk guard looks;
+// before, each started them empty in its Conversation's home (5 GB a worker). agy's own HOME and cache folder stay
+// the Conversation's, which hold its sign-in and state.
+func TestNativeAgyWorkersShareTheNodeUsersCaches(t *testing.T) {
+	t.Parallel()
+
+	g := newAgyRig(t, "worker")
+	first := g.dispatch("")
+	second := g.dispatch("")
+	second.ID, second.Offer.DispatchID, second.Offer.ConversationID = "dsp_2", "dsp_2", "cnv_2"
+	g.run(first)
+	g.run(second)
+
+	user, err := os.UserHomeDir()
+	require.NoError(t, err)
+	want := map[string]string{}
+	for _, kv := range diskguard.SharedCacheEnv(user) {
+		name, value, _ := strings.Cut(kv, "=")
+		want[name] = value
+	}
+	require.Contains(t, want, "GOMODCACHE")
+
+	var workers []map[string]string
+	for line := range strings.SplitSeq(g.said(), "\n") {
+		if rest, ok := strings.CutPrefix(line, "start "); ok {
+			_, home, _ := strings.Cut(rest, " HOME=")
+			home, _, _ = strings.Cut(home, " ")
+			workers = append(workers, map[string]string{"HOME": home})
+		}
+		if rest, ok := strings.CutPrefix(line, "env "); ok && len(workers) > 0 {
+			name, value, _ := strings.Cut(rest, "=")
+			workers[len(workers)-1][name] = value
+		}
+	}
+	require.Len(t, workers, 2)
+
+	for i, conversation := range []string{"cnv_1", "cnv_2"} {
+		home := filepath.Join(g.rt.Home, "conversations", conversation, "agy")
+		seen := workers[i]
+		assert.Equal(t, home, seen["HOME"], "agy keeps its own home")
+		assert.Equal(t, filepath.Join(home, ".cache"), seen["XDG_CACHE_HOME"], "agy keeps its own cache folder")
+		for _, name := range []string{
+			"GOCACHE", "GOMODCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "pnpm_config_store_dir",
+		} {
+			assert.Equal(t, want[name], seen[name], "%s of the worker of %s", name, conversation)
+			assert.NotContains(t, seen[name], filepath.Join(g.rt.Home, "conversations"), name)
+		}
+	}
+	assert.Equal(t, workers[0]["GOCACHE"], workers[1]["GOCACHE"], "one Go build cache for both")
+	assert.Equal(t, workers[0]["GOMODCACHE"], workers[1]["GOMODCACHE"], "one module cache for both")
 }
 
 // Scenario: how an agy worker that does not finish ends. agy says a used-up quota or a banned account in a line after

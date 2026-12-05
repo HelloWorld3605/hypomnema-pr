@@ -71,6 +71,14 @@ func fakeAgent(mode string) int {
 	//nolint:gosec // fixed names in the cwd
 	_ = os.WriteFile("env.txt", []byte(os.Getenv(keyVariable)+"\n"+os.Getenv("PI_CODING_AGENT_DIR")+"\n"+
 		os.Getenv("OPENCODE_CONFIG")), 0o600)
+	var caches []string
+	for _, name := range []string{
+		"GOCACHE", "GOMODCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "pnpm_config_store_dir",
+	} {
+		caches = append(caches, name+"="+os.Getenv(name))
+	}
+	//nolint:gosec // fixed names in the cwd
+	_ = os.WriteFile("caches.txt", []byte(strings.Join(caches, "\n")), 0o600)
 
 	out := json.NewEncoder(os.Stdout)
 	in := bufio.NewScanner(os.Stdin)
@@ -364,6 +372,30 @@ func (g *rig) run(runtime, session string) *reporter {
 	r.wait(g.t)
 
 	return r
+}
+
+// Scenario: issue #2079 changes the native agy worker's caches only. An omp or opencode worker, which runs under the
+// node user's own HOME, is given no cache variable but what the node's own environment passes on (GOCACHE).
+func TestGatewayACPWorkersAreGivenNoCacheVariables(t *testing.T) {
+	t.Parallel()
+
+	for _, agent := range []string{"omp", "opencode"} {
+		t.Run(agent, func(t *testing.T) {
+			t.Parallel()
+
+			g := newRig(t, "success")
+			g.run(agent, "")
+
+			for kv := range strings.SplitSeq(g.file("caches.txt"), "\n") {
+				name, value, _ := strings.Cut(kv, "=")
+				want := ""
+				if name == "GOCACHE" {
+					want = os.Getenv(name)
+				}
+				assert.Equal(t, want, value, "%s of %s", name, agent)
+			}
+		})
+	}
 }
 
 // Scenario: an omp worker's turn that succeeds. omp is started in ACP mode

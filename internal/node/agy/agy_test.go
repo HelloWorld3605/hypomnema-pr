@@ -532,6 +532,12 @@ func TestLaunchIsolatesTheAccountsHome(t *testing.T) {
 	assert.Contains(t, line, "GEMINI_API_KEY= ")
 	assert.Contains(t, line, "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22")
 
+	// The gateway's agy turns keep everything in the account's home: only the native worker is pointed at the node
+	// user's caches (issue #2079).
+	assert.Contains(t, line, "env XDG_CACHE_HOME="+filepath.Join(home, ".cache")+"\n")
+	for _, name := range []string{"GOMODCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "pnpm_config_store_dir"} {
+		assert.Contains(t, line, "env "+name+"="+os.Getenv(name)+"\n", name)
+	}
 	spec := launchSpec("agy", &AccountDir{Root: home})
 	for _, e := range spec.env {
 		assert.False(t, strings.HasPrefix(e, "GOOGLE_API_KEY="), e)

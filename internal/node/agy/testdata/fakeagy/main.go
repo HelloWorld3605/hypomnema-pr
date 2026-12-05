@@ -105,6 +105,12 @@ func main() {
 	logLine("start " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME") + " GEMINI_API_KEY=" +
 		os.Getenv("GEMINI_API_KEY") + " SSH_CONNECTION=" + os.Getenv("SSH_CONNECTION") + " UPDATE=" +
 		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") + " GATEWAY_KEY=" + os.Getenv("HYPOMNEMA_MODEL_KEY"))
+	// The caches what the worker builds uses, one variable a line (issue #2079).
+	for _, name := range []string{
+		"XDG_CACHE_HOME", "GOCACHE", "GOMODCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "pnpm_config_store_dir",
+	} {
+		logLine("env " + name + "=" + os.Getenv(name))
+	}
 
 	sessions := 0
 	bridges := map[string]string{}
