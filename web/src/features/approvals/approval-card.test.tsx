@@ -271,3 +271,37 @@ test.each(["whatsapp", "zalo", "telegram"])(
     expect(item).toHaveAccessibleDescription(says)
   },
 )
+
+test("resolving an approval hands focus to the next pending card, then to the composer", async () => {
+  const user = userEvent.setup()
+  server([
+    mail({ id: "apr_first", title: "Send mail: first@example.com" }),
+    mail({ id: "apr_second", title: "Send mail: second@example.com" }),
+  ])
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <PendingApprovals chatId="cht_1" />
+      <textarea aria-label="Message" />
+    </QueryClientProvider>,
+  )
+
+  const first = within(
+    await screen.findByRole("region", { name: "Approval needed: Send mail: first@example.com" }),
+  )
+  const second = await screen.findByRole("region", {
+    name: "Approval needed: Send mail: second@example.com",
+  })
+
+  await user.click(first.getByRole("button", { name: "Approve" }))
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("region", { name: "Approval needed: Send mail: first@example.com" }),
+    ).not.toBeInTheDocument(),
+  )
+  expect(second.contains(document.activeElement)).toBe(true)
+
+  await user.click(within(second).getByRole("button", { name: "Approve" }))
+  await waitFor(() => expect(screen.queryByRole("region")).not.toBeInTheDocument())
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }))
+})

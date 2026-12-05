@@ -8,6 +8,9 @@ import { Spinner } from "@/components/ui/spinner"
 
 import { ChatItemView } from "./chat-items"
 import { chatItems, type ChatView, type Local, type Setup } from "./chat-state"
+import { QuoteSelectionButton } from "./quote-selection-button"
+import { formatQuotedSelection } from "./use-composer-triggers"
+import { useQuoteSelection } from "./use-quote-selection"
 
 // The scrolling conversation in t3code's lane (MIT, Copyright (c) 2026 T3 Tools Inc.,
 // https://github.com/pingdotgg/t3code; MessagesTimeline.tsx): 46rem centred, rows spaced by their own bottom
@@ -27,6 +30,7 @@ export function Conversation({
   setups,
   onLoadEarlier,
   loadingEarlier = false,
+  onQuote,
   readOnly,
 }: {
   view: ChatView
@@ -35,6 +39,8 @@ export function Conversation({
   // onLoadEarlier brings the page of history before the oldest message read.
   onLoadEarlier?: () => void
   loadingEarlier?: boolean
+  // onQuote inserts a markdown blockquote from highlighted message text into the composer.
+  onQuote?: (quotedMarkdown: string) => void
   // setups are the Routines the Bot set up from this chat and the Bots and profiles it changed there.
   setups?: Setup[]
   // botName is what the Bot that answers is called, for a reply's heading.
@@ -42,42 +48,61 @@ export function Conversation({
   empty: React.ReactNode
 }) {
   const items = chatItems(view, local, setups)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const quote = useQuoteSelection(containerRef, Boolean(onQuote) && !readOnly)
 
   if (!view.loaded) return <HistorySkeleton />
 
   return (
-    <StickToBottom
-      className="relative min-h-0 flex-1 overflow-y-hidden"
-      initial="instant"
-      resize={view.streamed ? "smooth" : "instant"}
-      role="log"
-    >
-      {/* The browser's own scroll anchoring is off: History keeps the place itself, as Safari has none. */}
-      <StickToBottom.Content
-        scrollClassName="[overflow-anchor:none]"
-        className="chat-content-lane flex flex-col px-3 pt-4 pb-6 sm:px-12"
+    <div ref={containerRef} className="relative flex min-h-0 flex-1 flex-col">
+      <StickToBottom
+        className="relative min-h-0 flex-1 overflow-y-hidden"
+        initial="instant"
+        resize={view.streamed ? "smooth" : "instant"}
+        role="log"
       >
-        <History
-          more={view.earlier && !!onLoadEarlier}
-          loading={loadingEarlier}
-          oldest={view.messages[0]?.seq}
-          onLoad={onLoadEarlier}
+        <div
+          aria-hidden="true"
+          data-testid="chat-top-fade"
+          className="chat-top-fade pointer-events-none absolute inset-x-0 top-0 z-10 print:hidden"
         />
-        {items.length === 0
-          ? empty
-          : items.map((item) => (
-              <ChatItemView
-                key={item.key}
-                item={item}
-                working={view.working}
-                botName={botName}
-                readOnly={readOnly}
-              />
-            ))}
-        {view.working && <WorkingFor />}
-      </StickToBottom.Content>
-      <ScrollDown />
-    </StickToBottom>
+        {/* The browser's own scroll anchoring is off: History keeps the place itself, as Safari has none. */}
+        <StickToBottom.Content
+          scrollClassName="[overflow-anchor:none]"
+          className="chat-content-lane flex flex-col px-3 pt-4 pb-6 sm:px-12"
+        >
+          <History
+            more={view.earlier && !!onLoadEarlier}
+            loading={loadingEarlier}
+            oldest={view.messages[0]?.seq}
+            onLoad={onLoadEarlier}
+          />
+          {items.length === 0
+            ? empty
+            : items.map((item) => (
+                <ChatItemView
+                  key={item.key}
+                  item={item}
+                  working={view.working}
+                  botName={botName}
+                  readOnly={readOnly}
+                />
+              ))}
+          {view.working && <WorkingFor />}
+        </StickToBottom.Content>
+        <ScrollDown />
+      </StickToBottom>
+      {quote.selection && onQuote && (
+        <QuoteSelectionButton
+          range={quote.selection.range}
+          onQuote={() => {
+            const formatted = formatQuotedSelection(quote.selection!.text)
+            quote.clear()
+            if (formatted) onQuote(formatted)
+          }}
+        />
+      )}
+    </div>
   )
 }
 

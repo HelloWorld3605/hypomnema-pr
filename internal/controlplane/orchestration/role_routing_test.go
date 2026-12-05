@@ -57,12 +57,14 @@ func TestRoleMatrixRoutesKindsAndValidatesAtomically(t *testing.T) {
 		NewTask{Ref: "design", Kind: "quick", Profile: "architect", Spec: "design"},
 		NewTask{Ref: "explore", Kind: "narrow", Profile: "explorer", Spec: "explore"},
 	)
+	// Each role's default effort (issue #2155): the implementer medium on broad and narrow, every quick low, the
+	// explorer low.
 	want := [][2]string{
-		{"claude-subscription/claude-opus-5-5", "high"},
+		{"claude-subscription/claude-opus-5-5", "medium"},
 		{"codex-subscription/gpt-6.2-sol", "medium"},
 		{"claude-subscription/claude-sonnet-5-5", "low"},
-		{"claude-subscription/claude-opus-5-5", "high"},
-		{"claude-subscription/claude-sonnet-5-5", "medium"},
+		{"claude-subscription/claude-opus-5-5", "low"},
+		{"claude-subscription/claude-sonnet-5-5", "low"},
 	}
 	assert.Equal(t, "broad", tasks[0].Kind)
 	require.Len(t, w.schedule().Created, len(tasks))
@@ -85,7 +87,7 @@ func TestRoleMatrixRoutesKindsAndValidatesAtomically(t *testing.T) {
 		dispatch, err := w.s.LatestDispatch(ctx, task.ID)
 		require.NoError(t, err)
 		assert.Equal(t, want[1-index][0], dispatch.Model)
-		assert.Equal(t, "high", dispatch.Effort)
+		assert.Equal(t, "xhigh", dispatch.Effort, "the reviewer's default")
 	}
 }
 
@@ -109,7 +111,7 @@ func TestAReviewOfTakesTheRolesEffortOverItsProfiles(t *testing.T) {
 	require.Len(t, created, 1)
 	review := w.dispatchOf(created[0])
 	assert.Equal(t, "claude-subscription/claude-opus-5-5", review.Model)
-	assert.Equal(t, "high", review.Effort, "the role's effort, not the profile's")
+	assert.Equal(t, "xhigh", review.Effort, "the role's effort, not the profile's")
 	row, err := w.s.read().GetDispatch(ctx, review.ID)
 	require.NoError(t, err)
 	offer, err := offerOf(ctx, w.s.read(), row)
@@ -389,4 +391,106 @@ func TestTaskModelWithoutRuntimeTakesPairedRoutingRuntime(t *testing.T) {
 		Model: "codex-subscription/gpt-6.2-sol", Spec: "review",
 	}})
 	require.ErrorIs(t, err, ErrInvalid)
+}
+
+// Scenario (issue #2155): each entry of a role's chain carries its own effort, and a Dispatch of each runtime runs
+// with its entry's: the one the entry names, else its role's default, normalized to what the runtime and model take.
+// An Antigravity variant runs at the level its name states, which agy, with no effort flag, cannot be told; a Task
+// that names its own effort still overrides the entry's.
+func TestADispatchOfEachRuntimeRunsWithItsEntrysEffort(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	w.addNode("node_agy", 4, "agy")
+	_, err := w.s.Profiles().AddProviderModels(ctx, "antigravity-subscription", []string{"gemini-4-neon-medium"})
+	require.NoError(t, err)
+	_, err = w.s.SaveAccountLogin(ctx, AccountLogin{Runtime: "antigravity", ExternalID: "ag", Email: "ag@example.com"},
+		func(id string) string { return "vault:account-" + id })
+	require.NoError(t, err)
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, `implementer:
+  broad: [{runtime: claude, provider: claude-subscription, model: claude-opus-5-5, effort: high}]
+  narrow: [{runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}]
+  quick: [{runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash, effort: max}]
+architect:
+  broad: &deepseek [{runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}]
+  narrow: *deepseek
+  quick: *deepseek
+explorer:
+  broad: &variant [{runtime: agy, provider: antigravity-subscription, model: gemini-4-neon-medium}]
+  narrow: *variant
+  quick: *variant
+reviewer:
+  broad: &review
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol, effort: xhigh}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+  narrow: *review
+  quick: *review
+`))
+
+	tasks := w.tasks(
+		NewTask{Ref: "claude", Spec: "claude"},
+		NewTask{Ref: "codex", Kind: "narrow", Spec: "codex"},
+		NewTask{Ref: "omp", Kind: "quick", Spec: "omp"},
+		NewTask{Ref: "omp-default", Profile: "architect", Spec: "omp default"},
+		NewTask{Ref: "agy", Profile: "explorer", Spec: "agy"},
+		NewTask{Ref: "own", Kind: "narrow", Effort: "low", Spec: "own effort"},
+		NewTask{Ref: "agy-own", Profile: "explorer", Effort: "high", Spec: "agy own effort"},
+	)
+	want := []struct{ runtime, model, effort, why string }{
+		{"claude", "claude-subscription/claude-opus-5-5", "high", "the entry's own effort"},
+		{"codex", "codex-subscription/gpt-6.2-sol", "medium", "the implementer's default"},
+		{"omp", "opencode-go/deepseek-v4.1-flash", "max", "the entry's own effort"},
+		{"omp", "opencode-go/deepseek-v4.1-flash", "high", "the architect's xhigh, which the model lacks"},
+		{"agy", "gemini-4-neon-medium", "medium", "the level the variant's name states"},
+		{"codex", "codex-subscription/gpt-6.2-sol", "low", "the Task's own effort"},
+		{"agy", "gemini-4-neon-medium", "medium", "a variant's level, whatever the Task asks"},
+	}
+	require.Len(t, w.schedule().Created, len(tasks))
+	for index, task := range tasks {
+		dispatch, err := w.s.LatestDispatch(ctx, task.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want[index].runtime, w.conversation(dispatch.ConversationID).Runtime, task.Spec)
+		assert.Equal(t, want[index].model, dispatch.Model, task.Spec)
+		assert.Equal(t, want[index].effort, dispatch.Effort, "%s: %s", task.Spec, want[index].why)
+	}
+}
+
+// Scenario (issue #2155, review of PR #2169): an OpenCode entry takes no effort, as opencode is given none
+// (node/acp prepareOpencode). Its Dispatch runs with no effort whatever its role's default is, and an entry that names
+// one is refused when the routing is applied.
+func TestAnOpenCodeEntryRunsWithNoEffortAndRefusesOne(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	w.addNode("node_opencode", 4, "opencode")
+	routing := `implementer:
+  broad: [{runtime: opencode, provider: opencode-go, model: deepseek-v4.1-flash}]
+  narrow: &codex [{runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}]
+  quick: *codex
+architect: {broad: *codex, narrow: *codex, quick: *codex}
+explorer: {broad: *codex, narrow: *codex, quick: *codex}
+reviewer:
+  broad: &review
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+  narrow: *review
+  quick: *review
+`
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, routing))
+
+	tasks := w.tasks(NewTask{Ref: "opencode", Spec: "opencode"})
+	require.Len(t, w.schedule().Created, len(tasks))
+	dispatch, err := w.s.LatestDispatch(ctx, tasks[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "opencode", w.conversation(dispatch.ConversationID).Runtime)
+	assert.Equal(t, "opencode-go/deepseek-v4.1-flash", dispatch.Model)
+	assert.Empty(t, dispatch.Effort, "the implementer's medium, which opencode is not given")
+
+	err = w.s.Profiles().ApplyRoleRouting(ctx, strings.Replace(routing,
+		"model: deepseek-v4.1-flash}", "model: deepseek-v4.1-flash, effort: high}", 1))
+	require.ErrorIs(t, err, ErrInvalid)
+	require.ErrorContains(t, err, "runtime opencode takes no effort")
+	source, err := w.s.Profiles().RoleRouting(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, source, "effort: high", "the refused routing is not stored")
 }

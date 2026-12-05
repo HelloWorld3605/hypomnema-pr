@@ -1,5 +1,6 @@
 import type { MuseAccount } from "@/api/generated/types.gen"
 import type { Tone } from "@/features/models/models-state"
+import { safeLink } from "@/features/work/work-state"
 
 // What the Muse page and a chat's muse_ask row show (issue #782), worked out from what the server and the tool
 // answer. The states are the pool's (internal/controlplane/muse, row 7), each with the cause it observed.
@@ -80,7 +81,22 @@ export function parseMuseAnswer(output?: string): MuseAnswer | null {
     const outcome = Reflect.get(value, "outcome")
     if (typeof outcome !== "string" || !outcomes.has(outcome)) return null
 
-    return value as MuseAnswer
+    const parsed = value as MuseAnswer
+    const thread_url =
+      typeof parsed.thread_url === "string" ? safeLink(parsed.thread_url) : undefined
+    const links = Array.isArray(parsed.links)
+      ? parsed.links.flatMap((link) => {
+          if (typeof link !== "object" || link === null || typeof link.url !== "string") return []
+          const url = safeLink(link.url)
+          return url ? [{ ...link, url }] : []
+        })
+      : undefined
+
+    return {
+      ...parsed,
+      thread_url,
+      ...(links !== undefined && { links }),
+    }
   } catch {
     return null
   }

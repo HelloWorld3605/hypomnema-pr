@@ -73,6 +73,7 @@ func (s *Server) GetRoleRoutingChains(ctx context.Context, _ openapi.GetRoleRout
 					Runtime:       e.Runtime,
 					Provider:      e.Provider,
 					Model:         e.Model,
+					Effort:        opt(e.Effort),
 					State:         avail.state,
 					CoolingUntil:  avail.coolingUntil,
 					CoolingCode:   avail.coolingCode,
@@ -94,11 +95,7 @@ func (s *Server) GetRoleRoutingChains(ctx context.Context, _ openapi.GetRoleRout
 				}
 				entries = append(entries, entry)
 			}
-			chains = append(chains, openapi.RoleRoutingChain{
-				Kind:    openapi.TaskKind(chain.Kind),
-				Effort:  chain.Effort,
-				Entries: entries,
-			})
+			chains = append(chains, openapi.RoleRoutingChain{Kind: openapi.TaskKind(chain.Kind), Entries: entries})
 		}
 		out.Roles = append(out.Roles, openapi.RoleRoutingRole{Role: role.Role, Chains: chains})
 	}

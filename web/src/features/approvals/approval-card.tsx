@@ -1,5 +1,5 @@
 import { Ellipsis, ShieldQuestion } from "lucide-react"
-import { useId, type ComponentType, type SVGProps } from "react"
+import { useId, useRef, type ComponentType, type SVGProps } from "react"
 
 import type { Approval, ApprovalDecision } from "@/api/generated/types.gen"
 import {
@@ -52,17 +52,29 @@ export function ApprovalCard({
   const decide = useDecide(approval)
   const session = sessionOf(approval)
   const scopeId = useId()
+  const cardRef = useRef<HTMLElement>(null)
 
   const answer = (decision: ApprovalDecision["decision"], done: string) =>
     decide.mutate(decision, {
       onSuccess: () => {
         toast.add({ title: done, type: "success" })
+        // Hand focus to the next pending approval card or the composer before this card unmounts
+        // so focus never drops to document.body (OpenMausBot PanelShell.tsx:59-63).
+        const card = cardRef.current
+        const active = document.activeElement
+        const hadFocus =
+          active === document.body || active === null || (card !== null && card.contains(active))
+        if (hadFocus && card) {
+          handoffApprovalFocus(card)
+        }
         onAnswered?.()
       },
     })
 
   return (
     <section
+      ref={cardRef}
+      data-approval-card=""
       aria-label={`Approval needed: ${approval.title}`}
       className="overflow-hidden rounded-xl border border-needs-you/40 bg-card text-sm"
     >
@@ -183,6 +195,22 @@ export function PendingApprovals({
       ))}
     </div>
   )
+}
+
+function handoffApprovalFocus(leaving: HTMLElement) {
+  const cards = Array.from(document.querySelectorAll<HTMLElement>("[data-approval-card]"))
+  const idx = cards.indexOf(leaving)
+  const sibling = (idx >= 0 ? (cards[idx + 1] ?? cards[idx - 1]) : undefined) ?? null
+  const nextButton = sibling?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+  if (nextButton) {
+    nextButton.focus()
+
+    return
+  }
+  const composer = document.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Message"]:not(:disabled)',
+  )
+  composer?.focus()
 }
 
 function errorText(error: unknown) {

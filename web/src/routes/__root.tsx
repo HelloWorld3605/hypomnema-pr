@@ -23,7 +23,7 @@ function RootLayout() {
 
   if (shared) {
     return (
-      <div className="flex h-svh w-full bg-background">
+      <div className="flex h-dvh w-full bg-background">
         <Outlet />
       </div>
     )
@@ -45,7 +45,7 @@ function SignedInLayout() {
 
   return (
     <SidebarProvider defaultOpen={sidebarWasOpen()}>
-      <div className="flex h-svh w-full bg-background">
+      <div className="flex h-dvh w-full bg-background">
         {session === "signed-in" && (
           <>
             <LiveUpdates />

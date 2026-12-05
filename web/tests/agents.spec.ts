@@ -97,13 +97,13 @@ const roleRoutingChains = [
     chains: [
       {
         kind: "broad",
-        effort: "high",
         entries: [
           {
             runtime: "claude",
             provider: "claude-subscription",
             provider_kind: "claude_subscription",
             model: "claude-opus-5-5",
+            effort: "medium",
             state: "ready",
           },
           {
@@ -111,6 +111,7 @@ const roleRoutingChains = [
             provider: "codex-subscription",
             provider_kind: "codex_subscription",
             model: "gpt-6.2-sol",
+            effort: "medium",
             state: "cooling",
             cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
             cooling_code: "usage_limit",
@@ -120,13 +121,13 @@ const roleRoutingChains = [
       },
       {
         kind: "narrow",
-        effort: "medium",
         entries: [
           {
             runtime: "codex",
             provider: "codex-subscription",
             provider_kind: "codex_subscription",
             model: "gpt-6.2-sol",
+            effort: "medium",
             state: "cooling",
             cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
             cooling_code: "usage_limit",
@@ -137,6 +138,7 @@ const roleRoutingChains = [
             provider: "qoder",
             provider_kind: "qoder",
             model: "cmodel",
+            effort: "medium",
             display_name: "Cantus",
             state: "ready",
           },
@@ -144,13 +146,13 @@ const roleRoutingChains = [
       },
       {
         kind: "quick",
-        effort: "low",
         entries: [
           {
             runtime: "claude",
             provider: "claude-subscription",
             provider_kind: "claude_subscription",
             model: "claude-sonnet-5-5",
+            effort: "low",
             state: "ready",
           },
           {
@@ -158,6 +160,7 @@ const roleRoutingChains = [
             provider: "opencode-go",
             provider_kind: "opencode_go",
             model: "deepseek-v4.1-flash",
+            effort: "low",
             display_name: "DeepSeek V4.1 Flash 1017",
             state: "disabled",
           },
@@ -177,13 +180,21 @@ const roleRoutingChains = [
     chains: [
       {
         kind: "broad",
-        effort: "high",
         entries: [
           {
             runtime: "claude",
             provider: "claude-subscription",
             provider_kind: "claude_subscription",
             model: "claude-opus-5-5",
+            effort: "xhigh",
+            state: "ready",
+          },
+          {
+            runtime: "agy",
+            provider: "antigravity-subscription",
+            provider_kind: "antigravity_subscription",
+            model: "gemini-4-neon-medium",
+            effort: "medium",
             state: "ready",
           },
           {
@@ -191,6 +202,7 @@ const roleRoutingChains = [
             provider: "codex-subscription",
             provider_kind: "codex_subscription",
             model: "gpt-6.2-sol",
+            effort: "xhigh",
             state: "cooling",
             cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
             cooling_code: "usage_limit",
@@ -199,26 +211,26 @@ const roleRoutingChains = [
       },
       {
         kind: "narrow",
-        effort: "high",
         entries: [
           {
             runtime: "claude",
             provider: "claude-subscription",
             provider_kind: "claude_subscription",
             model: "claude-opus-5-5",
+            effort: "xhigh",
             state: "ready",
           },
         ],
       },
       {
         kind: "quick",
-        effort: "high",
         entries: [
           {
             runtime: "claude",
             provider: "claude-subscription",
             provider_kind: "claude_subscription",
             model: "claude-opus-5-5",
+            effort: "low",
             state: "ready",
           },
         ],
@@ -230,13 +242,13 @@ const roleRoutingChains = [
     chains: [
       {
         kind: "broad",
-        effort: "high",
         entries: [
           {
             runtime: "claude",
             provider: "claude-subscription",
             provider_kind: "claude_subscription",
             model: "claude-sonnet-5-5",
+            effort: "low",
             state: "ready",
           },
           {
@@ -244,6 +256,7 @@ const roleRoutingChains = [
             provider: "opencode-go",
             provider_kind: "opencode_go",
             model: "deepseek-v4.1-flash",
+            effort: "low",
             display_name: "DeepSeek V4.1 Flash 1017",
             state: "disabled",
           },
@@ -251,26 +264,26 @@ const roleRoutingChains = [
       },
       {
         kind: "narrow",
-        effort: "medium",
         entries: [
           {
             runtime: "claude",
             provider: "claude-subscription",
             provider_kind: "claude_subscription",
             model: "claude-sonnet-5-5",
+            effort: "low",
             state: "ready",
           },
         ],
       },
       {
         kind: "quick",
-        effort: "low",
         entries: [
           {
             runtime: "omp",
             provider: "opencode-free",
             provider_kind: "opencode_free",
             model: "big-pickle",
+            effort: "low",
             display_name: "Big Pickle",
             state: "ready",
           },
@@ -283,13 +296,13 @@ const roleRoutingChains = [
     chains: [
       {
         kind: "broad",
-        effort: "high",
         entries: [
           {
             runtime: "codex",
             provider: "codex-subscription",
             provider_kind: "codex_subscription",
             model: "gpt-6.2-sol",
+            effort: "xhigh",
             state: "cooling",
             cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
             cooling_code: "usage_limit",
@@ -299,19 +312,20 @@ const roleRoutingChains = [
             provider: "claude-subscription",
             provider_kind: "claude_subscription",
             model: "claude-opus-5-5",
+            effort: "xhigh",
             state: "ready",
           },
         ],
       },
       {
         kind: "narrow",
-        effort: "high",
         entries: [
           {
             runtime: "codex",
             provider: "codex-subscription",
             provider_kind: "codex_subscription",
             model: "gpt-6.2-sol",
+            effort: "xhigh",
             state: "cooling",
             cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
             cooling_code: "usage_limit",
@@ -321,19 +335,20 @@ const roleRoutingChains = [
             provider: "claude-subscription",
             provider_kind: "claude_subscription",
             model: "claude-opus-5-5",
+            effort: "xhigh",
             state: "ready",
           },
         ],
       },
       {
         kind: "quick",
-        effort: "high",
         entries: [
           {
             runtime: "codex",
             provider: "codex-subscription",
             provider_kind: "codex_subscription",
             model: "gpt-6.2-sol",
+            effort: "low",
             state: "cooling",
             cooling_until: new Date(Date.now() + 95 * 60_000).toISOString(),
             cooling_code: "usage_limit",
@@ -343,6 +358,7 @@ const roleRoutingChains = [
             provider: "claude-subscription",
             provider_kind: "claude_subscription",
             model: "claude-opus-5-5",
+            effort: "low",
             state: "ready",
           },
         ],
@@ -936,6 +952,20 @@ for (const theme of ["light", "dark"] as const) {
     await expect(implCard.getByRole("region", { name: "Quick chain" })).toContainText("Off")
     await expect(implCard.getByRole("region", { name: "Quick chain" })).toContainText("No account")
     await expect(implCard).not.toContainText("Role routing")
+    // Each entry shows its own effort beside its model (issue #2155): the architect's Opus at Extra High, and the
+    // Antigravity variant Gemini 4 Neon Medium at the Medium its name states, under a heading that names no effort.
+    const archBroad = page
+      .getByRole("article", { name: "architect" })
+      .getByRole("region", { name: "Broad chain" })
+    await expect(archBroad.getByTestId("entry-effort")).toHaveText([
+      "Extra High effort",
+      "Medium effort",
+      "Extra High effort",
+    ])
+    await expect(archBroad.getByRole("heading")).toHaveText("Broad")
+    await expect(
+      implCard.getByRole("region", { name: "Quick chain" }).getByTestId("entry-effort"),
+    ).toHaveText(["Low effort", "Low effort"])
     expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
       true,
     )
@@ -943,8 +973,21 @@ for (const theme of ["light", "dark"] as const) {
     // Table view shows each kind's primary model and stays within desktop width without horizontal scroll.
     await page.getByRole("button", { name: "table" }).click()
     await expect(page.getByRole("row", { name: /implementer/ })).toBeVisible()
+    // On a phone the table scrolls sideways and the Model column starts off screen: bring the architect's model and
+    // its effort (issue #2155) into view before the picture, as the owner would scroll to read it.
+    const archEffort = page
+      .getByRole("row", { name: /architect/ })
+      .getByTestId("entry-effort")
+      .first()
+    await archEffort.evaluate((el) =>
+      el.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" }),
+    )
+    await expect(archEffort).toBeInViewport()
     await shot(page, `agents-2021-table-${theme}`)
     await expect(page.getByRole("row", { name: /implementer/ })).toContainText("Claude Opus 5.5")
+    await expect(
+      page.getByRole("row", { name: /architect/ }).getByTestId("entry-effort"),
+    ).toHaveText(["Extra High", "Extra High", "Low"])
     await expect(page.getByRole("row", { name: /implementer/ })).not.toContainText("Role routing")
     if (test.info().project.name === "desktop") {
       expect(
@@ -967,6 +1010,9 @@ for (const theme of ["light", "dark"] as const) {
     await expect(detail.getByRole("region", { name: "Broad chain" })).toContainText(
       "claude-subscription",
     )
+    await expect(
+      detail.getByRole("region", { name: "Broad chain" }).getByTestId("entry-effort"),
+    ).toHaveText(["Medium effort", "Medium effort"])
     await expect(detail.getByRole("region", { name: "Narrow chain" })).toContainText("Cantus")
     await expect(detail.getByRole("region", { name: "Quick chain" })).toContainText(
       "DeepSeek V4.1 Flash 1017",
@@ -1097,50 +1143,69 @@ for (const theme of ["light", "dark"] as const) {
         state: "no_account",
       },
     ]
+    // Each entry carries its own effort (issue #2155): the role's default, normalized to what the model takes.
+    // lacks names a model's own level where it lacks the default; "" where it takes none at or below it.
+    const at = <T extends { model: string }>(
+      entries: T[],
+      effort: string,
+      lacks: Record<string, string> = {},
+    ) =>
+      entries.map((e) => {
+        const level = lacks[e.model] ?? effort
+        return level ? { ...e, effort: level } : e
+      })
+    const hy4 = {
+      runtime: "omp",
+      provider: "opencode-go",
+      provider_kind: "opencode_go",
+      model: "hy4-flash-free",
+      display_name: "Hy4 flash Free",
+      state: "no_account",
+    }
+    const reviewChain = [opusFirst[1], opusFirst[0], flashTrial[1], hy4]
     const defaultRoleRoutingChains = [
       {
         role: "implementer",
         chains: [
-          { kind: "broad", effort: "high", entries: opusFirst },
-          { kind: "narrow", effort: "medium", entries: [opusFirst[1], opusFirst[0]] },
-          { kind: "quick", effort: "low", entries: flashTrial },
+          { kind: "broad", entries: at(opusFirst, "medium") },
+          { kind: "narrow", entries: at([opusFirst[1], opusFirst[0]], "medium") },
+          { kind: "quick", entries: at(flashTrial, "low") },
         ],
       },
       {
         role: "architect",
         chains: [
-          { kind: "broad", effort: "high", entries: opusFirst },
-          { kind: "narrow", effort: "high", entries: opusFirst },
-          { kind: "quick", effort: "high", entries: opusFirst },
+          { kind: "broad", entries: at(opusFirst, "xhigh") },
+          { kind: "narrow", entries: at(opusFirst, "xhigh") },
+          { kind: "quick", entries: at(opusFirst, "low") },
         ],
       },
       {
         role: "explorer",
-        chains: [
-          { kind: "broad", effort: "high", entries: flashTrial },
-          { kind: "narrow", effort: "medium", entries: flashTrial },
-          { kind: "quick", effort: "low", entries: flashTrial },
-        ],
+        chains: (["broad", "narrow", "quick"] as const).map((kind) => ({
+          kind,
+          entries: at(flashTrial, "low"),
+        })),
       },
       {
         role: "reviewer",
-        chains: (["broad", "narrow", "quick"] as const).map((kind) => ({
-          kind,
-          effort: "high",
-          entries: [
-            opusFirst[1],
-            opusFirst[0],
-            flashTrial[1],
-            {
-              runtime: "omp",
-              provider: "opencode-go",
-              provider_kind: "opencode_go",
-              model: "hy4-flash-free",
-              display_name: "Hy4 flash Free",
-              state: "no_account",
-            },
-          ],
-        })),
+        chains: [
+          {
+            kind: "broad",
+            entries: at(reviewChain, "xhigh", {
+              "deepseek-v4.1-flash": "high",
+              "hy4-flash-free": "high",
+            }),
+          },
+          {
+            kind: "narrow",
+            entries: at(reviewChain, "xhigh", {
+              "deepseek-v4.1-flash": "high",
+              "hy4-flash-free": "high",
+            }),
+          },
+          { kind: "quick", entries: at(reviewChain, "low", { "hy4-flash-free": "" }) },
+        ],
       },
     ]
     const defaultRoleProfiles = [

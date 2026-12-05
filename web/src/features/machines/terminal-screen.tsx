@@ -203,7 +203,7 @@ export function TerminalScreen({
   }, [nodeId, sessionId, attempt])
 
   return (
-    <div className="dark flex h-svh w-full min-w-0 flex-col bg-background text-foreground">
+    <div className="dark flex h-dvh w-full min-w-0 flex-col bg-background text-foreground">
       <header className="flex h-11 shrink-0 items-center gap-3 border-b px-3 text-sm">
         <Link
           to="/settings/machines"

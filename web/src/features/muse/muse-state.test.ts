@@ -56,4 +56,30 @@ describe("parseMuseAnswer", () => {
     expect(museProblem("the prompt is empty")).toBe(false)
     expect(linkHost("https://www.example.com/a")).toBe("example.com")
   })
+
+  it("drops non-http(s) thread_url and source links", () => {
+    const answer = parseMuseAnswer(
+      JSON.stringify({
+        outcome: "answered",
+        answer: "x",
+        thread_url: "javascript:alert(1)",
+        links: [
+          { url: "https://example.com/safe", text: "Safe" },
+          { url: "javascript:alert(2)", text: "XSS" },
+          { url: "data:text/html,<script>alert(3)</script>", text: "Data" },
+          { url: "file:///etc/passwd", text: "File" },
+          { url: "http://example.org/ok", text: "HTTP" },
+        ],
+        account: "a",
+        account_label: "r",
+        at: "2026-11-18T09:00:00Z",
+      }),
+    )
+
+    expect(answer?.thread_url).toBeUndefined()
+    expect(answer?.links).toEqual([
+      { url: "https://example.com/safe", text: "Safe" },
+      { url: "http://example.org/ok", text: "HTTP" },
+    ])
+  })
 })

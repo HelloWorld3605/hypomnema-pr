@@ -7,8 +7,8 @@ import { cn } from "@/lib/utils"
 
 import { effortLabel, runtimeName } from "./profiles-state"
 import {
-  type ChainGroup,
   chainGroupLabel,
+  entryEffort,
   entryModelIsId,
   entryModelTitle,
   entryUnavailable,
@@ -19,15 +19,19 @@ import {
 // Role routing chains on the Agents cards, table and detail page (issue #2021). The per-kind table/list of Primary
 // and ordered fallbacks follows oh-my-opencode (docs/guide/agent-model-matching.md:94-104: "The first rung your
 // connected providers can serve wins"); dimming unavailable entries with the Accounts page's states follows
-// web/src/features/models/models-screen.tsx and models-state.ts.
+// web/src/features/models/models-screen.tsx and models-state.ts. Each entry shows the effort it runs with beside its
+// model (issue #2155), as each rung of an oh-my-opencode chain names its own (agent-model-matching.md:102-157); the
+// chain's heading names no effort.
 
-// groupEffort is the effort of the kinds a chain serves: one value when they agree, else one per kind.
-function groupEffort(group: ChainGroup) {
-  const [first = "", ...rest] = group.efforts
-  if (rest.every((e) => e === first)) return `${effortLabel(first)} effort`
-  return group.kinds
-    .map((k, i) => `${taskKindLabel(k)} ${effortLabel(group.efforts[i] ?? "")}`)
-    .join(" · ")
+// EntryEffort is an entry's effort badge, nothing when its runtime and model take none.
+function EntryEffort({ entry }: { entry: RoleRoutingEntry }) {
+  const label = entryEffort(entry)
+  if (!label) return null
+  return (
+    <Badge variant="outline" data-testid="entry-effort">
+      {label}
+    </Badge>
+  )
 }
 
 function CardEntryRow({ entry, index }: { entry: RoleRoutingEntry; index: number }) {
@@ -57,6 +61,7 @@ function CardEntryRow({ entry, index }: { entry: RoleRoutingEntry; index: number
             <RuntimeMark runtime={entry.runtime} className="size-4" />
             <span>{runtimeName(entry.runtime)}</span>
           </span>
+          <EntryEffort entry={entry} />
           {unavailable && (
             <Badge variant={unavailable.tone} title={unavailable.why}>
               {unavailable.label}
@@ -81,16 +86,13 @@ export function RoleRoutingCardChains({ chains }: { chains: RoleRoutingChain[] }
           aria-label={`${chainGroupLabel(group, chains.length)} chain`}
           className="flex flex-col gap-1.5"
         >
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-xs font-medium text-foreground">
-              {chainGroupLabel(group, chains.length)}
-            </h3>
-            <span className="text-right text-xs text-muted-foreground">{groupEffort(group)}</span>
-          </div>
+          <h3 className="text-xs font-medium text-foreground">
+            {chainGroupLabel(group, chains.length)}
+          </h3>
           <ol className="flex flex-col gap-1.5">
             {group.entries.map((entry, index) => (
               <CardEntryRow
-                key={`${entry.runtime}/${entry.provider}/${entry.model}`}
+                key={`${entry.runtime}/${entry.provider}/${entry.model}/${entry.effort ?? ""}`}
                 entry={entry}
                 index={index}
               />
@@ -127,6 +129,11 @@ export function RoleRoutingTableSummary({ chains }: { chains: RoleRoutingChain[]
             <span className={cn("truncate", entryModelIsId(primary) && "font-mono")}>
               {entryModelTitle(primary)}
             </span>
+            {primary.effort && (
+              <span className="shrink-0 text-muted-foreground" data-testid="entry-effort">
+                {effortLabel(primary.effort)}
+              </span>
+            )}
             {extra > 0 && (
               <span className="shrink-0 text-muted-foreground tabular-nums">+{extra}</span>
             )}
@@ -167,6 +174,7 @@ function DetailEntryRow({ entry, index }: { entry: RoleRoutingEntry; index: numb
             </span>
             <span aria-hidden>·</span>
             <span className="break-all">{entry.provider}</span>
+            <EntryEffort entry={entry} />
           </div>
         </div>
         {unavailable && (
@@ -217,18 +225,15 @@ export function RoleRoutingDetail({
               aria-label={`${chainGroupLabel(group, chains.length)} chain`}
               className="flex flex-col"
             >
-              <header className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3.5 py-2">
+              <header className="border-b border-border/60 bg-muted/30 px-3.5 py-2">
                 <h3 className="text-xs font-semibold text-foreground">
                   {chainGroupLabel(group, chains.length)}
                 </h3>
-                <span className="text-right text-xs text-muted-foreground">
-                  {groupEffort(group)}
-                </span>
               </header>
               <ol className="divide-y divide-border/60">
                 {group.entries.map((entry, index) => (
                   <DetailEntryRow
-                    key={`${entry.runtime}/${entry.provider}/${entry.model}`}
+                    key={`${entry.runtime}/${entry.provider}/${entry.model}/${entry.effort ?? ""}`}
                     entry={entry}
                     index={index}
                   />

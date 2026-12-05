@@ -171,11 +171,19 @@ interface PrioritySelectorProps {
   disabled?: boolean
   // title is what pointing at the trigger says, such as the reason the priority was set for.
   title?: string
+  tabIndex?: number
 }
 
 // PrioritySelector is circle's priority picker: a button with the priority's icon opening a searchable list of the
 // priorities, the current one checked.
-function PrioritySelector({ value, onChange, labelled, disabled, title }: PrioritySelectorProps) {
+function PrioritySelector({
+  value,
+  onChange,
+  labelled,
+  disabled,
+  title,
+  tabIndex,
+}: PrioritySelectorProps) {
   const [open, setOpen] = React.useState(false)
   const current = priorityOf(value)
 
@@ -188,6 +196,7 @@ function PrioritySelector({ value, onChange, labelled, disabled, title }: Priori
             variant={labelled ? "secondary" : "ghost"}
             size={labelled ? "xs" : "icon-sm"}
             role="combobox"
+            tabIndex={tabIndex}
             aria-expanded={open}
             aria-label={`Priority: ${current.name}`}
             title={title ?? `Priority: ${current.name}`}

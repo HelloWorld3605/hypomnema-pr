@@ -723,12 +723,19 @@ test("role-routed cards and detail show each Task kind's chain and unavailable p
       chains: [
         {
           kind: "broad",
-          effort: "high",
           entries: [
             {
               runtime: "claude",
               provider: "claude-subscription",
               model: "claude-opus-5-5",
+              effort: "xhigh",
+              state: "ready",
+            },
+            {
+              runtime: "agy",
+              provider: "antigravity-subscription",
+              model: "gemini-4-neon-medium",
+              effort: "medium",
               state: "ready",
             },
             {
@@ -741,13 +748,13 @@ test("role-routed cards and detail show each Task kind's chain and unavailable p
         },
         {
           kind: "narrow",
-          effort: "medium",
           entries: [
             {
               runtime: "omp",
               provider: "qoder",
               model: "cmodel",
               display_name: "Cantus",
+              effort: "medium",
               state: "cooling",
               cooling_until: new Date(Date.now() + 60 * 60_000).toISOString(),
               cooling_code: "usage_limit",
@@ -757,7 +764,6 @@ test("role-routed cards and detail show each Task kind's chain and unavailable p
         },
         {
           kind: "quick",
-          effort: "low",
           entries: [
             {
               runtime: "omp",
@@ -787,16 +793,25 @@ test("role-routed cards and detail show each Task kind's chain and unavailable p
   const card = await agent("implementer")
   const broad = await within(card).findByRole("region", { name: "Broad chain" })
   const broadEntries = within(broad).getAllByTestId("routing-entry")
-  expect(broadEntries).toHaveLength(2)
+  expect(broadEntries).toHaveLength(3)
   expect(broadEntries[0]).toHaveTextContent("Claude Opus 5.5")
   expect(broadEntries[0]).toHaveTextContent("Primary")
   expect(broadEntries[0]).toHaveTextContent("Claude Code")
   expect(broadEntries[0]).not.toHaveClass("opacity-70")
 
-  expect(broadEntries[1]).toHaveTextContent("GPT-6.2-Sol")
-  expect(broadEntries[1]).toHaveTextContent("Codex")
-  expect(broadEntries[1]).toHaveTextContent("No account")
-  expect(broadEntries[1]).toHaveClass("opacity-70")
+  // Each entry shows its own effort beside its model (issue #2155); the chain's heading names none, and an entry whose
+  // runtime and model take none shows no badge.
+  const efforts = broadEntries.map(
+    (e) => within(e).queryByTestId("entry-effort")?.textContent ?? null,
+  )
+  expect(efforts).toEqual(["Extra High effort", "Medium effort", null])
+  expect(broadEntries[1]).toHaveTextContent("Gemini 4 Neon Medium")
+  expect(within(broad).getByRole("heading")).toHaveTextContent(/^Broad$/)
+
+  expect(broadEntries[2]).toHaveTextContent("GPT-6.2-Sol")
+  expect(broadEntries[2]).toHaveTextContent("Codex")
+  expect(broadEntries[2]).toHaveTextContent("No account")
+  expect(broadEntries[2]).toHaveClass("opacity-70")
 
   const narrow = within(card).getByRole("region", { name: "Narrow chain" })
   expect(narrow).toHaveTextContent("Cantus")
@@ -812,7 +827,7 @@ test("role-routed cards and detail show each Task kind's chain and unavailable p
   // Table view shows each kind's primary model instead of "Role routing".
   await userEvent.click(screen.getByRole("button", { name: "table" }))
   const row = screen.getByTestId("agent")
-  expect(row).toHaveTextContent("Broad:Claude Opus 5.5+1")
+  expect(row).toHaveTextContent("Broad:Claude Opus 5.5Extra High+2")
   expect(row).toHaveTextContent("Narrow:Cantus")
   expect(row).toHaveTextContent("Quick:DeepSeek V4.1 Flash 1017")
   expect(row).not.toHaveTextContent("Role routing")
@@ -820,9 +835,13 @@ test("role-routed cards and detail show each Task kind's chain and unavailable p
   // Detail page shows the same three chains read-only with the CLI hint.
   await userEvent.click(within(row).getByRole("link", { name: "implementer" }))
   const detailChains = await screen.findByTestId("role-routing-chains")
-  expect(within(detailChains).getByRole("region", { name: "Broad chain" })).toHaveTextContent(
-    "claude-subscription",
-  )
+  const detailBroad = within(detailChains).getByRole("region", { name: "Broad chain" })
+  expect(detailBroad).toHaveTextContent("claude-subscription")
+  expect(
+    within(detailBroad)
+      .getAllByTestId("entry-effort")
+      .map((e) => e.textContent),
+  ).toEqual(["Extra High effort", "Medium effort"])
   expect(within(detailChains).getByRole("region", { name: "Narrow chain" })).toHaveTextContent(
     "Cantus",
   )

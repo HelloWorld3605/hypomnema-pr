@@ -182,17 +182,23 @@ function Rename({ bot }: { bot: Bot }) {
 // BotForm edits a Bot's model, instructions and skills, and a new Bot's name, and saves them with one request. Its buttons
 // are the profile editor's (features/agents/profile-editor.tsx). Leaving the page drops what was not saved
 // (owner, 2026-11-13).
-function BotForm({
+export function BotForm({
   start: first,
   models,
   stored,
   onSaved,
+  sections = "all",
+  idPrefix = "bot",
 }: {
   start: Draft
   models: Model[]
   // stored is the Bot being edited; absent for a new one, whose name can be typed.
   stored?: Bot
   onSaved?: (bot: Bot) => void
+  // sections lets BotDrawer split model/instructions (Overview) from skills/tools (Access & Skills) without
+  // duplicating form state or save logic (issue #2180).
+  sections?: "all" | "overview" | "capabilities"
+  idPrefix?: string
 }) {
   // start is what the server holds: the Bot as it was read, then as each save stored it.
   const [start, setStart] = useState(first)
@@ -201,6 +207,8 @@ function BotForm({
   // The names taken: a Bot's name is its own (issue #466).
   const taken = (useBots().data ?? []).map((b) => b.name)
 
+  const showOverview = sections === "all" || sections === "overview"
+  const showCapabilities = sections === "all" || sections === "capabilities"
   const dirty = !sameDraft(draft, start)
   const wrong = stored ? null : problem(draft, taken)
   const set = (change: Partial<Draft>) => {
@@ -249,60 +257,68 @@ function BotForm({
         </Field>
       )}
 
-      <ModelField
-        id="bot-model"
-        model={draft.model}
-        effort={draft.effort}
-        models={models}
-        onChange={set}
-        defaultLabel={defaultModelLabel}
-        description="The model the Bot thinks with. Saving says so when pi cannot use the one chosen."
-        gone="No provider offers this model any more. Pick another, or the default."
-      />
+      {showOverview && (
+        <>
+          <ModelField
+            id={`${idPrefix}-model`}
+            model={draft.model}
+            effort={draft.effort}
+            models={models}
+            onChange={set}
+            defaultLabel={defaultModelLabel}
+            description="The model the Bot thinks with. Saving says so when pi cannot use the one chosen."
+            gone="No provider offers this model any more. Pick another, or the default."
+          />
 
-      <FallbackModels
-        id="bot-fallback"
-        primary={draft.model}
-        chain={draft.fallbacks}
-        models={gatewayModels(models)}
-        onChange={(fallbacks) => set({ fallbacks })}
-        description="Tried in order when the previous model has no usable account. Chats that pick their own model skip this list."
-        missing="Choose a primary model served by the gateway to add fallbacks."
-      />
+          <FallbackModels
+            id={`${idPrefix}-fallback`}
+            primary={draft.model}
+            chain={draft.fallbacks}
+            models={gatewayModels(models)}
+            onChange={(fallbacks) => set({ fallbacks })}
+            description="Tried in order when the previous model has no usable account. Chats that pick their own model skip this list."
+            missing="Choose a primary model served by the gateway to add fallbacks."
+          />
 
-      <Field>
-        <FieldLabel htmlFor="bot-instructions">Instructions</FieldLabel>
-        <Textarea
-          id="bot-instructions"
-          rows={8}
-          placeholder="You are the team's researcher. Answer briefly, with sources."
-          value={draft.instructions}
-          onChange={(event) => set({ instructions: event.target.value })}
-        />
-        <FieldDescription>
-          What the Bot is and how it behaves. It gets this after its built-in instructions, in every
-          chat. Optional.
-        </FieldDescription>
-      </Field>
+          <Field>
+            <FieldLabel htmlFor={`${idPrefix}-instructions`}>Instructions</FieldLabel>
+            <Textarea
+              id={`${idPrefix}-instructions`}
+              rows={sections === "overview" ? 5 : 8}
+              placeholder="You are the team's researcher. Answer briefly, with sources."
+              value={draft.instructions}
+              onChange={(event) => set({ instructions: event.target.value })}
+            />
+            <FieldDescription>
+              What the Bot is and how it behaves. It gets this after its built-in instructions, in
+              every chat. Optional.
+            </FieldDescription>
+          </Field>
+        </>
+      )}
 
-      <SkillsField
-        id="bot-skills"
-        access={stored?.tool_access?.skills}
-        skills={draft.skills}
-        off={draft.skillsOff}
-        onChange={set}
-        description="What the Bot gets besides the built-in skills, from its next chat on. A skill for everyone is on unless it is turned off here."
-      />
+      {showCapabilities && (
+        <>
+          <SkillsField
+            id={`${idPrefix}-skills`}
+            access={stored?.tool_access?.skills}
+            skills={draft.skills}
+            off={draft.skillsOff}
+            onChange={set}
+            description="What the Bot gets besides the built-in skills, from its next chat on. A skill for everyone is on unless it is turned off here."
+          />
 
-      <ToolsField
-        id="bot-tools"
-        preset={draft.preset}
-        access={stored?.tool_access}
-        tools={draft.tools}
-        off={draft.toolsOff}
-        onChange={set}
-        description="Hypomnema's tools the Bot may call, at its next call. Its CLI's own tools are not switched here."
-      />
+          <ToolsField
+            id={`${idPrefix}-tools`}
+            preset={draft.preset}
+            access={stored?.tool_access}
+            tools={draft.tools}
+            off={draft.toolsOff}
+            onChange={set}
+            description="Hypomnema's tools the Bot may call, at its next call. Its CLI's own tools are not switched here."
+          />
+        </>
+      )}
 
       {put.error && (
         <Alert variant="destructive">
