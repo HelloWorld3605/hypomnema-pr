@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -587,11 +588,12 @@ func TestBuildPromptFoldsTheConversation(t *testing.T) {
 		{Role: "system", Content: json.RawMessage(`"be terse"`)},
 		{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"hi"},{"type":"image_url"}]`)},
 		{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
-	}})
+	}}, true)
 
 	require.Len(t, blocks, 1)
 
-	for _, want := range []string{"[Hypomnema gateway instruction]", "[System]\nbe terse", "[User]\nhi",
+	for _, want := range []string{"[Hypomnema gateway instruction]", "[System]\nbe terse",
+		"[User]\nhi\n[image omitted: inline base64 data URL required]",
 		`<message role="tool" tool_call_id="call_1" name="">`, "\nresult\n</message>", continuationInstruction} {
 		assert.Contains(t, blocks[0].Text, want)
 	}
@@ -630,8 +632,6 @@ func TestBuildPromptTextOnlyGolden(t *testing.T) {
 		{Role: "user", Content: json.RawMessage(`"thanks"`)},
 	}}
 
-	blocks := BuildPrompt(req)
-
 	want := gatewayPreamble + "\n\n" +
 		"\n\n[System]\nbe terse" +
 		"\n\n[User]\nhello" +
@@ -641,13 +641,84 @@ func TestBuildPromptTextOnlyGolden(t *testing.T) {
 		"\n\n[User]\nthanks" +
 		"\n\n" + continuationInstruction
 
-	require.Len(t, blocks, 1)
-	assert.Equal(t, PromptBlock{Type: "text", Text: want}, blocks[0])
+	for _, acceptsImages := range []bool{false, true} {
+		blocks := BuildPrompt(req, acceptsImages)
 
-	raw, err := json.Marshal(blocks)
-	require.NoError(t, err)
-	assert.NotContains(t, string(raw), `"data"`)
-	assert.NotContains(t, string(raw), `"mimeType"`)
+		require.Len(t, blocks, 1)
+		assert.Equal(t, PromptBlock{Type: "text", Text: want}, blocks[0])
+
+		raw, err := json.Marshal(blocks)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), `"data"`)
+		assert.NotContains(t, string(raw), `"mimeType"`)
+	}
+}
+
+func TestBuildPromptImageEdgeCases(t *testing.T) {
+	pngB64 := tinyPNG(t, color.RGBA{R: 120, G: 200, A: 255})
+
+	t.Run("image-only user message is kept", func(t *testing.T) {
+		blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role:    "user",
+			Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pngB64 + `"}}]`),
+		}}}, true)
+
+		require.Len(t, blocks, 3)
+		assert.Contains(t, blocks[0].Text, "[User]\n")
+		assert.Equal(t, PromptBlock{Type: "image", Data: pngB64, MimeType: "image/png"}, blocks[1])
+		assert.Contains(t, blocks[2].Text, continuationInstruction)
+	})
+
+	t.Run("unsupported MIME and remote URL emit markers", func(t *testing.T) {
+		svgB64 := base64.StdEncoding.EncodeToString([]byte("<svg/>"))
+		blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role: "user",
+			Content: json.RawMessage(`[` +
+				`{"type":"image_url","image_url":{"url":"data:image/svg+xml;base64,` + svgB64 + `"}},` +
+				`{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}` +
+				`]`),
+		}}}, true)
+
+		require.Len(t, blocks, 1)
+		assert.Contains(t, blocks[0].Text, "[unsupported image: image/svg+xml]")
+		assert.Contains(t, blocks[0].Text, "[image omitted: inline base64 data URL required]")
+	})
+
+	t.Run("exact MaxInlineImage boundary is accepted and +1 byte is omitted", func(t *testing.T) {
+		atLimit := base64.StdEncoding.EncodeToString(make([]byte, agenttool.MaxInlineImage))
+		okBlocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role:    "user",
+			Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + atLimit + `"}}]`),
+		}}}, true)
+		require.Len(t, okBlocks, 3)
+		assert.Equal(t, "image", okBlocks[1].Type)
+
+		overLimit := base64.StdEncoding.EncodeToString(make([]byte, agenttool.MaxInlineImage+1))
+		overBlocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role:    "user",
+			Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + overLimit + `"}}]`),
+		}}}, true)
+		require.Len(t, overBlocks, 1)
+		assert.Contains(t, overBlocks[0].Text, "[image omitted: larger than 5 MiB]")
+	})
+
+	t.Run("Anthropic base64 image block in tool result is delivered", func(t *testing.T) {
+		blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role:       "tool",
+			ToolCallID: "call_9",
+			Name:       "device_screen",
+			Content: json.RawMessage(`[` +
+				`{"type":"text","text":"screen"},` +
+				`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + pngB64 + `"}}` +
+				`]`),
+		}}}, true)
+
+		require.Len(t, blocks, 3)
+		assert.Contains(t, blocks[0].Text,
+			`[Images delivered in the matching <tool_result id="call_9" name="device_screen"> prompt block]`)
+		assert.Equal(t, PromptBlock{Type: "image", Data: pngB64, MimeType: "image/png"}, blocks[1])
+		assert.Contains(t, blocks[2].Text, "</tool_result>")
+	})
 }
 
 // Scenario (issue #2056): gateway turns carry user image_url data URLs and tool-result images as ACP image prompt
@@ -731,7 +802,7 @@ func TestServeImagesInPromptsAndToolResults(t *testing.T) {
 		assert.Equal(t, toolPNG, got[imgIdx[1]].Data)
 
 		// Text around the two images keeps transcript order and omp's reference wording for tool-result images.
-		require.Greater(t, imgIdx[0], 0)
+		require.Positive(t, imgIdx[0])
 		require.Greater(t, imgIdx[1], imgIdx[0]+1)
 		require.Less(t, imgIdx[1], len(got)-1)
 
