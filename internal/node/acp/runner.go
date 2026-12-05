@@ -260,6 +260,7 @@ func (rt *ACPRuntime) env(key string) []string {
 	}
 
 	out = append(out, runner.HostEnv()...)
+	out = append(out, runner.SharedCacheEnv(rt.Home)...)
 
 	return append(out, rt.Env...)
 }
