@@ -163,6 +163,11 @@ func (a *antigravityState) acquire(ctx context.Context, account string) antigrav
 	slot.queue = append(slot.queue, turn)
 	a.mu.Unlock()
 
+	// A request that must wait first frees the places of other accounts it still holds for its breaker outcome:
+	// held while it waits, two requests moving on to each other's account would wait for each other to the timeout
+	// (review of PR #1978).
+	freeHeldSlots(ctx)
+
 	timer := time.NewTimer(a.queueWait)
 	defer timer.Stop()
 

@@ -764,7 +764,8 @@ func (s *Server) tryChat(
 
 // slotsHeld holds the account places a failed attempt would free, until tryChat has told the model's circuit
 // breaker how the attempt ended: a request waiting for the place then reads the breaker as that outcome left it,
-// not as it was before (review of PR #1978).
+// not as it was before (review of PR #1978). An attempt that must wait for another account's place frees them first
+// (freeHeldSlots).
 type slotsHeld struct {
 	mu  sync.Mutex
 	fns []func()
@@ -796,6 +797,14 @@ func slotsAfterOutcome(ctx context.Context, release func()) {
 	held.mu.Lock()
 	held.fns = append(held.fns, release)
 	held.mu.Unlock()
+}
+
+// freeHeldSlots frees the places an attempt holds before its breaker outcome is noted. A request calls it before it
+// waits for another account's place: a held place it waits beside could be the one the other request waits for.
+func freeHeldSlots(ctx context.Context) {
+	if held, ok := ctx.Value(slotsHeldKey{}).(*slotsHeld); ok {
+		held.flush()
+	}
 }
 
 // movedOn keeps in the record the code the request moved on for (issue #1335, row 6); a move that names none, such
