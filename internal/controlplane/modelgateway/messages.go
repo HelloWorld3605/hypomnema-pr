@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // POST /v1/messages and /v1/messages/count_tokens (issue #273): for a client
@@ -242,6 +243,8 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		switch {
 		case a.openCode != nil:
 			resp, err = s.openCodeMessages(attempt, *a.openCode, call, a.upstream.Model)
+		case a.anthropicCompat:
+			resp, err = s.anthropicCompatibleMessages(attempt, call, a.upstream)
 		case a.claude:
 			resp, err = s.claudeMessages(attempt, &call, a.upstream.Model)
 		default:
@@ -412,10 +415,11 @@ type messagesAttempt struct {
 	target   Target
 	upstream upstream
 	// claude says the target answers in Messages' own format: a Claude
-	// subscription, or an OpenCode Go model served on Messages
-	// (openCode, its provider).
-	claude   bool
-	openCode *openCodeProvider
+	// subscription, an OpenCode Go model served on Messages, or an
+	// anthropic_compatible provider.
+	claude          bool
+	anthropicCompat bool
+	openCode        *openCodeProvider
 }
 
 // messagesAttempts are the targets of a model a call can be sent to, in order.
@@ -442,6 +446,7 @@ func (s *Server) messagesAttempts(
 		}
 
 		claudeTarget := u.Kind == "claude_subscription"
+		anthropicCompatTarget := u.Kind == profilestore.ProviderAnthropicCompatible && call.generates
 		// An OpenCode Go (issue #854) model served on Messages is passed the request as it is.
 		var openCode *openCodeProvider
 		if p, ok := openCodeOf(u.Kind); ok && call.generates && s.accounts != nil &&
@@ -454,7 +459,10 @@ func (s *Server) messagesAttempts(
 		}
 
 		attempts = append(attempts, messagesAttempt{
-			target: target, upstream: u, claude: claudeTarget || openCode != nil, openCode: openCode,
+			target: target, upstream: u,
+			claude:          claudeTarget || openCode != nil || anthropicCompatTarget,
+			anthropicCompat: anthropicCompatTarget,
+			openCode:        openCode,
 		})
 	}
 
