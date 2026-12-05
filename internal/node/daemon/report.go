@@ -51,7 +51,7 @@ type CleanupReport struct {
 	Kept        []ReportItem   `json:"kept"`
 	Failed      []ReportItem   `json:"failed"`
 	NotLookedAt []ReportItem   `json:"not_looked_at"`
-	// Blocked says the volume was still below its floor after the pass; GoCache is then the build caches by age.
+	// Blocked says the volume was still below its byte or inode floor after the pass; GoCache is then the build caches by age.
 	Blocked bool                 `json:"blocked,omitempty"`
 	GoCache *diskguard.CacheAges `json:"go_cache_by_age,omitempty"`
 	// Leftovers is what Dispatches that are not live left running, which a dry run counts (issue #1705, D5).
