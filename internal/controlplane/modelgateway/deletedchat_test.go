@@ -128,4 +128,18 @@ func TestADeletedChatEndsItsGatewayKeysInItsTransaction(t *testing.T) {
 			assert.Equal(t, laterClock{}.Now(), at, "the live key ends as the chat is deleted")
 		}
 	}
+
+	// Verify deleted_chat_id preserves the deleted chat id on both keys while live keys keep it NULL.
+	for _, k := range keys {
+		var deletedChatID sql.NullString
+		err := db.QueryRowContext(ctx, "SELECT deleted_chat_id FROM gateway_keys WHERE id = ?", k.ID).Scan(&deletedChatID)
+		require.NoError(t, err)
+
+		if k.ChatID == other.ID {
+			assert.False(t, deletedChatID.Valid, "live chat key has NULL deleted_chat_id")
+		} else {
+			assert.True(t, deletedChatID.Valid, "deleted chat key records deleted_chat_id")
+			assert.Equal(t, chat.ID, deletedChatID.String, "deleted chat keys keep the old chat id")
+		}
+	}
 }
