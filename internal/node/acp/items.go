@@ -62,12 +62,14 @@ type sessionUpdate struct {
 			Text string `json:"text"`
 		} `json:"content"`
 		// agy command outputs carry output/combined_output and exit_code directly on rawOutput
-		// (Orca antigravity-dialect.ts:119-158, acp-tool-background-handoff.ts:106-107).
-		Output              string `json:"output"`
-		CombinedOutput      string `json:"combined_output"`
-		CombinedOutputCamel string `json:"combinedOutput"`
-		ExitCode            *int   `json:"exit_code"`
-		ExitCodeCamel       *int   `json:"exitCode"`
+		// (Orca antigravity-dialect.ts:119-158, acp-tool-background-handoff.ts:106-107). Grok sends a Bash
+		// call's output as an array of its bytes (Orca fixtures/s7-subagent-foreground.jsonl:19): a field that is
+		// not a string is read as empty, so the update and its content are kept (issue #2085).
+		Output              looseText `json:"output"`
+		CombinedOutput      looseText `json:"combined_output"`
+		CombinedOutputCamel looseText `json:"combinedOutput"`
+		ExitCode            *int      `json:"exit_code"`
+		ExitCodeCamel       *int      `json:"exitCode"`
 		// Metadata is how opencode's shell tool says a command ended
 		// (packages/core/src/shell/result.ts metadata, sent on by
 		// packages/cli/src/acp/tool.ts completedToolUpdate).
@@ -77,6 +79,21 @@ type sessionUpdate struct {
 			Timeout bool   `json:"timeout"`
 		} `json:"metadata"`
 	} `json:"rawOutput"`
+}
+
+// looseText is a raw output's text field: a JSON string, or empty when the agent sent another type. Orca reads the
+// update's content first and these fields only as an optional string (acp-tool-timeline.ts:28-48,
+// antigravity-dialect.ts:117-133), so a field of another type never costs the update; Orca does not decode Grok's
+// byte array either, whose text the update's content carries.
+type looseText string
+
+func (t *looseText) UnmarshalJSON(raw []byte) error {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		*t = looseText(s)
+	}
+
+	return nil
 }
 
 // A textRun is a message or a thought whose chunks are still coming.
@@ -339,7 +356,8 @@ func output(u sessionUpdate) string {
 	}
 
 	if len(parts) == 0 {
-		if text := first(u.RawOutput.Output, u.RawOutput.CombinedOutput, u.RawOutput.CombinedOutputCamel); text != "" {
+		raw := u.RawOutput
+		if text := first(string(raw.Output), string(raw.CombinedOutput), string(raw.CombinedOutputCamel)); text != "" {
 			parts = append(parts, text)
 		}
 	}

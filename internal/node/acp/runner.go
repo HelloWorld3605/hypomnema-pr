@@ -25,6 +25,7 @@ package acp
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,6 +99,9 @@ type ACPRuntime struct {
 	lateAskDeadline time.Duration
 	// askHold overrides agyAskHold in tests; zero uses agyAskHold (issue #2058).
 	askHold time.Duration
+	// lateAskStep, set only by tests, runs after each step of a late answer's delivery ("sent", "marked"), so a test
+	// can stop the daemon right there (issue #2096).
+	lateAskStep func(ctx context.Context, stage string)
 
 	mu sync.Mutex
 }
@@ -192,6 +196,8 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 		prompt: runner.Prompt(d), signsIn: a.signsIn, model: modelToSet(a, o.Model),
 	}
 	if a.signsIn {
+		// A random id for the turn's late ask markers, as omp names each parked call (antigravity-cli/host.ts:704).
+		t.turnID = rand.Text()
 		t.startupStep = "initialize"
 		t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
 		t.permissionDeadline = cmp.Or(rt.permissionDeadline, agyPermissionDeadline)
@@ -204,7 +210,7 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 // Adopted is a turn whose handshake is past, with what it had learnt by
 // then: its session above all, which a stop cancels.
 func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
-	t := &turn{rt: rt}
+	t := &turn{rt: rt, adopted: true}
 
 	var s saved
 	if json.Unmarshal(state, &s) == nil {
@@ -218,7 +224,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
 		t.nudges, t.turnWorked = s.Nudges, s.TurnWorked
-		t.promptID, t.promptIdle, t.lateAskBy = s.PromptID, s.PromptIdle, s.LateAskBy
+		t.promptID, t.promptIdle, t.lateAskBy, t.turnID = s.PromptID, s.PromptIdle, s.LateAskBy, s.TurnID
 		t.cancelBy = s.CancelBy
 		t.executeCalls = maps.Clone(s.ExecuteCalls)
 		if t.signsIn {
@@ -261,6 +267,7 @@ type saved struct {
 	LateAskBy          time.Time           `json:"late_ask_by,omitzero"`
 	CancelBy           time.Time           `json:"cancel_by,omitzero"`
 	ExecuteCalls       map[string]bool     `json:"execute_calls,omitempty"`
+	TurnID             string              `json:"turn_id,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -399,9 +406,15 @@ type turn struct {
 	lateAskBy  time.Time
 	// lateAskDeadline overrides agyLateAskDeadline in tests.
 	lateAskDeadline time.Duration
-	executeCalls    map[string]bool
-	nextSteerID     int
-	steerWaiters    map[int]chan steerReply
+	// turnID names a native agy turn in the late ask markers it writes; adopted says a restarted daemon adopted the
+	// turn, and lateDeliveryRead that it has read the bridge's late ask deliveries since (catchUpLateDelivery, issue
+	// #2096).
+	turnID           string
+	adopted          bool
+	lateDeliveryRead bool
+	executeCalls     map[string]bool
+	nextSteerID      int
+	steerWaiters     map[int]chan steerReply
 }
 
 type steerReply struct {
@@ -415,6 +428,8 @@ var (
 )
 
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
+	t.catchUpLateDelivery(w)
+
 	t.mu.Lock()
 	timedOut := t.startupFailure != ""
 	t.mu.Unlock()
@@ -619,7 +634,7 @@ func (t *turn) State() []byte {
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
 		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy, CancelBy: t.cancelBy,
-		ExecuteCalls: maps.Clone(t.executeCalls),
+		ExecuteCalls: maps.Clone(t.executeCalls), TurnID: t.turnID,
 	})
 
 	return raw
@@ -661,9 +676,10 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 		return false, ""
 	}
 
+	caughtUpLate := t.catchUpLateDelivery(w)
 	permChanged := t.pollPermissions(ctx, w)
 	lateChanged := t.pollLateAsks(ctx, w)
-	changed := permChanged || lateChanged
+	changed := caughtUpLate || permChanged || lateChanged
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -802,8 +818,12 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	t.mu.Lock()
 	session := t.session
 	t.clearStartupLocked()
-	// Discard any updates replayed during session/load so prior turns' text or tool calls do not taint this turn.
+	// Discard any updates replayed during session/load so prior turns' text or tool calls do not taint this turn,
+	// and a notice classified from them with it (issue #2047; Orca sends replayed updates to history before its
+	// turn failures see them, acp-timeline-translator.ts:194-197,237).
 	t.text.Reset()
+	t.fault = nil
+	t.replyNotice = ""
 	t.turnWorked = false
 	t.promptID = idPrompt
 	t.promptIdle = false
@@ -1114,7 +1134,13 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 			}
 
 			if fault := agy.ChunkFailure(chunk); fault != nil {
-				if t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed {
+				// The first account fault of a turn stands over a later vendor fault line, but a quota wins over
+				// any other in either order, with its reset (issue #2047; Orca's mergeAcpTurnFailureEvidence keeps
+				// usageLimited and usageLimit once seen in a turn, acp-turn-failure-evidence.ts:61-64, and its agy
+				// dialect never marks a notice signed out, antigravity-dialect.ts:286-291). Between two quota
+				// notices the first stands, as before.
+				if t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed ||
+					(fault.Kind == nodeproto.AgyErrQuota && t.fault.Kind != nodeproto.AgyErrQuota) {
 					t.fault = fault
 				}
 

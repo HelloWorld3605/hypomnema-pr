@@ -829,6 +829,18 @@ func TestAnAgyWorkerClassifiesFaultLinesPerChunk(t *testing.T) {
 			reset:       time.Hour,
 			wantSummary: "Individual quota reached. Resets in 1h.",
 		},
+		// Issue #2047: a quota in the turn wins regardless of order (Orca's mergeAcpTurnFailureEvidence keeps
+		// usageLimited and the reset for the rest of the turn, acp-turn-failure-evidence.ts:61-64).
+		"disconnect auth fault then quota notice keeps the quota and its reset": {
+			chunks: []string{
+				"Agent connection was lost and could not be re-established: Failed to rebuild agent: UNAUTHENTICATED (code 401)",
+				"⚠ Individual quota reached. Resets in 1h.",
+			},
+			class:       "rate_limited",
+			code:        "usage_limit",
+			reset:       time.Hour,
+			wantSummary: "Individual quota reached. Resets in 1h.",
+		},
 		"long warning prose mentioning quota is not a fault": {
 			chunks: []string{"⚠ Note: " + strings.Repeat("quota discussion in prose. ", 100)},
 			class:  "worker_error",
@@ -928,6 +940,69 @@ func TestReviewPlainQuotaProseInAStream(t *testing.T) {
 			assert.Equal(t, "worker_error", f.Class, f.Summary)
 			assert.Empty(t, f.CoolingCode, f.Summary)
 			assert.Nil(t, f.ResetsAt)
+		})
+	}
+}
+
+// Issue #2047: a notice that session/load replays from an earlier turn is history, not this turn's fault (Orca sends
+// replayed updates to history before its turn failures see them, acp-timeline-translator.ts:194-197,237), so a turn
+// that only says ordinary words and ends without finish is the worker's failure; a notice the turn itself sends
+// still classifies after a load.
+func TestAnAgyWorkerIgnoresANoticeReplayedOnLoad(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		replayed, chunks []string
+		class, code      string
+		reset            time.Duration
+	}{
+		"replayed quota notice then ordinary turn": {
+			replayed: []string{"Running tests.", "⚠ Individual quota reached. Resets in 1h."},
+			chunks:   []string{"I looked at the build and stopped."},
+			class:    "worker_error",
+		},
+		"replayed disconnect notice then ordinary turn": {
+			replayed: []string{
+				"Agent connection was lost and could not be re-established: Failed to rebuild agent: UNAUTHENTICATED (code 401)",
+			},
+			chunks: []string{"I looked at the build and stopped."},
+			class:  "worker_error",
+		},
+		"replayed ordinary text then quota notice in the turn": {
+			replayed: []string{"I added the button."},
+			chunks:   []string{"Running tests.", "⚠ Individual quota reached. Resets in 1h."},
+			class:    "rate_limited",
+			code:     "usage_limit",
+			reset:    time.Hour,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			replayed, err := json.Marshal(c.replayed)
+			require.NoError(t, err)
+
+			chunks, err := json.Marshal(c.chunks)
+			require.NoError(t, err)
+
+			g := newAgyRig(t, "chunks", "FAKE_AGY_LOAD_CHUNKS="+string(replayed), "FAKE_AGY_CHUNKS="+string(chunks))
+			r := g.run(g.dispatch("s-7"))
+
+			require.Len(t, r.finished, 1)
+			require.Contains(t, g.said(), "session/load s-7")
+
+			f := r.finished[0]
+			assert.Equal(t, c.class, f.Class, f.Summary)
+			assert.Equal(t, c.code, f.CoolingCode, f.Summary)
+
+			if c.reset == 0 {
+				assert.Nil(t, f.ResetsAt)
+
+				return
+			}
+
+			require.NotNil(t, f.ResetsAt)
+			assert.Equal(t, g.now.Add(c.reset), *f.ResetsAt)
 		})
 	}
 }

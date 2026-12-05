@@ -3,6 +3,7 @@ package acp
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -233,8 +234,45 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 	bridgeDir := bridge.Dir(w.Dir())
 
 	t.mu.Lock()
-	session := t.session
+	session, turnID := t.session, t.turnID
 	reqID := t.nextPromptIDLocked()
+	t.startLatePromptLocked()
+	t.mu.Unlock()
+
+	prompt := lateAskResultPrompt(late.id, late.body, late.isError)
+	w.Logger().InfoContext(ctx, "delivering late ask result in the next session/prompt",
+		slog.String("event", "node.agy_late_ask_delivered"), slog.String("dispatch_id", w.ID()),
+		slog.String("session", session), slog.String("question_id", late.id), slog.Int("seq", late.seq),
+		slog.Bool("is_error", late.isError))
+	// Mark first, send after (issue #2096): the marker names the session and the request id of the prompt that
+	// carries the answer before agy can get it, as omp releases its parked call before it prompts agy
+	// (antigravity-cli/host.ts:331-332) and records the new turn before it sends it (host.ts:588-590), and Hermes
+	// marks reactions seen in the write that takes them (persistence/sqlite/conversation/_store/messages.py:497-528).
+	// A daemon that stops after the send never sends it again, and the one that adopts the worker reads the request
+	// id from the marker even when its checkpoint is older (catchUpLateDelivery). A send that fails takes the marker
+	// back and re-parks the session, so the next Poll tries again.
+	delivery := bridge.Delivery{Turn: turnID, Session: session, Prompt: reqID}
+	if err := bridge.MarkDelivered(bridgeDir, late.seq, delivery); err != nil {
+		t.reparkLateAsk(ctx, w, err)
+
+		return
+	}
+	t.lateAskStep(ctx, "marked")
+
+	err := w.Send(ctx, request(reqID, "session/prompt", map[string]any{
+		"sessionId": session,
+		"prompt":    []any{map[string]any{"type": "text", "text": prompt}},
+	}))
+	if err != nil {
+		t.reparkLateAsk(ctx, w, errors.Join(err, bridge.Undeliver(bridgeDir, late.seq)))
+
+		return
+	}
+	t.lateAskStep(ctx, "sent")
+}
+
+// startLatePromptLocked starts the state of a new session/prompt that carries a late ask result.
+func (t *turn) startLatePromptLocked() {
 	t.promptIdle = false
 	t.executeCalls = nil
 	t.lateAskBy = time.Time{}
@@ -243,29 +281,69 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 	t.fault = nil
 	t.turnWorked = false
 	t.nudges = 0
+}
+
+// reparkLateAsk parks the session again after a late ask result could not be sent, so the next Poll tries again.
+func (t *turn) reparkLateAsk(ctx context.Context, w *runner.Worker, err error) {
+	t.mu.Lock()
+	t.promptIdle = true
+	t.lateAskBy = time.Now().Add(cmp.Or(t.lateAskDeadline, agyLateAskDeadline))
 	t.mu.Unlock()
+	w.Report(ctx, err)
+}
 
-	prompt := lateAskResultPrompt(late.id, late.body, late.isError)
-	w.Logger().InfoContext(ctx, "delivering late ask result in the next session/prompt",
-		slog.String("event", "node.agy_late_ask_delivered"), slog.String("dispatch_id", w.ID()),
-		slog.String("session", session), slog.String("question_id", late.id), slog.Int("seq", late.seq),
-		slog.Bool("is_error", late.isError))
-	// Send first, mark after: a marker never exists for an answer agy did not get. A daemon that stops between the
-	// send and the marker re-sends once after the adopt (at-least-once); the result text is idempotent and says
-	// not to repeat the call. A failed send re-parks the session so the next Poll tries again.
-	err := w.Send(ctx, request(reqID, "session/prompt", map[string]any{
-		"sessionId": session,
-		"prompt":    []any{map[string]any{"type": "text", "text": prompt}},
-	}))
-	if err != nil {
-		t.mu.Lock()
-		t.promptIdle = true
-		t.lateAskBy = time.Now().Add(cmp.Or(t.lateAskDeadline, agyLateAskDeadline))
+// catchUpLateDelivery brings an adopted native agy turn up to the newest late ask result the bridge says it sent
+// (issue #2096): the daemon that sent it may have stopped before its checkpoint kept the prompt's request id, and
+// agy's answer to that prompt would then be skipped. Only a marker this turn wrote counts, on its session: one an
+// earlier turn left in a reused bridge directory never moves it. It runs once, on the adopted turn's first line or
+// poll, before any line of the journal is read, and reports whether the turn changed.
+func (t *turn) catchUpLateDelivery(w *runner.Worker) bool {
+	t.mu.Lock()
+	if !t.adopted || !t.signsIn || t.lateDeliveryRead || w == nil {
 		t.mu.Unlock()
-		w.Report(ctx, err)
 
-		return
+		return false
 	}
 
-	_ = bridge.MarkDelivered(bridgeDir, late.seq)
+	t.lateDeliveryRead = true
+	session, turnID := t.session, t.turnID
+	t.mu.Unlock()
+
+	if session == "" || turnID == "" {
+		return false
+	}
+
+	bridgeDir := bridge.Dir(w.Dir())
+
+	qs, err := bridge.Questions(bridgeDir)
+	if err != nil {
+		return false
+	}
+
+	newest := 0
+
+	for _, q := range qs {
+		if d, ok := bridge.DeliveredIn(bridgeDir, q.Seq); ok && d.Turn == turnID && d.Session == session {
+			newest = max(newest, d.Prompt)
+		}
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if newest <= t.activePromptIDLocked() {
+		return false
+	}
+
+	t.promptID = newest
+	t.startLatePromptLocked()
+
+	return true
+}
+
+// lateAskStep runs the test hook at a step of a late answer's delivery; it does nothing in production.
+func (t *turn) lateAskStep(ctx context.Context, stage string) {
+	if t.rt != nil && t.rt.lateAskStep != nil {
+		t.rt.lateAskStep(ctx, stage)
+	}
 }
