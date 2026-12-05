@@ -14,15 +14,11 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting/awscost"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
@@ -34,44 +30,26 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	gatewayegress "github.com/kl3inIT/hypomnema/internal/controlplane/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/inbox"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
-
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/lookaround"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/telegram"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/whatsapp"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/phone"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/pullrequests"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/secretary"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/selfupdate"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/skillsource"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/skillssh"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/speech"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/takes"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/ffmpeg"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webpush"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/webui"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
-	"github.com/kl3inIT/hypomnema/web"
 )
 
 const (
@@ -360,8 +338,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	publishBuiltinSkills(ctx, svc, logger)
 
 	// The scheduler runs while the server does; if it fails, the server stops.
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	ctx, bg := newLifecycleRunner(ctx, logger)
+	defer bg.Stop()
 
 	mux := http.NewServeMux()
 	platform.RegisterHealth(mux, sqlite.Ready(readDB), logger)
@@ -389,91 +367,23 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	tokens.app = app
 	// GitHub's deliveries, signed with the App's secret, which is their only credential.
 	mux.HandleFunc("POST "+githubapp.EventsPath, app.ServeEvents)
-	go tokens.readIdentities(ctx)
 	sshKey := &gitSSHKey{vault: secrets}
 	// Web Push (issue #1047): what waits on the owner is pushed to his devices, signed with a key kept in the vault.
 	pusher := webpush.New(webpush.Config{
 		Store: svc, Keys: webpush.NewKeys(secrets), PublicURL: cfg.PublicURL, Logger: logger,
 	})
-	// Remote MCP servers (issue #1772): the control plane is their client, and no request of it reaches an address
-	// inside the network (mcpclient.New, safedial).
-	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID,
-		integration.Google(), integration.Lark(), integration.Superset(), integration.AWS(), integration.WhatsApp(),
-		integration.Zalo(), integration.Telegram(), integration.MCP()).
-		WithMCP(mcpclient.New(platform.Version, nil)).WithMCPOAuth(cfg.PublicURL).WithMCPEvents(svc, logger)
-	// The servers' events (issue #1772, decision 20): their deliveries, signed with the secret the control plane gave
-	// each server, which is their only credential, as GitHub's above; and the passes that keep them subscribed.
-	mux.HandleFunc("POST "+integration.MCPEventsPath+"{label}/{binding}", integrations.ServeMCPEvents)
-	go integrations.RunMCPEvents(ctx)
 
-	// The owner's WhatsApp, linked as a device of his (issue #615): its sessions are whatsmeow's, in a database
-	// of their own beside this one, and are opened again as the control plane starts.
-	wa, err := whatsapp.Open(ctx, filepath.Join(filepath.Dir(cfg.Database.Path), "whatsapp.db"), logger)
+	integrations, checkAccess, closeMessaging, err := initMessaging(ctx, cfg, svc, secrets, mux, logger)
 	if err != nil {
 		return err
 	}
-	defer wa.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
+	defer closeMessaging()
 
-	integrations.WithDevices(integration.WhatsAppID, wa)
-
-	// The owner's Zalo (issue #657): zca-js in a bridge run with the machine's Node, its session and chats in
-	// zalo.db. A control plane that cannot run the bridge links no Zalo account, and says why.
-	if zl, err := zalo.Open(ctx, filepath.Join(filepath.Dir(cfg.Database.Path), "zalo.db"), cfg.Node, logger); err != nil {
-		logger.WarnContext(ctx, "Zalo accounts cannot be linked", slog.String("error", err.Error()))
-	} else {
-		defer zl.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
-
-		integrations.WithDevices(integration.ZaloID, zl)
-	}
-
-	// The owner's Telegram (issue #1184): gotd's user client in process, its session and chats in telegram.db; it
-	// links once his api_id and api_hash are in the vault.
-	tgm, err := telegram.Open(ctx, filepath.Join(filepath.Dir(cfg.Database.Path), "telegram.db"), secrets, logger)
-	if err != nil {
-		return err
-	}
-	defer tgm.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
-
-	integrations.WithDevices(integration.TelegramID, tgm.Device())
-
-	if err := integrations.OpenDevices(ctx); err != nil {
-		logger.WarnContext(ctx, "a linked account's session could not be opened", slog.String("error", err.Error()))
-	}
-	defer integrations.CloseDevices()
-	// The sessions of the remote MCP servers agents used (issue #1772).
-	defer integrations.CloseMCP()
-	// What each account can really do is read at its service and said action by action from the proxy's
-	// catalog (issue #567): on connect, on sign-in again, on the owner's check, and after a 403.
-	checkAccess := func(ctx context.Context, id, label string) error {
-		// A git host's Connection is a token the owner typed in: there is nothing to read at the service.
-		if !integrations.Has(id) {
-			return nil
-		}
-
-		held, err := integrations.Holdings(ctx, id, label)
-		if err != nil {
-			return err
-		}
-
-		return svc.SetConnectionAccess(ctx, id, label, serviceproxy.Assess(held, time.Now()))
-	}
-	integrations.WithChecker(checkAccess)
 	machineMgr := machineManager(svc, secrets, awsRoles(integrations), cfg.PublicURL, logger)
-
 	mux.Handle("GET "+nodeapi.PathInstallScript, nodeapi.InstallScript(cfg.PublicURL, cfg.NodeReleaseURL))
 
-	subscriptions := newSubscriptions(cfg, svc, secrets, logger)
-	// The subscription providers' models (VendorModels), made here so that adding an account with a key reads its
-	// list at once (issue #1752); its loop starts below.
-	vendor, servedLimits, servedNames := gatewayVendorModels(subscriptions, svc, logger, "")
-	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
-		gatewaySecrets(secrets)).WithReadDB(readDB).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
-		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions)).
-		WithServedName(servedNames).
-		WithServedFree(gatewayServedFree(subscriptions))
-	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
-	subscriptions.LoadLimitHistory(ctx, gatewayLimitReadings(gateway))
-	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
+	gw := initGateway(ctx, cfg, pool, svc, secrets, logger)
+	bg.Track(gw.limitHistoryDone)
 
 	// The fleet's agent CLIs (issue #919): looked up hourly; nodes follow them only once the owner turns it on.
 	clis := agentclis.New(agentclis.Config{DB: db, Logger: logger})
@@ -485,14 +395,14 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	coordSync := newCoordinatorSyncBridge(cfg, clis, logger)
 	coordSync.SyncAtStartup(ctx)
 
-	clisDone := clis.Start(ctx)
+	bg.Track(clis.Start(ctx))
 
 	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).WithGitHubApp(app.OfferIdentity).
-		WithModelKeys(workerKeys.Key).
-		WithModelSizes(workerKeys.Sizes).WithAgyCredentials(subscriptions.AgyCredentials).
-		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
+		WithModelKeys(gw.workerKeys.Key).
+		WithModelSizes(gw.workerKeys.Sizes).WithAgyCredentials(gw.subscriptions.AgyCredentials).
+		WithAgentKeys(gw.workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
 		WithReleaseURL(cfg.NodeReleaseURL).
-		WithWorkerUsage(workerUsage{gateway: gateway, providerOf: egressProviderOf(svc)}.Record)
+		WithWorkerUsage(workerUsage{gateway: gw.gateway, providerOf: egressProviderOf(svc)}.Record)
 	nodes.Register(mux)
 	svc.WithCheckpointRPC(nodes)
 	svc.WithWorktreeDiffRPC(nodes)
@@ -504,11 +414,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 	defer relayProxy.Close(ctx) //nolint:errcheck // Closing at shutdown.
 	egressResolver := gatewayegress.New(svc, nodes, egressProviderOf(svc), platform.SystemClock{}, cfg.EgressIPURL)
-	subscriptions.WithEgress(egressAccountDialer{resolver: egressResolver})
+	gw.subscriptions.WithEgress(egressAccountDialer{resolver: egressResolver})
 	// Antigravity's turns and quota through agy on the nodes (issue #1867), while its provider's mode is agy.
 	agy := agyNodes{svc: svc, nodes: nodes}
-	subscriptions.WithAgyUsage(agyUsage{agyNodes: agy, subs: subscriptions, providerOf: egressProviderOf(svc),
-		logger: logger})
+	gw.subscriptions.WithAgyUsage(agyUsage{
+		agyNodes: agy, subs: gw.subscriptions, providerOf: egressProviderOf(svc), logger: logger,
+	})
 	// One API for every agent's tools: a worker with its Dispatch's key, the coordinator with its token.
 	agents := agentapi.New(svc, func(ctx context.Context, id, label string) (agentapi.Token, error) {
 		token, err := integrations.Token(ctx, id, label)
@@ -520,200 +431,27 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// A worker's offer names the tools it gets, for the "Tools" block of its rules (issue #723).
 	nodes.WithToolNames(agents.WorkerTools)
 
-	// The browser every agent shares (issue #193). Nothing is installed or started until an agent uses it. Its
-	// directory is made absolute: agent-browser's sockets are named by their full path.
-	browserDir, err := filepath.Abs(cfg.BrowserDir)
-	if err != nil {
-		return fmt.Errorf("the browser's directory: %w", err)
-	}
-
-	// The browser never reaches the control plane's own port, whatever the owner's list allows (issue #202).
-	var ownPorts []uint16
-
-	if _, port, err := net.SplitHostPort(cfg.HTTPAddr); err == nil {
-		if n, err := strconv.ParseUint(port, 10, 16); err == nil && n != 0 {
-			ownPorts = append(ownPorts, uint16(n))
-		}
-	}
-
-	shared := browser.New(browser.Config{
-		Dir: browserDir, NoSandbox: cfg.BrowserNoSandbox, Allow: cfg.BrowserAllow, OwnPorts: ownPorts,
-		Language: cfg.BrowserLanguage, TimeZone: cfg.BrowserTimeZone, Logger: logger,
-	})
-	if !cfg.BrowserOff {
-		agents.WithBrowser(shared)
-	}
-
-	// The owner's Muse accounts, a pool any agent asks (issue #782), in the shared browser's Chrome.
-	musePool := openMuse(ctx, cfg, svc, secrets, shared, logger)
-	if musePool != nil {
-		defer musePool.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
-
-		agents.WithMuse(musePool)
-	}
-
-	// The web's search and pages (issue #354). A page is read only where the shared browser may go: the same
-	// rules, the owner's list of private destinations and the control plane's own port.
-	searchRules := egress.Rules{Allow: cfg.BrowserAllow, OwnPort: func(port uint16) bool {
-		return slices.Contains(ownPorts, port)
-	}}
-	webSearch := websearch.New(websearch.Config{
-		// What the owner set on the Web search page and the keys in the vault, read at each search.
-		Keys: searchKeys(secrets, logger), Settings: gateway.SearchSettings, Usage: gateway,
-		Logger: logger,
-		Rules:  searchRules,
-	})
-	metered := modelgateway.MeteredWeb{Web: webSearch, Gateway: gateway, Logger: logger}
-
-	// Speech-to-text and text-to-speech (issue #694), with the owner's keys in the vault and what the owner set on
-	// the Audio page, read at each call.
-	voice := speech.New(speech.Config{Keys: speechKeys(secrets, logger), Settings: gateway.AudioSettings, Logger: logger})
-	agents.WithRuntimes(dispatchRuntime(svc))
-
-	// The phone a node holds (issue #417), given to every worker as the browser is. A call that finds its
-	// machine stopped starts it as `machines start` does.
-	// The takes agents film of it (issue #817) are kept in the data folder.
-	phoneTakes, err := takes.Open(filepath.Join(filepath.Dir(cfg.Database.Path), "takes"))
+	media, closeMedia, err := initMedia(ctx, cfg, pool, svc, secrets, gw.gateway, nodes, machineMgr, agents, logger)
 	if err != nil {
 		return err
 	}
-
-	// The ffmpeg videos are made with (issue #818, row 9): a pinned build installed beside the database, in the
-	// background so that serving does not wait for it.
-	ffmpegOff := errors.New("ffmpeg is off on this control plane (HYPOMNEMA_FFMPEG=0)")
-	ffmpegTools := func(context.Context) (ffmpeg.Tools, error) { return ffmpeg.Tools{}, ffmpegOff }
-	ffmpegReady := func() (ffmpeg.Tools, error) { return ffmpeg.Tools{}, ffmpegOff }
-
-	if !cfg.FFmpegOff {
-		installer := ffmpeg.New(ffmpeg.Config{Dir: filepath.Join(filepath.Dir(cfg.Database.Path), "ffmpeg"), Logger: logger})
-		installer.Start(ctx)
-		ffmpegTools, ffmpegReady = installer.Ensure, installer.Ready
-	}
-
-	// The videos made of the takes (issue #818, rows 1, 2, 5 and 6): rows beside the others, files in videos/
-	// beside the database, one runner making them one at a time.
-	// New sweeps the music folder once, before anything is served; no request's context is there yet.
-	videoSvc, err := videos.New(videos.Config{ //nolint:contextcheck // As above.
-		DB: db, Dir: filepath.Join(filepath.Dir(cfg.Database.Path), "videos"), Takes: phoneTakes,
-		Speech:   modelgateway.VideoAudio{Speech: voice, Gateway: gateway, BotOf: chatBot(svc), Logger: logger},
-		Settings: gateway.AudioSettings, Tools: ffmpegTools, Ready: ffmpegReady, Logger: logger,
-	})
-	if err != nil {
-		return err
-	}
-
-	sharedPhone := phone.New(phone.Config{
-		Nodes: svc, Link: nodes, Machines: machineMgr, Views: nodeViews(nodes), Logger: logger,
-		Takes: phoneTakes, WorkAlive: workAlive(svc, logger),
-	})
-	agents.WithDevice(sharedPhone)
-	agents.WithVideos(videoSvc, phoneTakes)
-
-	// The takes agents film of their tabs of the shared browser (issue #1189), kept with the phone's and encoded
-	// with the videos' ffmpeg.
-	browserTakes := browsertake.New(browsertake.Config{
-		Browser: browsertake.Engine(shared), Takes: phoneTakes, Tools: ffmpegTools, WorkAlive: workAlive(svc, logger),
-		Logger: logger,
-	})
-	if !cfg.BrowserOff {
-		agents.WithBrowserTakes(browserTakes)
-
-		go browserTakes.Run(ctx)
-	}
-
-	// An agent's commands on a node's machine (issue #543), sudo given the node's password from the vault.
-	// A command on the phone's node starts its machine stopped for idleness, as a phone call does (issue #1083).
-	agents.WithNodeExec(svc, nodes, nodeSudo(secrets)).WithNodeUse(sharedPhone)
-
-	// The owner's hold on the phone ends as the browser's does (issue #417, step 3).
-	go sharedPhone.Run(ctx)
-	nodes.WithPhone(sharedPhone.Held)
-	nodes.WithTakes(phoneTakes, sharedPhone.NodeTakes)
+	defer closeMedia()
 
 	agents.Register(mux)
 
-	// The service proxy: an agent's tool reaches a connected service through it and never holds the token.
-	proxy, err := serviceproxy.New(serviceproxy.Config{
-		Agents: agents, Store: svc, Logger: logger,
-		Token: func(ctx context.Context, id, label string) (string, error) {
-			// A git host's Connection (github.com, issue #685) keeps its token with the git hosts.
-			if !integrations.Has(id) {
-				return tokens.Of(ctx, id, label)
-			}
-
-			token, err := integrations.Token(ctx, id, label)
-
-			return token.AccessToken, err
-		},
-		// A Bot's gh on a repository the owner's GitHub App is installed on goes with the App's token (issue #1262).
-		RepoToken: func(ctx context.Context, id, repo string) (string, bool) {
-			token, ok, err := app.TokenFor(ctx, id, repo)
-
-			return token.Value, err == nil && ok
-		},
-		// A review the App makes through it is its Bot's attempt's work (issue #1232).
-		AppReviews: appReviews{svc: svc, logger: logger},
-		// A request to AWS is signed again with the session of the role it was made for (issue #331).
-		AWS: integrations.RoleCredentials,
-		// A Connection that has its own address (Superset) is sent a relayed request by the service that signs
-		// it in, which adds the token there.
-		Send: func(ctx context.Context, id, label string, r serviceproxy.Sent) (serviceproxy.Answer, error) {
-			answer, err := integrations.Call(ctx, id, label, integration.AccountRequest{
-				Method: r.Method, Path: r.Path, RawQuery: r.RawQuery, ContentType: r.ContentType, Body: r.Body,
-			})
-
-			return serviceproxy.Answer{Status: answer.Status, ContentType: answer.ContentType, Body: answer.Body}, err
-		},
-		Recheck: checkAccess,
-	})
+	proxyInbox, err := initServiceProxyAndInbox(svc, integrations, tokens, app, agents, checkAccess, mux, logger)
 	if err != nil {
 		return err
 	}
 
-	proxy.Register(mux)
-	// Superset's tools of a worker and a Bot's pi (issue #536) are relayed through the same decision as the
-	// client API's Superset routes; the proxy is made after the agent API it asks who an agent is.
-	agents.WithRelay(proxy)
-	agents.WithMessaging(integrations).WithJudge(proxy).WithRemoteMCP(integrations)
-	// The owner's own Lark sign-in, by its label.
-	larkToken := func(ctx context.Context, label string) (string, error) {
-		if !integrations.Has(larkIntegration) {
-			return tokens.Of(ctx, larkIntegration, label)
-		}
-
-		token, err := integrations.Token(ctx, larkIntegration, label)
-
-		return token.AccessToken, err
-	}
-	// The Inbox checks the message the owner sent that a Bot gives as evidence that he answered (issue #1004).
-	svc.Inbox().WithSent(inbox.NewSent(inbox.Config{
-		Messages: integrations.Messages, Members: integrations.Members, LarkToken: larkToken,
-		LarkURL: "https://" + serviceproxy.LarkHost, Client: &http.Client{Timeout: 30 * time.Second},
-	}))
-	// The owner sends a reply from the Inbox through his own accounts (issue #1111), tagging whom it names (#1200).
-	ownerReplies := inbox.NewSender(inbox.Config{
-		Send: integrations.Send, Messages: integrations.Messages, Members: integrations.Members, LarkToken: larkToken,
-		GoogleToken: func(ctx context.Context, label string) (string, error) {
-			token, err := integrations.Token(ctx, integration.GoogleID, label)
-
-			return token.AccessToken, err
-		},
-		LarkURL: "https://" + serviceproxy.LarkHost, GmailURL: "https://gmail.googleapis.com",
-		Client: &http.Client{Timeout: 30 * time.Second}, Log: logger,
-	})
-	// The owner's chats with whether the secretary reads each (issue #1270).
-	secretaryChats := inbox.NewChats(inbox.Config{
-		Chats: integrations.Chats, KeptChat: integrations.KeptChat, ChatReads: svc.Inbox().ChatReads, LarkToken: larkToken,
-		LarkURL: "https://" + serviceproxy.LarkHost, Client: &http.Client{Timeout: 30 * time.Second},
-	})
-	gatewayServer := modelgateway.NewServer(gateway, logger, modelgateway.Config{
+	gatewayServer := modelgateway.NewServer(gw.gateway, logger, modelgateway.Config{
 		ChatFallbacks: svc.ChatFallbacks,
-		Subscriptions: gatewayAccounts{subs: subscriptions}, CodexBaseURL: cfg.CodexBaseURL,
+		Subscriptions: gatewayAccounts{subs: gw.subscriptions}, CodexBaseURL: cfg.CodexBaseURL,
 		ClaudeBaseURL:      cfg.ClaudeBaseURL,
 		AntigravityBaseURL: cfg.AntigravityBaseURL,
 		Qoder:              cfg.Qoder,
-		Web:                webSearch,
-		Speech:             voice,
+		Web:                media.webSearch,
+		Speech:             media.voice,
 		Egress:             egressResolver,
 		EgressRelayProxy:   relayProxy.URL,
 		Agy:                agy,
@@ -721,17 +459,18 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the
 	// gateway is made after the search it serves, before anything is served.
-	webSearch.WithSubscriptions(gatewayServer.SubscriptionSearch())
+	media.webSearch.WithSubscriptions(gatewayServer.SubscriptionSearch())
 
 	// No pi outlives the control plane, so a chat's key left from an earlier run has nobody to use it (issue #204).
-	if err := gateway.RevokeAllChatKeys(ctx); err != nil {
+	if err := gw.gateway.RevokeAllChatKeys(ctx); err != nil {
 		return fmt.Errorf("ending the gateway keys of earlier chats: %w", err)
 	}
 
 	sup := coordinator.New(svc, coordinator.Config{
 		Mask:    mask,
-		Command: cfg.CoordinatorCommand, Keys: chatKeys{gateway: gateway, chats: svc, coordinator: cfg.CoordinatorToken},
-		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken}, Logger: logger,
+		Command: cfg.CoordinatorCommand,
+		Keys:    chatKeys{gateway: gw.gateway, chats: svc, coordinator: cfg.CoordinatorToken},
+		Tokens:  botTokens{svc: svc, coordinator: cfg.CoordinatorToken}, Logger: logger,
 		Updating:   func() bool { return selfupdate.Updating(filepath.Dir(cfg.Database.Path)) },
 		Background: cfg.BackgroundCommand,
 	})
@@ -740,57 +479,30 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// Every worker's and every Bot's pi's web tools, generate_image and speech tools (issues #354, #492, #723), each
 	// call recorded on its Dispatch's key or on the key of the chat's running pi; before anything is served.
 	agentsWeb := agentWeb{
-		worker: modelgateway.WorkerWeb{MeteredWeb: metered}, bot: modelgateway.BotWeb{MeteredWeb: metered, Chats: sup},
+		worker: modelgateway.WorkerWeb{MeteredWeb: media.metered},
+		bot:    modelgateway.BotWeb{MeteredWeb: media.metered, Chats: sup},
 	}
-	// Social listening (issues #1287, #1290): the web and Reddit, keyless, its web searches on the caller's key; the
-	// owner's switches and each source's readings kept in the database. The owner is told when a source breaks once
-	// the Channels below exist.
+	// Social listening (issues #1287, #1290): the owner is told when a source breaks once the Channels below exist.
 	var tellListening func(ctx context.Context, b listening.Broken)
 
-	// Facebook, Instagram and Threads through the Muse pool (issue #1292), then X, LinkedIn and TikTok as the owner's
-	// signed-in accounts (issues #1291 and #1294), and Zhihu, Weibo, Douyin and Xiaohongshu the same way (issue #1362),
-	// their cookies in the vault, LinkedIn, TikTok and the Chinese sites read in the shared browser. YouTube and
-	// TikTok's fallback run the control plane's own pinned yt-dlp and Deno, installed beside the database in the
-	// background as ffmpeg is, never one a server happens to have on its PATH (issue #1374).
-	ytDlp := listeningYtDlp(ctx, cfg, logger)
-	listenPlatforms := listening.Sources(listening.Endpoints{Pages: websearch.PageClient(searchRules), YtDlp: ytDlp},
-		http.DefaultClient)
-	listenPlatforms = append(listenPlatforms, listening.MuseSources(listeningMuse(musePool), http.DefaultClient)...)
-	listenPlatforms = append(listenPlatforms, listening.SignedSources(listening.Endpoints{YtDlp: ytDlp},
-		http.DefaultClient)...)
-	listenPlatforms = append(listenPlatforms, listening.SignedChineseSources(listening.Endpoints{}, http.DefaultClient)...)
-	listenBrowser, listenSecrets := listeningAccounts(cfg, secrets, shared)
-
-	listen := listening.New(listening.Config{
-		Platforms: listenPlatforms,
-		Logger:    logger, DB: db, ReviewModel: cfg.ListeningReviewModel, ReadModel: cfg.ListeningReadModel,
-		Browser: listenBrowser, Secrets: listenSecrets, SecretName: listeningSecretName,
-		Tell: func(ctx context.Context, b listening.Broken) {
-			if tellListening != nil {
-				tellListening(ctx, b)
-			}
-		},
-	})
+	listen := initListening(ctx, cfg, pool, secrets, media, &tellListening, logger)
 
 	agents.WithWeb(agentsWeb).
-		// Social listening (issues #1287, #1289): keyless sources, its web searches, page reads and model calls
-		// (issue #1306) on the caller's key, the pages a search names read through the web fetch's address check; Facebook, Instagram and Threads through
-		// the Muse pool (issue #1292).
 		WithListening(agentListening{
 			svc: listen,
 			web: agentsWeb,
 			models: agentModels{
-				worker: modelgateway.WorkerModels{Server: gatewayServer, Gateway: gateway, Logger: logger},
-				bot:    modelgateway.BotModels{Server: gatewayServer, Gateway: gateway, Chats: sup},
+				worker: modelgateway.WorkerModels{Server: gatewayServer, Gateway: gw.gateway, Logger: logger},
+				bot:    modelgateway.BotModels{Server: gatewayServer, Gateway: gw.gateway, Chats: sup},
 			},
 		}).
 		WithImages(agentImages{
-			worker: modelgateway.WorkerImages{Server: gatewayServer, Gateway: gateway, Logger: logger},
-			bot:    modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
+			worker: modelgateway.WorkerImages{Server: gatewayServer, Gateway: gw.gateway, Logger: logger},
+			bot:    modelgateway.BotImages{Server: gatewayServer, Gateway: gw.gateway, Chats: sup, Logger: logger},
 		}).
 		WithAudio(agentAudio{
-			worker: modelgateway.WorkerAudio{Speech: voice, Gateway: gateway, Logger: logger},
-			bot:    modelgateway.BotAudio{Speech: voice, Gateway: gateway, Chats: sup, Logger: logger},
+			worker: modelgateway.WorkerAudio{Speech: media.voice, Gateway: gw.gateway, Logger: logger},
+			bot:    modelgateway.BotAudio{Speech: media.voice, Gateway: gw.gateway, Chats: sup, Logger: logger},
 		})
 
 	// The Channels (issues #136, #169 and #404): one runtime for every kind, each kind's Channel found in the
@@ -802,11 +514,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	// A Bot's folder is read for the Files panel and for the files a Bot sends into its chat (issue #312).
 	bots := newBotFiles(cfg.BotFilesCommand)
-
 	channelData := channelStore{Service: svc, Store: svc.Channels()}
 
 	runtime := channels.New(channelData, sup, registry, secrets, logger).WithWebURL(cfg.PublicURL).
-		WithHearer(modelgateway.ChannelVoice{Speech: voice, Gateway: gateway, BotOf: chatBot(svc), Logger: logger})
+		WithHearer(modelgateway.ChannelVoice{
+			Speech: media.voice, Gateway: gw.gateway, BotOf: chatBot(svc), Logger: logger,
+		})
 	if bots != nil {
 		runtime.WithFiles(bots)
 	}
@@ -820,135 +533,13 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
 	tellListening = tellListeningBroken(svc, runtime, logger)
 
-	// The alerting layer (issue #1757): the sources switched on in its store are read on their intervals, and what
-	// fires, escalates and resolves is told to the owner as a card through the main Bot's Lark Channels. The AWS cost
-	// source reads Cost Explorer once a day through the AWS Connection the owner names for it; off, or without a
-	// Connection, it reads and pays nothing. A new or escalated finding of a source the owner named a Bot for also
-	// wakes that Bot in its main chat to explain it, at most once an hour a source (alerting.WakeEvery). The owner
-	// switches a source on, names its Connection and Bot, and lists its findings through the client API
-	// (`hypomnema alerting`); the Connection and the Bot are checked against the database (alertingDirectory).
-	alertSources := alerting.NewRegistry()
-	if err := awscost.Register(alertSources, awscost.New(awscost.Config{
-		Store: svc.Alerting(), Accounts: awsCostAccounts{svc: svc, roles: awsRoles(integrations)},
-	})); err != nil {
-		return fmt.Errorf("registering the alerting sources: %w", err)
+	alerts, err := initAlerting(svc, integrations, runtime, logger)
+	if err != nil {
+		return err
 	}
 
-	alerts := alerting.New(alerting.Config{
-		Store: svc.Alerting(), Registry: alertSources, Bots: svc, Directory: alertingDirectory{svc: svc},
-		Logger:       logger,
-		Destinations: []alerting.Destination{alerting.NewOwnerCard(runtime, orchestration.DefaultBotID, nil)},
-	})
-
-	// Built-in Go pre-run check for the secretary's Inbox triage Routine (issue #1814).
-	triageCheck := inbox.NewTriageCheck(inbox.TriageCheckConfig{
-		Sources: func(ctx context.Context, botID string) ([]inbox.TriageSource, error) {
-			bot, err := svc.GetBot(ctx, botID)
-			if err != nil {
-				return nil, err
-			}
-
-			var out []inbox.TriageSource
-			for _, name := range []string{"zalo", "whatsapp", "telegram", "lark", "google"} {
-				conns, err := svc.ConnectionsOf(ctx, name)
-				if err != nil {
-					return nil, err
-				}
-
-				for _, c := range conns {
-					if !bot.MayUse(c) {
-						continue
-					}
-
-					switch c.Integration {
-					case "zalo", "whatsapp", "telegram":
-						out = append(out, inbox.TriageSource{Kind: "messaging", Service: c.Integration, Label: c.Label})
-					case "lark":
-						if c.User() {
-							out = append(out, inbox.TriageSource{
-								Kind: "lark", Account: orchestration.Use(c.Integration, c.Label), Label: c.Label,
-							})
-						}
-					case "google":
-						out = append(out, inbox.TriageSource{
-							Kind: "gmail", Account: orchestration.Use(c.Integration, c.Label), Label: c.Label,
-						})
-					}
-				}
-			}
-
-			out = append(out, inbox.TriageSource{Kind: "meetings"})
-
-			return out, nil
-		},
-		Settings: svc.Inbox().TriageSettings, State: svc.Inbox().TriageState, SaveState: svc.Inbox().SaveTriageState,
-		ChatReads: svc.Inbox().ChatReads, Messages: integrations.Messages, Chats: integrations.Chats,
-		LarkToken: larkToken,
-		GoogleToken: func(ctx context.Context, label string) (string, error) {
-			token, err := integrations.Token(ctx, integration.GoogleID, label)
-
-			return token.AccessToken, err
-		},
-		Meetings: func(ctx context.Context, since time.Time, limit int) ([]meetingstore.Meeting, error) {
-			all, err := svc.Meetings().List(ctx, "", 500)
-			if err != nil {
-				return nil, err
-			}
-
-			out := make([]meetingstore.Meeting, 0, min(len(all), limit))
-			for _, m := range all {
-				if len(out) >= limit {
-					break
-				}
-
-				changed := m.UpdatedAt
-				if m.Notes.WrittenAt != nil && m.Notes.WrittenAt.After(changed) {
-					changed = *m.Notes.WrittenAt
-				}
-
-				if !since.IsZero() && changed.Before(since) {
-					continue
-				}
-
-				out = append(out, m)
-			}
-
-			return out, nil
-		},
-		LarkURL: "https://" + serviceproxy.LarkHost, GmailURL: "https://gmail.googleapis.com",
-		Decide: func(ctx context.Context, body []byte) ([]byte, error) {
-			ans, err := gatewayServer.Decide(ctx, body)
-			if err != nil {
-				return nil, err
-			}
-
-			if ans.Status >= http.StatusBadRequest {
-				return nil, fmt.Errorf("decision gateway HTTP %d", ans.Status)
-			}
-
-			return ans.Body, nil
-		},
-		Client: &http.Client{Timeout: 30 * time.Second},
-	})
-
-	// Ship and reconcile the embedded secretary Routines (triage and brief) before the Routine runner ticks
-	// (issue #1814). Errors are logged without blocking startup, matching publishBuiltinSkills.
-	if _, err := secretary.Sync(ctx, svc, bots, logger); err != nil {
-		logger.ErrorContext(ctx, "syncing builtin secretary routines failed",
-			slog.String("event", "controlplane.secretary_sync_failed"), slog.String("error", err.Error()))
-	}
-
-	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
-	// A script Routine's output goes to the WhatsApp chat the owner set for it, judged by the service proxy as
-	// whatsapp_send is (issue #1890).
-	routineRunner := routines.New(svc, svc.Routines(), routines.Config{
-		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
-		Tokens:  botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
-		Deliver: routines.Messaging{Judge: proxy, Send: integrations.Send, Bots: svc},
-		PreChecks: map[string]routines.PreCheck{
-			routinestore.BuiltinCheckInboxTriage: triageCheck,
-		},
-	})
+	routineRunner := initRoutines(ctx, cfg, svc, integrations, gatewayServer, proxyInbox.proxy,
+		sup, runtime, bots, proxyInbox.larkToken, logger)
 	// A Bot's pi runs its own Routines with its routines tool, through the same runner (issue #536).
 	agents.WithRoutines(routineRunner)
 
@@ -962,7 +553,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	prFollower := tokens.pullRequests(cfg.PublicURL, logger)
 	looks := lookaround.New(svc, lookaround.Config{
-		Models: gatewayServer, Keys: gateway, Read: prFollower.ReadPullRequest, Owner: runtime, Zone: lookZone,
+		Models: gatewayServer, Keys: gw.gateway, Read: prFollower.ReadPullRequest, Owner: runtime, Zone: lookZone,
 		Logger: logger,
 	})
 	agents.WithGitSSHKey(sshKey.Pair)
@@ -971,7 +562,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// The meetings (issue #721): a recording heard by the gateway's speech service and written up by the owner's
 	// notes model, in the background, both counted on the meetings' gateway key.
 	meetingWork, err := meetings.New(meetings.Config{
-		Dir: cfg.MeetingsDir, Store: svc.Meetings(), Speech: voice, Models: gatewayServer, Usage: gateway,
+		Dir: cfg.MeetingsDir, Store: svc.Meetings(), Speech: media.voice, Models: gatewayServer, Usage: gw.gateway,
 		Wake: svc.Subscribe, Logger: logger,
 	})
 	if err != nil {
@@ -986,57 +577,15 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		agents.WithBotFiles(bots)
 	}
 
-	api := clientapi.New(svc, logger, ctx.Done()).WithCoordinator(sup).WithRunCoordinator(cfg.CoordinatorToken).
-		WithAccounts(subscriptions).WithGatewayModels(gateway).WithGatewayKeys(gateway).WithGatewayUsage(gateway).
-		WithGatewayBreakers(gatewayServer).
-		WithCompatibleProviders(gateway).
-		WithHostTokens(tokens).WithGitSSHKey(sshKey).WithGitHubApp(clientGitHubApp{app}, cfg.PublicURL).
-		WithMachines(machineMgr).WithTerminals(nodeTerminals(nodes)).WithDevices(nodes).
-		WithWorkspaces(nodes.Files, bots).WithChatFiles(newChatFiles(cfg.ChatRmCommand)).
-		WithSecrets(ownerSecrets{vault: secrets, referrers: referrers}).
-		WithIntegrations(integrations).WithMessaging(integrations).WithInboxSender(ownerReplies).WithMCPApps(agents).
-		WithInboxChats(secretaryChats).
-		WithApprovals(proxy).WithRelay(proxy).WithLarkChannels(larkSettings).
-		WithSkillSources(skillsource.NewGitHub(&http.Client{Timeout: 2 * time.Minute})).
-		WithSkillDirectory(skillssh.New(&http.Client{Timeout: 30 * time.Second})).
-		WithBuiltinSkills(builtinSkills).
-		WithRoutines(routineRunner).
-		WithLookAround(looks).
-		WithMeetings(meetingWork).
-		WithWeb(modelgateway.BotWeb{MeteredWeb: metered, Chats: sup}).
-		WithWebSearch(webSearchSettings{web: webSearch, gateway: gateway}).
-		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).
-		WithCoordinatorSync(coordSync).WithAlerting(alerts).
-		WithImages(modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
-			imageSettings{Service: gateway, server: gatewayServer}).
-		WithDecisions(decisionSettings{Service: gateway, server: gatewayServer}).WithGatewayEgress(egressResolver).
-		WithAudio(modelgateway.BotAudio{Speech: voice, Gateway: gateway, Chats: sup, Logger: logger},
-			audioSettings{Service: gateway, speech: voice}).
-		WithBotTools(agents.BotTools).WithToolUnavailability(agents.ToolUnavailability)
-	if cfg.VaultKeys != nil {
-		api.WithTokenAccounts(accountTokens{
-			svc: svc, vault: secrets, keys: keyReader{subs: subscriptions, models: vendor}, logger: logger,
-		})
-		api.WithPusher(pusher)
-	}
-	if !cfg.BrowserOff {
-		api.WithBrowser(ownersBrowser{shared})
-	}
-
-	api.WithPhone(ownersPhone{sharedPhone})
-	api.WithTakes(ownerTakes{Store: phoneTakes, phone: sharedPhone, browser: browserTakes, videos: videoSvc})
-	api.WithVideos(videoSvc)
-
-	if musePool != nil {
-		api.WithMuse(musePool)
-	}
-
-	if err := api.Register(mux); err != nil {
+	if err := registerClientAPI(ctx, mux, clientAPIDeps{
+		cfg: cfg, svc: svc, secrets: secrets, referrers: referrers, sup: sup, gw: gw, gatewayServer: gatewayServer,
+		tokens: tokens, sshKey: sshKey, app: app, machineMgr: machineMgr, nodes: nodes, bots: bots,
+		integrations: integrations, proxyInbox: proxyInbox, agents: agents, larkSettings: larkSettings,
+		routineRunner: routineRunner, looks: looks, meetingWork: meetingWork, media: media, listen: listen,
+		clis: clis, coordSync: coordSync, alerts: alerts, egressResolver: egressResolver, pusher: pusher,
+		logger: logger,
+	}); err != nil {
 		return err
-	}
-
-	if assets := web.Dist(); webui.Available(assets) {
-		mux.Handle("/", webui.Handler(assets))
 	}
 
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HTTPAddr)
@@ -1044,250 +593,18 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		return fmt.Errorf("listening on %s: %w", cfg.HTTPAddr, err)
 	}
 
-	// The profiler, when one is asked for, has its own listener and never the server's (issue #586). Like
-	// Coder's, a profiler that cannot listen is logged and the control plane serves without it.
-	pprofDone := make(chan struct{})
-
-	go func() {
-		defer close(pprofDone)
-
-		if cfg.PprofAddr == "" {
-			return
-		}
-
-		pln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.PprofAddr)
-		if err != nil {
-			logger.ErrorContext(ctx, "profiler cannot listen", slog.String("event", "controlplane.pprof.failed"),
-				slog.String("addr", cfg.PprofAddr), slog.String("error", err.Error()))
-
-			return
-		}
-
-		serveProfiler(ctx, pln, logger)
-	}()
-
-	loopDone := make(chan struct{})
-
-	go func() {
-		defer close(loopDone)
-
-		if err := svc.Loop(ctx); err != nil {
-			logger.ErrorContext(ctx, "scheduler stopped",
-				slog.String("event", "controlplane.loop_failed"), slog.String("error", err.Error()))
-			cancel(fmt.Errorf("scheduler: %w", err))
-		}
-	}()
-
-	videosDone := make(chan struct{})
-
-	go func() {
-		defer close(videosDone)
-
-		videoSvc.Run(ctx)
-	}()
-
-	machinesDone := make(chan struct{})
-
-	go func() {
-		defer close(machinesDone)
-
-		machineMgr.Loop(ctx)
-	}()
-
-	// A Dispatch's gateway key stops working when the Dispatch settles.
-	keysDone := make(chan struct{})
-
-	go func() {
-		defer close(keysDone)
-
-		workerKeys.Loop(ctx)
-	}()
-
-	// Tokens of the accounts logged in here are replaced before they end.
-	refreshDone := make(chan struct{})
-
-	go func() {
-		defer close(refreshDone)
-
-		subscriptions.Loop(ctx)
-	}()
-
-	// The subscription providers are given the models their vendors serve (issue #623), and again as soon as an
-	// account's first list of models is read (issue #814); OpenCode Free its free models, with no account (issue
-	// #1706).
-	vendorModelsDone := make(chan struct{})
-
-	subscriptions.OnFirstList(func(string) { vendor.Update(ctx) })
-
-	go func() {
-		defer close(vendorModelsDone)
-
-		vendor.Loop(ctx)
-	}()
-
-	// Old requests, unused revoked keys and old limit readings are deleted once a day.
-	purgeDone := make(chan struct{})
-
-	go func() {
-		defer close(purgeDone)
-
-		gateway.PurgeLoop(ctx, logger)
-	}()
-
-	// The openings of share links are written together once a minute, and a last time once the server has stopped
-	// and answered its last request (issue #996).
-	shareViewsCtx, stopShareViews := context.WithCancel(context.WithoutCancel(ctx))
+	stopShareViews := startBackgroundLoops(ctx, bg, backgroundLoopDeps{
+		cfg: cfg, svc: svc, tokens: tokens, integrations: integrations, gw: gw, machineMgr: machineMgr,
+		prFollower: prFollower, sup: sup, listen: listen, alerts: alerts, routineRunner: routineRunner,
+		looks: looks, runtime: runtime, meetingWork: meetingWork, media: media, pusher: pusher, app: app,
+		agents: agents, coordSync: coordSync, logger: logger,
+	})
 	defer stopShareViews()
-
-	shareViewsDone := make(chan struct{})
-
-	go func() {
-		defer close(shareViewsDone)
-
-		writeShareViews(shareViewsCtx, svc, logger, shareViewsWriteEvery)
-	}()
-
-	// The pull requests that succeeded Tasks left with auto-merge on are followed until they merge (issue #1053).
-	pullRequestsDone := make(chan struct{})
-
-	go func() {
-		defer close(pullRequestsDone)
-
-		prFollower.Follow(ctx, orchestration.LookUpEvery, pullrequests.FollowEvery)
-	}()
-
-	supDone := make(chan struct{})
-
-	go func() {
-		defer close(supDone)
-
-		_ = sup.Run(ctx)
-	}()
-
-	// A social listening source not read for a day is tested, every hour (issue #1290).
-	listeningDone := make(chan struct{})
-
-	go func() {
-		defer close(listeningDone)
-
-		listen.Run(ctx, listeningSettings{svc: listen, web: webSearch}.search)
-	}()
-
-	alertingDone := make(chan struct{})
-
-	go func() {
-		defer close(alertingDone)
-
-		alerts.Run(ctx)
-	}()
-
-	routinesDone := make(chan struct{})
-
-	go func() {
-		defer close(routinesDone)
-
-		_ = routineRunner.Run(ctx)
-	}()
-
-	looksDone := make(chan struct{})
-
-	go func() {
-		defer close(looksDone)
-
-		_ = looks.Run(ctx)
-	}()
-
-	channelsDone := make(chan struct{})
-
-	go func() {
-		defer close(channelsDone)
-
-		_ = runtime.Run(ctx)
-	}()
-
-	// The meetings' recordings are heard and their notes written; a step the last stop interrupted is taken up again.
-	meetingsDone := make(chan struct{})
-
-	go func() {
-		defer close(meetingsDone)
-
-		meetingWork.Run(ctx)
-	}()
-
-	// Idle tabs and the idle Chrome are closed while the server runs, and Chrome when it stops.
-	browserDone := make(chan struct{})
-
-	go func() {
-		defer close(browserDone)
-
-		shared.Run(ctx)
-	}()
-
-	// What waits on the owner is pushed to his devices once its transaction commits (issue #1047).
-	pushDone := make(chan struct{})
-
-	go func() {
-		defer close(pushDone)
-
-		pusher.Run(ctx)
-	}()
-
-	// The GitHub App's calls are answered on GitHub once their Inbox item closes (issue #1232).
-	callsDone := make(chan struct{})
-
-	go func() {
-		defer close(callsDone)
-
-		app.Run(ctx)
-	}()
-
-	// `hypomnema update` waits for Bots' turns, tool calls and video renders (issues #716, #1060, #1328).
-	// If the socket cannot listen, log the error and serve without it.
-	controlDone := make(chan struct{})
-
-	go func() {
-		defer close(controlDone)
-
-		path := controlSocket(cfg.Database.Path)
-		controlListener, err := listenControl(ctx, path)
-		if err != nil {
-			logger.ErrorContext(ctx, "control socket cannot listen", slog.String("event", "controlplane.control.failed"),
-				slog.String("path", path), slog.String("error", err.Error()))
-
-			return
-		}
-
-		serveControl(ctx, controlListener, sup.WorkingChats, agents.ToolCalls, videoSvc.Renders,
-			sup.BeginUpdate, coordSync, logger)
-	}()
 
 	serveErr := platform.Serve(ctx, ln, mux, logger)
 
 	stopShareViews()
-	cancel(nil)
-	<-controlDone
-	<-pushDone
-	<-callsDone
-	<-pprofDone
-	<-browserDone
-	<-meetingsDone
-	<-alertingDone
-	<-routinesDone
-	<-looksDone
-	<-listeningDone
-	<-channelsDone
-	<-loopDone
-	<-machinesDone
-	<-videosDone
-	<-refreshDone
-	<-vendorModelsDone
-	<-keysDone
-	<-purgeDone
-	<-limitHistoryDone
-	<-clisDone
-	<-supDone
-	<-shareViewsDone
-	<-pullRequestsDone
+	bg.Stop()
 
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return errors.Join(serveErr, cause)
