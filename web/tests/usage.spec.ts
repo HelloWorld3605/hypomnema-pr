@@ -455,7 +455,12 @@ const kinds = [
   }),
 ]
 
-async function fakeServer(page: Page, empty = false, workers = true) {
+async function fakeServer(
+  page: Page,
+  empty = false,
+  workers = true,
+  tasksMode: "default" | "paginated" | "error" = "default",
+) {
   const asked: string[] = []
 
   await page.route("**/api/v1/**", async (route) => {
@@ -489,7 +494,18 @@ async function fakeServer(page: Page, empty = false, workers = true) {
       case "GET /gateway/usage/tasks": {
         const model = url.searchParams.get("model") ?? ""
         const accountId = url.searchParams.get("account_id") ?? ""
-        asked.push(`tasks ${model || "all"} ${accountId || "all"}`)
+        const offset = Number(url.searchParams.get("offset") ?? 0)
+        asked.push(`tasks ${model || "all"} ${accountId || "all"} ${offset}`)
+        if (tasksMode === "error") {
+          return route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({
+              code: "unavailable",
+              message: "usage store temporarily unavailable",
+            }),
+          })
+        }
         const all = [
           {
             id: "dispatch:dsp_demo_1",
@@ -582,10 +598,47 @@ async function fakeServer(page: Page, empty = false, workers = true) {
             running: false,
           },
         ]
+        if (tasksMode === "paginated" && offset > 0) {
+          return json({
+            data: [
+              {
+                id: "dispatch:dsp_demo_older",
+                kind: "dispatch",
+                task_id: "tsk_demo_older",
+                task_title: "Backfill invoice tax rounding",
+                repository: "acme/billing",
+                runtime: "claude",
+                model: "claude-opus-5-5",
+                model_count: 1,
+                provider: "claude-subscription",
+                account_id: "acc_demo_1",
+                account_label: "work@example.com",
+                account_runtime: "claude",
+                account_count: 1,
+                started_at: iso(now - 5 * hour),
+                last_active_at: iso(now - 4 * hour),
+                duration_ms: hour,
+                requests: 14,
+                gateway_requests: 14,
+                worker_turns: 0,
+                failed: 0,
+                prompt_tokens: 410_000,
+                cached_tokens: 290_000,
+                cache_write_tokens: 21_000,
+                completion_tokens: 15_200,
+                reasoning_tokens: 4_100,
+                cost_micros: 610_000,
+                unpriced: 0,
+                running: false,
+              },
+            ],
+            has_more: false,
+          })
+        }
         const data = all.filter(
           (row) => (!model || row.model === model) && (!accountId || row.account_id === accountId),
         )
-        return json({ data, has_more: false })
+        return json({ data, has_more: tasksMode === "paginated" && offset === 0 })
       }
       case "GET /gateway/usage/requests": {
         const failed =
@@ -940,6 +993,7 @@ test("the owner compares Tasks and chats in the By Task view", async ({ page, is
     await expect(cards).toContainText("2 turns")
     await expect(cards).toContainText("Ops Assistant")
     await expect(cards).toContainText("Release readiness checklist")
+    await expect(cards.locator("article").first().locator("time")).toHaveCount(2)
     await expect(cards).not.toContainText("dsp_demo_1")
     await expect(cards).not.toContainText("tsk_demo_1")
     await expect(cards).not.toContainText("cht_demo_1")
@@ -957,9 +1011,72 @@ test("the owner compares Tasks and chats in the By Task view", async ({ page, is
     await table.scrollIntoViewIfNeeded()
   }
 
-  expect(asked).toContain("tasks all all")
+  expect(asked).toContain("tasks all all 0")
   expect(await fits(page)).toBe(true)
   await shot(page, "usage-by-task")
+
+  // Filtered state: narrow to claude-opus-5-5.
+  const modelFilter = page.getByRole("combobox", { name: "Filter tasks by model" })
+  await modelFilter.scrollIntoViewIfNeeded()
+  await modelFilter.click()
+  await page.getByRole("option", { name: "Claude Opus 5.5" }).click()
+  await expect(page.getByRole("button", { name: "Clear filters (1)" })).toBeVisible()
+  const region = isMobile
+    ? page.getByLabel("Usage by Task cards")
+    : page.getByRole("table", { name: "Usage by Task" })
+  await expect(region).toContainText("Add exponential backoff to charge retries")
+  await expect(region).not.toContainText("Release readiness checklist")
+  expect(asked).toContain("tasks claude-opus-5-5 all 0")
+  await modelFilter.scrollIntoViewIfNeeded()
+  await shot(page, "usage-by-task-filtered")
+
+  // Empty state: narrow to a model with no Task or chat rows.
+  await modelFilter.click()
+  await page.getByRole("option", { name: /GPT.*6\.1/i }).click()
+  await expect(region).toContainText("No Task or chat matches the current filters.")
+  await modelFilter.scrollIntoViewIfNeeded()
+  await shot(page, "usage-by-task-empty")
+})
+
+test("the owner pages through older By Task rows", async ({ page, isMobile }) => {
+  const asked = await fakeServer(page, false, true, "paginated")
+  await page.goto("/settings/usage")
+
+  const tab = page.getByRole("tab", { name: "By Task" })
+  await tab.scrollIntoViewIfNeeded()
+  await tab.click()
+
+  const older = page.getByRole("button", { name: "Older" })
+  const newer = page.getByRole("button", { name: "Newer" })
+  await expect(older).toBeEnabled()
+  await expect(newer).toBeDisabled()
+  await older.click()
+
+  const region = isMobile
+    ? page.getByLabel("Usage by Task cards")
+    : page.getByRole("table", { name: "Usage by Task" })
+  await expect(region).toContainText("Backfill invoice tax rounding")
+  await expect(newer).toBeEnabled()
+  await expect(older).toBeDisabled()
+  expect(asked).toContain("tasks all all 50")
+  expect(await fits(page)).toBe(true)
+  await newer.scrollIntoViewIfNeeded()
+  await shot(page, "usage-by-task-paginated")
+})
+
+test("the owner sees an error when By Task fails to load", async ({ page }) => {
+  await fakeServer(page, false, true, "error")
+  await page.goto("/settings/usage")
+
+  const tab = page.getByRole("tab", { name: "By Task" })
+  await tab.scrollIntoViewIfNeeded()
+  await tab.click()
+
+  const alert = page.getByText("usage store temporarily unavailable")
+  await expect(alert).toBeVisible({ timeout: 15_000 })
+  expect(await fits(page)).toBe(true)
+  await tab.scrollIntoViewIfNeeded()
+  await shot(page, "usage-by-task-error")
 })
 
 // With nothing served, the page says what will show.
