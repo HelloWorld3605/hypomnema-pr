@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
+	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/workertools"
 )
 
@@ -24,6 +26,10 @@ const (
 	// agyAskCancelMargin is omp's CANCEL_TIMEOUT_MS (host.ts:58,209-213): agyAskHold + agyAskCancelMargin must
 	// finish before agyMCPCallTimeout.
 	agyAskCancelMargin = 5 * time.Second
+	// agyLateAskDeadline bounds how long a native agy session stays parked after end_turn waiting for the owner's
+	// answer to a detached ask (issue #2058). The control plane skips its stall check and reaper while an owner
+	// question is open, so the node ends the wait itself; 4 h is the control plane's own run ceiling.
+	agyLateAskDeadline = 4 * time.Hour
 )
 
 type lateAsk struct {
@@ -132,6 +138,9 @@ func (t *turn) parkOrDeliverLateAsk(ctx context.Context, w *runner.Worker) bool 
 	t.mu.Lock()
 	session := t.session
 	t.promptIdle = true
+	if t.lateAskBy.IsZero() {
+		t.lateAskBy = time.Now().Add(cmp.Or(t.lateAskDeadline, agyLateAskDeadline))
+	}
 	t.text.Reset()
 	t.replyNotice = ""
 	t.turnWorked = false
@@ -188,17 +197,45 @@ func (t *turn) pollLateAsks(ctx context.Context, w *runner.Worker) bool {
 		}
 	}
 
-	return false
+	return t.expireLateAsk(ctx, w)
+}
+
+// expireLateAsk ends a parked session whose wait for the owner's answer passed agyLateAskDeadline: the turn ends as
+// a failure saying the question was never answered, and its still-open questions are withdrawn, as for any Dispatch
+// that ends with a question open (turnEnded; omp has no owner to wait for, so this is the node's own bound). A
+// late answer then finds the question withdrawn and the turn failed, so it never resurrects it (issue #2058).
+func (t *turn) expireLateAsk(ctx context.Context, w *runner.Worker) bool {
+	t.mu.Lock()
+	if t.lateAskBy.IsZero() || time.Now().Before(t.lateAskBy) {
+		t.mu.Unlock()
+
+		return false
+	}
+
+	t.failure = fmt.Sprintf("agy ask was never answered: the question stayed open for %s",
+		cmp.Or(t.lateAskDeadline, agyLateAskDeadline))
+	t.done = true
+	t.promptIdle = false
+	t.lateAskBy = time.Time{}
+	t.failSteerWaitersLocked("acp turn ended")
+	t.mu.Unlock()
+
+	bridge.WithdrawOpen(bridge.Dir(w.Dir()))
+	w.Logger().WarnContext(ctx, "agy session waited too long for a late ask answer",
+		slog.String("event", "node.agy_late_ask_expired"), slog.String("dispatch_id", w.ID()))
+	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
+
+	return true
 }
 
 func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lateAsk) {
 	bridgeDir := bridge.Dir(w.Dir())
-	_ = bridge.MarkDelivered(bridgeDir, late.seq)
 
 	t.mu.Lock()
 	session := t.session
 	reqID := t.nextPromptIDLocked()
 	t.promptIdle = false
+	t.lateAskBy = time.Time{}
 	t.text.Reset()
 	t.replyNotice = ""
 	t.fault = nil
@@ -211,8 +248,22 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 		slog.String("event", "node.agy_late_ask_delivered"), slog.String("dispatch_id", w.ID()),
 		slog.String("session", session), slog.String("question_id", late.id), slog.Int("seq", late.seq),
 		slog.Bool("is_error", late.isError))
-	w.Report(ctx, w.Send(ctx, request(reqID, "session/prompt", map[string]any{
+	// Send first, mark after: a marker never exists for an answer agy did not get. A daemon that stops between the
+	// send and the marker re-sends once after the adopt (at-least-once); the result text is idempotent and says
+	// not to repeat the call. A failed send re-parks the session so the next Poll tries again.
+	err := w.Send(ctx, request(reqID, "session/prompt", map[string]any{
 		"sessionId": session,
 		"prompt":    []any{map[string]any{"type": "text", "text": prompt}},
-	})))
+	}))
+	if err != nil {
+		t.mu.Lock()
+		t.promptIdle = true
+		t.lateAskBy = time.Now().Add(cmp.Or(t.lateAskDeadline, agyLateAskDeadline))
+		t.mu.Unlock()
+		w.Report(ctx, err)
+
+		return
+	}
+
+	_ = bridge.MarkDelivered(bridgeDir, late.seq)
 }

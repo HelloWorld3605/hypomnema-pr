@@ -168,3 +168,17 @@ func TestAnAdoptedAgyTurnKeepsLateAskIdleState(t *testing.T) {
 	assert.Equal(t, idNudgeBase, after.activePromptID())
 	assert.Equal(t, idNudgeBase+1, after.nextPromptIDLocked())
 }
+
+// Scenario (review round 1 of PR #2077): the parked wait's deadline survives a daemon restart.
+func TestAnAdoptedAgyTurnKeepsItsLateAskDeadline(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	by := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	before := &turn{rt: rt, signsIn: true, session: "s-1", promptIdle: true, lateAskBy: by}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	assert.True(t, after.lateAskBy.Equal(by))
+	assert.Equal(t, agyLateAskDeadline, after.lateAskDeadline)
+}

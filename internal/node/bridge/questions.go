@@ -40,7 +40,7 @@ func SetAskHold(dir string, hold time.Duration) error {
 		return err
 	}
 
-	return os.WriteFile(filepath.Join(dir, askHoldFile), []byte(hold.String()), 0o600)
+	return writeAtomic(filepath.Join(dir, askHoldFile), []byte(hold.String()))
 }
 
 // AskHold returns the hold limit recorded with SetAskHold, or (0, false) for runtimes that keep blocking ask.

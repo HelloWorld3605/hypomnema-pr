@@ -93,6 +93,8 @@ type ACPRuntime struct {
 	startupDeadline time.Duration
 	// permissionDeadline overrides agyPermissionDeadline in tests; zero uses agyPermissionDeadline.
 	permissionDeadline time.Duration
+	// lateAskDeadline overrides agyLateAskDeadline in tests; zero uses agyLateAskDeadline.
+	lateAskDeadline time.Duration
 	// askHold overrides agyAskHold in tests; zero uses agyAskHold (issue #2058).
 	askHold time.Duration
 
@@ -192,6 +194,7 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 		t.startupStep = "initialize"
 		t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
 		t.permissionDeadline = cmp.Or(rt.permissionDeadline, agyPermissionDeadline)
+		t.lateAskDeadline = cmp.Or(rt.lateAskDeadline, agyLateAskDeadline)
 	}
 
 	return runner.Launch{Format: Format, Write: write, First: [][]byte{initialize}, Turn: t}, nil
@@ -213,10 +216,11 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
 		t.nudges, t.turnWorked = s.Nudges, s.TurnWorked
-		t.promptID, t.promptIdle = s.PromptID, s.PromptIdle
+		t.promptID, t.promptIdle, t.lateAskBy = s.PromptID, s.PromptIdle, s.LateAskBy
 		if t.signsIn {
 			t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
 			t.permissionDeadline = cmp.Or(rt.permissionDeadline, agyPermissionDeadline)
+			t.lateAskDeadline = cmp.Or(rt.lateAskDeadline, agyLateAskDeadline)
 		}
 		t.text.WriteString(s.Text)
 	}
@@ -247,6 +251,7 @@ type saved struct {
 	TurnWorked         bool                `json:"turn_worked,omitempty"`
 	PromptID           int                 `json:"prompt_id,omitempty"`
 	PromptIdle         bool                `json:"prompt_idle,omitempty"`
+	LateAskBy          time.Time           `json:"late_ask_by,omitzero"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -366,12 +371,15 @@ type turn struct {
 	// attempt invoked a tool or requested permission (issue #2023, gap 9). promptID is the JSON-RPC request id of
 	// the active (or last) session/prompt; promptIdle says the previous prompt ended while waiting for a late ask
 	// answer (issue #2058).
-	nudges       int
-	turnWorked   bool
-	promptID     int
-	promptIdle   bool
-	nextSteerID  int
-	steerWaiters map[int]chan steerReply
+	nudges     int
+	turnWorked bool
+	promptID   int
+	promptIdle bool
+	lateAskBy  time.Time
+	// lateAskDeadline overrides agyLateAskDeadline in tests.
+	lateAskDeadline time.Duration
+	nextSteerID     int
+	steerWaiters    map[int]chan steerReply
 }
 
 type steerReply struct {
@@ -582,7 +590,7 @@ func (t *turn) State() []byte {
 		ReplyNotice: t.replyNotice, Fault: t.fault, SteeringSupported: t.steeringSupported,
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
-		PromptID: t.promptID, PromptIdle: t.promptIdle,
+		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy,
 	})
 
 	return raw

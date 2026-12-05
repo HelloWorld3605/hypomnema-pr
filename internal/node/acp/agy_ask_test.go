@@ -648,3 +648,90 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 		assert.True(t, bridge.Withdrawn(bridgeDir, asked.seq), "stopping a Dispatch must withdraw its open question")
 	})
 }
+
+// Scenario (review round 1 of PR #2077): a native agy session parked after end_turn with the owner's question
+// still open ends after one named deadline as a failure saying the question was never answered; the question is
+// withdrawn, and a late answer does not resurrect the turn.
+func TestReviewParkedAgySessionHasAFailureDeadline(t *testing.T) {
+	t.Parallel()
+
+	g := newAgyRig(t, "worker-ask", "FAKE_AGY_ASK_CANCEL_AFTER=150ms")
+	g.rt.lateAskDeadline = 600 * time.Millisecond
+
+	r := newReporter()
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+	var asked recordedAsk
+	select {
+	case asked = <-r.asked:
+	case <-r.done:
+		t.Fatalf("worker ended before asking; agy log:\n%s", g.said())
+	case <-time.After(agyPermissionWait):
+		g.sup.Release("dsp_1")
+		t.Fatal("timed out waiting for ask question")
+	}
+
+	waitForAgy(t, r)
+
+	bridgeDir := bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1"))
+	assert.True(t, bridge.Withdrawn(bridgeDir, asked.seq), "the question of a failed turn is withdrawn")
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	require.Len(t, r.finished, 1)
+	assert.Contains(t, r.finished[0].Summary+r.finished[0].Class, "never answered")
+	assert.Equal(t, 1, strings.Count(g.said(), "prompt s-1 "), "no late prompt after the turn failed")
+}
+
+// Scenario (review round 1 of PR #2077, finding 1): the late answer's marker is written only after the send
+// succeeded. While the shim cannot be reached the answer is not marked delivered and is sent again once it can.
+func TestReviewLateAnswerIsMarkedOnlyAfterItWasSent(t *testing.T) {
+	t.Parallel()
+
+	g := newAgyRig(t, "worker-ask", "FAKE_AGY_ASK_CANCEL_AFTER=150ms")
+	r := newReporter()
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+	var asked recordedAsk
+	select {
+	case asked = <-r.asked:
+	case <-r.done:
+		t.Fatalf("worker ended before asking; agy log:\n%s", g.said())
+	case <-time.After(agyPermissionWait):
+		g.sup.Release("dsp_1")
+		t.Fatal("timed out waiting for ask question")
+	}
+
+	require.Eventually(t, func() bool {
+		raw, _ := os.ReadFile(g.log)
+		return strings.Contains(string(raw), "ask canceled")
+	}, agyPermissionWait, 20*time.Millisecond)
+	time.Sleep(350 * time.Millisecond)
+
+	runDir := filepath.Join(g.rt.Home, "run", "dsp_1")
+	sock := filepath.Join(runDir, "in.sock")
+	hidden := sock + ".hidden"
+	require.NoError(t, os.Rename(sock, hidden), "the shim's socket is where the supervisor dials it")
+
+	bridgeDir := bridge.Dir(runDir)
+	g.sup.Asked("dsp_1", asked.reportID, "q_restart_1")
+	g.sup.Answer("dsp_1", nodeproto.Question{
+		ID: "q_restart_1", Text: asked.ask.Text, Answer: &nodeproto.Answer{Text: "go with omp"},
+	})
+
+	// The answer is ready, but every send fails: it must not be marked delivered.
+	require.Eventually(t, func() bool {
+		_, ok, _ := bridge.Answered(bridgeDir, asked.seq)
+		return ok
+	}, agyPermissionWait, 20*time.Millisecond)
+	time.Sleep(400 * time.Millisecond)
+	assert.False(t, bridge.Delivered(bridgeDir, asked.seq), "a marker must not exist for an answer agy did not get")
+
+	require.NoError(t, os.Rename(hidden, sock))
+	waitForAgy(t, r)
+
+	require.Len(t, r.finished, 1)
+	assert.Contains(t, r.finished[0].Summary, "The answer: go with omp")
+	assert.True(t, bridge.Delivered(bridgeDir, asked.seq))
+}
