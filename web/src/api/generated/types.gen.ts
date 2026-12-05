@@ -6467,7 +6467,7 @@ export type Sheet = {
 export type McpAppCard = {
   id: string;
   /**
-   * The server's Connection label, mcp:<server>.
+   * The server's Connection label (the <server> part of mcp:<server>).
    */
   server: string;
   /**

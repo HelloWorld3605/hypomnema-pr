@@ -82,6 +82,44 @@ func TestAnAppIsKeptAsLongAsItsChat(t *testing.T) {
 	assert.Zero(t, pages)
 }
 
+// Scenario (issue #1994): a chat caps its kept MCP Apps at MaxMCPAppsPerChat (32) and MaxMCPAppChatBytes (64 MiB),
+// counting unique pages once by SHA-256 plus each app's tool input and result.
+func TestAChatCapsItsKeptMCPApps(t *testing.T) {
+	t.Parallel()
+
+	s, _, _ := newTestService(t)
+	ctx := t.Context()
+
+	countChat, err := s.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	for range MaxMCPAppsPerChat {
+		_, err := s.KeepMCPApp(ctx, newApp(countChat, "<p>chart</p>"))
+		require.NoError(t, err)
+	}
+
+	_, err = s.KeepMCPApp(ctx, newApp(countChat, "<p>chart</p>"))
+	require.ErrorIs(t, err, ErrInvalid, "33rd app in one chat is refused")
+
+	byteChat, err := s.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	// 16 distinct ~4 MiB pages fill ~64 MiB; reusing an existing page does not double-count its HTML,
+	// whereas one more distinct 4 MiB page exceeds MaxMCPAppChatBytes.
+	chunk := strings.Repeat("x", (4<<20)-64)
+	for i := range 16 {
+		html := strings.Repeat("a", i+1) + chunk
+		_, err := s.KeepMCPApp(ctx, newApp(byteChat, html))
+		require.NoError(t, err)
+	}
+
+	_, err = s.KeepMCPApp(ctx, newApp(byteChat, "a"+chunk))
+	require.NoError(t, err, "deduplicated page HTML is not double-counted against the byte cap")
+
+	_, err = s.KeepMCPApp(ctx, newApp(byteChat, strings.Repeat("b", 20)+chunk))
+	require.ErrorIs(t, err, ErrInvalid, "exceeding MaxMCPAppChatBytes is refused")
+}
+
 // Scenario (#1772): the migration that keeps apps takes a chat message of kind mcp_app and keeps every message as it
 // was; going back removes the apps and their messages and leaves the others, and the kind is refused again.
 func TestTheMCPAppsMigrationGoesUpAndDown(t *testing.T) {
