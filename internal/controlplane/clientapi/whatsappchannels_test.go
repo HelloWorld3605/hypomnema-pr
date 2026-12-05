@@ -55,7 +55,7 @@ func TestAWhatsAppChannelScannedAfterTheWriteTimeoutStillLinks(t *testing.T) {
 
 	t.Cleanup(func() {
 		stop()
-		<-done
+		assert.NoError(t, <-done)
 	})
 
 	_, secret, err := w.svc.AddToken(t.Context(), "web", bearertoken.Owner)
