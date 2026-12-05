@@ -157,15 +157,12 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 // A cache named elsewhere, by GOCACHE, Go's env file or GOLANGCI_LINT_CACHE, may be a directory of the owner's that
 // a mistaken setting points at, so it is left whole and said once (issue #1017).
 func (c Caches) defaultCaches(ctx context.Context, named []string) []cacheRoot {
-	base, err := os.UserCacheDir()
-	if err != nil || !filepath.IsAbs(base) {
+	build, lint, err := toolCaches()
+	if err != nil {
 		c.Logger.WarnContext(ctx, "could not locate the worker's cache directory", slog.Any("error", err))
 		return nil
 	}
-	roots := []cacheRoot{
-		{path: filepath.Join(base, "go-build"), readme: goCacheReadme},
-		{path: filepath.Join(base, "golangci-lint"), readme: lintCacheReadme},
-	}
+	roots := []cacheRoot{{path: build, readme: goCacheReadme}, {path: lint, readme: lintCacheReadme}}
 	if lint := os.Getenv("GOLANGCI_LINT_CACHE"); filepath.IsAbs(lint) {
 		named = append(named, filepath.Clean(lint))
 	}
@@ -224,6 +221,30 @@ func (c Caches) fallbackGoCaches(paths []string, cause error) ([]string, string,
 	if dir, err := os.UserCacheDir(); err == nil && filepath.IsAbs(dir) {
 		paths = append(paths, filepath.Join(dir, "go-build"))
 	}
+	settings := goEnvFile(c.UserHome)
+	if build := settings["GOCACHE"]; filepath.IsAbs(build) {
+		paths = append(paths, filepath.Clean(build))
+	}
+	return slices.Compact(paths), goModuleCache(c.UserHome, settings), cause
+}
+
+// toolCaches are Go's build cache and golangci-lint's at the place each tool uses for the worker's user when nothing
+// names another: os.UserCacheDir()/go-build (cmd/go/internal/cache/default.go:80-88 at go1.27.4) and
+// os.UserCacheDir()/golangci-lint (golangci-lint's internal/go/cache/default.go:78-86 at v2.15.0).
+func toolCaches() (goBuild, lint string, err error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", "", err
+	}
+	if !filepath.IsAbs(base) {
+		return "", "", fmt.Errorf("the user's cache directory is not absolute: %s", base)
+	}
+	return filepath.Join(base, "go-build"), filepath.Join(base, "golangci-lint"), nil
+}
+
+// goEnvFile is what the worker's Go configuration file, GOENV or os.UserConfigDir()/go/env, sets: the file `go env
+// -w` writes (cmd/go/internal/cfg/cfg.go, EnvFile).
+func goEnvFile(home string) map[string]string {
 	settings := make(map[string]string)
 	file := os.Getenv("GOENV")
 	if file == "" {
@@ -231,39 +252,95 @@ func (c Caches) fallbackGoCaches(paths []string, cause error) ([]string, string,
 			file = filepath.Join(dir, "go", "env")
 		}
 	}
-	if file != "" && file != "off" {
-		if !filepath.IsAbs(file) {
-			file = filepath.Join(c.UserHome, file)
-		}
-		info, err := os.Stat(file) //nolint:gosec // the worker's Go configuration
-		if err == nil && info.Mode().IsRegular() {
-			data, readErr := os.ReadFile(file) //nolint:gosec // the worker's Go configuration
-			if readErr == nil {
-				for line := range strings.SplitSeq(string(data), "\n") {
-					if key, value, ok := strings.Cut(line, "="); ok {
-						settings[key] = strings.TrimRight(value, "\r")
-					}
-				}
-			}
+	if file == "" || file == "off" {
+		return settings
+	}
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(home, file)
+	}
+	info, err := os.Stat(file) //nolint:gosec // the worker's Go configuration
+	if err != nil || !info.Mode().IsRegular() {
+		return settings
+	}
+	data, err := os.ReadFile(file) //nolint:gosec // the worker's Go configuration
+	if err != nil {
+		return settings
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			settings[key] = strings.TrimRight(value, "\r")
 		}
 	}
-	if build := settings["GOCACHE"]; filepath.IsAbs(build) {
-		paths = append(paths, filepath.Clean(build))
-	}
+	return settings
+}
+
+// goModuleCache is Go's module cache for the worker's user, as Go resolves it: GOMODCACHE, from the environment or
+// the configuration file settings, else the first GOPATH's pkg/mod, else home/go/pkg/mod (`go help gopath`,
+// `go help environment`).
+func goModuleCache(home string, settings map[string]string) string {
 	if module := os.Getenv("GOMODCACHE"); filepath.IsAbs(module) {
-		return slices.Compact(paths), filepath.Clean(module), cause
+		return filepath.Clean(module)
 	}
 	if module := settings["GOMODCACHE"]; filepath.IsAbs(module) {
-		return slices.Compact(paths), filepath.Clean(module), cause
+		return filepath.Clean(module)
 	}
 	gopath := os.Getenv("GOPATH")
 	if gopath == "" {
 		gopath = settings["GOPATH"]
 	}
 	if dirs := filepath.SplitList(gopath); len(dirs) > 0 && filepath.IsAbs(dirs[0]) {
-		return slices.Compact(paths), filepath.Join(dirs[0], "pkg", "mod"), cause
+		return filepath.Join(dirs[0], "pkg", "mod")
 	}
-	return slices.Compact(paths), filepath.Join(c.UserHome, "go", "pkg", "mod"), cause
+	return filepath.Join(home, "go", "pkg", "mod")
+}
+
+// SharedCacheEnv are the variables that point a worker run under a HOME of its own, the native agy worker's (issue
+// #2079), at the node user's own caches, where the node's other workers keep theirs: Go's build cache and module
+// cache, golangci-lint's cache, npm's cache and pnpm's store, each where its tool puts it for the node user, home
+// being that user's home. Go's build cache and golangci-lint's are the ones the trim watches (defaultCaches) unless
+// the node's environment or Go's configuration names others, which the node's other workers then use too, and the
+// pnpm store is the one it prunes (pnpmStore). Go's build cache "is safe for concurrent invocations of the go
+// command" (`go help cache`), and Go fills its module cache under a lock of each module version
+// (cmd/go/internal/modfetch/fetch.go:183-192 at go1.27.4). nil when home is not an absolute path.
+func SharedCacheEnv(home string) []string {
+	if !filepath.IsAbs(home) {
+		return nil
+	}
+	settings := goEnvFile(home)
+	build, lint, err := toolCaches()
+	if err != nil {
+		build, lint = "", ""
+	}
+	if configured := settings["GOCACHE"]; filepath.IsAbs(configured) {
+		build = filepath.Clean(configured)
+	}
+	if configured := os.Getenv("GOCACHE"); filepath.IsAbs(configured) {
+		build = filepath.Clean(configured)
+	}
+	if configured := os.Getenv("GOLANGCI_LINT_CACHE"); filepath.IsAbs(configured) {
+		lint = filepath.Clean(configured)
+	}
+	var env []string
+	if build != "" {
+		env = append(env, "GOCACHE="+build)
+	}
+	if lint != "" {
+		env = append(env, "GOLANGCI_LINT_CACHE="+lint)
+	}
+	return append(env, "GOMODCACHE="+goModuleCache(home, settings), "npm_config_cache="+npmCache(home),
+		"pnpm_config_store_dir="+pnpmStore(home))
+}
+
+// npmCache is npm's cache for the user of home, where npm puts it when nothing names another: ~/.npm, or
+// %LocalAppData%\npm-cache on Windows (npm's config definitions, `cache`).
+func npmCache(home string) string {
+	if runtime.GOOS == "windows" {
+		if local := os.Getenv("LocalAppData"); filepath.IsAbs(local) {
+			return filepath.Join(local, "npm-cache")
+		}
+		return filepath.Join(home, "AppData", "Local", "npm-cache")
+	}
+	return filepath.Join(home, ".npm")
 }
 
 func (c Caches) trimGoCache(ctx context.Context, root cacheRoot, worktreeVolume string, age time.Duration,

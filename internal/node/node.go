@@ -374,6 +374,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			ShimRoot: filepath.Join(home, "run"), Stopped: all.supervisor.CheckStopped,
 			CleanTemp: all.supervisor.CleanTemp, CleanWorktree: all.supervisor.Worktrees.Clean, TrimCaches: caches.Trim,
 			CacheAges: caches.Ages, Leftovers: all.supervisor.Leftovers,
+			SettledRuns: all.supervisor.SettledRuns, TrimRun: all.supervisor.TrimRun,
 		},
 		Reach: ReachHost,
 		// The agent CLIs are the node's own copies, kept by version (issue #919); an Integration's tool is one pin.

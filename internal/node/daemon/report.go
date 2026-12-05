@@ -26,6 +26,9 @@ const (
 	ClassPnpmStore = "pnpm-store"
 	// ClassLeftovers is the dry run's count of what Dispatches that are not live left running (issue #1705, D5).
 	ClassLeftovers = "leftovers"
+	// ClassRunDir is a settled Dispatch's run directory, its journal with it, freed while the volume is below its
+	// floor (issue #2079).
+	ClassRunDir = "run-dir"
 
 	KeepInUse   = "in-use"
 	KeepOpenRun = "open-run"

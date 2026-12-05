@@ -97,6 +97,11 @@ func (s *Supervisor) proven(id string, missingOK, withoutLaunching bool) (ok boo
 		return false, "", false
 	}
 
+	// A run directory the disk guard trimmed was proven stopped before its files went (TrimRun, issue #2079).
+	if info, err := os.Lstat(filepath.Join(dir, trimmedFile)); err == nil && info.Mode().IsRegular() {
+		return true, "", false
+	}
+
 	pidFile := filepath.Join(dir, shim.PIDFile)
 	if info, err := os.Lstat(pidFile); err == nil && info.Mode().IsRegular() {
 		scope := s.proof(dir, true)

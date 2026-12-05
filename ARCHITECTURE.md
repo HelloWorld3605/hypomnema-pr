@@ -8519,6 +8519,13 @@ Node (`internal/node`):
   as agy's file token store into the Conversation's own home (`conversations/<conversation>/agy`, the gateway turns'
   `launchSpec` variables: `HOME`/`XDG_*` there, `SSH_CONNECTION`, no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`),
   where agy refreshes it for the worker's life; nothing goes back, and the control plane keeps refreshing its own pair.
+  What the worker builds uses the node user's own caches, as the node's other workers do (issue #2079,
+  `diskguard.SharedCacheEnv`): `GOCACHE` and `GOLANGCI_LINT_CACHE` where the disk guard trims them unless the node's
+  environment or Go's env file names others, `GOMODCACHE` where Go puts it for that user, `npm_config_cache` (`~/.npm`)
+  and `pnpm_config_store_dir` (the store the disk guard prunes; pnpm 11 and later read `pnpm_config_*`); Go's
+  build cache is safe for concurrent go commands (`go help cache`) and its module cache is filled under a lock of
+  each module version (`cmd/go/internal/modfetch/fetch.go:183-192`). The gateway's agy
+  turns keep everything in their account's home.
   It runs `agy acp --gemini-dir <home>/.gemini --app-data-dir antigravity-cli --dangerously-skip-permissions`; skills
   go in `<home>/.gemini/skills` (Orca's agy home skill folders); the rules travel in the first prompt as every
   runtime's, with no `GEMINI.md`. A turn is `initialize`, `session/new` (or `session/load` for a follow-up) with the
@@ -8968,8 +8975,9 @@ Node (`internal/node`):
   identity. Any remaining children and the Dispatch's temp may therefore remain
   until those children exit. The shim socket uses the configured home
   path so a short symlink alias remains usable even when the resolved path is too long for Unix sockets. Disk
-  maintenance never removes state or its sidecars, accounts, shim records and journals,
-  Conversations (but for the folder below), Transcripts, Git mirrors and branches, the binary and configuration, or system logs.
+  maintenance never removes state or its sidecars, accounts, shim records and journals (but for a settled
+  Dispatch's run directory below the floor, below), Conversations (but for the folder below), Transcripts, Git
+  mirrors and branches, the binary and configuration, or system logs.
 - Below the trim threshold, with protected paths confirmed, the node trims standard Go build cache entries, and
   golangci-lint's, which keeps Go's layout and trim rule, on the affected mount, each only at its tool's default
   place for the worker's user: `os.UserCacheDir()/go-build` (`cmd/go/internal/cache/default.go:80-88`) and
@@ -8995,6 +9003,16 @@ Node (`internal/node`):
   that hour: it takes only entries whose mtime is over 3 hours old, and a build in progress keeps its entries; Go
   documents its cache as safe to remove (`go help cache`). There is no size cap: free space is the one
   control, as Buildkite's low-disk prune and GitHub's runner warning trigger on free space.
+  When the volume is still below its floor after the caches' trim, the node frees the run directories
+  (`run/<dispatch>`, on the same volume) of settled Dispatches, oldest exit first, and stops as soon as the volume is
+  at or above its floor (issue #2079). A directory is a candidate only when its shim wrote `exit.json`, the
+  transcript forwarder marked its journal sent (`sent.done`), the runner does not follow the Dispatch and the node's
+  state no longer holds it; the runner frees it only once its worker is proven stopped as a temp directory's removal
+  proves it (an adopted worker's holder stopped first), then writes `trimmed`, synced, and removes every entry but
+  `exit.json`, `sent.done` and `trimmed` (`runner.Supervisor.TrimRun`, `diskguard.RemoveManagedChildren`). The
+  directory and those markers stay because a worktree's removal checks the stop of every Dispatch the control
+  plane accepted there and takes a missing run directory for one not proven stopped; `trimmed` stands for the proof
+  the removed files held, and a live process with the Dispatch's tag still keeps it.
   If the eligible cleanup cannot make enough room, the warning (`node.disk_blocked`) and admission floor remain,
   and the heartbeats after that trim say so (`disk.blocked`) while the volume stays below its floor; a heartbeat
   that finds it at or above the floor clears that, and so does one during a trim for what the trim found, so a
@@ -9025,7 +9043,7 @@ Node (`internal/node`):
   folder it removes, an accepted cost (issue #1555). The rest
   of a Conversation, its CLI's sessions and databases, stays (issue #1472).
 - Each pass writes one record, `cleanup-report.json` in the node home: per class (`dispatch-temp`, `worktree`,
-  `conversation-temp`, `go-cache`, and `pnpm-store` for a prune an unproven stop held back), what it removed (count
+  `conversation-temp`, `go-cache`, `run-dir`, and `pnpm-store` for a prune an unproven stop held back), what it removed (count
   and bytes), what it kept and why (`in-use`, `open-run`, `dirty`, the words of Hermes' `keep-*`,
   `hermes_cli/worktree_sweep.py:213,290`, and `stop-unproven: <why>`, issue #1705), what failed and
   what it did not look at, by ids, never file names. A failed folder is also logged once a pass

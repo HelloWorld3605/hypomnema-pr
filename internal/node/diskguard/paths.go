@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // errMountBoundary names no entry: a failed removal's reason goes to the cleanup record and the log, which give
@@ -197,6 +198,67 @@ func RemoveManagedTree(ctx context.Context, path, home, allowed string, stopped 
 		return removalWalk{mount: mount, protected: protected, inspect: true}.visit(ctx, root, name, before)
 	}
 	return removeAt(ctx, root, name, mount, before, protected)
+}
+
+// RemoveManagedChildren removes every entry of the managed directory at path, under the node's home, but the ones
+// keep names, through the same checks and pinned handles as RemoveManagedTree: the directory and each entry must stay
+// the ones it identified, on the directory's volume, and stopped must hold before each entry goes. The directory
+// itself and the kept entries stay. A dry run walks each entry with every check and removes nothing.
+func RemoveManagedChildren(ctx context.Context, path, home string, keep []string, stopped func() bool) error {
+	root, err := OpenRealDir(path)
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck // closing a directory
+	before, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	protected, err := deletionProtection(ctx, path, home, path)
+	if err != nil {
+		return err
+	}
+	if err := CheckTree(ctx, path); err != nil {
+		return err
+	}
+	mount, err := volumeAt(root, ".")
+	if err != nil {
+		return err
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if slices.Contains(keep, entry.Name()) {
+			continue
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !stopped() {
+			return ErrInUse
+		}
+		current, err := os.Lstat(path)
+		if err != nil || !RealDir(path) || !os.SameFile(before, current) {
+			return fmt.Errorf("directory changed: %s", path)
+		}
+		info, err := root.Lstat(entry.Name())
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		walk := removalWalk{mount: mount, protected: protected, writable: true}
+		if DryRun(ctx) {
+			walk = removalWalk{mount: mount, protected: protected, inspect: true}
+		}
+		if err := walk.visit(ctx, root, entry.Name(), info); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 func removeAt(ctx context.Context, parent *os.Root, name string, mount mountID, expected os.FileInfo,

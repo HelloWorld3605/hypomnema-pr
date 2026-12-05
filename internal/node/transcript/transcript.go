@@ -79,6 +79,16 @@ func SetFormat(dir, format string) error {
 	return nil
 }
 
+// Sent says the control plane has the whole transcript of the journal under dir, a Dispatch's run directory, or
+// refused it: the forwarder marked it so and no longer reads it.
+func Sent(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, sentDone))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// SentFile is the name of the marker Sent reads, which a trimmed run directory keeps.
+const SentFile = sentDone
+
 // FormatOf is the format the journal under dir names; "" when it names none.
 func FormatOf(dir string) string {
 	raw, _ := os.ReadFile(filepath.Join(dir, formatFile)) //nolint:gosec // the runner's own directory
