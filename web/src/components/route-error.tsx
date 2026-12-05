@@ -43,7 +43,7 @@ export function RouteErrorView({ error, reset }: ErrorComponentProps) {
 
   if (isStaleChunkReloadPending()) {
     return (
-      <main className="flex h-svh w-full items-center justify-center bg-background">
+      <main className="flex h-dvh w-full items-center justify-center bg-background">
         <Spinner />
       </main>
     )
@@ -63,7 +63,7 @@ export function RouteErrorView({ error, reset }: ErrorComponentProps) {
   return (
     <main
       role="alert"
-      className="flex min-h-svh w-full items-center justify-center bg-background p-6"
+      className="flex min-h-dvh w-full items-center justify-center bg-background p-6"
     >
       <div className="flex w-full max-w-lg flex-col gap-5">
         <div className="flex flex-col gap-1.5">

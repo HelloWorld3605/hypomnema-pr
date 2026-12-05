@@ -13,8 +13,7 @@
 // runtime, provider, model, effort and instruction an agent runs with.
 // Applying a changed source makes a new immutable version; the name points at
 // the latest. Providers and the models they offer are their own records, so a
-// profile changes nothing when a provider moves (9router today, the model
-// gateway later).
+// profile changes nothing when a provider moves.
 package profilestore
 
 import (

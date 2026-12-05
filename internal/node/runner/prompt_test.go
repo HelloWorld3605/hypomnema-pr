@@ -537,3 +537,28 @@ func TestPromptGivesTheWorkerTheFallbackCoAuthorTrailer(t *testing.T) {
 
 	assert.Contains(t, Prompt(d), trailer)
 }
+
+func TestPromptCarriesUniversalWorkerRules(t *testing.T) {
+	t.Parallel()
+
+	p := Prompt(offered())
+	taskIdx := strings.Index(p, "Task (implementer):")
+	for _, want := range []string{
+		"Keep comments minimal: explain only non-obvious invariants, constraints, external quirks or why",
+		"do not commit unrequested summary or explanation doc files.",
+		"Keep diffs minimal and focused. Stage only intended files; never commit scratch files, build outputs or secrets.",
+		"Never bypass hooks or checks (`--no-verify`, suppression casts, `nolint` or `@ts-ignore` to hide real errors), and never hand-edit generated files: regenerate them.",
+		"On shared nodes, never kill processes by pattern (`pkill -f`, `pgrep | kill`) — only kill PIDs you spawned — and never detach background daemons (`nohup`, `setsid`, `tmux`, `systemd-run`) unless asked.",
+		"Test real behavior, not mocks of the unit under test; never weaken assertions or mask a failing test to make it green.",
+		"Check intent (`git log -p -S`) before changing or restoring existing code, and complete cutovers cleanly by migrating callers and removing superseded paths.",
+		"Read scoped `AGENTS.md` files in touched subdirectories, use non-interactive git (`git --no-pager` or `GIT_PAGER=cat`), and stop blind retries after two identical failures without new evidence.",
+	} {
+		assert.Contains(t, p, want)
+		assert.Less(t, strings.Index(p, want), taskIdx, "universal rules come before the task")
+	}
+
+	ro := offered()
+	ro.Offer.RoleRouted, ro.Offer.Profile = true, "reviewer"
+	roPrompt := Prompt(ro)
+	assert.NotContains(t, roPrompt, "Stage only intended files", "write rules are omitted for read-only workers")
+}

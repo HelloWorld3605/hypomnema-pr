@@ -27,10 +27,11 @@ import (
 // count_tokens asked of Anthropic (claude_executor_tokens.go). The usage is
 // read from message_start and message_delta (9router usageTracking.js).
 //
-// A model served by another kind of provider is asked in chat's format and
-// its answer turned back (package claude, ChatFromMessages), as CLIProxyAPI,
-// 9router-go and 9router translate it. Left out: renaming a client's tools,
-// which 9router-go and 9router do always.
+// Native Messages targets (Claude subscriptions, anthropic_compatible and
+// OpenCode Go Messages models) are passed through directly; other providers
+// are asked in chat's format and translated back (package claude,
+// ChatFromMessages), as CLIProxyAPI, 9router-go and 9router do. Left out:
+// renaming a client's tools, which 9router-go and 9router do always.
 
 type messagesRequest struct {
 	Model    string `json:"model"`
