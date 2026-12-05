@@ -269,8 +269,21 @@ window (`orchestration.CompactReserve`, the one function `pi-settings` below use
 /chats/{id}/compact` (owner only, 202) sends pi `compact`, starting pi when none runs, as OpenMausBot runs its
 compaction as a turn: the chat reads working until it ends, a message sent meanwhile waits, `abort` stops it with a
 `stopped` row, a failure ends in a `failed` row ("pi's compaction failed: …"), and a chat whose pi works is refused
-(409), as pi aborts a running turn to compact. pi keeps its own 20000 recent tokens; its reserve is `pi-settings`'s
-below. A compaction pi runs by itself that fails (above all "Context overflow recovery failed…", when a request stays
+(409), as pi aborts a running turn to compact. pi keeps its own 20000 recent tokens verbatim (`keepRecentTokens`,
+`compaction.ts:129`, which `pi-settings` leaves as it is); its reserve is `pi-settings`'s below.
+Every compaction of a chat (pi's own at its threshold or on an overflow, the owner's Compact, the idle compaction
+below) writes Hypomnema's summary, not pi's (issue #2176): `deploy/coordinator/pi-compaction.mts`, given to every chat's
+pi with `--extension`, answers pi's `session_before_compact` hook with a summary under **Decisions**, **Open
+requests**, **Rules**, **Progress** and **Exact identifiers** (OpenClaw's required sections,
+`compaction-safeguard-quality.ts:18-24, 139-141`; Hermes's "only the ones NOT yet completed",
+`context_compressor.py:2005-2014`). Rules hold only rules the owner stated as standing; a rule, limit or preference
+given for one list, task, batch or day goes with that item under Open requests and goes when it is done (the owner,
+2026-12-06). A later update keeps what still holds and replaces what a later message corrected, instead of pi's
+"PRESERVE all existing information". The summary is stored after a prefix saying it is background reference, not
+active instructions, and that the latest message and the Bot's memory win over it (Hermes's `SUMMARY_PREFIX`,
+`context_compressor.py:281-320`), stripped before the next update. pi's `firstKeptEntryId` is passed through, so the
+recent turns stay verbatim. A summary that cannot be made (a model error, the token cap, a tool call, no text) makes
+the hook throw, and pi writes its own. A compaction pi runs by itself that fails (above all "Context overflow recovery failed…", when a request stays
 too large after pi compacted and tried again once) is kept as a `failed` row with pi's own text, as pi's interactive
 mode shows it; pi then ends the turn and the chat stops working (issue #675).
 pi counts an image as about 1,200 tokens whatever its bytes, so every chat's pi is given an extension,
@@ -2144,6 +2157,15 @@ sequenceDiagram
     worked with by `view`, `create`, `str_replace`, `insert`, `delete` and `rename`, with Anthropic's parameters
     and result strings (`memorystore.Run`, `notes.go`). In it:
     - `MEMORY.md` is the memory above: a worker's agent's (`memories`), a Bot's pi's own Bot's (`bots.memory`).
+    - Each entry of `MEMORY.md` and `USER.md` records when it was last written (issue #2176): beside the text the
+      store keeps a JSON object from an entry's text to the milliseconds of its last write (`memories.entry_dates`,
+      `bots.memory_dates`; `memorystore.Stamp` and `Dated`). An entry a write adds or changes is dated by it, one it
+      leaves keeps its date, and one from before dates were kept stays undated rather than taking the memory's own
+      `updated_at`. The date is the store's, never in the text, so the limit and what an agent edits stay the
+      entries' (Claude Code's last-modified timestamps of memory files, `CHANGELOG.md:10696`; Codex's `updated_at`,
+      `consolidation.md:344`). A prompt gives each entry after its day, `[2026-12-05] …` or `[undated] …`, and each
+      note with its size and day (`agenttool.MemoryEntry`, `DatedMemoryNote`, `MemoryDates`, which says what the days
+      are); `view` shows the text as it is.
     - `USER.md` is the memory about the owner, the same in every directory.
     - Every other file is a note (`memory_notes`, migration 00117): at most 200 notes of 8,192 bytes, Coder's
       limits; a path at most two levels below `/memories`, each part letters, digits, `.`, `_` and `-` with no
@@ -2174,11 +2196,14 @@ sequenceDiagram
     with sizes, or a file's numbered lines (`view_range`), cut at 16,000 characters. Each command reads the
     directory again inside its transaction. A Lark group's chat, whose prompt leaves the memory out (issue #246),
     is not given the tool. The owner has a directory with only `USER.md`; the coordinator and Routine scripts
-    have no MCP. Its description (what to keep, what to skip, record only checked facts) is fixed per kind, so the tools the
+    have no MCP. Its description (what to keep, what to skip, record only checked facts; each entry a fact, not a
+    command, and an entry a new fact contradicts replaced rather than kept beside it, procedures in a note or a skill,
+    Hermes's `agent/prompt_builder.py:226-236`, issue #2176) is fixed per kind, so the tools the
     provider caches stay the same; Anthropic's system-prompt text, which asks to record progress, is not used.
     Which agent changed a memory and with which command is logged, never the text.
-  - The offer carries both memories as they are when it is made (`memory`, `owner_memory`) and the list of the
-    agent's notes with their sizes (`memory_notes`, `memorystore.AgentNotesTx`). The worker's first message gives
+  - The offer carries both memories as they are when it is made (`memory`, `owner_memory`, each entry after the day
+    it was last written) and the list of the agent's notes with their sizes and days (`memory_notes`,
+    `memorystore.AgentNotesTx`). The worker's first message gives
     them after the profile's instruction; the notes are listed, not given, and only to a worker that has the tool
     to read them, with what to keep and what not (Coder's guidance). They are in a message, not a system prompt,
     and never change while the worker runs, so the prompt and the tools the provider caches stay the same for
@@ -2205,7 +2230,9 @@ sequenceDiagram
     Settings, General has "About you" as its first section, above Appearance and Notifications, as OpenClaw's
     Profile (issue #1296, #1377).
     These pages and a Bot's memory use one editor (`memory-editor.tsx`) that follows the server while untouched
-    and says when the memory changed under an edit.
+    and says when the memory changed under an edit. Under the field, "Last written" lists each entry the server holds
+    with how long ago it was written, or "undated" (issue #2176); the `Memory` and `Bot` the API answers carry the
+    entries with their `updated_at` (`entries`, `memory_entries`).
     Under a Bot's and an agent's memory, Notes (`memory-notes.tsx`) lists the notes with their sizes; the owner
     opens one to read, edit or remove it, and writes a new one.
   - Not built: entries tagged by repository (OpenClaw; not needed now, owner, 2026-11-13), recall of notes before

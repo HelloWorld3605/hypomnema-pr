@@ -274,6 +274,7 @@ function AgentMemory({ name }: { name: string }) {
         id="agent-memory"
         label="Memory"
         memory={memory.data.memory}
+        entries={memory.data.entries}
         limit={memory.data.memory_limit}
         writer="A worker"
         help="What this agent's workers keep across their tasks, one entry a line. Every worker of the agent gets it in its first message; they write it themselves, and you can edit it. A change is not a new version."

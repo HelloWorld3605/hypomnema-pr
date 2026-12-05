@@ -28,6 +28,7 @@ export function AboutYouSection() {
           id="owner-memory"
           label="Memory"
           memory={memory.data.memory}
+          entries={memory.data.entries}
           limit={memory.data.memory_limit}
           writer="An agent"
           help="One entry a line: how you work, your language, rules for every agent. Workers get it in their first message, Bots from their next chat on. Keep no secret in it."
