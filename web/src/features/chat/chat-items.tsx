@@ -33,6 +33,7 @@ import { ApprovalRow } from "./approval-row"
 import { failed, type ChatItem, type Step } from "./chat-state"
 import Markdown from "./markdown"
 import { mediaOf } from "./media"
+import { humanizeSystemNotice } from "./notice"
 import { MessageFiles } from "./message-files"
 import { ReplyFiles } from "./reply-files"
 import { hasDetail, outputPreview, toolDuration, toolInput, toolPhrase } from "./tool-row"
@@ -215,7 +216,7 @@ function Reply({
 function Notice({ message }: { message: ChatMessage }) {
   const danger = failed(message)
   const wake = message.kind === "wake"
-  const [label, detail] = splitNotice(message.text)
+  const [label, detail] = splitNotice(humanizeSystemNotice(message.text))
   const Icon = danger ? CircleAlert : Info
 
   return (

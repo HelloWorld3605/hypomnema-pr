@@ -279,3 +279,25 @@ test("a stopping running Task hides the live composer", async () => {
   expect(await screen.findByText("Stopping · 4s")).toBeVisible()
   expect(screen.queryByRole("textbox", { name: "Message the worker" })).toBeNull()
 })
+
+test("humanizes snake_case failure classes and evidence kinds in the Result section", async () => {
+  show(
+    task({
+      status: "failed",
+      result: "3 failed attempts; the last: worker_error",
+      latest_dispatch: {
+        ...activeDispatch,
+        status: "failed",
+        result: {
+          summary: "3 failed attempts; the last: worker_error",
+          evidence: [{ kind: "pull_request", ref: "kl3inIT/hypomnema#700" }],
+        },
+      },
+    }),
+  )
+
+  expect(await screen.findByText("3 failed attempts; the last: worker error")).toBeVisible()
+  expect(screen.getByText(/Pull request:/)).toBeVisible()
+  expect(screen.queryByText(/worker_error/)).toBeNull()
+  expect(screen.queryByText(/pull_request:/)).toBeNull()
+})

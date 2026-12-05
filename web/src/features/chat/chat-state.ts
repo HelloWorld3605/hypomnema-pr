@@ -12,6 +12,7 @@ import type {
 } from "@/api/generated/types.gen"
 
 import { mediaOf } from "./media"
+import { isHiddenSystemNotice } from "./notice"
 
 // What a chat shows, from its stream (GET /chats/{id}/stream): the kept messages, and what pi is doing that is not
 // kept yet. As Omnara's delta previews (.tmp/omnara/frontend/packages/react/src/domains/agent-chat-messages.ts),
@@ -275,7 +276,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
           items.push({ kind: "artifact", key, artifact: m.artifact })
         } else if (m.kind === "approval" && m.approval) {
           items.push({ kind: "approval", key, approval: m.approval })
-        } else {
+        } else if (!isHiddenSystemNotice(m)) {
           items.push({ kind: "notice", key, message: m })
         }
         break

@@ -223,16 +223,16 @@ function BotItem({
   // whose chat is viewed has Set as main chat.
   const hasMenu = Boolean(homeChat) || !main || Boolean(setMain)
   const menuPlace =
-    "absolute end-1 top-1.5 transition-opacity md:pointer-events-none md:opacity-0 md:group-focus-within/bot:pointer-events-auto md:group-focus-within/bot:opacity-100 md:group-hover/bot:pointer-events-auto md:group-hover/bot:opacity-100 md:has-[[data-popup-open]]:pointer-events-auto"
+    "absolute end-1 top-2 transition-opacity md:pointer-events-none md:opacity-0 md:group-focus-within/bot:pointer-events-auto md:group-focus-within/bot:opacity-100 md:group-hover/bot:pointer-events-auto md:group-hover/bot:opacity-100 md:has-[[data-popup-open]]:pointer-events-auto"
 
   const face = (
     <span className="relative flex">
-      <AgentAvatar name={name} className="size-7" />
+      <AgentAvatar name={name} working={working} className="size-9" />
       {/* OpenMausBot's status dots, at the avatar's foot: needs you before working (L744-761). */}
       {needsYou ? (
         <span
           data-testid="needs-you-dot"
-          className="absolute -right-0.5 -bottom-0.5 flex size-3.5 items-center justify-center rounded-full border-2 border-sidebar bg-needs-you text-[9px] leading-none font-black text-sidebar"
+          className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full border-2 border-sidebar bg-needs-you text-[10px] leading-none font-black text-sidebar"
           aria-hidden
         >
           !
@@ -262,7 +262,7 @@ function BotItem({
           {...(home ? chatDrag(home) : { draggable: false })}
           aria-current={here ? "page" : undefined}
           className={cn(
-            "flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            "flex min-h-[52px] w-full items-center gap-3 rounded-lg px-2.5 py-1.5 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             here
               ? "bg-sidebar-row-active [:root:not(.dark)_&]:ring-1 [:root:not(.dark)_&]:ring-sidebar-border/70 [:root:not(.dark)_&]:ring-inset"
               : "group-hover/bot:bg-sidebar-row-hover",
@@ -273,18 +273,35 @@ function BotItem({
         >
           {/* The avatar's place: the avatar is drawn over it, outside the link, so that it can be the handle that
               moves the Bot while the row keeps its own drag to the grid (issue #470). */}
-          <span className="size-7 shrink-0" aria-hidden />
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="flex items-baseline gap-2">
-              <span className="min-w-0 flex-1 truncate text-sm leading-5 font-medium text-foreground">
+          <span className="size-9 shrink-0" aria-hidden />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex items-center gap-2">
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate text-sm leading-5 text-foreground",
+                  needsYou ? "font-semibold" : "font-medium",
+                )}
+              >
                 {name}
               </span>
-              <span className="shrink-0 text-xs text-secondary-label tabular-nums transition-opacity md:group-focus-within/bot:opacity-0 md:group-hover/bot:opacity-0">
-                <ChatState chat={homeChat} needsYou={needsYou} working={working} />
+              <span className="flex shrink-0 items-center gap-1.5 text-xs text-secondary-label tabular-nums transition-opacity md:group-focus-within/bot:opacity-0 md:group-hover/bot:opacity-0">
+                {homeChat ? since(homeChat.updated_at) : null}
+                {needsYou && (
+                  <span
+                    data-testid="attention-dot"
+                    aria-hidden
+                    className="size-2 shrink-0 rounded-full bg-needs-you"
+                  />
+                )}
               </span>
             </span>
             <span className="truncate text-xs leading-4 text-muted-foreground">
-              {homeChat ? homeChat.last_line || homeChat.title : home ? "" : "No chat yet"}
+              <RowStatus
+                chat={homeChat}
+                hasHome={Boolean(home)}
+                needsYou={needsYou}
+                working={working}
+              />
             </span>
           </span>
         </Link>
@@ -295,7 +312,7 @@ function BotItem({
             ariaLabel={`Move ${name}`}
             dragging={sortable.dragging}
             dragHandleProps={sortable.dragHandleProps}
-            className="absolute start-2.5 top-1/2 size-7 -translate-y-1/2"
+            className="absolute start-2.5 top-1/2 size-9 -translate-y-1/2"
           >
             {face}
           </RowGrab>
@@ -338,28 +355,33 @@ function BotItem({
   )
 }
 
-// ChatState is what a chat's row says at its end: that it needs the owner, that it is working, or how long ago it
-// moved.
-function ChatState({
+// RowStatus is line 2 of a Bot's row (Rakazo sidebar-roster.tsx:459-533): live status when the Bot needs the owner
+// or is actively working, reverting to its main chat's last-message preview when idle.
+function RowStatus({
   chat,
+  hasHome,
   needsYou,
   working,
 }: {
   chat?: Chat
+  hasHome: boolean
   needsYou: boolean
   working: boolean
 }) {
-  if (needsYou) return <span className="font-medium text-needs-you">Needs you</span>
+  if (needsYou) return <span className="font-semibold text-needs-you">Needs you</span>
   if (working) {
     return (
-      <span className="inline-flex items-center gap-1 font-medium text-info-foreground">
-        <CircleDashed className="size-3.5 animate-spin [animation-duration:3s]" aria-hidden />
-        Working
+      <span className="inline-flex items-center gap-1 font-semibold text-running">
+        <CircleDashed
+          className="size-3 shrink-0 animate-spin [animation-duration:3s]"
+          aria-hidden
+        />
+        Working…
       </span>
     )
   }
 
-  return chat ? since(chat.updated_at) : null
+  return chat ? chat.last_line || chat.title : hasHome ? null : "No chat yet"
 }
 
 // A chat is dragged onto an open chat, or a pane of the grid, to be shown beside it (issue #235).

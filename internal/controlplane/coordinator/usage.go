@@ -29,7 +29,7 @@ const FrameUsage = "usage"
 const compactTimeout = 5 * time.Minute
 
 // compactFailedPrefix starts the row that says the owner's compaction failed.
-const compactFailedPrefix = "pi's compaction failed: "
+const compactFailedPrefix = "Context compaction failed: "
 
 // UsageFrame is the data of a usage frame, the API's ChatContextUsage.
 type UsageFrame struct {
