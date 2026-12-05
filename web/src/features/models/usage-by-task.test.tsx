@@ -319,4 +319,16 @@ test("By Task view renders running mark, chat row, worker turns, links, and no b
   ]) {
     expect(visible).not.toContain(bareId)
   }
+
+  // Phone cards show both started_at and last_active_at (matching desktop RowTiming).
+  const cardsContainer = screen.getByLabelText("Usage by Task cards")
+  const cards = cardsContainer.querySelectorAll("article")
+  expect(cards).toHaveLength(4)
+  const runningCard = cards[0]
+  if (!runningCard) throw new Error("expected running card")
+  const runningTimes = Array.from(runningCard.querySelectorAll("time")).map((el) =>
+    el.getAttribute("datetime"),
+  )
+  expect(runningTimes).toContain(sampleTaskRows[0]?.started_at)
+  expect(runningTimes).toContain(sampleTaskRows[0]?.last_active_at)
 })

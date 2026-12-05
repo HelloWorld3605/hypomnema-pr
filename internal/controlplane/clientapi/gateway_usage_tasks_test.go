@@ -13,6 +13,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
@@ -278,4 +279,106 @@ func TestGatewayUsageByTaskEndpoint(t *testing.T) {
 	assert.Equal(t, openapi.GatewayTaskUsageKindDispatch, legacy.Kind)
 	assert.Nil(t, legacy.TaskId)
 	assert.Equal(t, "A removed Task", val(legacy.TaskTitle))
+}
+
+// Scenario (PR #2175 review P1): a chat changes model (creating a second gateway key) and is then deleted.
+// Both keys' usage rows must stay grouped into one "A removed chat" row with 2 requests, while a second
+// deleted chat under the same Bot stays its own separate row with 1 request.
+func TestGatewayUsageByTaskGroupsDeletedChatAcrossModelChange(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 5, 16, 0, 0, 0, time.UTC)
+	clock := staticClock(now)
+
+	w := newWorldAt(t, clock)
+	gw := gatewayOnWorld(t, w, clock)
+	w.srv.WithGatewayUsage(gw)
+	ctx := t.Context()
+
+	// Use an orchestration service wired with gateway key revocations, as serve wires it.
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: w.dbPath})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	orch := orchestration.New(db, clock, platform.NewID, orchestration.WithGatewayKeys(modelgateway.Revocations{}))
+
+	w.exec(`INSERT INTO bots (id, name, created_at, updated_at) VALUES ('bot_ops', 'Ops Assistant', 1000, 1000)`)
+	chatA, err := orch.CreateChat(ctx, "bot_ops", "Deploy checklist")
+	require.NoError(t, err)
+	chatB, err := orch.CreateChat(ctx, "bot_ops", "Release notes")
+	require.NoError(t, err)
+
+	// Chat A uses two keys (simulating a model change via coordinator/model.go).
+	keyA1, _, err := gw.AddChatKey(ctx, chatA.ID, "bot_ops", "claude-opus-5-5")
+	require.NoError(t, err)
+	keyA2, _, err := gw.AddChatKey(ctx, chatA.ID, "bot_ops", "claude-sonnet-5-5")
+	require.NoError(t, err)
+
+	// Chat B under the same Bot uses one key.
+	keyB1, _, err := gw.AddChatKey(ctx, chatB.ID, "bot_ops", "claude-opus-5-5")
+	require.NoError(t, err)
+
+	tA1 := now.Add(-30 * time.Minute).UnixMilli()
+	tA2 := now.Add(-10 * time.Minute).UnixMilli()
+	tB1 := now.Add(-20 * time.Minute).UnixMilli()
+
+	w.exec(fmt.Sprintf(`INSERT INTO gateway_usage (
+		id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
+		prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
+		estimated, duration_ms, account_id, cost_micros, source, created_at
+	) VALUES
+		('gwu_a1', '%s', 'claude-opus-5-5', 'claude-subscription', 'claude-opus-5-5',
+			1, 1, 'ok', 200, 600, 120, 100, 50, 10, 0, 3000, '', 200, 'gateway', %d),
+		('gwu_a2', '%s', 'claude-sonnet-5-5', 'claude-subscription', 'claude-sonnet-5-5',
+			1, 1, 'ok', 200, 700, 180, 150, 25, 20, 0, 4000, '', 250, 'gateway', %d),
+		('gwu_b1', '%s', 'claude-opus-5-5', 'claude-subscription', 'claude-opus-5-5',
+			1, 1, 'ok', 200, 500, 100, 80, 10, 5, 0, 2000, '', 150, 'gateway', %d)`,
+		keyA1.ID, tA1,
+		keyA2.ID, tA2,
+		keyB1.ID, tB1,
+	))
+
+	owner, _ := w.token("web", bearertoken.Owner)
+
+	// Before deletion: 2 rows (chat A with 2 requests, chat B with 1 request).
+	before, err := owner.ListGatewayUsageTasksWithResponse(ctx, &openapi.ListGatewayUsageTasksParams{
+		Period: openapi.ListGatewayUsageTasksParamsPeriodN24h,
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, before.StatusCode())
+	require.Len(t, before.JSON200.Data, 2)
+	assert.Equal(t, int64(2), before.JSON200.Data[0].Requests)
+	assert.Equal(t, int64(1), before.JSON200.Data[1].Requests)
+
+	// Delete both chats.
+	_, err = orch.DeleteChat(ctx, chatA.ID)
+	require.NoError(t, err)
+	_, err = orch.DeleteChat(ctx, chatB.ID)
+	require.NoError(t, err)
+
+	// After deletion: still 2 rows (deleted chat A keeps both requests in one row; deleted chat B stays separate).
+	after, err := owner.ListGatewayUsageTasksWithResponse(ctx, &openapi.ListGatewayUsageTasksParams{
+		Period: openapi.ListGatewayUsageTasksParamsPeriodN24h,
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, after.StatusCode())
+	require.Len(t, after.JSON200.Data, 2, "deleted chat A must stay grouped into one row and separate from deleted chat B")
+
+	rowA := after.JSON200.Data[0]
+	assert.Equal(t, openapi.GatewayTaskUsageKindChat, rowA.Kind)
+	assert.Nil(t, rowA.ChatId)
+	assert.Nil(t, rowA.ChatTitle)
+	assert.Equal(t, "Ops Assistant", val(rowA.BotName))
+	assert.Equal(t, int64(2), rowA.Requests)
+	assert.Equal(t, int64(1300), rowA.PromptTokens)
+	assert.Equal(t, int64(450), rowA.CostMicros)
+
+	rowB := after.JSON200.Data[1]
+	assert.Equal(t, openapi.GatewayTaskUsageKindChat, rowB.Kind)
+	assert.Nil(t, rowB.ChatId)
+	assert.Nil(t, rowB.ChatTitle)
+	assert.Equal(t, "Ops Assistant", val(rowB.BotName))
+	assert.Equal(t, int64(1), rowB.Requests)
+	assert.Equal(t, int64(500), rowB.PromptTokens)
+	assert.Equal(t, int64(150), rowB.CostMicros)
 }
