@@ -200,6 +200,8 @@ func TestServeTurnsABannerIntoAFailure(t *testing.T) {
 		{"google rpc status", "⚠ UNAUTHENTICATED (code 401): Request had invalid authentication credentials.",
 			nodeproto.AgyErrAuth},
 		{"resource exhausted", "⚠ RESOURCE_EXHAUSTED (code 429)", nodeproto.AgyErrQuota},
+		// A new account Google wants verified (zm, 2026-12-04, issue #2009).
+		{"verification", "\n⚠ Verification Required\n", nodeproto.AgyErrVerification},
 	}
 
 	for _, tt := range tests {
@@ -218,15 +220,28 @@ func TestServeTurnsABannerIntoAFailure(t *testing.T) {
 	}
 }
 
-// Real output that mentions a warning still streams.
+// Real output that mentions a warning or starts with the verification heading still streams.
 func TestServeStreamsAnAnswerThatMentionsAWarning(t *testing.T) {
-	s, _ := newTestService(t, "banner")
-	t.Setenv("FAKE_AGY_BANNER", "The ⚠ symbol means warning")
+	tests := []struct {
+		name, reply string
+	}{
+		{"warning symbol in prose", "The ⚠ symbol means warning"},
+		// Review of PR #2010: a single-line answer that only begins with the notice words must stay text.
+		{"verification heading in a sentence", "⚠ Verification Required is the heading in the example."},
+		{"multi-line verification prose", "⚠ Verification required to continue\n\nmore prose"},
+	}
 
-	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := newTestService(t, "banner")
+			t.Setenv("FAKE_AGY_BANNER", tt.reply)
 
-	assert.Equal(t, "The ⚠ symbol means warning", texts(events))
-	assert.Equal(t, nodeproto.AgyDone, events[len(events)-1].Kind)
+			events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+			assert.Equal(t, tt.reply, texts(events))
+			assert.Equal(t, nodeproto.AgyDone, events[len(events)-1].Kind)
+		})
+	}
 }
 
 func TestIsAgentDiagnostic(t *testing.T) {
@@ -239,6 +254,10 @@ func TestIsAgentDiagnostic(t *testing.T) {
 		{"⚠ needs sign-in", true},
 		{"⚠ INTERNAL (code 500): backend error", true},
 		{"⚠ agent executor error: generating: Error 400, Message: bad, Status: INVALID_ARGUMENT", true},
+		{"\n⚠ Verification Required\n", true},
+		{"⚠ Verification Required is the heading in the example.", false},
+		{"⚠ Verification required to continue\n\nmore prose", false},
+		{"Note: ⚠ Verification Required is what agy prints", false},
 		{"PONG", false},
 		{"The ⚠ symbol means warning", false},
 		{"⚠ INTERNAL (code 500): one\n\nsecond paragraph of prose", false},
@@ -298,6 +317,8 @@ func TestChunkFailure(t *testing.T) {
 		{"anchored quota exhausted banner", "⚠ quota exhausted for this account", nodeproto.AgyErrQuota},
 		{"anchored sign-in banner", "⚠ needs sign-in: run agy to log in", nodeproto.AgyErrAuth},
 		{"anchored no-license banner", "⚠ You do not have a valid license of this product.", nodeproto.AgyErrPolicy},
+		{"verification notice", "\n⚠ Verification Required\n", nodeproto.AgyErrVerification},
+		{"prose starting with verification heading rejected", "⚠ Verification Required is the heading in the example.", ""},
 		{
 			"context overflow with 429 in token count stays failed",
 			"⚠ agent executor error: generating and executing: Error 400, " +

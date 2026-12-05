@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -640,6 +641,72 @@ func TestAnAgyStreamCutShortEndsWithoutDone(t *testing.T) {
 
 		return nodes.closed >= 1
 	}, 2*time.Second, 10*time.Millisecond, "the node's stream is closed")
+}
+
+// agyVerifyingAccounts are Antigravity accounts that keep the mark of one Google wants verified (issue #822) and give
+// agy their token pair.
+type agyVerifyingAccounts struct{ *verifyingAccounts }
+
+func (a agyVerifyingAccounts) AgyCredentials(_ context.Context, accountID string) (nodeproto.AgyCredentials, error) {
+	return nodeproto.AgyCredentials{
+		AccessToken: accountID + "-access-0", RefreshToken: accountID + "-refresh", Expiry: time.Now().Add(time.Hour),
+	}, nil
+}
+
+// Scenario (issue #2009): a new account Google wants verified makes agy print "⚠ Verification Required"; the node
+// reports it as a verification failure. The account is marked as the direct path marks one on VALIDATION_REQUIRED
+// (#822), never answers 200 with the notice, and the request is served by the next account.
+func TestAnAgyVerificationNoticeMarksTheAccountAndTheNextServes(t *testing.T) {
+	t.Parallel()
+
+	for _, streamed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("stream=%t", streamed), func(t *testing.T) {
+			t.Parallel()
+
+			account := &verifyingAccounts{googleAccount: googleAccount{accounts: accounts{ids: []string{"acc_1", "acc_2"}}}}
+			nodes := &agyNodes{nodes: []string{"nod_a"}}
+			nodes.script = func(_ string, req nodeproto.AgyRequest) []nodeproto.AgyEvent {
+				if req.AccountID == "acc_1" {
+					return []nodeproto.AgyEvent{failed(nodeproto.AgyErrVerification, "agy: ⚠ Verification Required")}
+				}
+
+				return helloTurn
+			}
+			g, _ := newAgyGateway(t, nodes, agyVerifyingAccounts{account})
+
+			status, _, body := g.call(t, g.key, askFlash+fmt.Sprintf(`,"stream":%t}`, streamed))
+			require.Equal(t, http.StatusOK, status, body)
+			assert.Contains(t, body, `"finish_reason":"stop"`)
+			assert.NotContains(t, body, "Verification Required")
+
+			marks, _ := account.marked()
+			assert.Len(t, marks["acc_1"], 1, "acc_1 is in the Verification state")
+
+			nodes.mu.Lock()
+			defer nodes.mu.Unlock()
+
+			require.Len(t, nodes.requests, 2)
+			assert.Equal(t, "acc_1", nodes.requests[0].AccountID)
+			assert.Equal(t, "acc_2", nodes.requests[1].AccountID)
+		})
+	}
+}
+
+// Scenario (issue #2009): the only account needs verifying: the client gets a failure, not the notice as an answer.
+func TestAnAgyVerificationNoticeOfTheOnlyAccountIsNotA200(t *testing.T) {
+	t.Parallel()
+
+	account := &verifyingAccounts{}
+	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(failed(nodeproto.AgyErrVerification,
+		"agy: ⚠ Verification Required"))}
+	g, _ := newAgyGateway(t, nodes, agyVerifyingAccounts{account})
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	assert.NotEqual(t, http.StatusOK, status, body)
+	assert.NotContains(t, body, "Verification Required\\n")
+
+	marks, _ := account.marked()
+	assert.Len(t, marks["acc_1"], 1)
 }
 
 func testTinyPNG(t *testing.T, c color.RGBA) string {

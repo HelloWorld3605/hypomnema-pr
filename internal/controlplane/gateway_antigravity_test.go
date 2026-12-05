@@ -21,6 +21,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
@@ -46,6 +47,12 @@ type antigravityWorld struct {
 const antigravityFlash = "gemini-3.8-flash-high"
 
 func newAntigravityWorld(t *testing.T, names ...string) *antigravityWorld {
+	t.Helper()
+
+	return newAntigravityWorldWithAgy(t, nil, names...)
+}
+
+func newAntigravityWorldWithAgy(t *testing.T, agy modelgateway.AgyNodes, names ...string) *antigravityWorld {
 	t.Helper()
 
 	ctx := t.Context()
@@ -125,7 +132,7 @@ func newAntigravityWorld(t *testing.T, names ...string) *antigravityWorld {
 	w.mux = http.NewServeMux()
 	modelgateway.NewServer(gateway, logger, modelgateway.Config{
 		Subscriptions: gatewayAccounts{subs: w.subs}, AntigravityBaseURL: backend.URL,
-		AntigravityManifestURL: backend.URL + "/manifest",
+		AntigravityManifestURL: backend.URL + "/manifest", Agy: agy,
 	}).Register(w.mux)
 
 	return w
@@ -336,4 +343,127 @@ func TestReviewGoogleHelpLinkReachesTheVerificationRecord(t *testing.T) {
 	a := w.account(t, w.accounts[0])
 	require.NotNil(t, a.Verification, "the account is marked to verify")
 	assert.Equal(t, link, a.Verification.URL)
+}
+
+type fakeAgyNodes struct {
+	mu     sync.Mutex
+	nodes  []string
+	script func(req nodeproto.AgyRequest) []nodeproto.AgyEvent
+	calls  int
+}
+
+func (n *fakeAgyNodes) Mode(context.Context, string) (string, error) {
+	return modelgateway.AntigravityAgy, nil
+}
+
+func (n *fakeAgyNodes) Nodes(context.Context) ([]string, error) { return n.nodes, nil }
+
+func (n *fakeAgyNodes) Open(context.Context, string) (modelgateway.AgyStream, error) {
+	return &fakeAgyStream{nodes: n}, nil
+}
+
+func (n *fakeAgyNodes) count() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	return n.calls
+}
+
+func (n *fakeAgyNodes) setScript(fn func(req nodeproto.AgyRequest) []nodeproto.AgyEvent) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.script = fn
+}
+
+type fakeAgyStream struct {
+	nodes  *fakeAgyNodes
+	events []nodeproto.AgyEvent
+	read   int
+}
+
+func (s *fakeAgyStream) Send(_ context.Context, req nodeproto.AgyRequest) error {
+	s.nodes.mu.Lock()
+	s.nodes.calls++
+	fn := s.nodes.script
+	s.nodes.mu.Unlock()
+
+	s.events = fn(req)
+
+	return nil
+}
+
+func (s *fakeAgyStream) Next(context.Context) (nodeproto.AgyEvent, error) {
+	if s.read >= len(s.events) {
+		return nodeproto.AgyEvent{}, io.EOF
+	}
+
+	s.read++
+
+	return s.events[s.read-1], nil
+}
+
+func (s *fakeAgyStream) Close() {}
+
+// Scenario (issue #2009, review of PR #2010): in agy mode, an account that fails a due verification retry must claim
+// the retry slot through CheckVerification (#822), advancing failures to 2 and next_try_at by 1 hour so immediate
+// requests skip it instead of calling the node again. A later successful retry clears the mark.
+func TestReviewAgyVerificationAdvancesRetryWindow(t *testing.T) {
+	t.Parallel()
+
+	verifyNotice := []nodeproto.AgyEvent{{
+		Kind:  nodeproto.AgyFailed,
+		Error: &nodeproto.AgyError{Kind: nodeproto.AgyErrVerification, Message: "agy: ⚠ Verification Required"},
+	}}
+	nodes := &fakeAgyNodes{
+		nodes:  []string{"nod_a"},
+		script: func(nodeproto.AgyRequest) []nodeproto.AgyEvent { return verifyNotice },
+	}
+	w := newAntigravityWorldWithAgy(t, nodes, "first")
+	t0 := w.clock.Now()
+
+	// 1. Initial verification refusal marks the account with failures=1 and next_try_at = t0 + 10m.
+	status, _, body := w.ask(t, "first try")
+	require.Equal(t, http.StatusServiceUnavailable, status, body)
+	assert.Equal(t, 1, nodes.count())
+
+	a := w.account(t, w.accounts[0])
+	require.NotNil(t, a.Verification)
+	assert.Equal(t, 1, a.Verification.Failures)
+	assert.Equal(t, t0.Add(10*time.Minute), a.Verification.RetryAt)
+
+	// 2. Before 10m elapses, the account is skipped and the node is not called.
+	w.clock.advance(5 * time.Minute)
+	status, _, body = w.ask(t, "while resting")
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Equal(t, 1, nodes.count(), "resting account must not contact the node")
+
+	// 3. At t0 + 10m, the due retry claims the slot (failures=2, next_try_at = t0 + 1h10m) before calling the node.
+	w.clock.advance(5 * time.Minute)
+	status, _, body = w.ask(t, "due retry")
+	require.Equal(t, http.StatusServiceUnavailable, status, body)
+	assert.Equal(t, 2, nodes.count())
+
+	a = w.account(t, w.accounts[0])
+	require.NotNil(t, a.Verification)
+	assert.Equal(t, 2, a.Verification.Failures, "failed due retry must advance failures")
+	assert.Equal(t, t0.Add(70*time.Minute), a.Verification.RetryAt, "failed due retry must advance next_try_at by 1h")
+
+	// 4. Immediately after the failed retry, another request must skip the account instead of calling the node a third time.
+	status, _, body = w.ask(t, "right after failed retry")
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Equal(t, 2, nodes.count(), "account resting for 1h must not call the node again immediately")
+
+	// 5. After the 1h wait, a successful turn clears the verification mark.
+	w.clock.advance(time.Hour)
+	nodes.setScript(func(nodeproto.AgyRequest) []nodeproto.AgyEvent {
+		return []nodeproto.AgyEvent{{Kind: nodeproto.AgyText, Text: "ok"}, {Kind: nodeproto.AgyDone}}
+	})
+
+	status, _, body = w.ask(t, "after verification")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 3, nodes.count())
+
+	a = w.account(t, w.accounts[0])
+	assert.Nil(t, a.Verification, "successful turn clears the verification mark")
 }

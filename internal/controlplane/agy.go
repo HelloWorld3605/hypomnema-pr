@@ -61,7 +61,12 @@ func (a agyNodes) Open(ctx context.Context, nodeID string) (modelgateway.AgyStre
 
 // AgyCredentials gives the gateway an Antigravity account's token pair for agy.
 func (g gatewayAccounts) AgyCredentials(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error) {
-	return g.subs.AgyCredentials(ctx, accountID)
+	creds, err := g.subs.AgyCredentials(ctx, accountID)
+	if err != nil {
+		_, err = accountToken(subscription.Token{}, err)
+	}
+
+	return creds, err
 }
 
 var _ modelgateway.AgyCredentials = gatewayAccounts{}

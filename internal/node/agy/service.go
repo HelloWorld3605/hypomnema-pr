@@ -311,6 +311,8 @@ func failure(err error) *nodeproto.AgyError {
 		kind = nodeproto.AgyErrQuota
 	case errors.Is(err, ErrPolicy):
 		kind = nodeproto.AgyErrPolicy
+	case errors.Is(err, ErrVerification):
+		kind = nodeproto.AgyErrVerification
 	case errors.Is(err, ErrRefusal):
 		kind = nodeproto.AgyErrRefusal
 	case errors.Is(err, ErrStall):
