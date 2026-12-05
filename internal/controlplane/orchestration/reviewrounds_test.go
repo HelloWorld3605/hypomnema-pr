@@ -108,7 +108,8 @@ func TestAnIncorrectVerdictGetsOneFixRoundContinuingTheAuthor(t *testing.T) {
 	assert.Contains(t, fix.Spec, "## Findings (review Task "+review.ID+")\n\n"+fixFinding)
 	assert.Contains(t, fix.Spec, "Fix every P1 finding")
 	assert.Contains(t, fix.Spec, "Do not merge")
-	assert.Contains(t, fix.Spec, "Fix the duplicate retry; preserve the response shape.", "the spec the change was made from")
+	assert.Contains(t, fix.Spec, "Fix the duplicate retry; preserve the response shape.",
+		"the spec the change was made from")
 	assert.Empty(t, w.followUps(author.ID), "an incorrect verdict never asks for auto-merge")
 
 	wakes := undeliveredWakes(t, w.world, w.chat)

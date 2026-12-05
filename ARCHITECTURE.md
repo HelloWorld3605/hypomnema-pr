@@ -517,7 +517,13 @@ sequenceDiagram
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,
   then daily, are returned as escalations. Three unclaimed Dispatches expiring on a node within 30 min mark it
   unavailable and raise `node_unavailable`, even if it holds running claims (issue #858, after Nezha's windowed
-  offline rule and Kubernetes' unreachable taint). Nothing is killed.
+  offline rule and Kubernetes' unreachable taint). Nothing is killed. A question to the coordinator of an open Run
+  left open for 1 h (`CoordinatorQuestionWait`) raises one `question_reminder` escalation with reason
+  `unanswered_by_coordinator`, which wakes the Run's chat once more, and is kept in `question_reminders`; one still
+  open and the coordinator's 1 h after that wake is forwarded to the owner, as `questions forward` does (its
+  `question.forwarded` event says `"by": "control_plane"`), so the owner's Inbox counts it and the owner's
+  reminders take over (issue #2091, after oh-my-opencode's capped idle re-injection,
+  `docs/guide/orchestration.md:178`). Each happens once per question, a restart included.
 - A worker that loops is judged from its transcript (issue #359, after OpenMausBot's runtime contract, OpenHands'
   `StuckDetector` and Gemini CLI's loop detection): progress for the stall timer is a tool result that succeeded.
   The same tool with the same input failing with the same text three times in a
@@ -8271,6 +8277,25 @@ The owner's commands:
   head. The coordinator's `Still disputed` section is not written by the control plane. Creating a reviewer-profile
   Task whose spec names a pull request and a `Head:` that a reviewer Task of an open Run, not ended, already reviews
   is refused (409) naming that Task, whoever made either.
+  The same minute's pass takes the step after a verdict (issue #2091, `orchestration/reviewrounds.go`), where only
+  the coordinator did before and a pull request waited for it up to 109 hours: oh-my-opencode repeats a review round
+  after any rejection, run by the system (`docs/guide/agent-model-matching.md:124`), and Claude Code's `/steward`
+  carries a pull request until it merges. When the newest verdict that is not blocked covers the head read, an
+  `incorrect` one below the review round limit (the limit as above) gets one Task continuing the followed Task
+  (`continues`, with its profile, kind, runtime, model and effort, in its Run), whose spec is `Pull request:` and
+  `Head:`, the standing rules (fix every P1, a failing test first, merge the base on a conflict, regenerate
+  generated files, push with `publish_branch`, do not merge nor turn on auto-merge), `## Findings (review Task
+  <id>)` with that review's summary word for word, and the spec the change was made from. A `correct` one, at a
+  head green as the review start judges it (`reviewDue`), open, not a draft, without a conflict and with auto-merge
+  off, sends the followed Task a follow-up asking it to turn auto-merge on if its spec permits it; after that a
+  conflict or a failed check is the armed auto-merge follow-ups'. Each step is written once per pull request, head
+  and step in `review_rounds`, in the transaction that takes it, so a second read, a restart or a fix Task the owner
+  canceled never repeats it, and the coordinator is woken by one `escalation` of kind `review_round` (`state`
+  `fix_round` or `auto_merge`, `pull_request`, `head`, `review_task`, and `fix_task`, `follow_up`, or why it was
+  refused), to know, not to act. Nothing is done while the Run is not open, the followed Task has not succeeded,
+  another Task of an open Run pushes to the branch (not ended, or succeeded after it), a reviewer Task of an open
+  Run naming the pull request has not ended, or the read is stale by the rule above. The review wake-up of an
+  `incorrect` or `correct` verdict tells the coordinator so.
   GitHub auto-merge can require `hypomnema/review` along with CI (issue #1937,
   [CI runbook](docs/ci.md)). Signed GitHub pull-request deliveries observe the head on open, push and
   reopen. The follower also observes open worker heads. A worker head stays `pending` until the

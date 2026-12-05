@@ -436,15 +436,7 @@ func (s *Service) applyReviewPlan(ctx context.Context, q *store.Queries, now int
 func reviewTask(ctx context.Context, q *store.Queries, author store.Task, pr, head string,
 	verdicts []store.ReviewVerdict,
 ) (NewTask, error) {
-	origin := author
-	for seen := map[string]bool{origin.ID: true}; origin.Continues.Valid && !seen[origin.Continues.String]; {
-		prev, err := q.GetTask(ctx, origin.Continues.String)
-		if err != nil {
-			break // a continued Task no longer kept: its own spec is the best there is
-		}
-
-		seen[prev.ID], origin = true, prev
-	}
+	origin := originOf(ctx, q, author)
 
 	var b strings.Builder
 
