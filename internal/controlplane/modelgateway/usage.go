@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
@@ -51,6 +52,10 @@ type Tokens struct {
 	// divided by four, as 9router-go estimates
 	// (internal/handlers/chat/usage.go): a rough size, not a bill.
 	Estimated bool
+
+	// counted says the provider reported a count, a 0 among them: a reported usage is never estimated (issue
+	// #2106).
+	counted bool
 }
 
 // Usage is the record of one request the gateway served.
@@ -437,13 +442,21 @@ func (t *Tokens) merge(raw json.RawMessage) bool {
 	t.Reasoning = max(t.Reasoning, u.CompletionTokensDetails.ReasoningTokens)
 	t.CacheWrite = max(t.CacheWrite, u.CacheCreationInputTokens)
 	t.CacheWrite1h = max(t.CacheWrite1h, u.PromptTokensDetails.CacheCreationTokenDetails.Ephemeral1hInputTokens)
+	t.counted = t.counted || claude.HasCount(trimmed)
 
 	return true
 }
 
 // estimate fills counts the provider did not report from the sizes of what
-// was sent and received: bytes divided by four, at least one.
+// was sent and received: bytes divided by four, at least one. A usage the
+// provider reported with a count is kept as it is, a 0 among its counts
+// (issue #2106; Hermes acp_adapter/server.py:1072, 9router-go
+// internal/handlers/chat/usage_trailing.go:172-187).
 func (t *Tokens) estimate(requestBytes, responseBytes int) {
+	if t.counted {
+		return
+	}
+
 	rough := func(n int) int64 {
 		if n == 0 {
 			return 0

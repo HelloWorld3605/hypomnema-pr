@@ -672,6 +672,7 @@ func chatTokens(u *claude.ChatUsage) Tokens {
 	return Tokens{
 		Prompt: u.PromptTokens, Completion: u.CompletionTokens, Cached: u.Cached(),
 		CacheWrite: u.CacheCreationInputTokens, CacheWrite1h: u.CacheWrite1h(), Reasoning: u.Reasoning(),
+		counted: u.Counted(),
 	}
 }
 
