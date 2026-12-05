@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -730,4 +731,46 @@ func TestARealScopeLeftAfterAnEndIsKilled(t *testing.T) {
 		_, err := os.Stat(filepath.Join(dir, "stopped.json"))
 		return err == nil
 	}, 10*time.Second, 50*time.Millisecond)
+}
+
+type captureFatalTB struct {
+	testing.TB
+	name  string
+	fatal string
+}
+
+func (c *captureFatalTB) Helper()      {}
+func (c *captureFatalTB) Name() string { return c.name }
+func (c *captureFatalTB) Fatalf(format string, args ...any) {
+	c.fatal = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+func TestReadLineBoundedReapsKilledChildOnTimeout(t *testing.T) {
+	t.Parallel()
+
+	cmd := exec.Command("sleep", "60") //nolint:noctx // deliberately stuck child, killed and reaped by readLineBounded
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	pid := cmd.Process.Pid
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	})
+
+	ft := &captureFatalTB{TB: t, name: t.Name()}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		readLineBounded(ft, bufio.NewReader(stdout), cmd, 100*time.Millisecond, "stuck child")
+	}()
+	waitDone(t, done, 5*time.Second, "readLineBounded to fail")
+
+	assert.Contains(t, ft.fatal, t.Name())
+	assert.Contains(t, ft.fatal, "timed out after 100ms waiting for stuck child")
+	assert.NotNil(t, cmd.ProcessState, "child must be reaped on timeout")
+	assert.True(t, reaped(pid), "child pid %d must not remain as a zombie", pid)
 }
