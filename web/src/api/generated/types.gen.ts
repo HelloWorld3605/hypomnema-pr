@@ -2506,6 +2506,143 @@ export type NewLarkChannelPerson = {
   who: string;
 };
 
+/**
+ * A WhatsApp Channel as the owner set it up, and whether it is connected: a number of the bot's own, never the owner's.
+ */
+export type WhatsAppChannel = {
+  /**
+   * The Channel's name.
+   */
+  name: string;
+  /**
+   * The id of the Bot a chat opened through the Channel talks with.
+   */
+  bot: string;
+  /**
+   * The bot's own WhatsApp number, such as +15550100000.
+   */
+  number: string;
+  mode: WhatsAppChannelMode;
+  /**
+   * The owner's own WhatsApp number, by which his messages are known.
+   */
+  owner: string;
+  /**
+   * Whether the Channel takes messages.
+   */
+  enabled: boolean;
+  /**
+   * Whether a reply in a direct chat ends with a link to the chat in the web client. A reply in a group never has one.
+   */
+  web_link: boolean;
+  /**
+   * Whether the number's device is connected to WhatsApp.
+   */
+  connected: boolean;
+  /**
+   * The number the connection was opened as, when the Channel was linked again since: the control plane must start again to use the new device.
+   */
+  connected_number?: string;
+  /**
+   * Why the last attempt to connect failed.
+   */
+  last_error?: string;
+  people: Array<WhatsAppChannelPerson>;
+  /**
+   * The WhatsApp groups the number is in, the most recently asked first.
+   */
+  groups: Array<WhatsAppChannelGroup>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WhatsAppChannelList = {
+  data: Array<WhatsAppChannel>;
+};
+
+/**
+ * Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+ */
+export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'everyone';
+
+export type WhatsAppChannelSettings = {
+  /**
+   * The owner's own WhatsApp number, with its country code; needed to link a new Channel.
+   */
+  owner?: string;
+  /**
+   * The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none.
+   */
+  bot?: string;
+  mode?: WhatsAppChannelMode;
+  enabled?: boolean;
+  web_link?: boolean;
+};
+
+export type WhatsAppChannelLink = {
+  id: string;
+  /**
+   * What the QR code the bot's phone scans shows. A new one comes about every 20 seconds: read the linking again for it. Absent once the linking ended.
+   */
+  qr_code?: string;
+  /**
+   * When the QR code stops being valid.
+   */
+  qr_expires_at?: string;
+  expires_in_seconds: number;
+};
+
+export type WhatsAppChannelPerson = {
+  /**
+   * Their WhatsApp number, such as +15550100001.
+   */
+  number: string;
+  /**
+   * Their name as the bot's phone knows it; empty when it knows none.
+   */
+  name: string;
+  created_at: string;
+};
+
+export type NewWhatsAppChannelPerson = {
+  /**
+   * Their WhatsApp number, with its country code.
+   */
+  who: string;
+};
+
+/**
+ * A WhatsApp group the Channel's number is in, found when it joins one or in WhatsApp's list of its groups, read every ten minutes.
+ */
+export type WhatsAppChannelGroup = {
+  /**
+   * The group's id at WhatsApp.
+   */
+  chat_id: string;
+  /**
+   * The group's name; empty when WhatsApp gave none.
+   */
+  name: string;
+  /**
+   * Whether the bot answers in the group. A group is off until the owner switches it on.
+   */
+  enabled: boolean;
+  /**
+   * Whether the bot answers every message there, not only one that mentions it or replies to it. Off until the owner sets it.
+   */
+  always: boolean;
+  /**
+   * When someone last asked the bot in the group; absent when nobody has.
+   */
+  asked_at?: string;
+  created_at: string;
+};
+
+export type WhatsAppChannelGroupSettings = {
+  enabled?: boolean;
+  always?: boolean;
+};
+
 export type IntegrationList = {
   data: Array<Integration>;
 };
@@ -10883,6 +11020,311 @@ export type SetLarkChannelGroupResponses = {
 };
 
 export type SetLarkChannelGroupResponse = SetLarkChannelGroupResponses[keyof SetLarkChannelGroupResponses];
+
+export type ListWhatsAppChannelsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/channels/whatsapp';
+};
+
+export type ListWhatsAppChannelsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListWhatsAppChannelsError = ListWhatsAppChannelsErrors[keyof ListWhatsAppChannelsErrors];
+
+export type ListWhatsAppChannelsResponses = {
+  /**
+   * The Channels.
+   */
+  200: WhatsAppChannelList;
+};
+
+export type ListWhatsAppChannelsResponse = ListWhatsAppChannelsResponses[keyof ListWhatsAppChannelsResponses];
+
+export type DeleteWhatsAppChannelData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/whatsapp/{channel}';
+};
+
+export type DeleteWhatsAppChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DeleteWhatsAppChannelError = DeleteWhatsAppChannelErrors[keyof DeleteWhatsAppChannelErrors];
+
+export type DeleteWhatsAppChannelResponses = {
+  /**
+   * The Channel is forgotten.
+   */
+  204: void;
+};
+
+export type DeleteWhatsAppChannelResponse = DeleteWhatsAppChannelResponses[keyof DeleteWhatsAppChannelResponses];
+
+export type GetWhatsAppChannelData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/whatsapp/{channel}';
+};
+
+export type GetWhatsAppChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetWhatsAppChannelError = GetWhatsAppChannelErrors[keyof GetWhatsAppChannelErrors];
+
+export type GetWhatsAppChannelResponses = {
+  /**
+   * The Channel.
+   */
+  200: WhatsAppChannel;
+};
+
+export type GetWhatsAppChannelResponse = GetWhatsAppChannelResponses[keyof GetWhatsAppChannelResponses];
+
+export type PutWhatsAppChannelData = {
+  body: WhatsAppChannelSettings;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/whatsapp/{channel}';
+};
+
+export type PutWhatsAppChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PutWhatsAppChannelError = PutWhatsAppChannelErrors[keyof PutWhatsAppChannelErrors];
+
+export type PutWhatsAppChannelResponses = {
+  /**
+   * The Channel.
+   */
+  200: WhatsAppChannel;
+};
+
+export type PutWhatsAppChannelResponse = PutWhatsAppChannelResponses[keyof PutWhatsAppChannelResponses];
+
+export type BeginWhatsAppChannelLinkData = {
+  body: WhatsAppChannelSettings;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/whatsapp/{channel}/links';
+};
+
+export type BeginWhatsAppChannelLinkErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type BeginWhatsAppChannelLinkError = BeginWhatsAppChannelLinkErrors[keyof BeginWhatsAppChannelLinkErrors];
+
+export type BeginWhatsAppChannelLinkResponses = {
+  /**
+   * The linking, with its first code.
+   */
+  200: WhatsAppChannelLink;
+};
+
+export type BeginWhatsAppChannelLinkResponse = BeginWhatsAppChannelLinkResponses[keyof BeginWhatsAppChannelLinkResponses];
+
+export type GetWhatsAppChannelLinkData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+    link: string;
+  };
+  query?: never;
+  url: '/channels/whatsapp/{channel}/links/{link}';
+};
+
+export type GetWhatsAppChannelLinkErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetWhatsAppChannelLinkError = GetWhatsAppChannelLinkErrors[keyof GetWhatsAppChannelLinkErrors];
+
+export type GetWhatsAppChannelLinkResponses = {
+  /**
+   * The linking, with its current code.
+   */
+  200: WhatsAppChannelLink;
+};
+
+export type GetWhatsAppChannelLinkResponse = GetWhatsAppChannelLinkResponses[keyof GetWhatsAppChannelLinkResponses];
+
+export type CompleteWhatsAppChannelLinkData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+    link: string;
+  };
+  query?: never;
+  url: '/channels/whatsapp/{channel}/links/{link}';
+};
+
+export type CompleteWhatsAppChannelLinkErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CompleteWhatsAppChannelLinkError = CompleteWhatsAppChannelLinkErrors[keyof CompleteWhatsAppChannelLinkErrors];
+
+export type CompleteWhatsAppChannelLinkResponses = {
+  /**
+   * The Channel.
+   */
+  200: WhatsAppChannel;
+};
+
+export type CompleteWhatsAppChannelLinkResponse = CompleteWhatsAppChannelLinkResponses[keyof CompleteWhatsAppChannelLinkResponses];
+
+export type AddWhatsAppChannelPersonData = {
+  body: NewWhatsAppChannelPerson;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/whatsapp/{channel}/people';
+};
+
+export type AddWhatsAppChannelPersonErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AddWhatsAppChannelPersonError = AddWhatsAppChannelPersonErrors[keyof AddWhatsAppChannelPersonErrors];
+
+export type AddWhatsAppChannelPersonResponses = {
+  /**
+   * The person.
+   */
+  200: WhatsAppChannelPerson;
+};
+
+export type AddWhatsAppChannelPersonResponse = AddWhatsAppChannelPersonResponses[keyof AddWhatsAppChannelPersonResponses];
+
+export type RemoveWhatsAppChannelPersonData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+    /**
+     * The person's WhatsApp number, with its country code.
+     */
+    person: string;
+  };
+  query?: never;
+  url: '/channels/whatsapp/{channel}/people/{person}';
+};
+
+export type RemoveWhatsAppChannelPersonErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RemoveWhatsAppChannelPersonError = RemoveWhatsAppChannelPersonErrors[keyof RemoveWhatsAppChannelPersonErrors];
+
+export type RemoveWhatsAppChannelPersonResponses = {
+  /**
+   * The person is off the list.
+   */
+  204: void;
+};
+
+export type RemoveWhatsAppChannelPersonResponse = RemoveWhatsAppChannelPersonResponses[keyof RemoveWhatsAppChannelPersonResponses];
+
+export type SetWhatsAppChannelGroupData = {
+  body: WhatsAppChannelGroupSettings;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+    /**
+     * The group's id at WhatsApp, such as 120363000000000000@g.us.
+     */
+    group: string;
+  };
+  query?: never;
+  url: '/channels/whatsapp/{channel}/groups/{group}';
+};
+
+export type SetWhatsAppChannelGroupErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetWhatsAppChannelGroupError = SetWhatsAppChannelGroupErrors[keyof SetWhatsAppChannelGroupErrors];
+
+export type SetWhatsAppChannelGroupResponses = {
+  /**
+   * The group.
+   */
+  200: WhatsAppChannelGroup;
+};
+
+export type SetWhatsAppChannelGroupResponse = SetWhatsAppChannelGroupResponses[keyof SetWhatsAppChannelGroupResponses];
 
 export type ListMessagingChatsData = {
   body?: never;

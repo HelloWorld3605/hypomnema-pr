@@ -32,7 +32,7 @@ import (
 // is goes in each change's result (memorystore's usage).
 
 // memoryOffered says whether an agent is given the memory's tool: a worker,
-// and a Bot's pi except in a Lark group's chat, whose prompt leaves the
+// and a Bot's pi except in a Channel group's chat (Lark or WhatsApp), whose prompt leaves the
 // memory out (issue #246, after OpenClaw). With notes it could read (issue
 // #589), such a chat would read what the owner's chats taught.
 func (s *Server) memoryOffered(ctx context.Context, a agent) (bool, error) {
@@ -55,7 +55,7 @@ func (s *Server) memoryOfferedNow(ctx context.Context, a agent) bool {
 	return err == nil && ok
 }
 
-// memoryTool describes the caller's memory and its commands. memoryOffered leaves out a Lark group's chat.
+// memoryTool describes the caller's memory and its commands. memoryOffered leaves out a Channel group's chat.
 func memoryTool(a agent) (agenttool.BrowserTool, bool) {
 	if !a.hasAgentTools() {
 		return agenttool.BrowserTool{}, false

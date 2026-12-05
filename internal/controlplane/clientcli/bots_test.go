@@ -103,7 +103,9 @@ func TestBotsAndTheirMemoryFromTheCLI(t *testing.T) {
 	out, err = pi.cmd(t, "bots", "prompt", "--group", "vmap")
 	require.NoError(t, err)
 	assert.Contains(t, out, "You answer questions about VMAP.\n\n## Conversation")
-	assert.Contains(t, out, "Only that opening label is added by Hypomnema")
+	assert.Contains(t, out, "Only those labels and markers are added by Hypomnema")
+	assert.Contains(t, out, "the message to answer follows [Current message - respond to this]",
+		"a group's chat is told what its context markers mean (issue #2153)")
 	assert.Contains(t, out, "## Who is speaking", "a group's chat is told who may instruct the Bot")
 	assert.NotContains(t, out, "Linh", "a group's chat is not given the memory")
 

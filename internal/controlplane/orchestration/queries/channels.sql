@@ -125,6 +125,9 @@ ORDER BY asked_at IS NULL, asked_at DESC, name, external_chat_id;
 -- name: SetChannelGroupEnabled :execrows
 UPDATE channel_groups SET enabled = @enabled WHERE channel = @channel AND external_chat_id = @external_chat_id;
 
+-- name: SetChannelGroupAlways :execrows
+UPDATE channel_groups SET always = @always WHERE channel = @channel AND external_chat_id = @external_chat_id;
+
 -- name: SetChannelGroupAsked :exec
 UPDATE channel_groups SET asked_at = @now WHERE channel = @channel AND external_chat_id = @external_chat_id;
 

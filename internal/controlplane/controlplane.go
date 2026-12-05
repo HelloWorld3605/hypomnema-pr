@@ -24,6 +24,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
+	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientcli"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/connproxy"
@@ -33,6 +34,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/lookaround"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -507,7 +509,17 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	// The Channels (issues #136, #169 and #404): one runtime for every kind, each kind's Channel found in the
 	// registry, which refuses a kind given twice; each account's secret is opened from the vault to connect.
-	registry, err := channels.NewRegistry(larkchannel.LarkChannel{})
+	// A WhatsApp Channel is a number of the bot's own (issue #2153), its session in the Channels' own sessions file
+	// beside the database, never the owner's whatsapp.db, which only his Integration opens.
+	waSessions, err := whatsapp.OpenSessions(ctx, filepath.Join(filepath.Dir(cfg.Database.Path),
+		whatsapp.ChannelSessionsFile), logger)
+	if err != nil {
+		return fmt.Errorf("opening the WhatsApp channels' sessions: %w", err)
+	}
+	defer waSessions.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
+
+	registry, err := channels.NewRegistry(larkchannel.LarkChannel{},
+		wachannel.New(wachannel.Sessions{Sessions: waSessions}))
 	if err != nil {
 		return fmt.Errorf("registering the channels: %w", err)
 	}
@@ -525,6 +537,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	larkSettings := larkchannel.NewService(channels.NewService(channelData, secrets, runtime))
+	whatsAppSettings := wachannel.NewService(channels.NewService(channelData, secrets, runtime), waSessions,
+		platform.SystemClock{}, platform.NewID)
 
 	// A node still out of disk after trimming its caches, and its recovery, are told to the owner as a failing
 	// Routine is (issue #1017).
@@ -581,7 +595,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		cfg: cfg, svc: svc, secrets: secrets, referrers: referrers, sup: sup, gw: gw, gatewayServer: gatewayServer,
 		tokens: tokens, sshKey: sshKey, app: app, machineMgr: machineMgr, nodes: nodes, bots: bots,
 		integrations: integrations, proxyInbox: proxyInbox, agents: agents, larkSettings: larkSettings,
-		routineRunner: routineRunner, looks: looks, meetingWork: meetingWork, media: media, listen: listen,
+		whatsAppSettings: whatsAppSettings, routineRunner: routineRunner, looks: looks, meetingWork: meetingWork,
+		media: media, listen: listen,
 		clis: clis, coordSync: coordSync, alerts: alerts, egressResolver: egressResolver, pusher: pusher,
 		logger: logger,
 	}); err != nil {
