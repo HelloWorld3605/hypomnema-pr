@@ -112,6 +112,10 @@ type Server struct {
 	web *websearch.Service
 	// wholeChatClient gives a non-streaming generation longer to send response headers.
 	wholeChatClient *http.Client
+	// compatibleClient and compatibleWholeChatClient enforce dial-time SSRF IP checks and disable redirects
+	// for user-configured openai_compatible and anthropic_compatible providers (issue #2115).
+	compatibleClient          *http.Client
+	compatibleWholeChatClient *http.Client
 	// imageClient waits longer for an answer than chat's client: an image
 	// answers once it is made (images.go); imageRests are the image models
 	// of accounts that rest.
@@ -164,6 +168,14 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 	imageTransport := transport.Clone()
 	imageTransport.ResponseHeaderTimeout = imageHeaderTimeout
 
+	var allowPrivate func() bool
+	if svc != nil {
+		allowPrivate = svc.privateProvidersAllowed
+	}
+
+	compatibleClient := newCompatibleHTTPClient(transport, 0, allowPrivate, nil)
+	compatibleWholeChatClient := newCompatibleHTTPClient(wholeChatTransport, 0, allowPrivate, nil)
+
 	if cfg.CodexBaseURL == "" {
 		cfg.CodexBaseURL = codexBaseURL
 	}
@@ -200,29 +212,31 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		chatFallbacks: cfg.ChatFallbacks,
 		svc:           svc, logger: logger, client: &http.Client{Transport: transport}, idleTimeout: cfg.StreamIdleTimeout,
 		accounts: cfg.Subscriptions, codexURL: strings.TrimRight(cfg.CodexBaseURL, "/"),
-		claudeURL:        strings.TrimRight(cfg.ClaudeBaseURL, "/"),
-		antigravityURL:   strings.TrimRight(cfg.AntigravityBaseURL, "/"),
-		antigravity:      newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
-		goURL:            strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
-		openRouterURL:    strings.TrimRight(cfg.OpenRouterBaseURL, "/"),
-		freeDecisionURL:  strings.TrimRight(cfg.OpenCodeFreeDecisionURL, "/"),
-		freeRelayURL:     strings.TrimRight(cfg.OpenCodeFreeRelayURL, "/"),
-		freeRests:        newFreeRests(),
-		qoder:            qoder.New(nil, cfg.Qoder, svc.clock.Now),
-		accountState:     newAccountState(),
-		modelBreakers:    newModelBreakers(svc.clock.Now, modelBreakerOptions{}),
-		web:              cfg.Web,
-		wholeChatClient:  &http.Client{Transport: wholeChatTransport},
-		imageClient:      &http.Client{Transport: imageTransport},
-		imageRests:       newImageRests(),
-		overflows:        newOverflows(),
-		fallbackPins:     newFallbackPins(),
-		speech:           cfg.Speech,
-		egress:           cfg.Egress,
-		egressRelayProxy: cfg.EgressRelayProxy,
-		egressClients:    map[egressClientKey]*http.Client{},
-		agy:              newAgyState(cfg.Agy),
-		agyWorkers:       cfg.AgyWorkers,
+		claudeURL:                 strings.TrimRight(cfg.ClaudeBaseURL, "/"),
+		antigravityURL:            strings.TrimRight(cfg.AntigravityBaseURL, "/"),
+		antigravity:               newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
+		goURL:                     strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
+		openRouterURL:             strings.TrimRight(cfg.OpenRouterBaseURL, "/"),
+		freeDecisionURL:           strings.TrimRight(cfg.OpenCodeFreeDecisionURL, "/"),
+		freeRelayURL:              strings.TrimRight(cfg.OpenCodeFreeRelayURL, "/"),
+		freeRests:                 newFreeRests(),
+		qoder:                     qoder.New(nil, cfg.Qoder, svc.clock.Now),
+		accountState:              newAccountState(),
+		modelBreakers:             newModelBreakers(svc.clock.Now, modelBreakerOptions{}),
+		web:                       cfg.Web,
+		wholeChatClient:           &http.Client{Transport: wholeChatTransport},
+		compatibleClient:          compatibleClient,
+		compatibleWholeChatClient: compatibleWholeChatClient,
+		imageClient:               &http.Client{Transport: imageTransport},
+		imageRests:                newImageRests(),
+		overflows:                 newOverflows(),
+		fallbackPins:              newFallbackPins(),
+		speech:                    cfg.Speech,
+		egress:                    cfg.Egress,
+		egressRelayProxy:          cfg.EgressRelayProxy,
+		egressClients:             map[egressClientKey]*http.Client{},
+		agy:                       newAgyState(cfg.Agy),
+		agyWorkers:                cfg.AgyWorkers,
 	}
 }
 

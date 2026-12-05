@@ -440,7 +440,8 @@ func newCodexGatewayWithConfig(
 				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
 			}, nil
 		},
-		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).WithKeyVault(testKeyVault(t, db))
+		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).
+		WithKeyVault(testKeyVault(t, db)).WithAllowPrivateProviders(true)
 
 	_, err = svc.ApplyModel(t.Context(), model)
 	require.NoError(t, err, "the provider is built in: no one declared it")

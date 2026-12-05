@@ -108,7 +108,8 @@ func newAntigravityGatewayWithConfig(
 				Admits: func(model string) bool { return !p.BelowFloor(model) },
 			}, nil
 		},
-		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).WithKeyVault(testKeyVault(t, db))
+		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).
+		WithKeyVault(testKeyVault(t, db)).WithAllowPrivateProviders(true)
 
 	for _, model := range []string{
 		flash, "name: pro\ntargets: [{provider: antigravity-subscription, model: gemini-3.1-pro-high}]\n",

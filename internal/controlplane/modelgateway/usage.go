@@ -113,6 +113,8 @@ type Usage struct {
 	started time.Time
 	// failure is the network failure of the attempt just made, which MovedOnReason keeps if the request moves on.
 	failure string
+	// trackTPM says this key has a configured TPM limit so recordUsage updates the in-memory sliding window.
+	trackTPM bool
 }
 
 // firstChunk notes that the first chunk of a streamed answer reached the
@@ -174,7 +176,7 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 
 	s.price(ctx, &u)
 
-	if s.limiter != nil {
+	if s.limiter != nil && u.trackTPM {
 		s.limiter.recordTokens(u.KeyID, s.clock.Now(), u.Tokens.Prompt+u.Tokens.Completion)
 	}
 

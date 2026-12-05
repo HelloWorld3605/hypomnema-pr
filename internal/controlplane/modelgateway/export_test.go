@@ -19,7 +19,7 @@ var ProviderReset = providerReset
 func (s *Server) DialProviders(t testing.TB, dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
 	t.Helper()
 
-	for _, client := range []*http.Client{s.client, s.wholeChatClient} {
+	for _, client := range []*http.Client{s.client, s.wholeChatClient, s.compatibleClient, s.compatibleWholeChatClient} {
 		transport := client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
 		transport.DialContext = dial
 		t.Cleanup(transport.CloseIdleConnections)
@@ -40,10 +40,14 @@ func (s *Server) TokenWithoutModel(ctx context.Context, runtime string) error {
 
 // ShortenProviderHeaderTimeouts uses short deadlines with an in-memory fake provider.
 func (s *Server) ShortenProviderHeaderTimeouts(stream, whole time.Duration) {
-	transport := s.client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
-	transport.ResponseHeaderTimeout = stream
-	wholeTransport := s.wholeChatClient.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
-	wholeTransport.ResponseHeaderTimeout = whole
+	for _, client := range []*http.Client{s.client, s.compatibleClient} {
+		transport := client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
+		transport.ResponseHeaderTimeout = stream
+	}
+	for _, client := range []*http.Client{s.wholeChatClient, s.compatibleWholeChatClient} {
+		wholeTransport := client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
+		wholeTransport.ResponseHeaderTimeout = whole
+	}
 }
 
 // SetAntigravityQueueWait shortens how long a request waits its turn on an Antigravity account, for tests.

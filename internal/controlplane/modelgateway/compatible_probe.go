@@ -112,7 +112,8 @@ func (s *Service) ValidateCompatibleProvider(
 		apiKey = strings.TrimSpace(resolved)
 	}
 
-	client := &http.Client{Timeout: probeTimeout}
+	client := s.newCompatibleProbeClient()
+	defer client.CloseIdleConnections()
 
 	if kind == profilestore.ProviderAnthropicCompatible {
 		return validateAnthropicCompatible(ctx, client, baseURL, apiKey, strings.TrimSpace(req.TestModel), req.CustomHeaders)
@@ -385,7 +386,8 @@ func (s *Service) DiscoverCompatibleModels(ctx context.Context, providerName str
 		}
 	}
 
-	client := &http.Client{Timeout: probeTimeout}
+	client := s.newCompatibleProbeClient()
+	defer client.CloseIdleConnections()
 
 	resp, err := client.Do(req)
 	if err != nil {

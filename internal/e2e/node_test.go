@@ -216,7 +216,8 @@ func newWorldWithGateway(t *testing.T, upstreamURL string) *world {
 		require.NoError(t, err)
 
 		gateway := modelgateway.New(db, clock, platform.NewID, fakeGatewayProvider(upstreamURL),
-			func(context.Context, string) (string, error) { return "fake-provider-key", nil })
+			func(context.Context, string) (string, error) { return "fake-provider-key", nil }).
+			WithAllowPrivateProviders(true)
 		_, err = gateway.ApplyModel(t.Context(), "name: "+workerModel+
 			"\ntargets: [{provider: fake, model: fake-upstream}]\n")
 		require.NoError(t, err)

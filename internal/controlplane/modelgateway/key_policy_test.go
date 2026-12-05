@@ -81,7 +81,8 @@ func newGatewayWithClock(t *testing.T, clk *mutableClock, upstreamURL string) (*
 		return modelgateway.ProviderInfo{
 			Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
 		}, nil
-	}, func(context.Context, string) (string, error) { return "upstream-token", nil }).WithKeyVault(kv)
+	}, func(context.Context, string) (string, error) { return "upstream-token", nil }).
+		WithKeyVault(kv).WithAllowPrivateProviders(true)
 
 	_, err = g.ApplyModel(t.Context(), "name: small\ntargets: [{provider: router, model: small}]\n")
 	require.NoError(t, err)

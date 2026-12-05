@@ -149,7 +149,7 @@ func (openAICompatible) do(ctx context.Context, s *Server, call chatCall) (*http
 		req.Header.Set("Accept", "application/json")
 	}
 
-	resp, err := doChatHTTP(s.chatClient(call.req.stream), req)
+	resp, err := doChatHTTP(s.compatibleChatClient(call.req.stream), req)
 	if err != nil {
 		return nil, fmt.Errorf("calling provider %q: %w", u.Provider, err)
 	}
@@ -184,7 +184,7 @@ func openAICompatibleResponses(ctx context.Context, s *Server, call chatCall) (*
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := doChatHTTP(s.client, req)
+	resp, err := doChatHTTP(s.compatibleClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling provider %q: %w", u.Provider, err)
 	}
@@ -220,6 +220,15 @@ func (s *Server) chatClient(upstreamStream bool) *http.Client {
 	}
 
 	return s.wholeChatClient
+}
+
+// compatibleChatClient chooses the SSRF-hardened client by the stream sent to a compatible provider.
+func (s *Server) compatibleChatClient(upstreamStream bool) *http.Client {
+	if upstreamStream {
+		return s.compatibleClient
+	}
+
+	return s.compatibleWholeChatClient
 }
 
 // chatRequest is a chat completions body as the client sent it.
@@ -444,7 +453,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record := Usage{KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started}
+	record := Usage{KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started, trackTPM: key.hasTPMLimit()}
 	serving, served := withServed(withKey(r, key))
 	s.serveChat(w, serving, req, model, key, &record, served)
 	served.fill(&record)

@@ -38,7 +38,7 @@ func (anthropicCompatible) do(ctx context.Context, s *Server, call chatCall) (*h
 
 	setAnthropicCompatibleHeaders(req.Header, u, "text/event-stream")
 
-	resp, err := doChatHTTP(s.client, req)
+	resp, err := doChatHTTP(s.compatibleClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling provider %q: %w", u.Provider, err)
 	}
@@ -91,7 +91,7 @@ func (s *Server) anthropicCompatibleMessages(
 
 	setAnthropicCompatibleHeaders(req.Header, u, accept)
 
-	resp, err := doChatHTTP(s.chatClient(call.req.Stream), req)
+	resp, err := doChatHTTP(s.compatibleChatClient(call.req.Stream), req)
 	if err != nil {
 		return nil, fmt.Errorf("calling provider %q: %w", u.Provider, err)
 	}
