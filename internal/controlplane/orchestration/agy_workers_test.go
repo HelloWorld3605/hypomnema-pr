@@ -85,7 +85,8 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []string{ReasonAccountsCooling}, waiting, "the fourth waits for a slot, which frees by itself")
+	assert.Equal(t, []string{"gemini-4-neon-high: 3 of 3 busy on each account"}, waiting,
+		"the fourth waits for a slot, which frees by itself, and says its entry is full (issue #2067)")
 
 	require.NoError(t, w.finish(w.begin(created[0]), success("done")))
 
