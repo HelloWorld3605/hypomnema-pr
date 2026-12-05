@@ -174,3 +174,22 @@ func TestAnAdoptedAgyWorkerDoesNotSendALateAnswerTwice(t *testing.T) {
 	s := stopWhileDeliveringLateAnswer(t, func(seen map[string]bool) bool { return seen["sent"] })
 	assertLateAnswerReachedAgyOnce(t, s, s.adopt())
 }
+
+// Issue #2096, finding 3: a bridge directory reused outside the standard flow holds a marker an earlier turn on the
+// same session wrote, naming a later prompt than this turn's. The adopting daemon goes by this turn's own marker
+// only: it takes agy's answer to the late prompt it sent, and replays nothing of the earlier turn.
+func TestAnAdoptedAgyWorkerIgnoresALateAnswerMarkerOfAnEarlierTurn(t *testing.T) {
+	t.Parallel()
+
+	s := stopWhileDeliveringLateAnswer(t, func(seen map[string]bool) bool { return seen["sent"] && seen["marked"] })
+
+	stale, err := bridge.Ask(s.bridgeDir, nodeproto.Ask{Text: "Which login provider?", To: "owner"})
+	require.NoError(t, err)
+	require.NoError(t, bridge.Answer(s.bridgeDir, stale, "an earlier turn's answer"))
+	require.NoError(t, bridge.Detach(s.bridgeDir, stale))
+	require.NoError(t, bridge.MarkDelivered(s.bridgeDir, stale,
+		bridge.Delivery{Session: "s-1", Prompt: idNudgeBase + 5}))
+
+	assertLateAnswerReachedAgyOnce(t, s, s.adopt())
+	assert.NotContains(t, s.g.said(), "an earlier turn's answer")
+}
