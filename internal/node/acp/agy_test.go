@@ -498,6 +498,11 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 		overflowRPC = "The input token count (1050000) exceeds the maximum number of tokens allowed (1048576)."
 	)
 
+	// agy's executor lines can carry the request's details; past 2048 bytes (agy's maxNoticeLength) a line is no
+	// longer a fault chunk and stays in the agent's text.
+	details := ", Details: " + strings.Repeat("request field elided; ", 100)
+	longCorruptedSigBanner, longOverflowBanner := corruptedSigBanner+details, overflowBanner+details
+
 	t.Run("session/resume not found signals ResumeFailed and next turn opens new session", func(t *testing.T) {
 		t.Parallel()
 
@@ -712,6 +717,88 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 				"FAKE_AGY_BANNER_PREFIX=## Error reference\n\n",
 				"FAKE_AGY_BANNER=" + overflowBanner,
 				"FAKE_AGY_BANNER_SUFFIX=\n\nReduce the input length when you see this error.",
+			},
+		},
+		// Issue #2048: agy opens its answer with the executor's line verbatim and explains it in the next chunk
+		// after a single line break; the explanation clears the classified notice, so neither signal is set.
+		"quoted executor error line then prose after one line break sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=" + corruptedSigBanner,
+				"FAKE_AGY_BANNER_SUFFIX=\nThat line means the thought signature was corrupted; I will retry.",
+			},
+		},
+		"quoted overflow line then prose after one line break sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=" + overflowBanner,
+				"FAKE_AGY_BANNER_SUFFIX=\nThat line means the input was too long; I will trim it.",
+			},
+		},
+		// A notice longer than a reply notice may be (agy's maxNoticeLength) is not a fault chunk, so it is kept as
+		// the agent's text; the prose after it must still clear it (issue #2048).
+		"quoted long executor error line then prose after one line break sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=" + longCorruptedSigBanner,
+				"FAKE_AGY_BANNER_SUFFIX=\nThat line means the thought signature was corrupted; I will retry.",
+			},
+		},
+		"quoted long overflow line then prose after one line break sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=" + longOverflowBanner,
+				"FAKE_AGY_BANNER_SUFFIX=\nThat line means the input was too long; I will trim it.",
+			},
+		},
+		"trailing long corrupted thought signature notice sets ResumeFailed": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=Running the tests now.\n",
+				"FAKE_AGY_BANNER=" + longCorruptedSigBanner,
+			},
+			wantResume: true,
+		},
+		"trailing long overflow notice sets ContextOverflow": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=Running the tests now.\n",
+				"FAKE_AGY_BANNER=" + longOverflowBanner,
+			},
+			wantContextOver: true,
+		},
+		// The reverse: prose first, then the real notice as the last chunk, still sets the signal.
+		"prose then trailing corrupted thought signature notice sets ResumeFailed": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=Running the tests now.\n",
+				"FAKE_AGY_BANNER=" + corruptedSigBanner,
+			},
+			wantResume: true,
+		},
+		"prose then trailing overflow notice sets ContextOverflow": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=Running the tests now.\n",
+				"FAKE_AGY_BANNER=" + overflowBanner,
+			},
+			wantContextOver: true,
+		},
+		// Long ordinary prose naming the words, in one chunk, sets neither.
+		"long prose naming the session error words sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=" + strings.Repeat("The runbook covers Failed to rebuild agent, Corrupted thought "+
+					"signature (INVALID_ARGUMENT) and input token count exceeds the maximum number of tokens. ", 20),
 			},
 		},
 	} {
