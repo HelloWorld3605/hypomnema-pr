@@ -1,4 +1,10 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { useState } from "react"
 
 import "@/api/client"
@@ -46,6 +52,7 @@ import {
   validateProvider,
 } from "@/api/generated/sdk.gen"
 import type {
+  Account,
   AccountLimits,
   Audio,
   Decisions,
@@ -187,6 +194,18 @@ export function useAccountLimits(accountId: string, enabled: boolean) {
     ...getAccountLimitsOptions({ path: { account_id: accountId } }),
     enabled,
     refetchInterval: 60_000,
+  })
+}
+
+// useAllAccountLimits reads the limits of every signed-in subscription account for the cross-provider overview,
+// sharing the exact generated query keys with ProviderScreen.
+export function useAllAccountLimits(accounts: Account[]) {
+  return useQueries({
+    queries: accounts.map((account) => ({
+      ...getAccountLimitsOptions({ path: { account_id: account.id } }),
+      enabled: account.sign_in === "active",
+      refetchInterval: 60_000,
+    })),
   })
 }
 
