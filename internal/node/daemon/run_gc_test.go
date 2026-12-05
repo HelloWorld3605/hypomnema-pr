@@ -211,3 +211,85 @@ func TestCleanRunDirsSkipsADirectoryAlreadyFreed(t *testing.T) {
 	assert.Empty(t, called)
 	assert.Empty(t, r.Removed)
 }
+
+// Scenario: review round 1 of PR #2090. Freeing a run directory stopped half-way (the node stopped or a removal
+// failed): it has its trim mark, written at the start, and still holds its journal and temp directory, and the marks
+// made its age look new. The next pass finishes it first, whatever its age, and it counts in no size budget, so the
+// cap never evicts a newer directory in its place. A directory not trimmed keeps its age.
+func TestCleanRunDirsFinishesAHalfFreedDirectoryFirst(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	setup := func(t *testing.T, maxBytes int64) (*Daemon, string, *[]string) {
+		t.Helper()
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		shimRoot := filepath.Join(root, "run")
+		db, err := statedb.Open(t.Context(), filepath.Join(root, "state.db"), time.Now)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, db.Close()) })
+		var called []string
+		d := New(Config{
+			WorktreeRoot: filepath.Join(root, "worktrees"),
+			Maintenance: &Maintenance{
+				NodeHome: root, ShimRoot: shimRoot, Now: func() time.Time { return now },
+				RunDirRetention: 7 * 24 * time.Hour, RunDirMaxBytes: maxBytes,
+				CleanRunDir: func(_ context.Context, id string) error {
+					called = append(called, id)
+					return nil
+				},
+			},
+		}, db, nil, slog.New(slog.DiscardHandler))
+		return d, shimRoot, &called
+	}
+	// runDir writes a run directory of size bytes whose entries and directory are age old; half adds the marks a
+	// freeing that stopped half-way leaves, written just now.
+	runDir := func(t *testing.T, shimRoot string, age time.Duration, size int, half bool) string {
+		t.Helper()
+		id := platform.NewID("dsp")
+		dir := filepath.Join(shimRoot, id)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		ts := now.Add(-age)
+		journal := filepath.Join(dir, shim.JournalFile)
+		require.NoError(t, os.WriteFile(journal, bytes.Repeat([]byte("a"), size), 0o600))
+		require.NoError(t, os.Chtimes(journal, ts, ts))
+		sent := filepath.Join(dir, transcriptSentDone)
+		require.NoError(t, os.WriteFile(sent, nil, 0o600))
+		require.NoError(t, os.Chtimes(sent, ts, ts))
+		if half {
+			marked := now.Add(-time.Minute)
+			for _, name := range []string{transcriptSentDone, "trimmed"} {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+				require.NoError(t, os.Chtimes(filepath.Join(dir, name), marked, marked))
+			}
+			require.NoError(t, os.Chtimes(dir, marked, marked))
+			return id
+		}
+		require.NoError(t, os.Chtimes(dir, ts, ts))
+		return id
+	}
+
+	t.Run("under the retention", func(t *testing.T) {
+		t.Parallel()
+		d, shimRoot, called := setup(t, 1<<30)
+		half := runDir(t, shimRoot, 8*24*time.Hour, 1024, true)
+		young := runDir(t, shimRoot, time.Hour, 1024, false)
+
+		var r CleanupReport
+		d.cleanRunDirs(t.Context(), &r)
+		assert.Equal(t, []string{half}, *called, "the half-freed directory is finished; the young one keeps its age")
+		assert.NotContains(t, *called, young)
+	})
+
+	t.Run("over the size budget", func(t *testing.T) {
+		t.Parallel()
+		d, shimRoot, called := setup(t, 160<<10)
+		half := runDir(t, shimRoot, 3*24*time.Hour, 128<<10, true)
+		newer := runDir(t, shimRoot, time.Hour, 128<<10, false)
+
+		var r CleanupReport
+		d.cleanRunDirs(t.Context(), &r)
+		assert.Equal(t, []string{half}, *called, "the half-freed directory goes, and the newer one fits the budget")
+		assert.NotContains(t, *called, newer)
+	})
+}
