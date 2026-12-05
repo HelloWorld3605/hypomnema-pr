@@ -8,8 +8,10 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -114,35 +116,76 @@ func validFlatRelayAgent(geminiDir, name string) bool {
 }
 
 type ideClient struct {
-	conn  net.Conn
+	w     io.WriteCloser
+	r     io.ReadCloser
 	in    *bufio.Reader
+	close func()
 	mu    sync.Mutex
 	tools []string
 }
 
-func dialIDEMCP(port string) (*ideClient, error) {
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 2*time.Second)
-	if err != nil {
-		return nil, err
+func dialIDEMCP(port string, useNC bool) (*ideClient, error) {
+	var (
+		w      io.WriteCloser
+		r      io.ReadCloser
+		closer func()
+	)
+
+	if useNC {
+		cmd := exec.Command("nc", "127.0.0.1", port)
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, err
+		}
+
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			_ = stdin.Close()
+
+			return nil, err
+		}
+
+		if err := cmd.Start(); err != nil {
+			_ = stdin.Close()
+
+			return nil, err
+		}
+
+		w, r = stdin, stdout
+		closer = func() {
+			_ = stdin.Close()
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			_ = cmd.Wait()
+		}
+	} else {
+		conn, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 2*time.Second)
+		if err != nil {
+			return nil, err
+		}
+
+		w, r = conn, conn
+		closer = func() { _ = conn.Close() }
 	}
 
-	c := &ideClient{conn: conn, in: bufio.NewReaderSize(conn, 1<<20)}
+	c := &ideClient{w: w, r: r, in: bufio.NewReaderSize(r, 1<<20), close: closer}
 	if _, err := c.call(1, "initialize", map[string]any{
 		"protocolVersion": "2025-11-25",
 		"clientInfo":      map[string]any{"name": "fakeagy", "version": "1.5.24"},
 		"capabilities":    map[string]any{},
 	}); err != nil {
-		conn.Close()
+		closer()
 
 		return nil, err
 	}
 
 	// Send notification (no id) like real agy does; bridge must not reply to it.
-	_, _ = fmt.Fprintln(conn, `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`)
+	_, _ = fmt.Fprintln(w, `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`)
 
 	res, err := c.call(2, "tools/list", map[string]any{})
 	if err != nil {
-		conn.Close()
+		closer()
 
 		return nil, err
 	}
@@ -165,7 +208,7 @@ func (c *ideClient) call(id int, method string, params any) (json.RawMessage, er
 	defer c.mu.Unlock()
 
 	payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
-	if _, err := c.conn.Write(append(payload, '\n')); err != nil {
+	if _, err := c.w.Write(append(payload, '\n')); err != nil {
 		return nil, err
 	}
 
@@ -246,6 +289,11 @@ func main() {
 	sessions := 0
 	tools := map[string]string{}
 	var ide *ideClient
+	defer func() {
+		if ide != nil && ide.close != nil {
+			ide.close()
+		}
+	}()
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
 
 	for {
@@ -305,14 +353,14 @@ func main() {
 				}
 			}
 
-			if mode == "missing-agent" || (mode == "flat-only" && !validFlatRelayAgent(geminiDir, agentName)) {
+			if mode == "missing-agent" || ((mode == "flat-only" || mode == "exec-nc") && !validFlatRelayAgent(geminiDir, agentName)) {
 				writeLogFile(logFile, fmt.Sprintf(
 					"W1205 00:00:00.000000 1 session_handlers.go:91] Agent %q not found, falling back to default",
 					agentName))
 			}
 
 			if ide == nil && idePort != "" {
-				if c, err := dialIDEMCP(idePort); err == nil {
+				if c, err := dialIDEMCP(idePort, mode == "exec-nc"); err == nil {
 					ide = c
 				}
 			}
@@ -646,7 +694,7 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 	case "missing-agent":
 		chunk(sid, "agent_message_chunk", "ran on default agent")
 		end(id, "end_turn")
-	case "flat-only", "tool":
+	case "flat-only", "exec-nc", "tool":
 		if ide == nil || len(ide.tools) == 0 {
 			chunk(sid, "agent_message_chunk", "no tools offered")
 			end(id, "end_turn")
