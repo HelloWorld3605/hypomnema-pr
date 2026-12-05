@@ -253,3 +253,68 @@ func TestModelBreakerCircuitOpenTakesPrecedenceOverNotServed(t *testing.T) {
 	assert.Equal(t, "25", resp.Header.Get("Retry-After"))
 	assert.Equal(t, http.StatusServiceUnavailable, record.Status)
 }
+
+func TestModelBreakerListAndReset(t *testing.T) {
+	t.Parallel()
+
+	clk := newFakeBreakerClock()
+	srv := &Server{
+		modelBreakers: newModelBreakers(clk.Now, modelBreakerOptions{
+			failureThreshold: 2,
+			cooldownBase:     30 * time.Second,
+			cooldownMax:      2 * time.Minute,
+		}),
+	}
+
+	// Empty initially and nil-safe.
+	assert.Empty(t, srv.ListModelBreakers())
+	var nilSrv *Server
+	assert.Empty(t, nilSrv.ListModelBreakers())
+	assert.False(t, nilSrv.ResetModelBreaker("p1", "m1"))
+	assert.Zero(t, nilSrv.ResetAllModelBreakers())
+
+	// One failure below threshold stays closed and is not listed.
+	srv.modelBreakers.recordFailureWithReason("openrouter", "openai/gpt-5", "HTTP 503 (overloaded)")
+	assert.Empty(t, srv.ListModelBreakers())
+
+	// Second failure trips it.
+	srv.modelBreakers.recordFailureWithReason("openrouter", "openai/gpt-5", "HTTP 529 (overloaded)")
+	// Trip a second pair on another provider to verify sorting.
+	srv.modelBreakers.recordFailureWithReason("anthropic", "claude-opus-4", "upstream timeout")
+	srv.modelBreakers.recordFailureWithReason("anthropic", "claude-opus-4", "upstream timeout")
+
+	listed := srv.ListModelBreakers()
+	require.Len(t, listed, 2)
+	assert.Equal(t, "anthropic", listed[0].Provider)
+	assert.Equal(t, "claude-opus-4", listed[0].Model)
+	assert.Equal(t, "open", listed[0].State)
+	assert.Equal(t, 2, listed[0].Failures)
+	assert.Equal(t, 1, listed[0].Cycles)
+	assert.Equal(t, 30*time.Second, listed[0].RetryAfter)
+	assert.Equal(t, clk.Now().Add(30*time.Second), listed[0].CooldownUntil)
+	assert.Equal(t, "upstream timeout", listed[0].LastError)
+
+	assert.Equal(t, "openrouter", listed[1].Provider)
+	assert.Equal(t, "openai/gpt-5", listed[1].Model)
+	assert.Equal(t, "HTTP 529 (overloaded)", listed[1].LastError)
+
+	// After cooldown elapses, snapshot reports half_open with zero retry_after.
+	clk.Advance(30 * time.Second)
+	listed = srv.ListModelBreakers()
+	require.Len(t, listed, 2)
+	assert.Equal(t, "half_open", listed[0].State)
+	assert.Zero(t, listed[0].RetryAfter)
+	assert.True(t, listed[0].CooldownUntil.IsZero())
+
+	// Resetting one pair is case-insensitive and leaves the other intact.
+	assert.True(t, srv.ResetModelBreaker("ANTHROPIC", "CLAUDE-OPUS-4"))
+	assert.False(t, srv.ResetModelBreaker("anthropic", "claude-opus-4"))
+	listed = srv.ListModelBreakers()
+	require.Len(t, listed, 1)
+	assert.Equal(t, "openrouter", listed[0].Provider)
+
+	// ResetAll clears all remaining tripped breakers and reports how many were active.
+	assert.Equal(t, 1, srv.ResetAllModelBreakers())
+	assert.Empty(t, srv.ListModelBreakers())
+	assert.Zero(t, srv.ResetAllModelBreakers())
+}
