@@ -2796,37 +2796,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayModelList" }
         default: { $ref: "#/components/responses/Error" }
-  /gateway/models/{model}:
-    parameters:
-      - name: model
-        in: path
-        required: true
-        description: The model's public name; a slash in it is sent as %2F.
-        schema: { type: string, minLength: 1, maxLength: 100 }
-    put:
-      operationId: ApplyGatewayModel
-      summary: Create or replace a gateway-table model (alias or fallback chain); only the owner
-      description: >-
-        Stores a model in the gateway's table with its ordered fallback targets and optional attribute overrides.
-        Every target must name a provider the gateway serves and a model that provider offers.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ApplyGatewayModelRequest" }
-      responses:
-        "200":
-          description: The model, its attributes resolved.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/GatewayModel" }
-        default: { $ref: "#/components/responses/Error" }
-    delete:
-      operationId: DeleteGatewayModel
-      summary: Remove a gateway-table model; only the owner
-      responses:
-        "204": { description: The model was removed from the gateway's table. }
-        default: { $ref: "#/components/responses/Error" }
   /gateway/models/{model}/attributes:
     parameters:
       - name: model
@@ -12484,11 +12453,6 @@ components:
           description: >-
             The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and
             a request that names it is still served. A name made in the gateway's table is never hidden.
-        in_table:
-          type: boolean
-          description: >-
-            Whether this model is stored in the gateway's table (a custom alias or multi-target fallback chain)
-            rather than auto-exposed from a subscription.
         targets:
           type: array
           description: Where it is served from, tried in order.
@@ -12605,17 +12569,6 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/GatewayModel" }
-    ApplyGatewayModelRequest:
-      type: object
-      additionalProperties: false
-      required: [targets]
-      properties:
-        targets:
-          type: array
-          minItems: 1
-          description: Ordered fallback targets tried in sequence.
-          items: { $ref: "#/components/schemas/GatewayModelTarget" }
-        attributes: { $ref: "#/components/schemas/GatewayModelSettings" }
     AccountList:
       type: object
       required: [data]

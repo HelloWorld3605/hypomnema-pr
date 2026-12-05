@@ -254,8 +254,6 @@ var policies = map[string]policy{
 	"CompleteAccountSignIn":     {scope: scopeOwner, long: true},
 	"MoveAccount":               {scope: scopeOwner},
 	"ListGatewayModels":         {},
-	"ApplyGatewayModel":         {scope: scopeOwner},
-	"DeleteGatewayModel":        {scope: scopeOwner},
 	"SetGatewayModelAttributes": {scope: scopeOwner},
 	"ListGatewayKeys":           {scope: scopeOwner},
 	"GetGatewayUsage":           {scope: scopeOwner},
