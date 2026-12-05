@@ -42,6 +42,6 @@ func TestAnAccountAnAgyWorkerRunsIsBusyForTheGateway(t *testing.T) {
 
 	status, _, body = single.call(t, single.key, askFlash+`}`)
 	assert.Equal(t, http.StatusTooManyRequests, status, body)
-	assert.Contains(t, body, "limit of requests in flight")
+	assert.Contains(t, body, "native agy worker runs")
 	assert.Zero(t, calls.calls(), "Google is not asked under the worker's account")
 }

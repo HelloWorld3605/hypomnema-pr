@@ -4957,8 +4957,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is connected, one
   not running the account first, then the one running the fewest turns (four places each): it asks on the node's socket (`agy_open`), the node presents
   `/node/v1/agy?stream=`, reads one `AgyRequest` (the client's OpenAI chat body, the model, the token pair) and writes
-  `AgyEvent`s (text, thinking, tool call, done or error). One account may run on several nodes at once (owner,
-  2026-12-04: no reference does). The node (`internal/node/agy`) writes the pair as agy's file token store into the
+  `AgyEvent`s (text, thinking, tool call, done or error). One account runs one turn at a time across all nodes, and it runs either one gateway request or one native agy
+  worker (owner, 2026-12-04): the gateway's per-account place (issue #1959) is taken before any node is asked, an account a
+  native agy worker runs is refused at once, not queued behind it (`429 rate_limit_exceeded`), and up to eight turns wait behind it for two minutes each, then `429 queue_full` or `queue_timeout`. The node (`internal/node/agy`) writes the pair as agy's file token store into the
   account's own home (`<node home>/agy/<account>`, `HOME`/`XDG_*` there, `SSH_CONNECTION` set to force the file store,
   no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, every `GOOGLE_*`, `GEMINI_API_KEY` and `AGY_ACP_*` removed), keeps
   one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --agent hypomnema-relay --dangerously-skip-permissions --log-file <home>/acp.log`
@@ -8559,8 +8560,9 @@ Node (`internal/node`):
   `not_before` if later), a Task on a role chain goes down its chain as from a rate-limited entry (`placeRoleBackup`),
   whether or not the agy hosts are full too; a Task whose entry still has an account with room waits for a host
   (`nodes_full`) on its own model. The gateway's own Antigravity requests (direct, agy
-  turns and images) leave an account that runs any agy worker alone meanwhile, refused as one at its limit of requests
-  in flight (`modelgateway.AgyWorkers`); the scheduler does not count the gateway's requests in flight, which live in
+  turns and images) leave an account that runs any agy worker alone meanwhile, refused, not queued, as one at its limit of
+  requests in flight (`Server.admit` checks `modelgateway.AgyWorkers` before the account's queue and again after the
+  wait; owner, 2026-12-04: one gateway request in flight or one native agy worker an account); the scheduler does not count the gateway's requests in flight, which live in
   the gateway's memory (#1959). Before writing credentials
   or starting `agy acp`, `Prepare` runs `agy --version` once offline (`agy.CheckWorkerVersion`) and refuses versions
   below `1.5.15` (`agy.WorkerMinimumVersion`, Orca's `outdatedBelow` — older releases end turns while subagents run)

@@ -377,9 +377,9 @@ func TestAMessagesClientIsAnsweredByAgy(t *testing.T) {
 	assert.Contains(t, body, `"text":"hello"`)
 }
 
-// Scenario (owner, 2026-12-04): one account runs on two nodes at once. Two turns of the same account that run
-// together go to the two nodes, the one with fewer turns first.
-func TestTwoNodesServeTheSameAccountAtOnce(t *testing.T) {
+// Scenario (issue #1959): two turns of one account that run together go one after the other, not at once: the
+// second reaches no node until the first has ended.
+func TestTwoTurnsOfOneAccountRunOneAfterTheOther(t *testing.T) {
 	t.Parallel()
 
 	nodes := &agyNodes{
@@ -390,34 +390,23 @@ func TestTwoNodesServeTheSameAccountAtOnce(t *testing.T) {
 	}
 	g, _ := newAgyGateway(t, nodes, &agyAccount{})
 
-	bodies := make(chan string, 2)
-
 	var wg sync.WaitGroup
 
 	for range 2 {
 		wg.Go(func() {
 			status, _, body := g.call(t, g.key, askFlash+`}`)
 			assert.Equal(t, http.StatusOK, status, body)
-			bodies <- body
 		})
 	}
 
-	// Both turns are open, one on each node, before either answers.
-	require.Eventually(t, func() bool { return nodes.count("nod_a") == 1 && nodes.count("nod_b") == 1 },
-		5*time.Second, 10*time.Millisecond)
+	opened := func() int { return nodes.count("nod_a") + nodes.count("nod_b") }
+
+	require.Eventually(t, func() bool { return opened() == 1 }, 5*time.Second, 10*time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, 1, opened(), "the second turn waits for the first")
 
 	close(nodes.hold)
 	wg.Wait()
-	close(bodies)
-
-	var got []string
-	for b := range bodies {
-		got = append(got, b)
-	}
-
-	joined := strings.Join(got, "\n")
-	assert.Contains(t, joined, "from nod_a")
-	assert.Contains(t, joined, "from nod_b")
 
 	nodes.mu.Lock()
 	defer nodes.mu.Unlock()
@@ -641,6 +630,67 @@ func TestAnAgyStreamCutShortEndsWithoutDone(t *testing.T) {
 
 		return nodes.closed >= 1
 	}, 2*time.Second, 10*time.Millisecond, "the node's stream is closed")
+}
+
+// slowAgyUsedUp reads the limits of its accounts slowly, as slowUsedUp does, and has agy credentials.
+type slowAgyUsedUp struct {
+	slowUsedUp
+}
+
+func (a *slowAgyUsedUp) AgyCredentials(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error) {
+	return (&agyAccount{}).AgyCredentials(ctx, accountID)
+}
+
+// Scenario (review of PR #1978): agy says the first account's quota is used up while its limits are still being
+// read. The turn waiting behind it takes the account's place only once the wait is recorded, so it goes to the second
+// account and no node runs the first again.
+func TestAnAgyTurnWaitingBehindAQuotaRefusalGoesToTheNextAccount(t *testing.T) {
+	t.Parallel()
+
+	nodes := &agyNodes{
+		nodes: []string{"nod_a"},
+		script: func(_ string, req nodeproto.AgyRequest) []nodeproto.AgyEvent {
+			if req.AccountID == "acc_1" {
+				return []nodeproto.AgyEvent{failed(nodeproto.AgyErrQuota, "agy: ⚠ Individual quota reached.")}
+			}
+
+			return []nodeproto.AgyEvent{{Kind: nodeproto.AgyText, Text: "hi"}, {Kind: nodeproto.AgyDone}}
+		},
+	}
+	account := &slowAgyUsedUp{slowUsedUp{
+		googleAccount: googleAccount{accounts: accounts{ids: []string{"acc_1", "acc_2"}}},
+		asked:         make(chan struct{}, 4), proceed: make(chan struct{}),
+	}}
+	g, _ := newAgyGateway(t, nodes, account)
+
+	var wg sync.WaitGroup
+
+	call := func() {
+		wg.Go(func() {
+			status, _, body := g.call(t, g.key, askFlash+`}`)
+			assert.Equal(t, http.StatusOK, status, body)
+		})
+	}
+
+	call()
+	<-account.asked
+	call()
+	waitForQueued(t, g.server, "acc_1", 1)
+	close(account.proceed)
+	wg.Wait()
+
+	nodes.mu.Lock()
+	defer nodes.mu.Unlock()
+
+	first := 0
+
+	for _, r := range nodes.requests {
+		if r.AccountID == "acc_1" {
+			first++
+		}
+	}
+
+	assert.Equal(t, 1, first, "the waiting turn does not run on the account that is used up")
 }
 
 // agyVerifyingAccounts are Antigravity accounts that keep the mark of one Google wants verified (issue #822) and give
