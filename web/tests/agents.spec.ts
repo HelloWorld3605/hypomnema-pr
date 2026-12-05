@@ -932,6 +932,16 @@ for (const theme of ["light", "dark"] as const) {
     // Table view shows each kind's primary model and stays within desktop width without horizontal scroll.
     await page.getByRole("button", { name: "table" }).click()
     await expect(page.getByRole("row", { name: /implementer/ })).toBeVisible()
+    // On a phone the table scrolls sideways and the Model column starts off screen: bring the architect's model and
+    // its effort (issue #2155) into view before the picture, as the owner would scroll to read it.
+    const archEffort = page
+      .getByRole("row", { name: /architect/ })
+      .getByTestId("entry-effort")
+      .first()
+    await archEffort.evaluate((el) =>
+      el.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" }),
+    )
+    await expect(archEffort).toBeInViewport()
     await shot(page, `agents-2021-table-${theme}`)
     await expect(page.getByRole("row", { name: /implementer/ })).toContainText("Claude Opus 5.5")
     await expect(

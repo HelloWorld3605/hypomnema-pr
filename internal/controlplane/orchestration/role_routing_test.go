@@ -454,3 +454,43 @@ reviewer:
 		assert.Equal(t, want[index].effort, dispatch.Effort, "%s: %s", task.Spec, want[index].why)
 	}
 }
+
+// Scenario (issue #2155, review of PR #2169): an OpenCode entry takes no effort, as opencode is given none
+// (node/acp prepareOpencode). Its Dispatch runs with no effort whatever its role's default is, and an entry that names
+// one is refused when the routing is applied.
+func TestAnOpenCodeEntryRunsWithNoEffortAndRefusesOne(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	w.addNode("node_opencode", 4, "opencode")
+	routing := `implementer:
+  broad: [{runtime: opencode, provider: opencode-go, model: deepseek-v4.1-flash}]
+  narrow: &codex [{runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}]
+  quick: *codex
+architect: {broad: *codex, narrow: *codex, quick: *codex}
+explorer: {broad: *codex, narrow: *codex, quick: *codex}
+reviewer:
+  broad: &review
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+  narrow: *review
+  quick: *review
+`
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, routing))
+
+	tasks := w.tasks(NewTask{Ref: "opencode", Spec: "opencode"})
+	require.Len(t, w.schedule().Created, len(tasks))
+	dispatch, err := w.s.LatestDispatch(ctx, tasks[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "opencode", w.conversation(dispatch.ConversationID).Runtime)
+	assert.Equal(t, "opencode-go/deepseek-v4.1-flash", dispatch.Model)
+	assert.Empty(t, dispatch.Effort, "the implementer's medium, which opencode is not given")
+
+	err = w.s.Profiles().ApplyRoleRouting(ctx, strings.Replace(routing,
+		"model: deepseek-v4.1-flash}", "model: deepseek-v4.1-flash, effort: high}", 1))
+	require.ErrorIs(t, err, ErrInvalid)
+	require.ErrorContains(t, err, "runtime opencode takes no effort")
+	source, err := w.s.Profiles().RoleRouting(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, source, "effort: high", "the refused routing is not stored")
+}

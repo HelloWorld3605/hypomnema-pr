@@ -70,8 +70,9 @@ func AntigravityVariant(kind, model string) string {
 
 // entryEfforts are the efforts an entry's runtime passes and its model takes, in Efforts' order, and the level its
 // name states when it is an Antigravity variant. A model models.dev gives no efforts is taken to take every effort its
-// runtime passes, as oh-my-opencode keeps a level for a model it knows nothing of (model-settings-compatibility.ts
-// resolveField).
+// runtime passes. That is our own choice, not the reference's: oh-my-opencode's resolveField
+// (packages/model-core/src/model-settings-compatibility.ts:83, 72bd9757) tries the model family's levels and gives
+// no level (undefined) for a model whose family it does not know.
 func entryEfforts(runtime, kind, model string) (levels []string, variant string) {
 	if variant = AntigravityVariant(kind, model); variant != "" {
 		return []string{variant}, variant
