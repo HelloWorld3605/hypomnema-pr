@@ -169,7 +169,10 @@ function OwnerMessage({ message }: { message: ChatMessage }) {
       {/* Its files above its text, as t3code's TimelineUserMessageRow.tsx (issue #343). */}
       {files.length > 0 && <MessageFiles chat={message.chat_id} files={files} />}
       {message.text && (
-        <div className="relative max-w-[80%] min-w-0 rounded-2xl bg-message px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-message-foreground">
+        <div
+          data-quote-message
+          className="relative max-w-[80%] min-w-0 rounded-2xl bg-message px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-message-foreground"
+        >
           {message.text}
         </div>
       )}
@@ -205,7 +208,11 @@ function Reply({
       data-testid={streaming ? "reply-streaming" : "reply"}
     >
       <h3 className="sr-only">{botName}</h3>
-      {shown && <Markdown text={shown} streaming={streaming} textOnly={readOnly} />}
+      {shown && (
+        <div data-quote-message={streaming ? undefined : ""}>
+          <Markdown text={shown} streaming={streaming} textOnly={readOnly} />
+        </div>
+      )}
       {chat && paths.length > 0 && <ReplyFiles chat={chat} paths={paths} />}
       {!streaming && <Meta text={shown} createdAt={createdAt} align="start" />}
     </div>

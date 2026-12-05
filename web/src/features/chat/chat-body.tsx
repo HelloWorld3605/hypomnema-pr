@@ -50,6 +50,7 @@ import { chatDraft, readDraft } from "./drafts"
 import { sentTexts } from "./recall"
 import { useDockedWork } from "./use-docked-work"
 import { useChatStream } from "./use-chat-stream"
+import { useComposerCatalog } from "./use-composer-triggers"
 import { OpenFileContext, type OpenFile } from "./open-file-context"
 import { QueuedStrip } from "./queued-strip"
 
@@ -81,8 +82,9 @@ export function ChatBody({
   const { view, loadEarlier, loadingEarlier } = useChatStream(chatId)
   const chat = useChat(chatId)
   const [sending, setSending] = useState<ChatMessage[]>([])
-  // A queued message taken back to edit goes into the composer (issue #497).
+  // A queued message taken back to edit, or a quoted reply excerpt, goes into the composer (issue #497, #2190).
   const [put, setPut] = useState<{ text: string; at: number }>()
+  const catalog = useComposerCatalog()
   // The chat's draft (issue #433): its files are put back as attached, and ↑ brings back what it sent, those the
   // stream kept and those on their way.
   const draft = { key: chatDraft(chatId) }
@@ -220,6 +222,12 @@ export function ChatBody({
                   setups={setups}
                   onLoadEarlier={() => void loadEarlier()}
                   loadingEarlier={loadingEarlier}
+                  onQuote={(quoted) =>
+                    setPut((prev) => ({
+                      text: quoted,
+                      at: Math.max(Date.now(), (prev?.at ?? 0) + 1),
+                    }))
+                  }
                   empty={
                     <p className="text-center text-sm text-muted-foreground">
                       Send a message to start.
@@ -258,6 +266,8 @@ export function ChatBody({
                   />
                   <Composer
                     put={put}
+                    skills={catalog.skills}
+                    mentions={catalog.mentions}
                     working={view.working}
                     botName={botName}
                     onSend={send}

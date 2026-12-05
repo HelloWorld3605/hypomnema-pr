@@ -25,6 +25,7 @@ import { newChatId } from "./chat-id"
 import { Composer } from "./composer"
 import { newChatDraft, readDraft } from "./drafts"
 import { useStartChat } from "./start-chat"
+import { useComposerCatalog } from "./use-composer-triggers"
 
 // The chat with pi, laid out as t3code's app (MIT, Copyright (c) 2026 T3 Tools Inc.,
 // https://github.com/pingdotgg/t3code): the app's sidebar (features/shell), and beside it a column with a quiet
@@ -60,6 +61,7 @@ function NewChat({ initialBot }: { initialBot?: string }) {
   const [chatId] = useState(() => saved.chat ?? newChatId())
   const attachments = useAttachments(chatId, bot, { files: saved.files, bot: saved.bot ?? bot })
   const [model, setModel] = useDraftChoice(bot)
+  const catalog = useComposerCatalog()
 
   // The Bot is named out of the Bots read when the message is sent, which it waits for (issue #1055).
   const start = useStartChat(
@@ -108,6 +110,8 @@ function NewChat({ initialBot }: { initialBot?: string }) {
               working={false}
               botName={botName(bot)}
               attachments={attachments}
+              skills={catalog.skills}
+              mentions={catalog.mentions}
               draft={{ key: newChatDraft, chat: chatId, bot }}
               controls={<ChatModelControls bot={bot} choice={model} onChange={setModel} />}
             />
