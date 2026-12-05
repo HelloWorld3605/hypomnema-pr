@@ -157,9 +157,12 @@ WHERE id IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'setup_c
 -- +goose Down
 PRAGMA defer_foreign_keys = ON;
 
+-- Rows created after Up under the migrated profile's new name go back with it; a custom `architect` profile
+-- (no 'profile' marker) is never touched.
 UPDATE setup_changes
 SET name = 'planner'
-WHERE id IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'setup_change');
+WHERE id IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'setup_change')
+   OR (kind = 'profile' AND name = 'architect' AND EXISTS (SELECT 1 FROM planner_to_architect_migration WHERE kind = 'profile' AND id = 'planner') AND NOT EXISTS (SELECT 1 FROM profiles WHERE name = 'planner'));
 
 UPDATE bot_versions
 SET settings = json_set(settings, '$.workers.names', json((
@@ -168,7 +171,7 @@ SET settings = json_set(settings, '$.workers.names', json((
         SELECT value FROM json_each(bot_versions.settings, '$.workers.names') ORDER BY key
     )
 )))
-WHERE id IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'bot_version')
+WHERE (id IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'bot_version') OR (EXISTS (SELECT 1 FROM planner_to_architect_migration WHERE kind = 'profile' AND id = 'planner') AND NOT EXISTS (SELECT 1 FROM profiles WHERE name = 'planner')))
   AND json_type(settings, '$.workers.names') = 'array'
   AND EXISTS (SELECT 1 FROM json_each(bot_versions.settings, '$.workers.names') WHERE value = 'architect')
   AND NOT EXISTS (SELECT 1 FROM json_each(bot_versions.settings, '$.workers.names') WHERE value = 'planner');
@@ -179,7 +182,7 @@ SET workers = substr(
     2,
     length(replace(',' || workers || ',', ',architect,', ',planner,')) - 2
 )
-WHERE id IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'bot_workers')
+WHERE (id IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'bot_workers') OR (EXISTS (SELECT 1 FROM planner_to_architect_migration WHERE kind = 'profile' AND id = 'planner') AND NOT EXISTS (SELECT 1 FROM profiles WHERE name = 'planner')))
   AND workers IS NOT NULL
   AND instr(',' || workers || ',', ',architect,') > 0
   AND instr(',' || workers || ',', ',planner,') = 0;
@@ -187,7 +190,7 @@ WHERE id IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'bot_wor
 UPDATE memory_notes
 SET name = 'planner'
 WHERE kind = 'agent' AND name = 'architect'
-  AND path IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'memory_note')
+  AND (path IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'memory_note') OR (EXISTS (SELECT 1 FROM planner_to_architect_migration WHERE kind = 'profile' AND id = 'planner') AND NOT EXISTS (SELECT 1 FROM profiles WHERE name = 'planner')))
   AND NOT EXISTS (
       SELECT 1 FROM memory_notes m2
       WHERE m2.kind = 'agent' AND m2.name = 'planner' AND m2.path = memory_notes.path
@@ -196,12 +199,13 @@ WHERE kind = 'agent' AND name = 'architect'
 UPDATE memories
 SET name = 'planner'
 WHERE kind = 'agent' AND name = 'architect'
-  AND EXISTS (SELECT 1 FROM planner_to_architect_migration WHERE kind = 'memory' AND id = 'agent')
+  AND (EXISTS (SELECT 1 FROM planner_to_architect_migration WHERE kind = 'memory' AND id = 'agent') OR (EXISTS (SELECT 1 FROM planner_to_architect_migration WHERE kind = 'profile' AND id = 'planner') AND NOT EXISTS (SELECT 1 FROM profiles WHERE name = 'planner')))
   AND NOT EXISTS (SELECT 1 FROM memories WHERE kind = 'agent' AND name = 'planner');
 
 UPDATE tasks
 SET profile = 'planner'
-WHERE id IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'task');
+WHERE id IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'task')
+   OR (profile = 'architect' AND EXISTS (SELECT 1 FROM planner_to_architect_migration WHERE kind = 'profile' AND id = 'planner') AND NOT EXISTS (SELECT 1 FROM profiles WHERE name = 'planner'));
 
 UPDATE profiles
 SET name = 'planner'

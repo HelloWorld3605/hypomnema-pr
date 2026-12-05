@@ -563,3 +563,39 @@ func TestReview2065DownOnlyRenamesMigratedProfiles(t *testing.T) {
 		assert.Equal(t, "architect", customName)
 	})
 }
+
+// Scenario (PR #2075 review round 4, P1): a Task created under `architect` after Up must go back to `planner`
+// with the migrated profile on Down, or it would point at a profile that no longer exists.
+func TestReview2065DownRenamesTasksCreatedAfterUp(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	version := migrationVersion(t, "_rename_planner_to_architect.sql")
+	db, p := databaseAt(t, version-1)
+
+	for _, q := range []string{
+		`INSERT INTO profiles (name, current_version_id, created_at, updated_at) VALUES ('planner', 'pfv_p1', 100, 100)`,
+		`INSERT INTO profile_versions (id, profile, version, source, digest, description, runtime, preset, created_at)
+		 VALUES ('pfv_p1', 'planner', 1, 'name: planner' || char(10), 'd', 'Planner.', 'claude', 'report', 100)`,
+		`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at)
+		 VALUES ('run_a', 'A', 'open', 'owner', 100, 100)`,
+	} {
+		_, err := db.ExecContext(ctx, q)
+		require.NoError(t, err, q)
+	}
+
+	_, err := p.UpTo(ctx, version)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO tasks (id, run_id, position, profile, spec, status, kind, created_at, updated_at)
+		 VALUES ('tsk_after_up', 'run_a', 1, 'architect', 'Design', 'ready', 'broad', 200, 200)`)
+	require.NoError(t, err)
+
+	_, err = p.DownTo(ctx, version-1)
+	require.NoError(t, err)
+
+	var profile string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT profile FROM tasks WHERE id = 'tsk_after_up'`).Scan(&profile))
+	assert.Equal(t, "planner", profile)
+}
