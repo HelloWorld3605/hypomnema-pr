@@ -490,6 +490,14 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(said, "session/new "), "late answer stays on the same session")
 		assert.Equal(t, 2, strings.Count(said, "prompt s-1 "), "initial prompt plus late-answer prompt")
 		assert.Contains(t, said, "late prompt 2 ")
+		// Without a daemon stop, the answer reaches agy once, and its marker names the prompt that carried it
+		// (issue #2096).
+		assert.Equal(t, 1, strings.Count(said, "late prompt "))
+		delivery, ok := bridge.DeliveredIn(bridgeDir, asked.seq)
+		assert.True(t, ok)
+		assert.NotEmpty(t, delivery.Turn)
+		assert.Equal(t, "s-1", delivery.Session)
+		assert.Equal(t, idNudgeBase, delivery.Prompt)
 	})
 
 	t.Run("refused question ends with reason", func(t *testing.T) {
@@ -684,9 +692,10 @@ func TestReviewParkedAgySessionHasAFailureDeadline(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(g.said(), "prompt s-1 "), "no late prompt after the turn failed")
 }
 
-// Scenario (review round 1 of PR #2077, finding 1): the late answer's marker is written only after the send
-// succeeded. While the shim cannot be reached the answer is not marked delivered and is sent again once it can.
-func TestReviewLateAnswerIsMarkedOnlyAfterItWasSent(t *testing.T) {
+// Scenario (review round 1 of PR #2077, finding 1; issue #2096): the late answer's marker, written before the send,
+// is taken back when the send fails. While the shim cannot be reached the answer is not marked delivered and is sent
+// again once it can.
+func TestReviewLateAnswerIsNotMarkedWhileItCannotBeSent(t *testing.T) {
 	t.Parallel()
 
 	g := newAgyRig(t, "worker-ask", "FAKE_AGY_ASK_CANCEL_AFTER=150ms")

@@ -1096,6 +1096,9 @@ const (
 	ReportExited        = "exited"
 	ReportStopped       = "stopped"
 	ReportReattach      = "reattach"
+	// ReportTurnUsage is one turn's usage of a worker that calls its model from the node (issue #2118), sent when
+	// the turn ends.
+	ReportTurnUsage = "turn_usage"
 )
 
 // PublishedHead reports a branch update performed by the node for this Dispatch.
@@ -1344,6 +1347,18 @@ type Usage struct {
 	Reasoning int64 `json:"reasoning,omitempty"`
 }
 
+// TurnUsage is the payload of a turn_usage report: one turn of a worker that calls its model from the node, with no
+// gateway between (agy; issue #2118), sent when the turn ends. It is what one session/prompt consumed, summed over
+// agy's own model calls (never the context's size), as agy reports it once at the turn's end (omp
+// step-writer.ts:92-108). Turn counts the Dispatch's turns from 1, so a report sent again names the same turn; At is
+// when the turn ended and DurationMs how long it took from its prompt.
+type TurnUsage struct {
+	Turn       int       `json:"turn"`
+	At         time.Time `json:"at"`
+	DurationMs int64     `json:"duration_ms,omitempty"`
+	Usage      Usage     `json:"usage"`
+}
+
 // Finished is the payload of a finished report. Class is empty for success,
 // else a failure class (start_failed, needs_auth, rate_limited, worker_error, policy_refusal).
 type Finished struct {
@@ -1352,8 +1367,9 @@ type Finished struct {
 	Summary  string     `json:"summary"`
 	Evidence []Evidence `json:"evidence,omitempty"`
 	Exit     Exit       `json:"exit"`
-	Usage    *Usage     `json:"usage,omitempty"`
-	Gate     *Ask       `json:"gate,omitempty"`
+	// Usage is what the worker spent, over all its turns (issue #2118).
+	Usage *Usage `json:"usage,omitempty"`
+	Gate  *Ask   `json:"gate,omitempty"`
 	// ContextOverflow says a worker_error was the CLI's session outgrowing the model's context window (issue #1052),
 	// as Codex tells its ContextWindowExceeded apart (codex-rs/protocol/src/error.rs:146-149): resuming the session
 	// fails again, so the next Dispatch starts a new one.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -148,16 +149,24 @@ func (s quotaSummary) windows() []Window {
 	return out
 }
 
+var (
+	antigravityGeminiPrefix = regexp.MustCompile(`(?i)^(?:google/)?(?:gemini|gemma)-|^tab_`)
+	antigravity3PPrefix     = regexp.MustCompile(`(?i)^(?:anthropic/|openai/)?(?:claude-|gpt-|o[134](?:-|$))`)
+)
+
 // quotaGroupOf is the group a summary's group name or a model's name belongs to; "" for none.
+// Matches Antigravity's summary display names ("Gemini Models", "Claude and GPT models",
+// "Gemini 4 Argon") and Orca's model-to-group patterns (f696224dc28, agy-quota-group.ts:16-28).
 func quotaGroupOf(name string) string {
-	name = strings.ToLower(name)
+	trimmed := strings.TrimSpace(name)
+	lower := strings.ToLower(trimmed)
 
 	switch {
-	case strings.Contains(name, "argon"):
+	case strings.Contains(lower, "argon"):
 		return groupArgon
-	case strings.Contains(name, "claude"), strings.Contains(name, "gpt"):
+	case strings.Contains(lower, "claude"), strings.Contains(lower, "gpt"), antigravity3PPrefix.MatchString(trimmed):
 		return groupClaudeGPT
-	case strings.Contains(name, "gemini"):
+	case strings.Contains(lower, "gemini"), antigravityGeminiPrefix.MatchString(trimmed):
 		return groupGemini
 	}
 
@@ -204,6 +213,36 @@ func (s *Service) QuotaCutoffUntil(ctx context.Context, id, model string) time.T
 	}
 
 	return until
+}
+
+// antigravityExhaustedWindow returns the latest-resetting used-up window of an
+// Antigravity account's cached limits that matches model's quota group (or any
+// group when the model's group is unknown). Purely in-memory: makes no network
+// call (From: Orca f696224dc28, agy-quota-group.ts:230-258 agyReadingVetoesGroup).
+func (s *Service) antigravityExhaustedWindow(id, model string, now time.Time) (Window, bool) {
+	latest := s.latestLimits(id)
+	group := quotaGroupOf(model)
+
+	var (
+		window Window
+		found  bool
+	)
+
+	for _, w := range latest.Windows {
+		if group != "" && !strings.HasSuffix(w.Name, " ("+group+")") {
+			continue
+		}
+
+		if w.UsedPercent < 100 || !w.ResetsAt.After(now) {
+			continue
+		}
+
+		if !found || w.ResetsAt.After(window.ResetsAt) {
+			window, found = w, true
+		}
+	}
+
+	return window, found
 }
 
 // UsedUpUntil reports until when an account cannot serve a model because a window of the model's group is used

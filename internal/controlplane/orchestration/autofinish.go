@@ -86,7 +86,18 @@ func (s *Service) finishIfSettled(ctx context.Context, id string) (bool, error) 
 
 		finished = true
 
-		return s.transitionRun(ctx, q, now, id, RunOpen, RunFinished)
+		// The pull requests it could not read no longer hold it; its finish names them (issue #2101).
+		unreadable, err := unreadableRequests(ctx, q, id)
+		if err != nil {
+			return err
+		}
+
+		var payload map[string]any
+		if len(unreadable) > 0 {
+			payload = map[string]any{"unreadable_pull_requests": unreadable}
+		}
+
+		return s.transitionRunWith(ctx, q, now, id, RunOpen, RunFinished, payload)
 	})
 	if err != nil {
 		return false, fmt.Errorf("finishing run %s by itself: %w", id, err)
@@ -130,8 +141,8 @@ func (s *Service) runSettled(ctx context.Context, q *store.Queries, now int64, i
 		return false, err
 	}
 
-	stall, err := activeReviewStall(ctx, q, id)
-	if err != nil || stall != nil {
+	holds, err := reviewHoldsRun(ctx, q, id)
+	if err != nil || holds {
 		return false, err
 	}
 
@@ -147,6 +158,36 @@ func (s *Service) runSettled(ctx context.Context, q *store.Queries, now int64, i
 	}
 
 	return requestsEnded(ctx, q, now, run, tasks)
+}
+
+// reviewHoldsRun reports whether the review on the Run's last Task event is a stall that keeps the Run open (issue
+// #2101): one waiting for the owner, or an incorrect verdict while its pull request has not merged or closed. A
+// completed review is put on that event whatever its verdict (completeTask), and a correct or unknown one, or an
+// incorrect one whose pull request merged or closed anyway, asks nothing more of the Run; the board still shows it
+// (activeReviewStall).
+func reviewHoldsRun(ctx context.Context, q *store.Queries, id string) (bool, error) {
+	stall, err := activeReviewStall(ctx, q, id)
+	if err != nil || stall == nil {
+		return false, err
+	}
+
+	switch {
+	case stall.WaitingForOwner:
+		return true, nil
+	case stall.Verdict != "incorrect":
+		return false, nil
+	case stall.PullRequest == "":
+		return true, nil
+	}
+
+	state, err := q.PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
+		RunID: nullString(id), Url: stall.PullRequest,
+	})
+	if err != nil {
+		return false, fmt.Errorf("reading what run %s's reviewed pull request did: %w", id, err)
+	}
+
+	return state != string(PullRequestMerged) && state != string(PullRequestClosed), nil
 }
 
 // runQuiet reports whether the Run has had no event, and no wake-up written or given to its coordinator, for
@@ -174,7 +215,8 @@ func runQuiet(ctx context.Context, q *store.Queries, now int64, id string) (bool
 	return pending == 0, nil
 }
 
-// requestsEnded reports whether every pull request of the Run is merged or closed and none may still turn up: the
+// requestsEnded reports whether every pull request of the Run is merged or closed, or could not be read for
+// lookupUnreadableAfter tries (issue #2101), and none may still turn up: the
 // ones found for any Dispatch of its Tasks (pull_request_lookups) or named by the evidence of one, whichever way
 // its Task ended, so a Task canceled after a follow-up keeps its pull request in sight; and the branch of a
 // succeeded Task not looked up yet (the control plane was down, or the pass has not come).
@@ -188,7 +230,21 @@ func requestsEnded(ctx context.Context, q *store.Queries, now int64, run store.R
 		return false, err
 	}
 
+	unreadable, err := unreadableRequests(ctx, q, run.ID)
+	if err != nil {
+		return false, err
+	}
+
+	skip := map[string]bool{}
+	for _, u := range unreadable {
+		skip[strings.ToLower(u)] = true
+	}
+
 	for _, url := range urls {
+		if skip[strings.ToLower(url)] {
+			continue
+		}
+
 		state, err := q.PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
 			RunID: nullString(run.ID), Url: url,
 		})
@@ -319,6 +375,11 @@ func (s *Service) ReopenPullRequest(ctx context.Context, r githost.Request) (int
 	reopened := 0
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		// A read that began before is stale, even of a lookup with no closed escalation to reopen (issue #2101).
+		if err := q.NotePullRequestStateChanged(ctx, url); err != nil {
+			return fmt.Errorf("noting that pull request %s reopened: %w", url, err)
+		}
+
 		rows, err := q.ListSettledPullRequestDispatches(ctx, url)
 		if err != nil {
 			return fmt.Errorf("listing the dispatches of pull request %s: %w", url, err)

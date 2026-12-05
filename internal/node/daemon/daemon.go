@@ -71,6 +71,9 @@ type Reporter interface {
 	AnswerReceived(ctx context.Context, questionID string) error
 	MessageAcked(ctx context.Context, ack nodeproto.MessageAck) error
 	PublishedHead(ctx context.Context, head nodeproto.PublishedHead) error
+	// TurnUsage reports what a turn of a worker that calls its model from the node consumed, under a report id its
+	// Dispatch and turn make (TurnUsageReportID), so a turn reported again is the same report (issue #2118).
+	TurnUsage(ctx context.Context, u nodeproto.TurnUsage) error
 	Finished(ctx context.Context, f nodeproto.Finished) error
 	Exited(ctx context.Context, cp *nodeproto.Checkpoint) error
 	Stopped(ctx context.Context, cp *nodeproto.Checkpoint) error
@@ -964,7 +967,8 @@ func (d *Daemon) sendReport(r nodeproto.Report) {
 func waitsForStart(r nodeproto.Report) bool {
 	switch r.Kind {
 	case nodeproto.ReportEffect, nodeproto.ReportPublishedHead, nodeproto.ReportQuestion, nodeproto.ReportAnswerAck,
-		nodeproto.ReportMessageAck, nodeproto.ReportFinished, nodeproto.ReportExited, nodeproto.ReportStopped:
+		nodeproto.ReportMessageAck, nodeproto.ReportTurnUsage, nodeproto.ReportFinished, nodeproto.ReportExited,
+		nodeproto.ReportStopped:
 		return true
 	default:
 		return false
@@ -1047,6 +1051,12 @@ func (d *Daemon) withdrawn(ctx context.Context, r nodeproto.Report) bool {
 // worker-turn-stop-report.ts:325-331 derives its report ids, and #1497 the final report's).
 func QuestionReportID(dispatchID string, seq int) string {
 	return "rep_" + dispatchID + "_q" + strconv.Itoa(seq)
+}
+
+// TurnUsageReportID is the report id of a Dispatch's turn's usage (issue #2118): the same each time the turn is
+// reported, as QuestionReportID is for a question.
+func TurnUsageReportID(dispatchID string, turn int) string {
+	return "rep_" + dispatchID + "_u" + strconv.Itoa(turn)
 }
 
 // QuestionSeq is the bridge question a report id of QuestionReportID names, if it is one of the Dispatch's.

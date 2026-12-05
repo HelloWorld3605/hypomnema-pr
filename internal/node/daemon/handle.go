@@ -518,6 +518,14 @@ func (w *Worker) PublishedHead(ctx context.Context, head nodeproto.PublishedHead
 	return err
 }
 
+// TurnUsage reports a turn's usage as it ends (issue #2118), under the report id TurnUsageReportID derives from the
+// turn: reported again after a restart, it is the same report, and the control plane records it once.
+func (w *Worker) TurnUsage(ctx context.Context, u nodeproto.TurnUsage) error {
+	_, err := w.reportAs(ctx, TurnUsageReportID(w.id, u.Turn), nodeproto.ReportTurnUsage, u)
+
+	return err
+}
+
 // Finished reports the worker's outcome.
 func (w *Worker) Finished(ctx context.Context, f nodeproto.Finished) error { return w.finish(ctx, f) }
 

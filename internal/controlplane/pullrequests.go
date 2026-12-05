@@ -101,11 +101,18 @@ func (c connections) readPullRequest(ctx context.Context, f orchestration.Follow
 ) (githost.Request, githost.RequestState, error) {
 	// A repository the owner's GitHub App covers is read with the App's token, which counts against the App's own
 	// limit (issue #1262).
-	if r, st, ok, err := c.app.FindRequest(ctx, f.Kind, f.Repo, f.Branch, f.Hint); ok {
-		return r, st, err
+	r, st, ok, appErr := c.app.FindRequest(ctx, f.Kind, f.Repo, f.Branch, f.Hint)
+	if ok {
+		return r, st, appErr
 	}
 
 	client, token, err := c.repoClient(ctx, f.Repo)
+	if errors.Is(err, orchestration.ErrCannotFollow) && appErr != nil {
+		// The App covers the repository but its token could not be made: a failure that says nothing of the pull
+		// request, not a repository without a token (issue #2101).
+		return githost.Request{}, githost.RequestState{}, appErr
+	}
+
 	if err != nil {
 		return githost.Request{}, githost.RequestState{}, err
 	}
@@ -113,7 +120,7 @@ func (c connections) readPullRequest(ctx context.Context, f orchestration.Follow
 	ctx, cancel := context.WithTimeout(ctx, pullRequestTimeout)
 	defer cancel()
 
-	r, st, err := githost.FindRequest(ctx, client, f.Kind, f.Repo, f.Branch, f.Hint, token)
+	r, st, err = githost.FindRequest(ctx, client, f.Kind, f.Repo, f.Branch, f.Hint, token)
 	if errors.Is(err, githost.ErrNoRequest) {
 		return githost.Request{}, githost.RequestState{}, err
 	}

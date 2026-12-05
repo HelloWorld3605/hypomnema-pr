@@ -52,5 +52,5 @@ func (s *Server) ShortenProviderHeaderTimeouts(stream, whole time.Duration) {
 
 // AntigravityModelRest is until when, and why, a model of an Antigravity account rests, for tests.
 func (s *Server) AntigravityModelRest(account, model string) Rest {
-	return s.antigravity.modelReset(account, model)
+	return s.antigravity.modelReset(account, model, s.svc.clock.Now())
 }

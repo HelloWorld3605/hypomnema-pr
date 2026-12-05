@@ -490,7 +490,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithModelKeys(workerKeys.Key).
 		WithModelSizes(workerKeys.Sizes).WithAgyCredentials(subscriptions.AgyCredentials).
 		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
-		WithReleaseURL(cfg.NodeReleaseURL)
+		WithReleaseURL(cfg.NodeReleaseURL).
+		WithWorkerUsage(workerUsage{gateway: gateway, providerOf: egressProviderOf(svc)}.Record)
 	nodes.Register(mux)
 	svc.WithCheckpointRPC(nodes)
 	svc.WithWorktreeDiffRPC(nodes)

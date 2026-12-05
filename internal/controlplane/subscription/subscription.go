@@ -733,7 +733,7 @@ func (s *Service) tokenAmong(
 
 	// A warm conversation keeps its account; otherwise the accounts are ranked
 	// by their windows, the reserve last (rank.go).
-	ordered = s.rank(runtime, session, ordered, now)
+	ordered = s.rank(runtime, model, session, ordered, now)
 
 	var (
 		free         *time.Time
@@ -757,6 +757,18 @@ func (s *Service) tokenAmong(
 			rests(until, a.CoolingCode, a.CoolingReason)
 
 			continue
+		}
+
+		// For Antigravity, a cached used-up window of model's quota group vetoes
+		// only that group without cooling the whole account (From: Orca f696224dc28,
+		// agy-quota-group.ts:230-258 agyReadingVetoesGroup).
+		if runtime == antigravityRuntime && model != "" {
+			if window, ok := s.antigravityExhaustedWindow(a.ID, model, now); ok {
+				until := window.ResetsAt
+				rests(&until, usageLimitCode, exhaustedWindowReason(window.Name))
+
+				continue
+			}
 		}
 
 		// Read again before a refresh, so no account that cannot serve is refreshed, and again after it, which
@@ -874,8 +886,17 @@ func (s *Service) Serves(ctx context.Context, accountID, model string) bool {
 	}
 
 	fresh, ok := s.stillServes(ctx, a, model)
+	if !ok || restOf(ctx, fresh) != nil {
+		return false
+	}
 
-	return ok && restOf(ctx, fresh) == nil
+	if fresh.Runtime == antigravityRuntime && model != "" {
+		if _, exhausted := s.antigravityExhaustedWindow(fresh.ID, model, s.clock.Now()); exhausted {
+			return false
+		}
+	}
+
+	return true
 }
 
 // TokenAfterRefusalFor is TokenAfterRefusal for a request for a model (issue #814): of a runtime whose accounts are

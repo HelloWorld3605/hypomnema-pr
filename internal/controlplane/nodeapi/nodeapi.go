@@ -50,6 +50,9 @@ type Server struct {
 	// agyCredentials gives an Antigravity account's token pair, for an agy worker (issue #1956); nil when the control
 	// plane wired none.
 	agyCredentials func(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error)
+	// workerUsage records a turn of a worker that calls its model from its node (issue #2118); nil when the control
+	// plane wired none.
+	workerUsage func(ctx context.Context, u WorkerUsage) error
 	// agentKey makes a Dispatch's own key to the agent API, for the
 	// Connections its Run may use; nil when the control plane wired none.
 	agentKey func(ctx context.Context, dispatchID string, uses []string) (string, bool)
@@ -323,6 +326,25 @@ func (s *Server) WithAgyCredentials(
 	creds func(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error),
 ) *Server {
 	s.agyCredentials = creds
+
+	return s
+}
+
+// WorkerUsage is a turn of a worker that calls its model from its node, with no gateway between (agy, issue #2118):
+// its Dispatch, the account it ran under and that account's runtime, the model it was asked for, and the turn as
+// the node reported it when it ended.
+type WorkerUsage struct {
+	DispatchID     string
+	AccountID      string
+	AccountRuntime string
+	Model          string
+	Turn           nodeproto.TurnUsage
+}
+
+// WithWorkerUsage sets where the turns of a worker that calls its model from its node are recorded (issue #2118):
+// the model gateway's usage rows, beside its own requests.
+func (s *Server) WithWorkerUsage(record func(ctx context.Context, u WorkerUsage) error) *Server {
+	s.workerUsage = record
 
 	return s
 }

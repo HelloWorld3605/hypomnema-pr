@@ -25,6 +25,7 @@ package acp
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,6 +99,9 @@ type ACPRuntime struct {
 	lateAskDeadline time.Duration
 	// askHold overrides agyAskHold in tests; zero uses agyAskHold (issue #2058).
 	askHold time.Duration
+	// lateAskStep, set only by tests, runs after each step of a late answer's delivery ("sent", "marked"), so a test
+	// can stop the daemon right there (issue #2096).
+	lateAskStep func(ctx context.Context, stage string)
 
 	mu sync.Mutex
 }
@@ -192,6 +196,8 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 		prompt: runner.Prompt(d), signsIn: a.signsIn, model: modelToSet(a, o.Model),
 	}
 	if a.signsIn {
+		// A random id for the turn's late ask markers, as omp names each parked call (antigravity-cli/host.ts:704).
+		t.turnID = rand.Text()
 		t.startupStep = "initialize"
 		t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
 		t.permissionDeadline = cmp.Or(rt.permissionDeadline, agyPermissionDeadline)
@@ -204,11 +210,12 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 // Adopted is a turn whose handshake is past, with what it had learnt by
 // then: its session above all, which a stop cancels.
 func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
-	t := &turn{rt: rt}
+	t := &turn{rt: rt, adopted: true}
 
 	var s saved
 	if json.Unmarshal(state, &s) == nil {
 		t.session, t.done, t.failure, t.answered, t.usage = s.Session, s.Done, s.Failure, s.Refused, s.Usage
+		t.turns, t.promptAt = s.Turns, s.PromptAt
 		t.signsIn = s.SignsIn
 		t.resuming = s.Resuming
 		t.replyNotice = s.ReplyNotice
@@ -217,7 +224,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
 		t.nudges, t.turnWorked = s.Nudges, s.TurnWorked
-		t.promptID, t.promptIdle, t.lateAskBy = s.PromptID, s.PromptIdle, s.LateAskBy
+		t.promptID, t.promptIdle, t.lateAskBy, t.turnID = s.PromptID, s.PromptIdle, s.LateAskBy, s.TurnID
 		t.executeCalls = maps.Clone(s.ExecuteCalls)
 		if t.signsIn {
 			t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
@@ -237,6 +244,9 @@ type saved struct {
 	Done    bool             `json:"done,omitempty"`
 	Failure string           `json:"failure,omitempty"`
 	Usage   *nodeproto.Usage `json:"usage,omitempty"`
+	// Turns counts the turns ended so far, and PromptAt is when the latest session/prompt was sent (issue #2118).
+	Turns    int       `json:"turns,omitempty"`
+	PromptAt time.Time `json:"prompt_at,omitzero"`
 	// Refused is the words of the agent's error answer; SignsIn says the agent is agy, whose own fault lines say why
 	// a turn ended (issue #1956). Fault is a classified fault notice seen in an agy reply chunk (issue #2023).
 	Refused            string              `json:"refused,omitempty"`
@@ -255,6 +265,7 @@ type saved struct {
 	PromptIdle         bool                `json:"prompt_idle,omitempty"`
 	LateAskBy          time.Time           `json:"late_ask_by,omitzero"`
 	ExecuteCalls       map[string]bool     `json:"execute_calls,omitempty"`
+	TurnID             string              `json:"turn_id,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -364,8 +375,13 @@ type turn struct {
 	// replyNotice holds the trailing agy structured failure notice chunk when the last non-whitespace chunk
 	// matched agy.IsSessionFailureNotice; cleared by any subsequent non-notice text, tool_call, or nudge so
 	// earlier prose or quoted examples in Markdown never latch (issue #2023, gap 7).
-	replyNotice        string
+	replyNotice string
+	// usage is what the Dispatch consumed, the sum of its turns: each session/prompt's usage as agy reports it at
+	// the prompt's end (issue #2118; omp step-writer.ts:92-108); turns counts them, and promptAt is when the latest
+	// session/prompt was sent.
 	usage              *nodeproto.Usage
+	turns              int
+	promptAt           time.Time
 	steeringSupported  bool
 	startupStep        string
 	startupBy          time.Time
@@ -385,9 +401,15 @@ type turn struct {
 	lateAskBy  time.Time
 	// lateAskDeadline overrides agyLateAskDeadline in tests.
 	lateAskDeadline time.Duration
-	executeCalls    map[string]bool
-	nextSteerID     int
-	steerWaiters    map[int]chan steerReply
+	// turnID names a native agy turn in the late ask markers it writes; adopted says a restarted daemon adopted the
+	// turn, and lateDeliveryRead that it has read the bridge's late ask deliveries since (catchUpLateDelivery, issue
+	// #2096).
+	turnID           string
+	adopted          bool
+	lateDeliveryRead bool
+	executeCalls     map[string]bool
+	nextSteerID      int
+	steerWaiters     map[int]chan steerReply
 }
 
 type steerReply struct {
@@ -401,6 +423,8 @@ var (
 )
 
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
+	t.catchUpLateDelivery(w)
+
 	t.mu.Lock()
 	timedOut := t.startupFailure != ""
 	t.mu.Unlock()
@@ -469,6 +493,8 @@ func (t *turn) activePromptIDLocked() int {
 }
 
 func (t *turn) nextPromptIDLocked() int {
+	t.promptAt = t.rt.now()
+
 	cur := t.activePromptIDLocked()
 	if cur < idNudgeBase {
 		t.promptID = idNudgeBase
@@ -597,12 +623,13 @@ func (t *turn) State() []byte {
 	//nolint:errchkjson // Strings, a bool and numbers.
 	raw, _ := json.Marshal(saved{
 		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
+		Turns: t.turns, PromptAt: t.promptAt,
 		Refused: t.answered, SignsIn: t.signsIn, Resuming: t.resuming || t.resume != "",
 		ReplyNotice: t.replyNotice, Fault: t.fault, SteeringSupported: t.steeringSupported,
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
 		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy,
-		ExecuteCalls: maps.Clone(t.executeCalls),
+		ExecuteCalls: maps.Clone(t.executeCalls), TurnID: t.turnID,
 	})
 
 	return raw
@@ -642,9 +669,10 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 		return false, ""
 	}
 
+	caughtUpLate := t.catchUpLateDelivery(w)
 	permChanged := t.pollPermissions(ctx, w)
 	lateChanged := t.pollLateAsks(ctx, w)
-	changed := permChanged || lateChanged
+	changed := caughtUpLate || permChanged || lateChanged
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -785,6 +813,7 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	t.promptID = idPrompt
 	t.promptIdle = false
 	t.executeCalls = nil
+	t.promptAt = t.rt.now()
 	t.mu.Unlock()
 
 	w.Started(ctx, session)
@@ -814,6 +843,18 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	_ = json.Unmarshal(result, &ended)
+
+	// Each session/prompt is a turn that reports what it consumed as it ends, a nudge's or a late answer's too,
+	// before any of them decides whether the Dispatch goes on (issue #2118; omp attaches a turn's usage at its end,
+	// step-writer.ts:92-108): the control plane records it as a usage row, and the Dispatch's usage is the sum, never
+	// the last turn's alone (Hermes acp-usage-telemetry.md: a consumption sum, not a context size).
+	if u := ended.Usage; u != nil {
+		turn := t.addTurn(nodeproto.Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead,
+			CacheWrite: u.CacheWrite, Reasoning: u.Thought})
+		if w != nil {
+			w.TurnUsage(ctx, turn)
+		}
+	}
 
 	t.withdrawPendingPermissions(w)
 
@@ -881,10 +922,6 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 		t.failure = "the turn ended with " + ended.StopReason
 	}
 
-	if u := ended.Usage; u != nil {
-		t.usage = &nodeproto.Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite,
-			Reasoning: u.Thought}
-	}
 	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
 
@@ -893,6 +930,35 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
+}
+
+// addTurn adds an ended session/prompt's usage as the Dispatch's next turn, and to its sum, and returns the turn.
+func (t *turn) addTurn(u nodeproto.Usage) nodeproto.TurnUsage {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	now := t.rt.now()
+
+	var took int64
+	if !t.promptAt.IsZero() {
+		took = max(now.Sub(t.promptAt).Milliseconds(), 0)
+	}
+
+	t.turns++
+
+	sum := nodeproto.Usage{}
+	if t.usage != nil {
+		sum = *t.usage
+	}
+
+	sum.Input += u.Input
+	sum.Output += u.Output
+	sum.CacheRead += u.CacheRead
+	sum.CacheWrite += u.CacheWrite
+	sum.Reasoning += u.Reasoning
+	t.usage = &sum
+
+	return nodeproto.TurnUsage{Turn: t.turns, At: now.UTC(), DurationMs: took, Usage: u}
 }
 
 func (t *turn) failSteerWaitersLocked(reason string) {
@@ -1157,7 +1223,11 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	t.mu.Unlock()
 
 	if signsIn {
-		return t.agyOutcome(ex, failure, refused, said, replyNotice, resuming, fault)
+		f := t.agyOutcome(ex, failure, refused, said, replyNotice, resuming, fault)
+		// What the turns consumed counts whether or not the worker called finish (issue #2118).
+		f.Usage = used
+
+		return f
 	}
 
 	if failure == "" {

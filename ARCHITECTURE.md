@@ -401,7 +401,10 @@ sequenceDiagram
 - A Run finishes by itself (issue #1802, `orchestration/autofinish.go`; Linear moves an issue to Done when its pull
   request merges; Orca waits a grace period before it cleans up and re-drives pending reports when a coordinator
   binds, `6c6a59a5a43`). `FinishSettledRuns` finishes an open Run with at least one Task, in one transaction that
-  reads every condition again: all Tasks ended; no owner question and no review stall; every pull request of the
+  reads every condition again: all Tasks ended; no owner question and no review that holds it (the review on the
+  Run's last Task event holds only while it waits for the owner, or says `incorrect` and its pull request has not
+  merged or closed; a `correct` or `unknown` one does not, though the board still shows it; issue #2101); every pull
+  request of the
   Run (`pull_request_lookups` of any Dispatch of any Task, and the evidence of any non-review report) has a last
   `pull_request` escalation that says merged or closed (a `reopened` one, written on the App's `reopened` event by
   `ReopenPullRequest`, makes it open and followed again; a reopened lookup is found whatever the case of the
@@ -409,7 +412,22 @@ sequenceDiagram
   a Dispatch of a Task that ended other than succeeded (failed or canceled) is still read and settled on that
   Dispatch, by the minute's pass
   (`ListEndedTaskPullRequests`, `settleEndedTaskPullRequests`) and by the App's merged or closed delivery, so a
-  canceled follow-up cannot leave the Run open; no succeeded Task whose branch was not looked up yet
+  canceled follow-up cannot leave the Run open; every other lookup the Run has not seen merged or closed (an
+  earlier Dispatch of a succeeded Task, such as a fix round's, or one of a Task still at work) is read by the
+  minute's pass too (`readRunPullRequests`, issue #2101), at most 50 pull requests a pass, the stalest first, an
+  open one again after 2 minutes and a failed read after 10 (Coder's `defaultBatchSize`, `DiffStatusTTL` and
+  `NoTokenBackoff`, `coderd/x/gitsync/worker.go:22,36`, `gitsync.go:25`), each read once a pass whichever part of
+  it reads, and a merge or a close is written as the same escalation on the newest Dispatch of the Run that found
+  it, with no follow-up, guarded by what the store said before the pass read anything (a stale read is neither
+  kept on the lookup nor settled; the App's merged or closed delivery settles such a lookup too, so a reopening
+  makes it open again); neither settles one of a Run waiting for the owner on a review stall, which stays open
+  anyway, but each merged, closed or reopened delivery is counted on the lookups (`state_changes`), so a read that
+  began before one is stale even when no escalation was written; a read that succeeds anywhere in the pass starts its tries over, a 5xx, 429 or timeout (also when the
+  App's installation token cannot be made) is no try, and one that shows 12 times in a row that the pull request
+  cannot be read (no token, HTTP 404 or 410, GitHub's `NOT_FOUND`: `githost.ErrRequestGone`) is marked unreadable
+  on `pull_request_lookups`
+  (`next_read_at`, `read_tries`, `unreadable_at`, `state_changes`), no longer holds the Run, and is named in its `run.finished`
+  event (`unreadable_pull_requests`) and the coordinator's wake-up; no succeeded Task whose branch was not looked up yet
   (no lookup row and no settled report, or a lookup window still running); no merge recorded in the last hour
   whose CI on the base told no wake-up yet (a bound of 1 h, Orca's grace; `mergedci.go` has none, so a base that
   runs no CI would hold the Run for ever); and the Run is quiet for 5 minutes (no event, no wake-up written or
@@ -417,7 +435,8 @@ sequenceDiagram
   Task's end or a merge, can still add a follow-up or a review Task. The pass is made once at startup and after
   each of the minute's pull-request passes (`pullrequests.go`); it runs the same transition as `runs finish`
   (`transitionRun`, one `run.finished` event), and a Run finished or canceled by hand is not touched. A pull
-  request that is not followed (no token) keeps its Run open for the coordinator or the owner.
+  request that is not followed (no token) and that only a report's evidence names keeps its Run open for the
+  coordinator or the owner.
 - A follow-up (issue #666, `orchestration/followups.go`, migration 00101) asks more of a succeeded Task, or of one
   blocked at a Gate (issue #714), of an open Run whose worker's Conversation is still open: the note is kept in `task_follow_ups` (every one, in order, with
   who asked: the owner or the coordinator, by the token), the failure count is reset, and the Task goes from
@@ -6059,6 +6078,18 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   part costs twice the input (Anthropic's one-hour rate, LiteLLM's `cache_creation_input_token_cost_above_1hr`;
   models.dev has none) and the rest of the write `cache_write`, the five-minute rate. Rows recorded before keep 0
   and their cost. The Usage page's request shows the part next to the cache written.
+  Since migration 00259 (issue #2118) a row also holds who reported it (`source`): `gateway` for a
+  request the gateway served, as every row before, and `worker` for a turn of a native agy worker, which calls its
+  model from its node with no gateway between (above). A worker row is written from the node's `turn_usage` report
+  (`modelgateway.RecordWorkerTurn`) under the id `gwu_<dispatch>_<turn>`, once (`ON CONFLICT DO NOTHING`, the daily
+  ledger added to only when the row is new): the Dispatch's key (`DispatchUsageKey`), the model
+  `<provider>/<model>` of the account's runtime's provider (`antigravity-subscription` when the owner keeps none), the
+  account, the turn's tokens as the gateway counts its own agy turns' (the prompt is the input with the cache's reads
+  and writes) and their cost from the same price book, outcome `ok`, status 0. So the Usage page's totals, its models,
+  keys and accounts, and the account's 90-day ledger count them; `GET /gateway/usage/requests` gives `source` and
+  filters by it (`source=gateway|worker`), and the page shows it as a column and a filter. A Task's and a Run's
+  gateway requests, and the queries that ask whether a model answered, read the `gateway` rows alone: a worker's
+  turns are in its Dispatch's reported usage (with their reasoning tokens), which equals the sum of its rows.
   Since migration 00116 (issue #723, decisions 3.1 to 3.4) a row also holds its web searches (`web_searches`: 1 for
   an answered `web/search`, and a model's own, read from Anthropic's `usage.server_tool_use.web_search_requests`
   on the Messages route and counted as the Responses route's `web_search_call` output items, by id, as LiteLLM
@@ -8584,8 +8615,14 @@ Node (`internal/node`):
   URL/network target, and `think`) are auto-answered with `allow_once` alone (never `allow_always`). Every other
   permission or choice is raised through the worker's bridge question path to the coordinator (or owner) and canceled
   with `session/cancel` and a recorded failure reason if refused or unanswered within 165 s (`agyPermissionDeadline`,
-  omp). The Finished usage is the `usage` of agy's `session/prompt` result, thought tokens as reasoning (issue #1996);
-  none from an agy that sends no `usage`. Each `agent_message_chunk` is classified on its own as it
+  omp). Each `session/prompt` result's `usage` (a Dispatch sends more than one prompt for a deferred-status nudge,
+  #2044, or a late ask's answer, #2077) is one turn: the node reports it as it ends (`turn_usage`, turn n numbered
+  from 1 and kept across an adoption, under the report id `rep_<dispatch>_u<n>` so a replay is one report, held until
+  the Dispatch's start is acknowledged; omp `step-writer.ts:92-108` writes each step's usage as it ends), and the
+  Finished usage is the sum of the turns, thought tokens as reasoning (issue #2118; until then it was the last turn's
+  alone, #1996). The numbers are what the turn consumed, not the context's size. None from an agy that sends no
+  `usage`. The control plane records each turn of a Dispatch whose Conversation signs in with an account other than
+  the gateway's as a `gateway_usage` row of source `worker` (below). Each `agent_message_chunk` is classified on its own as it
   arrives (`agy.ChunkFailure`, reusing the gateway's quota/provider-failure `"⚠"` rules, anchored single-line `"⚠"`
   account/auth/ban banners, plus Orca's and Hermes's anchored non-`"⚠"` vendor notices, bounded by 2048-byte and
   whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`

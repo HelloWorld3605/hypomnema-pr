@@ -312,6 +312,12 @@ func (w *Worker) Send(ctx context.Context, lines ...[]byte) error {
 	return shim.Send(ctx, w.socketDir, lines...)
 }
 
+// TurnUsage reports what a turn of a worker that calls its model from the node consumed, as the turn ends (issue
+// #2118).
+func (w *Worker) TurnUsage(ctx context.Context, u nodeproto.TurnUsage) {
+	w.Report(ctx, w.r.TurnUsage(ctx, u))
+}
+
 // Report logs an error of reporting or of writing to the worker.
 func (w *Worker) Report(ctx context.Context, err error) {
 	if err != nil {

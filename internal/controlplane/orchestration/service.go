@@ -1052,6 +1052,13 @@ func moveTask(ctx context.Context, q *store.Queries, now int64, id string, to Ta
 }
 
 func (s *Service) transitionRun(ctx context.Context, q *store.Queries, now int64, id string, from, to RunStatus) error {
+	return s.transitionRunWith(ctx, q, now, id, from, to, nil)
+}
+
+// transitionRunWith is transitionRun whose event carries payload.
+func (s *Service) transitionRunWith(ctx context.Context, q *store.Queries, now int64, id string, from, to RunStatus,
+	payload map[string]any,
+) error {
 	if !canRun(from, to) {
 		return fmt.Errorf("%w: a run cannot go from %s to %s", ErrConflict, from, to)
 	}
@@ -1073,7 +1080,7 @@ func (s *Service) transitionRun(ctx context.Context, q *store.Queries, now int64
 			return err
 		}
 
-		return emit(ctx, q, now, event{kind: kind, run: id})
+		return emit(ctx, q, now, event{kind: kind, run: id, payload: payload})
 	}
 
 	r, err := q.GetRun(ctx, id)

@@ -768,6 +768,7 @@ type GatewayUsage struct {
 	CoolingCode        string
 	Refusal            string
 	MovedOnReason      string
+	Source             string
 }
 
 type GatewayUsageDaily struct {
@@ -1238,6 +1239,10 @@ type PullRequestLookup struct {
 	Checks         string
 	ReviewDecision string
 	ReadAt         sql.NullInt64
+	NextReadAt     sql.NullInt64
+	ReadTries      int64
+	UnreadableAt   sql.NullInt64
+	StateChanges   int64
 }
 
 type PushOutbox struct {

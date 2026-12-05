@@ -199,6 +199,8 @@ type Usage struct {
 	Output     int64 `json:"output"`
 	CacheRead  int64 `json:"cache_read"`
 	CacheWrite int64 `json:"cache_write"`
+	// Reasoning is the thought tokens, a part of Output, where the runtime says (issues #1996, #2106).
+	Reasoning int64 `json:"reasoning,omitempty"`
 }
 
 // DispatchSpec says where a new Dispatch runs. Continue asks to continue the

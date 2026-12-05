@@ -628,16 +628,33 @@ func (s *Server) noteQuota(token AccountToken, h http.Header, read func(http.Hea
 	}
 }
 
-// nearQuota reports whether an account's quota for a model is known, fresh,
-// and nearly used up.
+// nearQuota reports whether an account's quota for a model (or its Antigravity
+// quota group) is known, fresh, and nearly used up. Only models in the same
+// quota group are consulted, so gemini and 3p buckets never cross-contaminate
+// (From: Orca f696224dc28, src/main/antigravity/agy-quota-group.ts:16-28).
 func (a *accountState) nearQuota(account, model string, now time.Time) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	reading := a.quotas[account]
-	left, known := reading.left[model]
+	if reading.at.IsZero() || now.Sub(reading.at) >= quotaTrusted {
+		return false
+	}
 
-	return known && now.Sub(reading.at) < quotaTrusted && left <= softQuotaLeft
+	if left, known := reading.left[model]; known {
+		return left <= softQuotaLeft
+	}
+
+	group := antigravityQuotaGroup(model)
+	for m, left := range reading.left {
+		if group == agyGroupAll || antigravityQuotaGroup(m) == group {
+			if left <= softQuotaLeft {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // readQuota asks the vendor for an account's quota when the last reading is
