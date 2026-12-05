@@ -20,7 +20,7 @@ func TestSupervisorCleanRunDirRejectsNonDispatchID(t *testing.T) {
 	sibling := filepath.Join(home, "run", "shared-cache")
 	require.NoError(t, os.MkdirAll(sibling, 0o700))
 
-	s := &Supervisor{Home: home, Logger: slog.New(slog.DiscardHandler)}
+	s := newTestSupervisor(t, &Supervisor{Home: home, Logger: slog.New(slog.DiscardHandler)})
 	err := s.CleanRunDir(t.Context(), "shared-cache")
 	require.ErrorContains(t, err, "not a Dispatch id")
 	assert.DirExists(t, sibling)
@@ -39,11 +39,11 @@ func TestSupervisorCleanRunDirRemovesStoppedDispatch(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, neverStartedFile), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "stderr.log"), []byte("log"), 0o600))
 
-	s := &Supervisor{
+	s := newTestSupervisor(t, &Supervisor{
 		Home:   home,
 		Logger: slog.New(slog.DiscardHandler),
 		Tagged: func(map[string]bool) map[string][]int { return nil },
-	}
+	})
 
 	// Dry run leaves directory intact.
 	require.NoError(t, s.CleanRunDir(diskguard.WithDryRun(t.Context()), id))

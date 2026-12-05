@@ -54,8 +54,8 @@ func TestCleanConversationTempsRemovesLegacyCachesAndKeepsAuthState(t *testing.T
 	}
 	// Simulate read-only Go module cache directory (0500).
 	modDir := filepath.Join(convs, idleConv, "agy", "go", "pkg", "mod")
-	require.NoError(t, os.Chmod(modDir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(modDir, 0o700) })
+	require.NoError(t, os.Chmod(modDir, 0o500))         //nolint:gosec // read-only directory test fixture
+	t.Cleanup(func() { _ = os.Chmod(modDir, 0o700) }) //nolint:gosec // restore temp dir permissions for cleanup
 
 	d := New(Config{
 		Maintenance: &Maintenance{
