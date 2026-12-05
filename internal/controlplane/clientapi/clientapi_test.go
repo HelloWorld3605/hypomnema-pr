@@ -1003,7 +1003,7 @@ func TestOnlyTheOwnerChangesRoleRouting(t *testing.T) {
 	routing, err := coordinator.GetRoleRoutingWithResponse(ctx)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, routing.StatusCode())
-	assert.Contains(t, routing.JSON200.Source, "planner:")
+	assert.Contains(t, routing.JSON200.Source, "architect:")
 	put, err := coordinator.PutRoleRoutingWithResponse(ctx, *routing.JSON200)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, put.StatusCode())

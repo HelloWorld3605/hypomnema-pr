@@ -115,7 +115,7 @@ func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.
 
 	write := func(dir string, hostEnv []string) (shim.Spec, error) {
 		denied := disallowedTools
-		if o.RoleRouted && o.Profile == "planner" {
+		if o.RoleRouted && o.Profile == "architect" {
 			denied = "AskUserQuestion,WebSearch,WebFetch"
 		}
 		argv := []string{claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -291,7 +291,7 @@ func (rt *ClaudeRuntime) writeMCPConfig(dir string) error {
 }
 
 // holdsInput are the background task types whose end Claude Code may answer with a follow-up turn, so stdin and
-// its permission stream stay open past a result while one runs: a planner's Agent and a workflow, as the Claude
+// its permission stream stay open past a result while one runs: an architect's Agent and a workflow, as the Claude
 // Agent SDK defers its close for (DEFERRING_TASK_TYPES), and Bash, which a worker's long command runs in.
 var holdsInput = map[string]bool{"local_agent": true, "local_workflow": true, "local_bash": true}
 

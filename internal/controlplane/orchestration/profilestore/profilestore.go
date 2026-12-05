@@ -406,6 +406,10 @@ func (s *Store) ApplyTx(ctx context.Context, q *store.Queries, now int64, d Draf
 	p := d.profile
 
 	provider := ""
+	if p.Runtime == "" && p.Name == "planner" {
+		return Profile{}, false, "", fmt.Errorf("%w: role planner was renamed to architect; use architect instead",
+			storeerr.ErrInvalid)
+	}
 	if p.Runtime == "" && slices.Contains(Roles, p.Name) {
 		if d.hasModel || len(p.Fallbacks) != 0 {
 			return Profile{}, false, "", fmt.Errorf("%w: role %s uses role routing, not a profile model or fallbacks",
@@ -518,6 +522,10 @@ func MissingProfileTx(ctx context.Context, q *store.Queries, err error, name str
 
 	if row, rerr := q.GetProfileEvenDeleted(ctx, name); rerr == nil && row.DeletedAt.Valid {
 		return fmt.Errorf("%w: profile %s was deleted; apply it again to bring it back", storeerr.ErrNotFound, name)
+	}
+
+	if name == "planner" {
+		return fmt.Errorf("%w: profile planner was renamed to architect; use architect instead", storeerr.ErrNotFound)
 	}
 
 	return storeutil.NotFound(err, "profile", name)

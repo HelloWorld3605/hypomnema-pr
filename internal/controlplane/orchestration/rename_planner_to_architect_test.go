@@ -1,0 +1,371 @@
+package orchestration
+
+import (
+	"database/sql"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+)
+
+// zmRoleRoutingBefore mirrors zm's live role_routing row before issue #2065: planner uses an anchor with Fable 5.2
+// first, reused by narrow and quick.
+const zmRoleRoutingBefore = `implementer:
+  broad: &opus_first
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+  narrow:
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+  quick: &flash_trial
+    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
+planner:
+  broad: &fable_planner
+    - {runtime: claude, provider: claude-subscription, model: claude-fable-5-2}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+    - {runtime: agy, provider: antigravity-subscription, model: gemini-3-pro}
+  narrow: *fable_planner
+  quick: *fable_planner
+explorer: {broad: *flash_trial, narrow: *flash_trial, quick: *flash_trial}
+reviewer:
+  broad: &independent
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+  narrow: *independent
+  quick: *independent
+`
+
+// Scenario (issue #2065): migrating a server whose role_routing has planner: (with Fable 5.2 first and anchors)
+// renames only the top-level key to architect:, keeping the chain, order and anchors identical. A server whose
+// role_routing has no planner: key or no row is unchanged. Down restores planner: byte for byte.
+func TestRenamePlannerToArchitectRoleRoutingMigration(t *testing.T) {
+	t.Parallel()
+
+	version := migrationVersion(t, "_rename_planner_to_architect.sql")
+
+	t.Run("renames zm role_routing preserving chain order and anchors and down restores it", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		db, p := databaseAt(t, version-1)
+
+		_, err := db.ExecContext(ctx, `INSERT INTO role_routing (id, source) VALUES (1, ?)`, zmRoleRoutingBefore)
+		require.NoError(t, err)
+
+		_, err = p.UpTo(ctx, version)
+		require.NoError(t, err)
+
+		var got string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT source FROM role_routing WHERE id = 1`).Scan(&got))
+		assert.NotContains(t, "\n"+got, "\nplanner:")
+		assert.Contains(t, "\n"+got, "\narchitect:")
+		assert.Equal(t, strings.Replace(zmRoleRoutingBefore, "\nplanner:", "\narchitect:", 1), got)
+
+		// Check parsed chains for all three kinds: Fable 5.2 first, exact order preserved through anchors.
+		q := store.New(db)
+		want := []profilestore.RoleEntry{
+			{Runtime: "claude", Provider: "claude-subscription", Model: "claude-fable-5-2"},
+			{Runtime: "claude", Provider: "claude-subscription", Model: "claude-opus-5-5"},
+			{Runtime: "agy", Provider: "antigravity-subscription", Model: "gemini-3-pro"},
+		}
+		for _, kind := range []string{"broad", "narrow", "quick"} {
+			chain, err := profilestore.RoleChainTx(ctx, q, "architect", kind)
+			require.NoError(t, err)
+			assert.Equal(t, want, chain, "architect/%s chain preserved", kind)
+
+			oldChain, err := profilestore.RoleChainTx(ctx, q, "planner", kind)
+			require.NoError(t, err)
+			assert.Empty(t, oldChain, "planner/%s removed", kind)
+		}
+
+		// Down restores the original role_routing row verbatim.
+		_, err = p.DownTo(ctx, version-1)
+		require.NoError(t, err)
+
+		var restored string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT source FROM role_routing WHERE id = 1`).Scan(&restored))
+		assert.Equal(t, zmRoleRoutingBefore, restored)
+	})
+
+	t.Run("planner on line 1 is also renamed and restored", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		db, p := databaseAt(t, version-1)
+
+		firstLine := "planner:\n  broad: &fable_planner\n" +
+			"    - {runtime: claude, provider: claude-subscription, model: claude-fable-5-2}\n" +
+			"  narrow: *fable_planner\n  quick: *fable_planner\n"
+		_, err := db.ExecContext(ctx, `INSERT INTO role_routing (id, source) VALUES (1, ?)`, firstLine)
+		require.NoError(t, err)
+
+		_, err = p.UpTo(ctx, version)
+		require.NoError(t, err)
+
+		var got string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT source FROM role_routing WHERE id = 1`).Scan(&got))
+		assert.True(t, strings.HasPrefix(got, "architect:\n"))
+		assert.NotContains(t, "\n"+got, "\nplanner:")
+
+		_, err = p.DownTo(ctx, version-1)
+		require.NoError(t, err)
+
+		var restored string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT source FROM role_routing WHERE id = 1`).Scan(&restored))
+		assert.Equal(t, firstLine, restored)
+	})
+
+	t.Run("row without planner key is unchanged", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		db, p := databaseAt(t, version-1)
+
+		already := strings.Replace(zmRoleRoutingBefore, "\nplanner:", "\narchitect:", 1)
+		_, err := db.ExecContext(ctx, `INSERT INTO role_routing (id, source) VALUES (1, ?)`, already)
+		require.NoError(t, err)
+
+		_, err = p.UpTo(ctx, version)
+		require.NoError(t, err)
+
+		var got string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT source FROM role_routing WHERE id = 1`).Scan(&got))
+		assert.Equal(t, already, got)
+	})
+
+	t.Run("database without role_routing row stays empty", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		db, p := databaseAt(t, version-1)
+
+		_, err := p.UpTo(ctx, version)
+		require.NoError(t, err)
+
+		var count int
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM role_routing`).Scan(&count))
+		assert.Zero(t, count)
+	})
+}
+
+// Scenario (issue #2065): migrating a server with a planner profile (multiple versions), memory, Bot worker allow-list,
+// a queued planner Task and an older finished planner Task renames the profile and preserves its version history,
+// places the queued Task as architect on architect's chain, keeps the finished Task readable, and Down reverses it.
+func TestRenamePlannerProfileKeepsHistoryAndPlacesQueuedTask(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	version := migrationVersion(t, "_rename_planner_to_architect.sql")
+	db, p := databaseAt(t, version-1)
+
+	v1Source := "name: planner\ndescription: Old description.\npreset: report\n"
+	v2Source := "name: planner\ndescription: New description.\npreset: report\n"
+
+	// Seed pre-migration state: planner profile with 2 versions, role_routing with Fable 5.2 first,
+	// memories, memory_notes, a Bot with workers list, an open Run with a queued Task, and a finished Run + Task.
+	stmts := []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT OR IGNORE INTO models (provider, name) VALUES ('claude-subscription', 'claude-fable-5-2')`, nil},
+		{`INSERT INTO role_routing (id, source) VALUES (1, ?)`, []any{zmRoleRoutingBefore}},
+		{
+			`INSERT INTO profiles (name, current_version_id, created_at, updated_at)
+			 VALUES ('planner', 'pfv_plan_2', 100, 200)`,
+			nil,
+		},
+		{
+			`INSERT INTO profile_versions (id, profile, version, source, digest, description, runtime, preset, created_at)
+			 VALUES ('pfv_plan_1', 'planner', 1, ?, 'd1', 'Old description.', '@role', 'report', 100),
+			        ('pfv_plan_2', 'planner', 2, ?, 'd2', 'New description.', '@role', 'report', 200)`,
+			[]any{v1Source, v2Source},
+		},
+		{
+			`INSERT INTO memories (kind, name, memory, updated_at)
+			 VALUES ('agent', 'planner', 'Compare three references.', 200)`,
+			nil,
+		},
+		{
+			`INSERT INTO memory_notes (kind, name, path, text, updated_at)
+			 VALUES ('agent', 'planner', 'notes.md', 'Keep it simple.', 200)`,
+			nil,
+		},
+		{`UPDATE bots SET workers = 'implementer,planner,reviewer' WHERE id = 'bot_mainaaaaaaaaaaaaaaaaaaaaaa'`, nil},
+		{
+			`INSERT INTO bot_versions (id, bot_id, version, settings, source, saved_by, created_at)
+			 VALUES ('btv_plan_1', 'bot_mainaaaaaaaaaaaaaaaaaaaaaa', 1,
+			         '{"name":"coordinator","workers":{"limited":true,"names":["implementer","planner","reviewer"]}}',
+			         'save', 'owner', 100)`,
+			nil,
+		},
+		{
+			`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at)
+			 VALUES ('run_open', 'Design sync', 'open', 'owner', 100, 100)`,
+			nil,
+		},
+		{
+			`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at, finished_at)
+			 VALUES ('run_done', 'Old design', 'finished', 'owner', 50, 80, 80)`,
+			nil,
+		},
+		{
+			`INSERT INTO tasks (id, run_id, position, profile, spec, status, kind, created_at, updated_at)
+			 VALUES ('tsk_queued', 'run_open', 1, 'planner', 'Design the new module', 'ready', 'broad', 100, 100)`,
+			nil,
+		},
+		{
+			`INSERT INTO tasks (id, run_id, position, profile, spec, status, kind, result, created_at, updated_at, finished_at)
+			 VALUES ('tsk_done', 'run_done', 1, 'planner', 'Old architecture', 'succeeded', 'broad', 'done', 50, 80, 80)`,
+			nil,
+		},
+		{
+			`INSERT INTO conversations (id, task_id, node_id, runtime, account_ref, worktree, status, created_at, updated_at)
+			 VALUES ('cnv_done', 'tsk_done', 'nod_old', 'claude', 'gateway', '/wt', 'open', 50, 80)`,
+			nil,
+		},
+		{
+			`INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, profile_version_id, created_at, updated_at, settled_at)
+			 VALUES ('dsp_done', 'tsk_done', 'cnv_done', 'nod_old', 'succeeded', 'pfv_plan_1', 50, 80, 80)`,
+			nil,
+		},
+	}
+	for _, st := range stmts {
+		_, err := db.ExecContext(ctx, st.query, st.args...)
+		require.NoError(t, err, st.query)
+	}
+
+	// Migrate to latest so the current Service can operate on the database.
+	_, err := p.Up(ctx)
+	require.NoError(t, err)
+
+	clock := &fakeClock{now: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)}
+	svc := New(db, clock, platform.NewID)
+	w := &world{t: t, s: svc, db: db, clock: clock}
+
+	// 1. Profile renamed to architect, version history preserved, YAML name updated, restore works.
+	profiles, err := svc.Profiles().ListProfiles(ctx)
+	require.NoError(t, err)
+	var names []string
+	for _, pr := range profiles {
+		names = append(names, pr.Name)
+	}
+	assert.Contains(t, names, "architect")
+	assert.NotContains(t, names, "planner")
+
+	versions, err := svc.Profiles().ListProfileVersions(ctx, "architect")
+	require.NoError(t, err)
+	require.Len(t, versions, 2)
+	assert.Equal(t, 2, versions[0].Version)
+	assert.Equal(t, "pfv_plan_2", versions[0].VersionID)
+	assert.Contains(t, versions[0].Source, "name: architect\n")
+	assert.NotContains(t, versions[0].Source, "name: planner")
+	assert.Equal(t, 1, versions[1].Version)
+	assert.Equal(t, "pfv_plan_1", versions[1].VersionID)
+	assert.Contains(t, versions[1].Source, "name: architect\n")
+
+	// Applying the migrated current source again is a no-op (no spurious v3).
+	_, created, err := svc.Profiles().ApplyProfile(ctx, "architect", versions[0].Source)
+	require.NoError(t, err)
+	assert.False(t, created)
+
+	// Restoring an older migrated version succeeds.
+	restored, created, err := svc.RestoreProfileVersion(ctx, "", "architect", "pfv_plan_1")
+	require.NoError(t, err)
+	assert.True(t, created)
+	assert.Equal(t, 3, restored.Version)
+	assert.Equal(t, "Old description.", restored.Description)
+
+	// 2. Memory and notes moved with the profile.
+	mem, err := svc.Memories().AgentMemory(ctx, "architect")
+	require.NoError(t, err)
+	assert.Equal(t, "Compare three references.", mem.Text)
+	note, err := svc.Memories().ReadNote(ctx, memorystore.AgentDir("architect"), "/memories/notes.md")
+	require.NoError(t, err)
+	assert.Equal(t, "Keep it simple.", note.Text)
+
+	// 3. Bot workers allow-list and bot_versions moved planner -> architect.
+	mainBot, err := svc.GetBot(ctx, DefaultBotID)
+	require.NoError(t, err)
+	assert.True(t, mainBot.Workers.Allows("architect"))
+	assert.False(t, mainBot.Workers.Allows("planner"))
+	var bvSettings string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT settings FROM bot_versions WHERE id = 'btv_plan_1'`).
+		Scan(&bvSettings))
+	assert.Contains(t, bvSettings, `"architect"`)
+	assert.NotContains(t, bvSettings, `"planner"`)
+
+	// 4. Queued planner Task is now architect and is placed by the scheduler on Fable 5.2 first.
+	w.addNode("node-arch", 4, "claude")
+	w.gatewayAccount("claude")
+
+	res, err := svc.Schedule(ctx)
+	require.NoError(t, err)
+	require.Len(t, res.Created, 1, "queued planner Task must be placed as architect")
+
+	queuedTask, err := svc.GetTask(ctx, "tsk_queued")
+	require.NoError(t, err)
+	assert.Equal(t, "architect", queuedTask.Profile)
+	dsp, err := svc.LatestDispatch(ctx, "tsk_queued")
+	require.NoError(t, err)
+	assert.Equal(t, "claude-subscription/claude-fable-5-2", dsp.Model)
+	assert.Equal(t, "high", dsp.Effort)
+
+	// 5. Old finished Task stays readable with its Dispatch.
+	doneTask, err := svc.GetTask(ctx, "tsk_done")
+	require.NoError(t, err)
+	assert.Equal(t, TaskSucceeded, doneTask.Status)
+	doneDsp, err := svc.LatestDispatch(ctx, "tsk_done")
+	require.NoError(t, err)
+	assert.Equal(t, "dsp_done", doneDsp.ID)
+
+	// 6. Down restores profiles, profile_versions, tasks, memories, bots.workers and role_routing.
+	_, err = p.DownTo(ctx, version-1)
+	require.NoError(t, err)
+
+	var profileName, pvProfile, pvSource, taskProfile, workers string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT name FROM profiles WHERE name = 'planner'`).Scan(&profileName))
+	assert.Equal(t, "planner", profileName)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT profile, source FROM profile_versions WHERE id = 'pfv_plan_1'`).
+		Scan(&pvProfile, &pvSource))
+	assert.Equal(t, "planner", pvProfile)
+	assert.Equal(t, v1Source, pvSource)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT profile FROM tasks WHERE id = 'tsk_queued'`).Scan(&taskProfile))
+	assert.Equal(t, "planner", taskProfile)
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT workers FROM bots WHERE id = 'bot_mainaaaaaaaaaaaaaaaaaaaaaa'`).Scan(&workers))
+	assert.Equal(t, "implementer,planner,reviewer", workers)
+	archErr := db.QueryRowContext(ctx, `SELECT name FROM profiles WHERE name = 'architect'`).Scan(&profileName)
+	assert.ErrorIs(t, archErr, sql.ErrNoRows)
+}
+
+// Scenario (issue #2065): callers still passing "planner" to CreateTasks, GetProfile or ApplyRoleRouting receive a
+// clear error naming "architect" (no silent alias).
+func TestPlannerCallersGetClearErrorNamingArchitect(t *testing.T) {
+	t.Parallel()
+
+	w := roleWorld(t)
+	ctx := t.Context()
+
+	_, err := w.s.CreateTasks(ctx, w.run.ID, []NewTask{{Ref: "old", Profile: "planner", Spec: "design"}})
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.Contains(t, err.Error(), "architect")
+
+	_, err = w.s.Profiles().GetProfile(ctx, "planner")
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.Contains(t, err.Error(), "architect")
+
+	err = w.s.Profiles().ApplyRoleRouting(ctx, zmRoleRoutingBefore)
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), "architect")
+
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "planner", "name: planner\ndescription: Old role.\n")
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), "architect")
+}

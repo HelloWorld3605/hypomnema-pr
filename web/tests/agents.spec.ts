@@ -297,18 +297,22 @@ test("the agents show as cards and as a table, each saying whether it can run", 
 // Scenario: the owner opens an agent, reads its fields, looks at the YAML and at its versions.
 test("a role profile shows routing by Task kind instead of a fixed model", async ({ page }) => {
   await fakeServer(page, [
-    profile("planner", {
-      description: "Researches the references and proposes a design without editing files.",
+    profile("architect", {
+      description:
+        "Whole-system architecture design only; reads references and proposes one design without editing files.",
       runtime: "",
       model: undefined,
       provider: undefined,
       available: undefined,
-      source: "name: planner\ndescription: Proposes a plan without changing files.\n",
+      source: "name: architect\ndescription: Proposes one architecture without changing files.\n",
     }),
   ])
   await page.goto("/settings/agents")
-  await expect(page.getByRole("article", { name: "planner" })).toContainText("Role routing")
-  await page.getByRole("link", { name: "planner" }).click()
+  const architectCard = page.getByRole("article", { name: "architect" })
+  await expect(architectCard).toContainText("Role routing")
+  await architectCard.scrollIntoViewIfNeeded()
+  await shot(page, "agents-architect-list")
+  await page.getByRole("link", { name: "architect" }).click()
   await expect(page.getByLabel("Runs on")).toContainText("By Task kind")
   await expect(page.getByLabel("Model", { exact: true })).toHaveCount(0)
   await shot(page, "role-routing-profile")

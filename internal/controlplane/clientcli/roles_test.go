@@ -22,6 +22,7 @@ func TestRolesRoutingAndItsOldSpellingFromTheCLI(t *testing.T) {
 	out, err := w.cmd(t, "roles", "routing")
 	require.NoError(t, err)
 	assert.Contains(t, out, "implementer:")
+	assert.Contains(t, out, "architect:")
 	assert.Contains(t, out, "reviewer:")
 
 	old, err := w.cmd(t, "profiles", "routing")
@@ -70,4 +71,19 @@ func TestABotsVersionsFromTheCLI(t *testing.T) {
 	out, err = w.cmd(t, "bots", "versions", "maps")
 	require.NoError(t, err)
 	assert.Contains(t, out, "restore by owner from "+versions.Data[1].Id)
+}
+
+// Scenario (issue #2065): a caller passing --profile planner to tasks create gets a clear error naming architect.
+func TestTasksCreatePlannerErrorsNamingArchitect(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+
+	var run openapi.Run
+	w.jsonCmd(t, &run, "", "runs", "create", "Design module")
+
+	_, err := w.cmd(t, "tasks", "create", run.Id, "--profile", "planner", "--spec", "Design the module")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "architect")
 }
