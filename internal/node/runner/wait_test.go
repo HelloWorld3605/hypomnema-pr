@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -202,4 +204,19 @@ fi
 	})
 
 	return proceed
+}
+
+// captureFatalTB intercepts Fatalf from a bounded-wait helper running in a goroutine so unit tests can assert its
+// message and post-timeout cleanup.
+type captureFatalTB struct {
+	testing.TB
+	name  string
+	fatal string
+}
+
+func (c *captureFatalTB) Helper()      {}
+func (c *captureFatalTB) Name() string { return c.name }
+func (c *captureFatalTB) Fatalf(format string, args ...any) {
+	c.fatal = fmt.Sprintf(format, args...)
+	runtime.Goexit()
 }

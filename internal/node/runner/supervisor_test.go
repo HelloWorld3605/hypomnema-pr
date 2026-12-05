@@ -189,7 +189,11 @@ func hog() {
 // commitInWorktree commits in the worker's directory, its worktree, as a worker's git does, with the environment
 // the worker was started with; what git said when it failed is left in commit-failed.txt.
 func commitInWorktree() {
-	cmd := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "worker") //nolint:noctx // the fake worker's own
+	ctx, cancel := context.WithTimeout(context.Background(), gitRunTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "git", "commit", "-q", "--allow-empty", "-m", "worker")
+	cmd.WaitDelay = 2 * time.Second
 	if out, err := cmd.CombinedOutput(); err != nil {
 		_ = os.WriteFile("commit-failed.txt", append(out, err.Error()...), 0o600)
 	}
