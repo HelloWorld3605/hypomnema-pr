@@ -38,8 +38,10 @@ type steerTestReporter struct {
 	ch   chan nodeproto.MessageAck
 }
 
-func (r *steerTestReporter) ID() string                                              { return "dsp_1" }
-func (r *steerTestReporter) Started(context.Context, string, string) error           { return nil }
+func (r *steerTestReporter) ID() string { return "dsp_1" }
+func (r *steerTestReporter) Started(context.Context, string, string, *nodeproto.Checkpoint) error {
+	return nil
+}
 func (r *steerTestReporter) Ask(context.Context, int, nodeproto.Ask) (string, error) { return "", nil }
 func (r *steerTestReporter) QueuedAsks(context.Context) ([]nodeproto.Report, error)  { return nil, nil }
 func (r *steerTestReporter) Withdraw(context.Context, string) error                  { return nil }
@@ -47,9 +49,9 @@ func (r *steerTestReporter) AnswerReceived(context.Context, string) error       
 func (r *steerTestReporter) PublishedHead(context.Context, nodeproto.PublishedHead) error {
 	return nil
 }
-func (r *steerTestReporter) Finished(context.Context, nodeproto.Finished) error { return nil }
-func (r *steerTestReporter) Exited(context.Context) error                       { return nil }
-func (r *steerTestReporter) Stopped(context.Context) error                      { return nil }
+func (r *steerTestReporter) Finished(context.Context, nodeproto.Finished) error   { return nil }
+func (r *steerTestReporter) Exited(context.Context, *nodeproto.Checkpoint) error  { return nil }
+func (r *steerTestReporter) Stopped(context.Context, *nodeproto.Checkpoint) error { return nil }
 func (r *steerTestReporter) MessageAcked(_ context.Context, ack nodeproto.MessageAck) error {
 	r.mu.Lock()
 	r.acks = append(r.acks, ack)

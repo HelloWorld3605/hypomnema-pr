@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
@@ -172,7 +173,9 @@ func (o *owner) secretsShow(ctx context.Context, name string) error {
 		return err
 	}
 
-	if err := o.svc.RecordSecretRead(ctx, name, "host"); err != nil {
+	if err := o.svc.RecordSecretRead(ctx, name, orchestration.SecretReadBy{
+		TokenID: orchestration.SecretReadByHost, Actor: orchestration.SecretReadByHost,
+	}); err != nil {
 		return err
 	}
 

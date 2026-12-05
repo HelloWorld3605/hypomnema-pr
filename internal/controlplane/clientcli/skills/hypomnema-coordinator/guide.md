@@ -266,6 +266,13 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   ```
   Pass `--mode steer`, `--mode follow_up`, or `--mode restart` when you do not want the default `auto` delivery
   (live steer on runtimes that support it, steered restart otherwise, or immediate follow-up when already finished).
+- To inspect turn-level hidden Git checkpoints or safely rewind a settled repo-backed Task's worktree (without
+  rewriting `HEAD` or requiring a force-push), use:
+  ```text
+  hypomnema tasks checkpoints <task_id> --json
+  hypomnema tasks rewind <task_id> <checkpoint_id> --json
+  ```
+  Each rewind captures a `pre_rewind` undo checkpoint before mutating the worktree so the rewind can be undone.
 - When the follow-up is refused (the worker's conversation was closed, its Run finished) or the Task failed or was
   canceled with its work on a pull request, create a Task with `"continues": "<task_id>"` and a spec that names
   what is left. It works on that Task's branch and pushes into it, so the same pull request takes the commits and
@@ -291,6 +298,14 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   no write. If a check fails or an older push has no record, leave the old PR open and tell the owner.
   Each write uses the usual GitHub approvals. If it waits for approval, end your turn and rerun
   the same command when woken; it does not repeat a comment it already posted.
+
+## Event-driven Routines
+
+A Routine may run on events instead of (or in addition to) a schedule:
+```text
+hypomnema routines set <name> --on github.pr_opened --in <owner/repo> --prompt-file <file> --json
+```
+Repeatable `--on <source>.<kind>` (GitHub: `pr_opened`, `pr_pushed`, `pr_merged`, `pr_closed`, `ci_failed`, `ci_passed`, `issue_opened`, `issue_labeled`, `comment`, `review_submitted`; Inbox: `item_created`) lets you omit `--every`/`--cron`. Optional filters: `--in`, `--subject`, `--label`, `--text-contains`, `--from`, `--except-from`, `--from-owner` (`github.pr_opened` only), `--debounce`, `--max-wait`. Pass `--on none` to clear triggers.
 
 ## Proof
 

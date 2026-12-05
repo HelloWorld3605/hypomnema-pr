@@ -14,9 +14,10 @@ import (
 // ownerSecrets is how the owner reads and manages the vault through the
 // client API (issue #108). It is the control plane's own wiring: the API may
 // not import the vault (issue #66), so it hands names and values across this
-// type. Only the owner's token reaches it, by the API's policy; an agent has
-// no operation that returns a secret's value
-// (docs/decisions/2026-11-10-owner-reads-secret-values.md).
+// type. Only the owner's token reaches it, by the API's policy
+// (docs/decisions/2026-11-10-owner-reads-secret-values.md). Bots and workers
+// read the vault through their secret tools instead (agentsecrets.go, issue
+// #1785).
 type ownerSecrets struct {
 	vault     *vault.Service
 	referrers vault.Referrers

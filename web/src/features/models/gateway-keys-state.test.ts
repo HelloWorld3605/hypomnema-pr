@@ -4,7 +4,13 @@ import type { GatewayKey, GatewayModel, Provider } from "@/api/generated/types.g
 
 import {
   connectSnippet,
+  formatCompactTokens,
+  formatMaskedKey,
   pickGroups,
+  policyBadges,
+  policyBody,
+  policyOf,
+  policySummary,
   routingBadges,
   routingBody,
   routingOf,
@@ -143,5 +149,58 @@ describe("the key's model picker", () => {
         [["codex-subscription/GPT-6.1-Sol", "codex-subscription/gpt-6.1-sol"]],
       ],
     ])
+  })
+})
+
+describe("key masking and policy helpers", () => {
+  it("formats a constant-length mask chip regardless of secret length", () => {
+    const short = formatMaskedKey({
+      masked_value: "hyp_ga••••••••••••wxyz",
+      prefix: "hyp_gateway_v1_abcdef",
+    })
+    const long = formatMaskedKey({
+      masked_value: `hyp_ga${"•".repeat(48)}wxyz`,
+      prefix: "hyp_gateway_v1_abcdef",
+    })
+    expect(short).toBe("hyp_ga••••••••wxyz")
+    expect(long).toBe(short)
+  })
+
+  it("formats compact token counts", () => {
+    expect(formatCompactTokens(500)).toBe("500")
+    expect(formatCompactTokens(500_000)).toBe("500K")
+    expect(formatCompactTokens(2_000_000)).toBe("2M")
+    expect(formatCompactTokens(1_500_000_000)).toBe("1.5B")
+  })
+
+  it("builds policy summaries, badges (including Expired), and PATCH diffs", () => {
+    const now = new Date("2026-12-05T00:00:00Z")
+    const expiredKey = key({
+      expires_at: "2026-12-04T00:00:00Z",
+      rpm_limit: 60,
+      tpm_limit: 100_000,
+      token_quota: 2_000_000,
+    })
+
+    expect(policyBadges(expiredKey, now)).toEqual([
+      { label: "Expired", expired: true },
+      { label: "60 RPM" },
+      { label: "100K TPM" },
+      { label: "2M quota" },
+    ])
+
+    const p = policyOf(expiredKey)
+    expect(policySummary(p)).toBe("60 RPM · 100K TPM · 2M quota · expires")
+    expect(policyBody(p, expiredKey)).toEqual({})
+
+    // Clearing all policies sends 0 / "" on edit.
+    expect(
+      policyBody({ expiresAt: "", rpmLimit: "", tpmLimit: "", tokenQuota: "" }, expiredKey),
+    ).toEqual({
+      expires_at: "",
+      rpm_limit: 0,
+      tpm_limit: 0,
+      token_quota: 0,
+    })
   })
 })

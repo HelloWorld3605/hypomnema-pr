@@ -94,3 +94,18 @@ func TestTheInboxLineKeepsOneItemForEachAsk(t *testing.T) {
 	assert.NotContains(t, meetings, "any other as proposed")
 	assert.Contains(t, meetings, "another person's own action adds nothing")
 }
+
+// Scenario (issue #1772, PR 9): an agent given Context7's two tools, under whatever label the owner gave its
+// Connection, gets the line that says how they go together, with their names as it calls them. Without both, no line.
+func TestTheGuideSaysHowContext7sToolsGoTogetherOnlyWithBoth(t *testing.T) {
+	t.Parallel()
+
+	guide := ToolGuide([]string{"library-docs__resolve-library-id", "library-docs__query-docs"})
+	assert.Equal(t, "## Tools\n\n- Context7: For a library's API, configuration or version, resolve the id first "+
+		"(library-docs__resolve-library-id), then query with the whole question (library-docs__query-docs).\n", guide)
+
+	assert.Empty(t, ToolGuide([]string{"library-docs__resolve-library-id"}), "one of the two is excluded")
+	assert.Empty(t, ToolGuide([]string{"library-docs__query-docs", "other__resolve-library-id"}),
+		"two servers' halves are no pair")
+	assert.Empty(t, ToolGuide(nil))
+}

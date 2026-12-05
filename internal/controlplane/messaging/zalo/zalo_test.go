@@ -136,6 +136,14 @@ func TestFakeBridge(t *testing.T) {
 			write(map[string]any{"id": req.ID, "result": map[string]any{"next": "", "messages": []any{}}})
 		// A send answers an id that says what it was given: a quote, mentions, and a file there at the time.
 		case "send":
+			// Its answer is lost: it never comes, or the bridge ends before it gives one.
+			switch script {
+			case "sendhangs":
+				continue
+			case "sendexits":
+				os.Exit(0)
+			}
+
 			var p struct {
 				Params struct {
 					Path     string          `json:"path"`
@@ -606,6 +614,35 @@ func TestATextThatFailsAfterItsFileSaysTheFileWent(t *testing.T) {
 	_, err = acc.Send(ctx, messaging.Outgoing{Chat: "g1", Text: "Đây ạ", File: []byte("%PDF"), FileName: "q.pdf"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the file was sent in g1 (message f-there), but not the text")
+}
+
+// A send whose answer is lost, because it never came in time or the bridge ended first, may have reached the chat:
+// its error says so (messaging.ErrMaybeSent), as WhatsApp's timeout does, so that a Routine's delivery records it
+// unknown and nobody sends it again (issue #1890, row 7).
+func TestASendWhoseAnswerIsLostMayHaveBeenSent(t *testing.T) {
+	for _, script := range []string{"sendhangs", "sendexits"} {
+		t.Run(script, func(t *testing.T) {
+			svc := fakeService(t, script)
+			ctx := t.Context()
+			require.NoError(t, svc.mirror.saveSession(ctx, "100", "Owner", []byte(`{"imei":"i1"}`)))
+
+			acc, err := svc.Open(ctx, "100")
+			require.NoError(t, err)
+			t.Cleanup(acc.Close)
+
+			eventually(t, "connected", func() bool {
+				chats, err := acc.Chats(ctx, 0)
+
+				return err == nil && len(chats) > 0
+			})
+
+			sending, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+
+			_, err = acc.Send(sending, messaging.Outgoing{Chat: "g1", Text: "Hôm qua: 12 đơn"})
+			require.ErrorIs(t, err, messaging.ErrMaybeSent)
+		})
+	}
 }
 
 // The owner's send keeps a message before the listener brings it back with Zalo's own fields: those fill in what

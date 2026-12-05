@@ -273,15 +273,49 @@ const held = {
   created_at: ago(60),
 }
 
-// What the fake server was sent: the answers to questions and the decisions on held requests.
-type Sent = { answers: unknown[]; decisions: unknown[] }
+// What the fake server was sent: the answers to questions, decisions on held requests, live messages, and rewinds.
+type Sent = { answers: unknown[]; decisions: unknown[]; messages: unknown[]; rewinds: unknown[] }
 
 async function fakeServer(
   page: Page,
-  start: { bots?: object[]; held?: boolean; waiting?: boolean } = {},
+  start: {
+    bots?: object[]
+    held?: boolean
+    waiting?: boolean
+    checkpoints?: boolean
+    diff?: boolean
+  } = {},
 ): Promise<Sent> {
-  const sent: Sent = { answers: [], decisions: [] }
+  const sent: Sent = { answers: [], decisions: [], messages: [], rewinds: [] }
   let pending = start.held ? [held] : []
+  const liveNotices: object[] = []
+  let nextSeq = transcript.length + 1
+  let task4Checkpoints = start.checkpoints
+    ? [
+        {
+          id: 1,
+          task_id: "tsk_4",
+          dispatch_id: "dsp_4",
+          phase: "pre",
+          ref_name: "refs/hypomnema/checkpoints/tsk_4/dsp_4/pre",
+          commit_oid: "11111111aaaa",
+          head_oid: "00000000aaaa",
+          status: "ready",
+          created_at: ago(7300),
+        },
+        {
+          id: 2,
+          task_id: "tsk_4",
+          dispatch_id: "dsp_4",
+          phase: "post",
+          ref_name: "refs/hypomnema/checkpoints/tsk_4/dsp_4/post",
+          commit_oid: "22222222bbbb",
+          head_oid: "00000000bbbb",
+          status: "ready",
+          created_at: ago(7200),
+        },
+      ]
+    : []
 
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url())
@@ -322,15 +356,140 @@ async function fakeServer(
         return json({ data: nodes })
       case "/profiles":
         return json({ data: [] })
+      case "/tasks/tsk_1/diff": {
+        if (!start.diff) {
+          return json({
+            base_ref: "main",
+            head_ref: "HEAD",
+            patch: "",
+            truncated: false,
+            incomplete: false,
+            files: [],
+          })
+        }
+        const metadataOnly = url.searchParams.get("metadata_only") === "true"
+        const healthPatch = [
+          "diff --git a/internal/health.go b/internal/health.go",
+          "--- a/internal/health.go",
+          "+++ b/internal/health.go",
+          "@@ -10,4 +10,5 @@ func HealthHandler(w http.ResponseWriter, r *http.Request) {",
+          " \tif r.Method != http.MethodGet {",
+          "-\t\tw.WriteHeader(http.StatusMethodNotAllowed)",
+          '+\t\thttp.Error(w, "method not allowed", http.StatusMethodNotAllowed)',
+          "+\t\treturn",
+          " \t}",
+          " \tw.WriteHeader(http.StatusOK)",
+        ].join("\n")
+
+        return json({
+          base_ref: "main",
+          head_ref: "HEAD",
+          patch: metadataOnly ? "" : healthPatch,
+          truncated: false,
+          incomplete: false,
+          files: [
+            {
+              path: "internal/health.go",
+              change_type: "change",
+              additions: 2,
+              deletions: 1,
+              binary: false,
+            },
+          ],
+        })
+      }
+      case "/tasks/tsk_1/messages": {
+        const body = route.request().postDataJSON() as {
+          body: string
+          mode?: string
+          client_msg_id?: string
+        }
+        sent.messages.push(body)
+        liveNotices.push(item(nextSeq++, { kind: "notice", text: body.body }))
+
+        return json(
+          {
+            seq: sent.messages.length,
+            id: `msg_${sent.messages.length}`,
+            task_id: "tsk_1",
+            dispatch_id: "dsp_1",
+            sender_kind: "owner",
+            body: body.body,
+            mode: body.mode ?? "auto",
+            status: "pending",
+            client_msg_id: body.client_msg_id,
+            created_at: new Date().toISOString(),
+          },
+          201,
+        )
+      }
       case "/runs":
         return json({ data: runs })
+      case "/tasks/tsk_4/checkpoints":
+        return json({ data: task4Checkpoints })
+      case "/tasks/tsk_4/checkpoints/2/diff":
+        return json({
+          from_checkpoint_id: 1,
+          to_checkpoint_id: 2,
+          patch: "diff --git a/summary.md b/summary.md\n+Weekly usage report\n",
+          truncated: false,
+          files: [{ path: "summary.md", additions: 1, deletions: 0, binary: false }],
+        })
+      case "/tasks/tsk_4/rewind": {
+        const body = route.request().postDataJSON() as { checkpoint_id: number }
+        sent.rewinds.push(body)
+        const target =
+          task4Checkpoints.find((c) => c.id === body.checkpoint_id) ?? task4Checkpoints[0]
+        const undoCheckpoint = {
+          id: Math.max(...task4Checkpoints.map((c) => c.id)) + 1,
+          task_id: "tsk_4",
+          dispatch_id: "dsp_4",
+          phase: "pre_rewind",
+          ref_name: `refs/hypomnema/checkpoints/tsk_4/rwd_${sent.rewinds.length}/pre-rewind`,
+          commit_oid: "99999999cccc",
+          head_oid: target.head_oid,
+          status: "ready",
+          created_at: new Date().toISOString(),
+        }
+        task4Checkpoints = [
+          ...task4Checkpoints.map((c) => (c.id > target.id ? { ...c, status: "stale" } : c)),
+          undoCheckpoint,
+        ]
+        return json({
+          task_id: "tsk_4",
+          target_checkpoint: target,
+          undo_checkpoint: undoCheckpoint,
+          already_pushed: true,
+        })
+      }
       case "/dispatches/dsp_1/items":
         if (url.searchParams.has("before")) return json({ data: transcript, has_more: false })
-        await new Promise((resolve) => setTimeout(resolve, 2000))
+        if (liveNotices.length > 0) {
+          return json({ data: liveNotices.splice(0), has_more: false })
+        }
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        if (liveNotices.length > 0) {
+          return json({ data: liveNotices.splice(0), has_more: false })
+        }
+        return json({ data: [], has_more: false })
+      case "/dispatches/dsp_4/items":
         return json({ data: [], has_more: false })
       case "/events/stream":
         return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
       default:
+        if (/^\/tasks\/[^/]+\/checkpoints$/.test(path)) {
+          return json({ data: [] })
+        }
+        if (/^\/tasks\/[^/]+\/diff$/.test(path)) {
+          return json({
+            base_ref: "main",
+            head_ref: "HEAD",
+            patch: "",
+            truncated: false,
+            incomplete: false,
+            files: [],
+          })
+        }
         return json({ code: "not_found", message: "not found" }, 404)
     }
   })
@@ -575,4 +734,112 @@ test("the Team page with no Bots", async ({ page }) => {
   await page.goto("/team")
 
   await expect(page.getByText("No Bots yet")).toBeVisible()
+})
+
+// Scenario (issue #688): the owner opens a running Task panel, sends a live message to the worker, sees
+// inline delivery feedback, and sees the steered message echoed as a notice in the live transcript.
+test("the owner sends a live message to a running worker and sees it in the transcript", async ({
+  page,
+}) => {
+  const sent = await fakeServer(page)
+  await page.goto("/team?task=tsk_1")
+
+  const panel = page.getByRole("dialog")
+  const input = panel.getByRole("textbox", { name: "Message the worker" })
+  await expect(input).toBeVisible()
+
+  await input.fill("Focus on the /health handler tests first")
+  await input.press("Enter")
+
+  await expect.poll(() => sent.messages.length).toBe(1)
+  expect(sent.messages[0]).toMatchObject({
+    body: "Focus on the /health handler tests first",
+    mode: "auto",
+  })
+  await expect(input).toHaveValue("")
+  await expect(panel.getByText("Queued for worker")).toBeVisible()
+  await expect(panel.getByRole("note")).toContainText("Focus on the /health handler tests first")
+})
+
+// Scenario (issue #1980): on desktop and phone, the owner inspects turn checkpoints, previews a diff,
+// rewinds a settled Task's worktree with confirmation (seeing the already_pushed notice), and undoes the rewind.
+test("the owner inspects checkpoints, previews diff, rewinds and undoes", async ({ page }) => {
+  const sent = await fakeServer(page, { checkpoints: true })
+  await page.goto("/team?task=tsk_4")
+
+  const panel = page.getByRole("dialog")
+  const section = panel.getByRole("region", { name: "Checkpoints" })
+  await expect(section.getByText(/#1 · Before turn/)).toBeVisible()
+  await expect(section.getByText(/#2 · After turn/)).toBeVisible()
+
+  // Preview diff on checkpoint #2.
+  await section.getByRole("button", { name: "Diff" }).nth(1).click()
+  await expect(section.getByText("summary.md", { exact: true })).toBeVisible()
+  await expect(section.getByText("+Weekly usage report")).toBeVisible()
+
+  // Rewind to checkpoint #1 via confirmation dialog.
+  await section.getByRole("button", { name: "Rewind to here" }).first().click()
+  const confirmDialog = page.getByRole("alertdialog")
+  await expect(confirmDialog).toContainText("Rewind worktree to checkpoint #1?")
+  await confirmDialog.getByRole("button", { name: "Rewind worktree" }).click()
+
+  await expect.poll(() => sent.rewinds.length).toBe(1)
+  expect(sent.rewinds[0]).toEqual({ checkpoint_id: 1 })
+  await expect(section).toContainText("Rewound worktree to checkpoint #1")
+  await expect(section).toContainText("HEAD and commit history were preserved without a force-push")
+
+  // Undo rewind using the newly captured ready pre_rewind checkpoint (#3).
+  await section.getByRole("button", { name: "Undo rewind" }).click()
+  const undoDialog = page.getByRole("alertdialog")
+  await expect(undoDialog).toContainText("Undo rewind using checkpoint #3?")
+  await undoDialog.getByRole("button", { name: "Undo rewind" }).click()
+
+  await expect.poll(() => sent.rewinds.length).toBe(2)
+  expect(sent.rewinds[1]).toEqual({ checkpoint_id: 3 })
+
+  expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+    true,
+  )
+})
+
+// Scenario (issue #1981): on desktop and phone, the owner opens the Changes tab of a repo-backed Task,
+// views its inline @pierre/diffs diff, clicks a line number to attach an inline review comment, and sends
+// the formatted comment to the worker via POST /tasks/{task_id}/messages.
+test("the owner reviews a Task diff and sends an inline line comment to the worker", async ({
+  page,
+}) => {
+  const sent = await fakeServer(page, { diff: true })
+  await page.goto("/team?task=tsk_1")
+
+  const panel = page.getByRole("dialog")
+  await panel.getByRole("tab", { name: "Changes (1)" }).click()
+
+  const fileCard = panel.getByRole("region", { name: "internal/health.go" })
+  await expect(fileCard).toBeVisible()
+
+  // Click a gutter line number inside @pierre/diffs shadow DOM to open the inline comment box.
+  const lineNumber = fileCard.locator("[data-column-number]").first()
+  await expect(lineNumber).toBeVisible()
+  await lineNumber.click()
+
+  const commentBox = panel.getByRole("textbox", { name: /Comment on L/ })
+  await expect(commentBox).toBeVisible()
+  await commentBox.fill("Return JSON instead of plain text")
+  await panel.getByRole("button", { name: "Add comment" }).click()
+
+  await expect(panel.getByText("Return JSON instead of plain text")).toBeVisible()
+  await expect(panel.getByText("1 review comment")).toBeVisible()
+
+  await panel.getByRole("button", { name: "Send to worker" }).click()
+  await expect.poll(() => sent.messages.length).toBe(1)
+  expect(sent.messages[0]).toMatchObject({ mode: "auto" })
+  const sentBody = (sent.messages[0] as { body: string }).body
+  expect(sentBody).toContain("`internal/health.go`")
+  expect(sentBody).toContain("```diff")
+  expect(sentBody).toContain("Return JSON instead of plain text")
+
+  await expect(panel.getByText("Queued for worker")).toBeVisible()
+  expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+    true,
+  )
 })

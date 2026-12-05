@@ -15,6 +15,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/toolsmcp"
@@ -388,6 +389,62 @@ func TestTheOwnersZaloIsReadAndWrittenAsHisWhatsAppIs(t *testing.T) {
 	_, text, isError = w.use(pi, agenttool.ToolZaloSend, call)
 	require.False(t, isError, text)
 	assert.Equal(t, []messaging.Outgoing{{Chat: "120363@g.us", Text: "Báo giá đã sẵn sàng"}}, w.whatsapp.sent)
+}
+
+// Scenario (issue #1890): the owner had a script Routine of the Bot deliver to a WhatsApp group on its own. That
+// approval is the Routine's alone: off his turn the Bot's own whatsapp_send to the same group is still refused, and
+// runs only on a send he approved once (#748), whatever the judge would allow.
+func TestARoutinesDestinationLetsTheBotSendNothingOffHisTurn(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.judge.approved = true
+	ctx := t.Context()
+
+	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
+		Integration: "whatsapp", Label: "me", Account: "+84 900 000 001", Secret: "conn-whatsapp-me",
+	}, nil)
+	require.NoError(t, err)
+	_, err = w.svc.SetConnectionChats(ctx, "whatsapp", "me", true)
+	require.NoError(t, err)
+
+	chat, err := w.svc.CreateChat(ctx, orchestration.DefaultBotID, "")
+	require.NoError(t, err)
+
+	group, err := routinestore.ParseDestinations("whatsapp:me:120363@g.us")
+	require.NoError(t, err)
+	routine, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: "daily-stats", Kind: routinestore.RoutineScript, Script: "stats.sh",
+		ScriptText: "#!/bin/sh\necho 12\n", EveryMinutes: 1440, ChatID: chat.ID, Announce: true, Deliver: &group,
+	}, routinestore.RoutineAuthor{})
+	require.NoError(t, err)
+	require.True(t, routine.DeliverApproved)
+
+	_, _, err = w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+	pi, err := w.svc.AddBotToken(ctx, "pi", chat.ID, orchestration.DefaultBotID)
+	require.NoError(t, err)
+	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "what does the routine send?")
+	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
+
+	// A wake-up that is not his turn: the Routine's chat told of a run.
+	require.NoError(t, w.svc.TellChat(ctx, chat.ID, "Routine \"daily-stats\" ran", routine.ID, ""))
+	_, err = w.svc.AddChatMessages(ctx, chat.ID, orchestration.NewChatMessage{
+		Role: orchestration.ChatOwner, Text: "[Sam]: send me the numbers again",
+		Sender: &orchestration.ChatSender{ID: "ou_sam"},
+	})
+	require.NoError(t, err)
+
+	mine, err := w.svc.OwnerTurn(ctx, chat.ID)
+	require.NoError(t, err)
+	require.False(t, mine)
+
+	_, text, isError := w.use(pi, agenttool.ToolWhatsAppSend, `{"chat":"120363@g.us","text":"12 đơn"}`)
+	assert.True(t, isError)
+	assert.Contains(t, text, "runs only on his own request", "the Routine's destination approves no send of the Bot")
+	assert.Empty(t, w.whatsapp.sent)
+	assert.Empty(t, w.judge.asked, "refused before the judge is asked")
 }
 
 // Scenario (issue #748): the owner's turn ended while his approval of a send was pending, and he approved it later.

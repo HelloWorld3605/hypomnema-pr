@@ -54,6 +54,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretary"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/selfupdate"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/skillsource"
@@ -332,7 +333,10 @@ func Migrate(ctx context.Context, cfg Config, stdout io.Writer) error {
 // Serve runs the control plane until ctx is canceled. It refuses a database
 // whose schema is not this binary's; `hypomnema migrate` fixes that.
 func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
-	logger := platform.NewLogger(stdout, cfg.Log, binary)
+	// The values agents read from the vault are masked in the log, the chats, the transcripts and the tools'
+	// answers (issue #1785).
+	mask := secretmask.New()
+	logger := slog.New(mask.Handler(platform.NewLogger(stdout, cfg.Log, binary).Handler()))
 
 	pool, err := sqlite.OpenDB(ctx, cfg.Database)
 	if err != nil {
@@ -350,7 +354,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// transaction, written by the gateway (issues #405, #996).
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
 		orchestration.WithReadDB(readDB),
-		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}), orchestration.WithSecretMask(mask),
+		orchestration.WithVaultMaskVersionCleanup(vault.DestroyUnusedMaskVersionsTx))
 	publishBuiltinSkills(ctx, svc, logger)
 
 	// The scheduler runs while the server does; if it fails, the server stops.
@@ -362,6 +367,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	referrers := secretReferrers(svc)
 	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers).WithReadDB(readDB)
 	svc.WithShareVault(secrets.Copies())
+	maskReadSecrets(ctx, svc, secrets, mask, logger)
 
 	// The account each git host token belongs to is read at its host once, so workers commit as it (issue #991).
 	tokens := connections{svc: svc, vault: secrets, identities: &gitIdentities{
@@ -373,7 +379,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}}
 	// The owner's GitHub App (issue #1262): its installations' tokens stand in for the owner's on the repositories
 	// it is installed on, and its events end the waits for CI.
-	app := githubapp.New(svc, secrets, cfg.PublicURL, &http.Client{Timeout: 30 * time.Second}, logger)
+	app := githubapp.New(svc, secrets, cfg.PublicURL, &http.Client{Timeout: 30 * time.Second}, logger).
+		WithRoutineEvents(func(ctx context.Context, ev routinestore.IncomingEvent) error {
+			_, err := svc.TriggerRoutineEvent(ctx, ev)
+
+			return err
+		})
 	tokens.app = app
 	// GitHub's deliveries, signed with the App's secret, which is their only credential.
 	mux.HandleFunc("POST "+githubapp.EventsPath, app.ServeEvents)
@@ -481,6 +492,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
 		WithReleaseURL(cfg.NodeReleaseURL)
 	nodes.Register(mux)
+	svc.WithCheckpointRPC(nodes)
+	svc.WithWorktreeDiffRPC(nodes)
 	// The node egress pool (issue #1825): the resolver over the accounts and nodes, the tunnel nodeapi holds, and
 	// the loopback proxy the Bun-only OpenCode Free relay dials. The listener is on 127.0.0.1, never a node.
 	relayProxy, err := gatewayegress.NewRelayProxy(ctx, nodes)
@@ -501,7 +514,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		return agentapi.Token{
 			AccessToken: token.AccessToken, ExpiresAt: token.ExpiresAt, ClientID: token.ClientID,
 		}, err
-	}, logger)
+	}, logger).WithSecrets(agentSecrets{vault: secrets, svc: svc, mask: mask}, mask)
 	// A worker's offer names the tools it gets, for the "Tools" block of its rules (issue #723).
 	nodes.WithToolNames(agents.WorkerTools)
 
@@ -715,6 +728,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	sup := coordinator.New(svc, coordinator.Config{
+		Mask:    mask,
 		Command: cfg.CoordinatorCommand, Keys: chatKeys{gateway: gateway, chats: svc, coordinator: cfg.CoordinatorToken},
 		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken}, Logger: logger,
 		Updating:   func() bool { return selfupdate.Updating(filepath.Dir(cfg.Database.Path)) },
@@ -901,6 +915,18 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			return out, nil
 		},
 		LarkURL: "https://" + serviceproxy.LarkHost, GmailURL: "https://gmail.googleapis.com",
+		Decide: func(ctx context.Context, body []byte) ([]byte, error) {
+			ans, err := gatewayServer.Decide(ctx, body)
+			if err != nil {
+				return nil, err
+			}
+
+			if ans.Status >= http.StatusBadRequest {
+				return nil, fmt.Errorf("decision gateway HTTP %d", ans.Status)
+			}
+
+			return ans.Body, nil
+		},
 		Client: &http.Client{Timeout: 30 * time.Second},
 	})
 
@@ -912,9 +938,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
+	// A script Routine's output goes to the WhatsApp chat the owner set for it, judged by the service proxy as
+	// whatsapp_send is (issue #1890).
 	routineRunner := routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
-		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
+		Tokens:  botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
+		Deliver: routines.Messaging{Judge: proxy, Send: integrations.Send, Bots: svc},
 		PreChecks: map[string]routines.PreCheck{
 			routinestore.BuiltinCheckInboxTriage: triageCheck,
 		},
@@ -957,6 +986,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	api := clientapi.New(svc, logger, ctx.Done()).WithCoordinator(sup).WithRunCoordinator(cfg.CoordinatorToken).
 		WithAccounts(subscriptions).WithGatewayModels(gateway).WithGatewayKeys(gateway).WithGatewayUsage(gateway).
+		WithGatewayBreakers(gatewayServer).
+		WithCompatibleProviders(gateway).
 		WithHostTokens(tokens).WithGitSSHKey(sshKey).WithGitHubApp(clientGitHubApp{app}, cfg.PublicURL).
 		WithMachines(machineMgr).WithTerminals(nodeTerminals(nodes)).WithDevices(nodes).
 		WithWorkspaces(nodes.Files, bots).WithChatFiles(newChatFiles(cfg.ChatRmCommand)).

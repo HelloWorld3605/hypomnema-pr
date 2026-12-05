@@ -477,17 +477,15 @@ func (s *Service) ReportStarted(ctx context.Context, call NodeCall, processRef, 
 			return err
 		}
 
-		if cliSessionRef == "" {
-			return nil
+		if cliSessionRef != "" {
+			if err := q.SetCLISessionRef(ctx, store.SetCLISessionRefParams{
+				CliSessionRef: nullString(cliSessionRef), Now: now, ID: d.ConversationID,
+			}); err != nil {
+				return fmt.Errorf("recording the CLI session of %s: %w", d.ID, err)
+			}
 		}
 
-		if err := q.SetCLISessionRef(ctx, store.SetCLISessionRefParams{
-			CliSessionRef: nullString(cliSessionRef), Now: now, ID: d.ConversationID,
-		}); err != nil {
-			return fmt.Errorf("recording the CLI session of %s: %w", d.ID, err)
-		}
-
-		return nil
+		return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 	})
 }
 
@@ -502,6 +500,9 @@ func (s *Service) RecordEffect(ctx context.Context, call NodeCall, e Effect) err
 		if err := checkEpoch(d, call); err != nil {
 			return err
 		}
+
+		// Masked after the receipt's hash was taken from the effect as sent (secretmasking.go).
+		e.Ref, e.Payload = s.mask.String(e.Ref), string(s.mask.JSON([]byte(e.Payload)))
 
 		if DispatchStatus(d.Status).settled() {
 			return fmt.Errorf("%w: dispatch %s is %s", ErrConflict, d.ID, d.Status)
@@ -536,7 +537,11 @@ func (s *Service) ReportStopped(ctx context.Context, call NodeCall) error {
 		case DispatchCanceled:
 			return nil
 		case DispatchStopping, DispatchStopUnknown:
-			return s.settleStopped(ctx, q, now, d)
+			if err := s.settleStopped(ctx, q, now, d); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		default:
 			return fmt.Errorf("%w: dispatch %s is %s; no stop was requested", ErrConflict, d.ID, d.Status)
 		}
@@ -556,7 +561,11 @@ func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 
 		switch DispatchStatus(d.Status) {
 		case DispatchStopping:
-			return s.settleStopped(ctx, q, now, d)
+			if err := s.settleStopped(ctx, q, now, d); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		case DispatchStopUnknown:
 			// A stop that was not confirmed in time is confirmed only by an exit that is (issue #1548, N2): an exit an
 			// earlier release queued may be one it assumed.
@@ -565,9 +574,17 @@ func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 					ErrConflict, d.ID, d.Status)
 			}
 
-			return s.settleStopped(ctx, q, now, d)
+			if err := s.settleStopped(ctx, q, now, d); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		case DispatchStarting, DispatchRunning:
-			return markUnknown(ctx, q, now, d, DispatchUnknown, UnknownExitedUnreported)
+			if err := markUnknown(ctx, q, now, d, DispatchUnknown, UnknownExitedUnreported); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		default:
 			return fmt.Errorf("%w: dispatch %s is %s", ErrConflict, d.ID, d.Status)
 		}
@@ -628,6 +645,17 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return err
 		}
 
+		// Masked after the receipt's hash was taken from the outcome as sent (secretmasking.go).
+		o.Result = s.maskResult(o.Result)
+		if o.Gate != nil {
+			gate := s.maskAsk(*o.Gate)
+			o.Gate = &gate
+		}
+
+		if result, err = json.Marshal(o.Result); err != nil {
+			return fmt.Errorf("encoding the result: %w", err)
+		}
+
 		// The gateway's record of a typed refusal outlives the CLI's words for it (review round 1 of PR #1423).
 		class, err := refusedThroughGateway(ctx, q, d, o.Class)
 		if err != nil {
@@ -650,7 +678,11 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 		// does (ReportExited; Orca's workerReportRefusal and observeWorkerEnd's settleWorkerStop): the Task is
 		// canceled, or fails with the loop guard's reason and runs again by the breaker's rules (issue #1496).
 		if st == DispatchStopping {
-			return s.settleStopped(ctx, q, now, d)
+			if err := s.settleStopped(ctx, q, now, d); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		}
 
 		if !slices.Contains(reportable[st], o.Class) {
@@ -658,7 +690,11 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 		}
 
 		if o.Gate != nil {
-			return s.settleGated(ctx, q, now, d, o)
+			if err := s.settleGated(ctx, q, now, d, o); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		}
 
 		if o.ResumeFailed && o.Class == FailureWorkerError {
@@ -676,10 +712,12 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 		// A session that outgrew the window fails again when resumed (issue #1052): the next Dispatch opens a new
 		// Conversation. The failure still counts toward the breaker, so a Task that overflows each time stops.
 		if o.ContextOverflow && o.Class == FailureWorkerError {
-			return closeConversation(ctx, q, now, d.ConversationID, CloseContextOverflow)
+			if err := closeConversation(ctx, q, now, d.ConversationID, CloseContextOverflow); err != nil {
+				return err
+			}
 		}
 
-		return nil
+		return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 	})
 }
 
@@ -1245,7 +1283,7 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 		return out, nil
 	}
 
-	err = s.write(ctx, func(q *store.Queries, now int64) error {
+	err = s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
 		if err := s.reapQueued(ctx, q, now, &out); err != nil {
 			return err
 		}
@@ -1268,7 +1306,7 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 			}
 		}
 
-		return reapHousekeeping(ctx, q, now)
+		return s.reapHousekeeping(ctx, tx, q, now)
 	})
 	if err != nil {
 		return Reaped{}, fmt.Errorf("reaping: %w", err)
@@ -1295,7 +1333,10 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
 		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
 		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
-		OR EXISTS (SELECT 1 FROM dispatch_items WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?8))`
+		OR EXISTS (SELECT 1 FROM dispatch_items WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?8))
+		OR EXISTS (SELECT 1 FROM vault_mask_versions m WHERE NOT EXISTS (
+			SELECT 1 FROM vault_mask_read_contexts r
+			WHERE r.version_id = m.id AND (r.settled_at IS NULL OR r.settled_at >= ?8)))`
 
 	var work bool
 	err := s.readDB.QueryRowContext(ctx, query,
@@ -1490,7 +1531,7 @@ func reapEscalations(ctx context.Context, q *store.Queries, now int64, out *Reap
 	return nil
 }
 
-func reapHousekeeping(ctx context.Context, q *store.Queries, now int64) error {
+func (s *Service) reapHousekeeping(ctx context.Context, tx *sql.Tx, q *store.Queries, now int64) error {
 	if _, err := q.DeleteExpiredCooldowns(ctx, now); err != nil {
 		return fmt.Errorf("dropping ended cooldowns: %w", err)
 	}
@@ -1503,9 +1544,13 @@ func reapHousekeeping(ctx context.Context, q *store.Queries, now int64) error {
 		return fmt.Errorf("trimming receipts: %w", err)
 	}
 
-	settledBefore := sql.NullInt64{Int64: now - ItemRetention.Milliseconds(), Valid: true}
-	if _, err := q.DeleteDispatchItemsSettledBefore(ctx, settledBefore); err != nil {
+	settledBefore := now - ItemRetention.Milliseconds()
+	if _, err := q.DeleteDispatchItemsSettledBefore(ctx, sql.NullInt64{Int64: settledBefore, Valid: true}); err != nil {
 		return fmt.Errorf("dropping old transcript items: %w", err)
+	}
+
+	if s.destroyUnusedMaskVersions != nil {
+		return s.destroyUnusedMaskVersions(ctx, tx, settledBefore)
 	}
 
 	return nil

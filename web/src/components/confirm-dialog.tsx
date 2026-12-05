@@ -26,6 +26,7 @@ export function ConfirmDialog({
   title,
   consequence,
   action,
+  variant = "destructive",
   run,
   onDone,
   done,
@@ -36,6 +37,7 @@ export function ConfirmDialog({
   title: string
   consequence: string
   action: string
+  variant?: "default" | "destructive"
   run: () => Promise<unknown>
   onDone: () => Promise<unknown> | void
   // done is what a toast says once it is taken away.
@@ -74,7 +76,7 @@ export function ConfirmDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
+            variant={variant}
             focusableWhenDisabled={remove.isPending}
             disabled={remove.isPending}
             onClick={() => remove.mutate()}

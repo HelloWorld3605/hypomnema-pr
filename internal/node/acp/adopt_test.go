@@ -3,6 +3,7 @@ package acp
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,4 +40,115 @@ func TestAnAdoptedTurnKeepsItsSessionAndOutcome(t *testing.T) {
 
 	ex := nodeproto.Exit{Kind: "exited"}
 	assert.Equal(t, before.Outcome(ex), after.Outcome(ex))
+}
+
+// Scenario: the daemon restarts while a native agy worker is still in its handshake. The adopted turn preserves the
+// in-flight step and deadline so Poll still ends the stalled startup once the deadline passes (issue #2023, gap 3).
+func TestAnAdoptedAgyTurnKeepsItsStartupDeadline(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt: rt, signsIn: true, startupStep: "session/new", startupBy: time.Now().Add(-time.Second),
+	}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+
+	changed, reason := after.Poll(t.Context(), nil, true)
+	assert.True(t, changed)
+	assert.Contains(t, reason, "timed out")
+	assert.Contains(t, reason, "session/new")
+	assert.Equal(t, reason, after.Result().Failure)
+}
+
+// Scenario: the daemon restarts during a resumed agy turn whose session was poisoned. The adopted turn preserves
+// resuming state and notice classification so Outcome still sets ResumeFailed (issue #2023, gap 7).
+func TestAnAdoptedResumedAgyTurnKeepsResumeFailedOutcome(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt: rt, signsIn: true, resume: "s-7", session: "s-7", done: true,
+	}
+	before.text.WriteString("Agent connection was lost and could not be re-established: Failed to rebuild agent: eof")
+
+	after := rt.Adopted(before.State())
+
+	ex := nodeproto.Exit{Kind: "exited"}
+	got := after.Outcome(ex)
+	assert.Equal(t, "worker_error", got.Class)
+	assert.True(t, got.ResumeFailed)
+	assert.False(t, got.ContextOverflow)
+}
+
+func TestAnAdoptedAgyTurnKeepsItsChunkFault(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt: rt, session: "ses_agy", done: true, signsIn: true,
+		fault: &nodeproto.AgyError{
+			Kind:    nodeproto.AgyErrQuota,
+			Message: "agy quota exhausted: agy: ⚠ Individual quota reached.",
+		},
+	}
+	before.text.WriteString("Running tests.")
+
+	after := rt.Adopted(before.State())
+
+	ex := nodeproto.Exit{Kind: "exited"}
+	got := after.Outcome(ex)
+	assert.Equal(t, before.Outcome(ex), got)
+	assert.Equal(t, "rate_limited", got.Class)
+	assert.Equal(t, "usage_limit", got.CoolingCode)
+	assert.Contains(t, got.Summary, "Individual quota reached.")
+}
+
+// Scenario: the daemon restarts while a native agy worker is waiting on a permission question. The adopted turn
+// preserves the pending permission (request id, bridge seq, options and deadline) so Poll still delivers the answer
+// or cancels on timeout (issue #2023, gap 8).
+func TestAnAdoptedAgyTurnKeepsPendingPermission(t *testing.T) {
+	t.Parallel()
+
+	deadline := time.Now().Add(time.Minute).UTC().Truncate(time.Second)
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt: rt, signsIn: true, session: "s-1",
+		pendingPermissions: []pendingPermission{{
+			ID: json.RawMessage(`77`), Seq: 42, Title: "Run command: git push", Header: "agy permission",
+			Options: []pendingPermissionOption{
+				{OptionID: "allow", Label: "Allow", Kind: "allow_once"},
+				{OptionID: "deny", Label: "Deny", Kind: "reject_once"},
+			},
+			Deadline: deadline,
+		}},
+	}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	require.Len(t, after.pendingPermissions, 1)
+
+	got := after.pendingPermissions[0]
+	assert.JSONEq(t, "77", string(got.ID))
+	assert.Equal(t, 42, got.Seq)
+	assert.Equal(t, "Run command: git push", got.Title)
+	assert.Equal(t, deadline, got.Deadline.UTC())
+	assert.Equal(t, before.pendingPermissions[0].Options, got.Options)
+}
+
+// Scenario: the daemon restarts while a native agy worker is waiting on a deferred-status nudge prompt. The adopted
+// turn preserves the nudge count and work flag so the in-flight nudge response matches its JSON-RPC request id and
+// respects the two-nudge cap (issue #2023, gap 9).
+func TestAnAdoptedAgyTurnKeepsDeferredStatusNudgeState(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{rt: rt, signsIn: true, session: "s-1", nudges: 1, turnWorked: true}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	assert.Equal(t, 1, after.nudges)
+	assert.True(t, after.turnWorked)
+	assert.Equal(t, idNudgeBase, after.activePromptID())
 }

@@ -1,0 +1,70 @@
+name: Set up Go
+description: Install Go, restore/save the shared module cache, and restore/save a per-job build cache.
+
+# Policy (issue #2003):
+# - Split ~/go/pkg/mod (shared across all Go jobs, version-independent) from ~/.cache/go-build (per-job, scoped by
+#   exact Go version) so 9 jobs do not duplicate ~/go/pkg/mod and trigger GitHub's 10 GB cache eviction limit
+#   (River .github/actions/setup-go-ci/action.yml, Gitea .github/actions/go-cache/action.yml).
+# - Only one complete-graph job (Static) saves ~/go/pkg/mod on push to main; other jobs only restore it.
+# - Main pushes use actions/cache with an exact key (no restore-keys) so each dependency bump seeds a clean, bounded
+#   archive; PRs use actions/cache/restore with restore-keys so they warm-start from main without churning caches
+#   (Gitea .github/actions/go-cache/action.yml, Coder .github/workflows/ci.yaml).
+
+inputs:
+  build-cache-scope:
+    description: Workload scope for the per-job Go build cache (e.g. static, unit-other, race-clients, web).
+    required: true
+  include-tools-hash:
+    description: Include tools/ci and tools/goose module files in the build cache key.
+    default: 'false'
+  save-mod-cache:
+    description: Populate the shared ~/go/pkg/mod cache from this job on main.
+    default: 'false'
+  save-build-cache:
+    description: Populate this job's ~/.cache/go-build cache on main.
+    default: 'false'
+
+outputs:
+  go-version:
+    description: Exact Go version installed by actions/setup-go.
+    value: ${{ steps.setup_go.outputs.go-version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Go
+      id: setup_go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        cache: false
+
+    - name: Restore or populate Go module cache
+      if: inputs.save-mod-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/go/pkg/mod
+        key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'tools/ci/go.mod', 'tools/ci/go.sum', 'tools/goose/go.mod', 'tools/goose/go.sum') }}
+
+    - name: Restore Go module cache
+      if: inputs.save-mod-cache != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/go/pkg/mod
+        key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'tools/ci/go.mod', 'tools/ci/go.sum', 'tools/goose/go.mod', 'tools/goose/go.sum') }}
+        restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Restore or populate Go build cache
+      if: inputs.save-build-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/go-build
+        key: go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ inputs.include-tools-hash == 'true' && hashFiles('go.mod', 'go.sum', 'tools/ci/go.mod', 'tools/ci/go.sum', 'tools/goose/go.mod', 'tools/goose/go.sum') || hashFiles('go.mod', 'go.sum') }}
+
+    - name: Restore Go build cache
+      if: inputs.save-build-cache != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/go-build
+        key: go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ inputs.include-tools-hash == 'true' && hashFiles('go.mod', 'go.sum', 'tools/ci/go.mod', 'tools/ci/go.sum', 'tools/goose/go.mod', 'tools/goose/go.sum') || hashFiles('go.mod', 'go.sum') }}
+        restore-keys: go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-

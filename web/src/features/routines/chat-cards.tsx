@@ -9,7 +9,16 @@ import { cn } from "@/lib/utils"
 
 import { RoutineForm } from "./routine-form"
 import { errorText } from "@/lib/server-error"
-import { lastWhen, routineStatus, statusLine, capital } from "./routines-state"
+import { RoutineDestination } from "./parts"
+import {
+  capital,
+  deliverWords,
+  deliveryWords,
+  lastWhen,
+  missed,
+  routineStatus,
+  statusLine,
+} from "./routines-state"
 import { useRoutine, useRoutineRuns, useSwitch, useUndo } from "./use-routines"
 
 // The cards a Routine has in a chat (issue #211), adapted from OpenMausBot (Apache License 2.0, Copyright 2026
@@ -106,6 +115,7 @@ export function SetUpCard({ routineId }: { routineId: string }) {
           )}
         </span>
       </div>
+      <RoutineDestination to={r.deliver} className="mt-1 pl-5.5 text-xs" />
       {error && (
         <p role="alert" className="mt-1 pl-5.5 text-xs text-needs-you">
           {errorText(error)}
@@ -125,6 +135,17 @@ const runCopy: Record<RoutineRun["state"], { label: string; tone: string }> = {
 }
 
 const detailLimit = 240
+
+function runCardStatus(run: RoutineRun | undefined) {
+  switch (run?.delivery) {
+    case "not_delivered":
+      return { label: "Not delivered", tone: "text-failed" }
+    case "unknown":
+      return { label: "Maybe delivered", tone: "text-needs-you" }
+    default:
+      return runCopy[run?.state ?? "succeeded"]
+  }
+}
 
 export function RunCard({
   routineId,
@@ -150,7 +171,7 @@ export function RunCard({
   const { shown: said, paths } = mediaOf(
     (run?.output || run?.error || text.replace(/^Routine "[^"]*" ran \([^)]*\):\s*/, "")).trim(),
   )
-  const copy = run ? runCopy[run.state] : runCopy.succeeded
+  const copy = runCardStatus(run)
   const at = run?.started_at ?? createdAt
 
   return (
@@ -174,6 +195,18 @@ export function RunCard({
           <time dateTime={at} className="mt-0.5 block text-xs text-muted-foreground">
             {capital(lastWhen(at))}
           </time>
+          {run && missed(run).length > 0 && (
+            <div className="mt-1.5 text-[13px] wrap-anywhere text-muted-foreground">
+              <ul>
+                {missed(run).map((d) => (
+                  <li key={d.to}>
+                    {deliveryWords[d.delivery].text} to {deliverWords(d.to)}: {d.error}
+                  </li>
+                ))}
+              </ul>
+              {run.delivery === "unknown" && <p>Look in that chat before sending it again.</p>}
+            </div>
+          )}
           {said && (
             <p className="mt-1.5 text-[13px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
               {said.length > detailLimit ? `${said.slice(0, detailLimit - 1).trimEnd()}…` : said}
@@ -187,7 +220,10 @@ export function RunCard({
               <p className="mt-2 leading-relaxed whitespace-pre-wrap">{said}</p>
             </details>
           )}
-          {paths.length > 0 && <ReplyFiles chat={run?.chat_id || chat} paths={paths} />}
+          {/* A delivered run's file was in its output directory, which went with the run (issue #1890). */}
+          {paths.length > 0 && !run?.deliveries?.length && (
+            <ReplyFiles chat={run?.chat_id || chat} paths={paths} />
+          )}
         </div>
         {run?.chat_id && (
           <Link

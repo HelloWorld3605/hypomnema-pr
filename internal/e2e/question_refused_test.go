@@ -86,7 +86,7 @@ func TestARefusedQuestionReachesTheAskThatWaitsForIt(t *testing.T) {
 	task := w.task()
 
 	worker := r.worker(t)
-	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1", nil))
 	w.eventually(task.ID, orchestration.TaskRunning)
 
 	tooLong, err := worker.Ask(t.Context(), 1, nodeproto.Ask{Text: vietnamese(4001), To: "owner"})
@@ -147,7 +147,7 @@ func TestAQuestionRefusedAfterARestartReachesTheAsk(t *testing.T) {
 	task := w.task()
 
 	worker := first.worker(t)
-	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1", nil))
 	w.eventually(task.ID, orchestration.TaskRunning)
 	require.NoError(t, stop())
 

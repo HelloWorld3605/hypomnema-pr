@@ -1,4 +1,9 @@
-import type { Routine, RoutineRun } from "@/api/generated/types.gen"
+import type {
+  Routine,
+  RoutineDelivery,
+  RoutineEventTrigger,
+  RoutineRun,
+} from "@/api/generated/types.gen"
 
 // What the Routines pages say about a Routine and its runs, apart from how they draw it (issue #211). The status, its
 // one fix, the grey status line and a run's one line are adapted from OpenMausBot (Apache License 2.0, Copyright
@@ -132,6 +137,17 @@ export function runLine(run: RoutineRun, now = Date.now()): RunLine {
 
   switch (run.state) {
     case "succeeded":
+      // A script Routine's output delivered outside Hypomnema (issue #1890): what became of it is the run's news.
+      switch (run.delivery) {
+        case "not_delivered":
+          return { when, mark: "✗", text: `Not delivered: ${short(firstLine(missedWords(run)))}` }
+        case "unknown":
+          return { when, mark: "!", text: "Maybe delivered: look in the chat before sending again" }
+        case "delivered":
+          return { when, mark: "✓", text: `Delivered: ${short(firstLine(run.output))}` }
+        case "empty":
+          return { when, mark: "✓", text: "Nothing to send" }
+      }
       return { when, mark: "✓", text: short(firstLine(run.output)) || "Done" }
     case "waiting":
       return { when, mark: "!", text: "It's waiting for your answer." }
@@ -149,6 +165,64 @@ export function runLine(run: RoutineRun, now = Date.now()): RunLine {
 export const startedByWords: Record<RoutineRun["started_by"], string> = {
   schedule: "by the schedule",
   manual: "by hand",
+  event: "by an event",
+}
+
+export const triggerSourceLabels: Record<RoutineEventTrigger["source"], string> = {
+  github: "GitHub",
+  inbox: "Inbox",
+}
+
+export const eventKindsBySource: Record<
+  RoutineEventTrigger["source"],
+  { value: string; label: string }[]
+> = {
+  github: [
+    { value: "pr_opened", label: "PR opened" },
+    { value: "pr_pushed", label: "PR pushed" },
+    { value: "pr_merged", label: "PR merged" },
+    { value: "pr_closed", label: "PR closed" },
+    { value: "ci_failed", label: "CI failed" },
+    { value: "ci_passed", label: "CI passed" },
+    { value: "issue_opened", label: "Issue opened" },
+    { value: "issue_labeled", label: "Issue labeled" },
+    { value: "comment", label: "Comment" },
+    { value: "review_submitted", label: "Review submitted" },
+  ],
+  inbox: [{ value: "item_created", label: "Item created" }],
+}
+
+export function triggerChipLabel(trigger: RoutineEventTrigger) {
+  const source = triggerSourceLabels[trigger.source] ?? trigger.source
+  return `${source} · ${trigger.kind}`
+}
+
+export function triggerDetails(trigger: RoutineEventTrigger): string[] {
+  const parts: string[] = []
+  if (trigger.in?.length) parts.push(`in ${trigger.in.join(", ")}`)
+  if (trigger.subject) parts.push(`subject ${trigger.subject}`)
+  if (trigger.label) parts.push(`label ${trigger.label}`)
+  if (trigger.text_contains) parts.push(`contains “${trigger.text_contains}”`)
+  if (trigger.from?.length) parts.push(`from ${trigger.from.join(", ")}`)
+  if (trigger.except_from?.length) parts.push(`except ${trigger.except_from.join(", ")}`)
+  if (trigger.from_owner) parts.push("including your own")
+  if (trigger.debounce_seconds) parts.push(`debounce ${trigger.debounce_seconds}s`)
+  return parts
+}
+
+export function eventRunBadge(
+  run: Pick<RoutineRun, "started_by" | "event_source" | "event_kind" | "event_subject">,
+) {
+  if (run.started_by !== "event") return null
+  const source = run.event_source
+    ? (triggerSourceLabels[run.event_source as RoutineEventTrigger["source"]] ?? run.event_source)
+    : ""
+  const kind = run.event_kind ?? ""
+  const detail = source && kind ? `${source} · ${kind}` : source || kind
+  return {
+    detail,
+    subject: run.event_subject || "",
+  }
 }
 
 // kindLine says what a Routine runs: a prompt, or its script's file.
@@ -180,4 +254,39 @@ export function limitLine(seconds: number) {
   if (seconds % 60 === 0) return seconds === 60 ? "1 minute" : `${seconds / 60} minutes`
 
   return `${seconds} seconds`
+}
+
+const integrationNames: Record<string, string> = { whatsapp: "WhatsApp", zalo: "Zalo" }
+
+// deliverWords says where a Routine delivers outside Hypomnema (issue #1890), from "whatsapp:main:<chat id>":
+// "WhatsApp main · <chat id>".
+export function deliverWords(deliver: string) {
+  const [integration = "", label = "", ...chat] = deliver.split(":")
+  return `${integrationNames[integration] ?? integration} ${label} · ${chat.join(":")}`
+}
+
+// deliveryWords says how a run went to one destination (issue #1890, row 6).
+export const deliveryWords: Record<
+  RoutineDelivery["delivery"],
+  { mark: RunLine["mark"]; text: string }
+> = {
+  delivered: { mark: "✓", text: "Delivered" },
+  not_delivered: { mark: "✗", text: "Not delivered" },
+  unknown: { mark: "!", text: "Maybe delivered" },
+  empty: { mark: "✓", text: "Nothing to send" },
+}
+
+// missed are the destinations a run did not reach, or may not have: each with why.
+export function missed(run: RoutineRun) {
+  return (run.deliveries ?? []).filter(
+    (d) => d.delivery === "not_delivered" || d.delivery === "unknown",
+  )
+}
+
+// missedWords says where a run was not delivered and why, the first destination it missed, and how many more.
+function missedWords(run: RoutineRun) {
+  const [first, ...rest] = missed(run).filter((d) => d.delivery === "not_delivered")
+  if (!first) return ""
+
+  return `${deliverWords(first.to)}: ${first.error ?? ""}${rest.length ? ` (and ${rest.length} more)` : ""}`
 }

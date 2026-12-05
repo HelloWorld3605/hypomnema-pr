@@ -138,3 +138,17 @@ test("a worker that has done nothing yet says so", async () => {
     await screen.findByText("The worker has not said or done anything yet."),
   ).toBeInTheDocument()
 })
+
+// Scenario (issue #688): a steered message echoed by the worker arrives as a notice item in the live transcript
+// and renders cleanly with multi-line text intact.
+test("steered message notices render in the live transcript", async () => {
+  const server = transcriptServer({ newest: kept.slice(0, 1) })
+  render(<Transcript dispatchId="dsp_1" live />)
+  await screen.findByText("I will run the tests.")
+
+  await server.send([item(2, { kind: "notice", text: "Focus on handlers.go first.\nSkip docs." })])
+
+  const note = await screen.findByRole("note")
+  expect(note).toHaveTextContent("Focus on handlers.go first.")
+  expect(note).toHaveTextContent("Skip docs.")
+})

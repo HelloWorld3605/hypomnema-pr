@@ -2,6 +2,7 @@
 
 [CI](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`.
 `Changes` skips downstream jobs for changes confined to Markdown or `docs/`.
+On pull requests it reads changed files from the GitHub API without checking out the repository; on pushes to `main` it diffs the checked-out repository.
 `Required` is the branch protection check. It runs after every check, including
 the Unit, Race and browser matrices. On a code change it requires every job to succeed. On a
 documentation-only change it requires the downstream jobs to be skipped.
@@ -14,16 +15,22 @@ A failed or cancelled job makes the gate fail.
 | Race | `make race` partitions all Go packages into API, clients, control plane and other groups. PRs run the clients and control-plane groups. Pushes and manual dispatches run all five groups. Unit covers all groups on PRs. Race does not check SQLite's engine (`modernc.org/sqlite/lib`, built with `-race=false`, issue #1427) nor `checkptr` in `modernc.org/...` (#517): it does not see races inside the engine, whose own locks are not instrumented; our code and the driver are. |
 | Web checks | All code runs lint and unit test the web client. All code runs also check unused code (knip) and formatting. PRs check the generated web API client when its inputs or outputs change. Pushes and manual dispatches also run the Zalo bridge and pi extension checks. |
 | Web build | One production frontend build. The build also typechecks the web client. The cache uses the tracked web tree, Node version and runner platform. The job shares `web/dist` as a run artifact. |
-| Web e2e | Eight Playwright shards share the desktop, phone and server projects at test-level granularity. Each starts Vite preview and the Go control plane using the shared web build. |
+| Web e2e | Eight Playwright shards share the desktop and phone projects at test-level granularity. Each starts only Vite preview using the shared web build. |
+| Web e2e (server) | Runs Playwright's `server` project (`web/tests/server.spec.ts`) against the Go control plane (`go run ./tests/server`) embedding the shared web build. |
 
-Race shards restore their own Go build caches and populate them on main. The
-Playwright jobs restore the pnpm store, the headless Chromium cache, and the Go
-module/build cache (keyed on `go.mod` and `go.sum`), and run `go mod download`
-before Playwright so shards never download Go modules inside Playwright's web
-server (#1459). The setup-web action installs the pinned pnpm release binary
-directly from GitHub Releases, checks that `pnpm --version` matches
-web/package.json's `packageManager`, and fails with that cause when it does not
-(#1773). When a failed shard outlives the web artifact, rerun all jobs to
+All Go jobs (`Static`, `Unit`, `Race`, `Web e2e (server)`) share one `~/go/pkg/mod` cache
+(populated by `Static` on `main` via `.github/actions/setup-go`) and keep
+per-job `~/.cache/go-build` caches scoped by exact Go version (issue #2003).
+`Static` installs the prebuilt `golangci-lint` binary at the exact version
+pinned in `tools/ci/go.mod` and caches `~/.cache/golangci-lint` on `main`, while
+local `make lint` continues to run `go tool`. Main pushes seed caches by exact
+key; PRs restore with prefix fallback without writing caches. The Playwright
+jobs restore the pnpm store and the headless Chromium cache; `Web e2e (server)`
+also runs `go mod download` before Playwright so it never downloads Go modules
+inside Playwright's web server (#1459). The setup-web action installs the pinned pnpm
+release binary directly from GitHub Releases, checks that `pnpm --version`
+matches web/package.json's `packageManager`, and fails with that cause when it
+does not (#1773). When a failed shard outlives the web artifact, rerun all jobs to
 rebuild the artifact.
 
 To rehearse the main checks against a CI branch, use

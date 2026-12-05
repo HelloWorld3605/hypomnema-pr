@@ -10,6 +10,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 )
 
 // Routines (issue #211): work a Bot does on a schedule. Every token reads
@@ -28,6 +29,8 @@ type Routines interface {
 	Remove(ctx context.Context, id string) error
 	// Undo undoes a Bot's last change; removed says the Routine is gone.
 	Undo(ctx context.Context, id string) (r routinestore.Routine, removed bool, err error)
+	// Attach keeps the file the launcher of a live run gives for its delivery.
+	Attach(ctx context.Context, routineID, key string, a routines.Attachment) error
 }
 
 // WithRoutines sets what runs the Routines.
@@ -40,11 +43,118 @@ func (s *Server) WithRoutines(r Routines) *Server {
 var errNoRoutines = fmt.Errorf("%w: this control plane runs no routines", orchestration.ErrUnavailable)
 
 func toRoutineRun(r routinestore.RoutineRun) openapi.RoutineRun {
-	return openapi.RoutineRun{
+	out := openapi.RoutineRun{
 		Id: r.ID, RoutineId: r.RoutineID, StartedBy: openapi.RoutineRunStartedBy(r.StartedBy),
 		State: openapi.RoutineRunState(r.State), StartedAt: r.StartedAt, EndedAt: r.EndedAt, ExitCode: r.ExitCode,
 		Output: r.Output, Error: r.Error, ChatId: opt(r.ChatID),
 	}
+
+	if r.Delivery != "" {
+		delivery := openapi.RoutineRunDelivery(r.Delivery)
+		out.Delivery = &delivery
+	}
+
+	if len(r.Deliveries) > 0 {
+		deliveries := toRoutineDeliveries(r.Deliveries)
+		out.Deliveries = &deliveries
+	}
+
+	if r.Event != nil {
+		out.EventSource = opt(r.Event.Source)
+		out.EventKind = opt(r.Event.Kind)
+		out.EventSubject = opt(r.Event.Subject)
+	}
+
+	return out
+}
+
+func toRoutineEventTriggers(ts []routinestore.EventTrigger) *[]openapi.RoutineEventTrigger {
+	if len(ts) == 0 {
+		return nil
+	}
+
+	out := make([]openapi.RoutineEventTrigger, len(ts))
+
+	for i, t := range ts {
+		item := openapi.RoutineEventTrigger{
+			Id:              opt(t.ID),
+			Source:          openapi.RoutineEventTriggerSource(t.Source),
+			Kind:            t.Kind,
+			Subject:         opt(t.Subject),
+			Label:           opt(t.Label),
+			TextContains:    opt(t.TextContains),
+			DebounceSeconds: ptr(t.DebounceSeconds),
+			MaxWaitSeconds:  ptr(t.MaxWaitSeconds),
+		}
+
+		if len(t.In) > 0 {
+			in := append([]string(nil), t.In...)
+			item.In = &in
+		}
+
+		if len(t.From) > 0 {
+			from := append([]string(nil), t.From...)
+			item.From = &from
+		}
+
+		if len(t.ExceptFrom) > 0 {
+			exceptFrom := append([]string(nil), t.ExceptFrom...)
+			item.ExceptFrom = &exceptFrom
+		}
+
+		if t.FromOwner {
+			v := true
+			item.FromOwner = &v
+		}
+
+		out[i] = item
+	}
+
+	return &out
+}
+
+func fromRoutineEventTriggers(raw *[]openapi.RoutineEventTrigger) []routinestore.EventTrigger {
+	if raw == nil || len(*raw) == 0 {
+		return nil
+	}
+
+	out := make([]routinestore.EventTrigger, len(*raw))
+
+	for i, t := range *raw {
+		out[i] = routinestore.EventTrigger{
+			ID:              val(t.Id),
+			Source:          string(t.Source),
+			Kind:            t.Kind,
+			In:              val(t.In),
+			Subject:         val(t.Subject),
+			Label:           val(t.Label),
+			TextContains:    val(t.TextContains),
+			From:            val(t.From),
+			ExceptFrom:      val(t.ExceptFrom),
+			FromOwner:       val(t.FromOwner),
+			DebounceSeconds: val(t.DebounceSeconds),
+			MaxWaitSeconds:  val(t.MaxWaitSeconds),
+		}
+	}
+
+	return out
+}
+
+// toRoutineDeliveries is how a run went to each destination; a send that has not ended yet is unknown so far.
+func toRoutineDeliveries(ds []routinestore.Delivery) []openapi.RoutineDelivery {
+	out := make([]openapi.RoutineDelivery, len(ds))
+
+	for i, d := range ds {
+		out[i] = openapi.RoutineDelivery{
+			To: d.To, Delivery: openapi.RoutineDeliveryDelivery(d.Delivery), Error: opt(d.Error),
+		}
+
+		if d.Delivery == "" {
+			out[i].Delivery, out[i].Error = openapi.RoutineDeliveryDeliveryUnknown, opt("being sent")
+		}
+	}
+
+	return out
 }
 
 // routine is a Routine as the API shows it: with its schedule in words, its
@@ -60,13 +170,29 @@ func (s *Server) routine(ctx context.Context, r routinestore.Routine) (openapi.R
 		Access: openapi.RoutineAccess(r.Access),
 		Script: opt(r.Script), ScriptText: opt(r.ScriptText), BuiltinCheck: opt(r.BuiltinCheck),
 		EveryMinutes: ptr(r.EveryMinutes), Cron: opt(r.Cron),
-		Timezone: opt(r.Timezone), Schedule: routinestore.ScheduleWords(r),
+		Timezone: opt(r.Timezone), Triggers: toRoutineEventTriggers(r.Triggers),
+		Schedule:       routinestore.ScheduleWords(r),
 		Sentence:       routinestore.RoutineSentence(r, bot.Name),
 		TimeoutSeconds: int(r.Timeout.Seconds()), State: openapi.RoutineState(r.State),
 		PausedReason: opt(r.PausedReason), Summary: opt(r.Summary), ChatId: opt(r.ChatID), Announce: r.Announce,
 		NextRunAt: r.NextRunAt, Failures: r.Failures, Skipped: r.Skipped, LastSkippedAt: r.LastSkippedAt,
 		CreatedBy: r.CreatedBy, CanUndo: r.CanUndo, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		Grants: []openapi.RoutineGrant{},
+	}
+
+	if !r.Deliver.None() {
+		deliver := r.Deliver.Strings()
+		out.Deliver, out.DeliverApproved = &deliver, &r.DeliverApproved
+
+		runID, _, last, err := s.svc.Routines().LastDeliveries(ctx, r.ID)
+		if err != nil {
+			return openapi.Routine{}, err
+		}
+
+		if len(last) > 0 {
+			deliveries := toRoutineDeliveries(last)
+			out.LastDeliveries, out.LastDeliveryRunId = &deliveries, &runID
+		}
 	}
 
 	runs, err := s.svc.Routines().ListRoutineRuns(ctx, r.ID, 1)
@@ -155,6 +281,11 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 		return nil, fmt.Errorf("%w: routine access is full or read", orchestration.ErrInvalid)
 	}
 
+	deliver, err := s.routineDestinations(ctx, tok, b.Deliver)
+	if err != nil {
+		return nil, err
+	}
+
 	chat, err := chatOf(tok, val(b.ChatId))
 	if err != nil {
 		return nil, err
@@ -165,10 +296,12 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 		Prompt: val(b.Prompt), Access: string(val(b.Access)),
 		Script: val(b.Script), ScriptText: val(b.ScriptText), BuiltinCheck: val(b.BuiltinCheck),
 		EveryMinutes: val(b.EveryMinutes), Cron: val(b.Cron),
-		Timezone: val(b.Timezone), TimeoutSeconds: val(b.TimeoutSeconds), Summary: val(b.Summary),
+		Timezone: val(b.Timezone), Triggers: fromRoutineEventTriggers(b.Triggers),
+		TimeoutSeconds: val(b.TimeoutSeconds), Summary: val(b.Summary),
 		ChatID: chat,
 		// A run's result goes to the chat the Routine was made in unless the owner chose none.
 		Announce: b.Announce == nil || *b.Announce,
+		Deliver:  deliver,
 	}, routinestore.RoutineAuthor{
 		Bot: tok.Kind != bearertoken.Owner, FromRun: val(b.FromRoutine) != "" || tok.Routine != "",
 	})
@@ -182,6 +315,34 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 	}
 
 	return openapi.PutRoutine200JSONResponse(shown), nil
+}
+
+// routineDestinations reads the list of destinations a request sets: only the owner's token sets one, since setting
+// it is his standing approval of what the Routine sends to exactly that list (issue #1890; OpenClaw takes delivery
+// fields from the job's trusted creator, src/cron/delivery-defaults.ts L24-31). A Bot's, a coordinator's and a
+// worker's are refused. Each names a Connection the owner has. nil keeps what the Routine has.
+func (s *Server) routineDestinations(ctx context.Context, tok orchestration.Token, raw *[]string,
+) (*routinestore.Destinations, error) {
+	if raw == nil {
+		return nil, nil //nolint:nilnil // No destination asked is an answer: the Routine keeps its own.
+	}
+
+	if tok.Kind != bearertoken.Owner {
+		return nil, fmt.Errorf("%w: only the owner sets where a routine delivers", errForbidden)
+	}
+
+	list, err := routinestore.ParseDestinations(*raw...)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, to := range list {
+		if _, err := s.svc.ConnectionOf(ctx, to.Integration, to.Label); err != nil {
+			return nil, err
+		}
+	}
+
+	return &list, nil
 }
 
 func (s *Server) PatchRoutine(ctx context.Context, req openapi.PatchRoutineRequestObject,
@@ -248,6 +409,48 @@ func (s *Server) LaunchRoutineScript(ctx context.Context, req openapi.LaunchRout
 		Script: launch.Script, ScriptText: launch.Text, TimeoutSeconds: int(launch.Timeout.Seconds()), Key: launch.Key,
 		Resumed: &launch.Resumed,
 	}, nil
+}
+
+// AttachRoutineFile keeps the file a script run's launcher found in the run's output directory once the script ended,
+// or why it gives none, for the run's delivery (issue #1890, row 8). Only the launcher gives it, outside the box,
+// with the coordinator's own token, as it starts the script (LaunchRoutineScript); the run is the one whose key it
+// presents.
+func (s *Server) AttachRoutineFile(ctx context.Context, req openapi.AttachRoutineFileRequestObject,
+) (openapi.AttachRoutineFileResponseObject, error) {
+	if principal(ctx).Kind != bearertoken.Coordinator {
+		return nil, fmt.Errorf("%w: only the launcher, with the coordinator's token, gives a run's file",
+			errForbidden)
+	}
+
+	if s.routines == nil {
+		return nil, errNoRoutines
+	}
+
+	b := req.Body
+	a := routines.Attachment{Dir: b.Dir, Name: val(b.Name), Size: val(b.Size), Refusal: val(b.Refusal)}
+
+	if b.File != nil {
+		a.Data, a.Size = *b.File, int64(len(*b.File))
+	}
+
+	switch {
+	case a.Refusal == "" && (a.Name == "" || a.Data == nil):
+		return nil, fmt.Errorf("%w: give the file with its name, or why there is none", orchestration.ErrInvalid)
+	case len(a.Data) > routinestore.MaxAttachmentBytes:
+		return nil, fmt.Errorf("%w: a run's file is at most %d MiB", orchestration.ErrInvalid,
+			routinestore.MaxAttachmentBytes>>20)
+	}
+
+	if err := s.routines.Attach(ctx, req.RoutineId, b.Key, a); err != nil {
+		return nil, err
+	}
+
+	// Which run was given a file, and how large, never the file.
+	s.logger.InfoContext(ctx, "a routine's run was given its file", slog.String("event", "routines.attached"),
+		slog.String("routine", req.RoutineId), slog.String("name", a.Name), slog.Int64("size", a.Size),
+		slog.String("refusal", a.Refusal))
+
+	return openapi.AttachRoutineFile204Response{}, nil
 }
 
 // DeleteRoutine removes a Routine and stops its live run.

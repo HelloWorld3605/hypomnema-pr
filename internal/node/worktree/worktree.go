@@ -50,6 +50,8 @@ type Maker struct {
 	GitTimeout time.Duration
 	// GitGrace overrides the termination grace period.
 	GitGrace time.Duration
+	// testRestoreHook injects a failure during RestoreCheckpoint in tests.
+	testRestoreHook func(stage string) error
 }
 
 // Source is the repository a worktree is made from.

@@ -21,6 +21,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/userstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
@@ -64,6 +65,15 @@ type Service struct {
 	shareVault ShareVault
 	// shareViews are the openings of links not written yet (issue #996).
 	shareViews *shareViews
+	// mask hides the vault's values agents read in the chat messages and events kept here (issue #1785); nil hides
+	// none.
+	mask *secretmask.Masker
+	// destroyUnusedMaskVersions removes vault envelopes after the output records that kept them are gone.
+	destroyUnusedMaskVersions func(context.Context, *sql.Tx, int64) error
+	// checkpointRPC asks connected nodes to diff or restore hidden worktree checkpoints (issue #1980).
+	checkpointRPC CheckpointRPC
+	// worktreeDiffRPC asks connected nodes for Task worktree diffs against base branch or HEAD (issue #1981).
+	worktreeDiffRPC WorktreeDiffRPC
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,
@@ -88,6 +98,18 @@ type GatewayKeys interface {
 // token or a node touches no gateway key: a Service made without the gateway has made none.
 func WithGatewayKeys(k GatewayKeys) ServiceOption {
 	return func(s *Service) { s.gatewayKeys = k }
+}
+
+// WithSecretMask hides the values an agent read from the vault in what is kept here of agents' output: chat
+// messages, the owner's messages queued for a chat and the events (issue #1785), as GitHub Actions masks a job's
+// secrets in its log.
+func WithSecretMask(m *secretmask.Masker) ServiceOption {
+	return func(s *Service) { s.mask = m }
+}
+
+// WithVaultMaskVersionCleanup runs the vault's destruction step in the output retention transaction.
+func WithVaultMaskVersionCleanup(destroy func(context.Context, *sql.Tx, int64) error) ServiceOption {
+	return func(s *Service) { s.destroyUnusedMaskVersions = destroy }
 }
 
 // WithReadDB gives the Service a separate read-only pool for WAL concurrency
@@ -143,7 +165,7 @@ func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opt
 	s.meetings = meetingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicMeetings)).WithReadDB(s.readDB)
 	s.github = githubstore.New(s.db, s.clock, s.notify.signalFor(TopicGitHub)).WithReadDB(s.readDB)
 	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicInbox)).WithReadDB(s.readDB).
-		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID)
+		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID).WithOnCreated(s.onInboxItemCreated)
 	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicProfiles)).WithReadDB(s.readDB).
 		WithPlacement(profilePlacement{s})
 	s.alerting = alertingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicAlerting)).WithReadDB(s.readDB)

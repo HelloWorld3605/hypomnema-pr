@@ -65,6 +65,8 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 	if t, ok := memoryTool(a); ok && s.memoryOfferedNow(ctx, a) {
 		out = append(out, t)
 	}
+	out = append(out, secretTools(s, a)...)
+
 	if a.readRun {
 		out = append(out, inboxTools(a)...)
 		out = append(out, inboxChatsTool(a)...)
@@ -175,6 +177,32 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 
 	if s.switchedOff(w, r, a, asked.Tool) {
 		return
+	}
+
+	if slices.Contains(agenttool.SecretTools, asked.Tool) {
+		if !s.readsSecrets(a) {
+			// Not the browser's: the coordinator token and a Routine's script have no tools of an agent's.
+			refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
+
+			return
+		}
+
+		// secret_read's answer is the value itself, which the agent asked for: it is the one answer not masked.
+		s.secretCall(w, r, a, asked)
+
+		return
+	}
+
+	if s.mask.Len() > 0 {
+		// A memory note never keeps a value an agent read (issue #1785): what it writes is masked as it is kept.
+		if asked.Tool == agenttool.ToolMemory {
+			asked.Arguments = s.mask.JSON(asked.Arguments)
+		}
+
+		masked := &maskedAnswer{ResponseWriter: w}
+		defer masked.flush(r.Context(), s.mask, s.logger)
+
+		w = masked
 	}
 
 	if slices.Contains(supersetTools, asked.Tool) {

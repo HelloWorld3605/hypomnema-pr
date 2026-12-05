@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -260,7 +262,13 @@ func (c *TriageCheck) conversationOf(ctx context.Context, f inboxstore.TriageCar
 			return TriageDecisionConversation{}, nil, false, err
 		}
 
-		mails := thread.Messages
+		mails := slices.Clone(thread.Messages)
+		slices.SortStableFunc(mails, func(a, b gmailMessage) int {
+			am, _ := strconv.ParseInt(a.InternalDate, 10, 64)
+			bm, _ := strconv.ParseInt(b.InternalDate, 10, 64)
+
+			return cmp.Compare(am, bm)
+		})
 		if len(mails) > triageDecisionRead {
 			mails = mails[len(mails)-triageDecisionRead:]
 		}

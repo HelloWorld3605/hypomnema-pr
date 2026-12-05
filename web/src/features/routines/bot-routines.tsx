@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { useBotName } from "@/features/bots/use-bots"
 
-import { StatusMark } from "./parts"
+import { RoutineDestination, RoutineTriggers, StatusMark } from "./parts"
 import { RoutineForm } from "./routine-form"
 import { orderRoutines, routineStatus, statusLine } from "./routines-state"
 import { useRoutines, useSwitch } from "./use-routines"
@@ -62,6 +62,8 @@ export function BotRoutines({ bot }: { bot: string }) {
                   {r.schedule.charAt(0).toUpperCase() + r.schedule.slice(1)}
                 </span>
                 <span className="mt-0.5 block text-xs text-muted-foreground">{statusLine(r)}</span>
+                <RoutineDestination to={r.deliver} className="mt-0.5 text-xs" />
+                <RoutineTriggers triggers={r.triggers} className="mt-1.5" />
               </Link>
               <span className="mt-1 shrink-0">
                 <Switch

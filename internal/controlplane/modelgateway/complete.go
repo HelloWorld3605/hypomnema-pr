@@ -242,6 +242,9 @@ func reachesAll(k Key, endpoints []Endpoint) bool {
 // ownerKey is the id of the key the control plane's own calls of a kind are recorded on: the one named prefix (or
 // prefix-N) that still works, made the first time, reaching chat and the endpoints named, with no secret kept.
 func (s *Service) ownerKey(ctx context.Context, prefix string, endpoints ...Endpoint) (string, error) {
+	s.ownerKeyMu.Lock()
+	defer s.ownerKeyMu.Unlock()
+
 	keys, err := s.ListKeys(ctx)
 	if err != nil {
 		return "", err

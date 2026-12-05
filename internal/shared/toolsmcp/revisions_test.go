@@ -407,8 +407,7 @@ func TestAnUnknownRevisionTakenAsOlderStillHearsOfAChangedList(t *testing.T) {
 
 	go func() {
 		_, _ = fromClient.Write([]byte(strings.Replace(initialize, "2025-11-25", "2099-01-01", 1) +
-			`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n" +
-			`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory","arguments":{}}}` + "\n"))
+			`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"))
 	}()
 
 	decoder := json.NewDecoder(toClient)
@@ -431,6 +430,15 @@ func TestAnUnknownRevisionTakenAsOlderStillHearsOfAChangedList(t *testing.T) {
 
 		if *msg.ID == 1 {
 			assert.Equal(t, "2025-11-25", msg.Result["protocolVersion"])
+		}
+
+		// The SDK serves requests concurrently, so a call sent before the list is answered may run before the list
+		// is remembered, and then no change is told. A client calls once it has the list, as this one does.
+		if *msg.ID == 2 {
+			go func() {
+				_, _ = fromClient.Write([]byte(`{"jsonrpc":"2.0","id":3,"method":"tools/call",` +
+					`"params":{"name":"memory","arguments":{}}}` + "\n"))
+			}()
 		}
 
 		if *msg.ID == 3 {

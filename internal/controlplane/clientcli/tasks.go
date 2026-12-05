@@ -291,6 +291,62 @@ func tasksSend(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	})
 }
 
+// tasksCheckpoints prints the turn-level hidden Git checkpoints of a Task (issue #1980).
+func tasksCheckpoints(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	resp, err := e.api.ListTaskCheckpointsWithResponse(ctx, fs.Arg(0))
+	if err != nil {
+		return fmt.Errorf("listing task checkpoints: %w", err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("listing task checkpoints", resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return e.print(fs, resp.JSON200, func() {
+		for _, cp := range resp.JSON200.Data {
+			e.printf("%d\t%s\t%s\t%s\t%s\t%s\n",
+				cp.Id, cp.Phase, cp.Status, shortOID(cp.CommitOid), cp.DispatchId, cp.CreatedAt.Format(time.RFC3339))
+		}
+	})
+}
+
+// tasksRewind safely restores a repo-backed Task's worktree to a captured checkpoint (issue #1980).
+func tasksRewind(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	cpID, err := strconv.ParseInt(fs.Arg(1), 10, 64)
+	if err != nil || cpID < 1 {
+		return fmt.Errorf("%w: checkpoint_id must be a positive integer", ErrUsage)
+	}
+
+	resp, err := e.api.RewindTaskWithResponse(ctx, fs.Arg(0), openapi.RewindTaskRequest{CheckpointId: cpID})
+	if err != nil {
+		return fmt.Errorf("rewinding the task: %w", err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("rewinding the task", resp.StatusCode(), resp.JSONDefault)
+	}
+
+	res := resp.JSON200
+
+	return e.print(fs, res, func() {
+		line := fmt.Sprintf("rewound task %s to checkpoint #%d (%s, %s); undo checkpoint #%d saved",
+			res.TaskId, res.TargetCheckpoint.Id, res.TargetCheckpoint.Phase,
+			shortOID(res.TargetCheckpoint.CommitOid), res.UndoCheckpoint.Id)
+		if res.AlreadyPushed {
+			line += " (commits were already pushed; HEAD is unchanged, no force-push needed)"
+		}
+		e.printf("%s\n", line)
+	})
+}
+
+func shortOID(oid string) string {
+	if len(oid) > 8 {
+		return oid[:8]
+	}
+
+	return oid
+}
+
 // tasksList prints the board: GET /tasks.
 func tasksList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	params := &openapi.ListTasksParams{}

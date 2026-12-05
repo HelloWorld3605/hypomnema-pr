@@ -1077,6 +1077,24 @@ func (e GatewayAntigravityModeChoiceMode) Valid() bool {
 	}
 }
 
+// Defines values for GatewayBreakerState.
+const (
+	GatewayBreakerStateHalfOpen GatewayBreakerState = "half_open"
+	GatewayBreakerStateOpen     GatewayBreakerState = "open"
+)
+
+// Valid indicates whether the value is a known member of the GatewayBreakerState enum.
+func (e GatewayBreakerState) Valid() bool {
+	switch e {
+	case GatewayBreakerStateHalfOpen:
+		return true
+	case GatewayBreakerStateOpen:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GatewayEgressProviderAntigravityMode.
 const (
 	GatewayEgressProviderAntigravityModeAgy    GatewayEgressProviderAntigravityMode = "agy"
@@ -1307,16 +1325,16 @@ func (e GatewayTool) Valid() bool {
 
 // Defines values for GitHostKind.
 const (
-	Github GitHostKind = "github"
-	Gitlab GitHostKind = "gitlab"
+	GitHostKindGithub GitHostKind = "github"
+	GitHostKindGitlab GitHostKind = "gitlab"
 )
 
 // Valid indicates whether the value is a known member of the GitHostKind enum.
 func (e GitHostKind) Valid() bool {
 	switch e {
-	case Github:
+	case GitHostKindGithub:
 		return true
-	case Gitlab:
+	case GitHostKindGitlab:
 		return true
 	default:
 		return false
@@ -2262,9 +2280,28 @@ func (e ProfileOwnUnavailableReason) Valid() bool {
 	}
 }
 
+// Defines values for ProviderApiType.
+const (
+	ProviderApiTypeChat      ProviderApiType = "chat"
+	ProviderApiTypeResponses ProviderApiType = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ProviderApiType enum.
+func (e ProviderApiType) Valid() bool {
+	switch e {
+	case ProviderApiTypeChat:
+		return true
+	case ProviderApiTypeResponses:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProviderKind.
 const (
 	ProviderKindAnthropic               ProviderKind = "anthropic"
+	ProviderKindAnthropicCompatible     ProviderKind = "anthropic_compatible"
 	ProviderKindAntigravitySubscription ProviderKind = "antigravity_subscription"
 	ProviderKindClaudeSubscription      ProviderKind = "claude_subscription"
 	ProviderKindCodexSubscription       ProviderKind = "codex_subscription"
@@ -2280,6 +2317,8 @@ const (
 func (e ProviderKind) Valid() bool {
 	switch e {
 	case ProviderKindAnthropic:
+		return true
+	case ProviderKindAnthropicCompatible:
 		return true
 	case ProviderKindAntigravitySubscription:
 		return true
@@ -2526,6 +2565,48 @@ func (e RoutineAccess) Valid() bool {
 	}
 }
 
+// Defines values for RoutineDeliveryDelivery.
+const (
+	RoutineDeliveryDeliveryDelivered    RoutineDeliveryDelivery = "delivered"
+	RoutineDeliveryDeliveryEmpty        RoutineDeliveryDelivery = "empty"
+	RoutineDeliveryDeliveryNotDelivered RoutineDeliveryDelivery = "not_delivered"
+	RoutineDeliveryDeliveryUnknown      RoutineDeliveryDelivery = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the RoutineDeliveryDelivery enum.
+func (e RoutineDeliveryDelivery) Valid() bool {
+	switch e {
+	case RoutineDeliveryDeliveryDelivered:
+		return true
+	case RoutineDeliveryDeliveryEmpty:
+		return true
+	case RoutineDeliveryDeliveryNotDelivered:
+		return true
+	case RoutineDeliveryDeliveryUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RoutineEventTriggerSource.
+const (
+	RoutineEventTriggerSourceGithub RoutineEventTriggerSource = "github"
+	RoutineEventTriggerSourceInbox  RoutineEventTriggerSource = "inbox"
+)
+
+// Valid indicates whether the value is a known member of the RoutineEventTriggerSource enum.
+func (e RoutineEventTriggerSource) Valid() bool {
+	switch e {
+	case RoutineEventTriggerSourceGithub:
+		return true
+	case RoutineEventTriggerSourceInbox:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoutineKind.
 const (
 	Prompt RoutineKind = "prompt"
@@ -2544,18 +2625,45 @@ func (e RoutineKind) Valid() bool {
 	}
 }
 
+// Defines values for RoutineRunDelivery.
+const (
+	RoutineRunDeliveryDelivered    RoutineRunDelivery = "delivered"
+	RoutineRunDeliveryEmpty        RoutineRunDelivery = "empty"
+	RoutineRunDeliveryNotDelivered RoutineRunDelivery = "not_delivered"
+	RoutineRunDeliveryUnknown      RoutineRunDelivery = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the RoutineRunDelivery enum.
+func (e RoutineRunDelivery) Valid() bool {
+	switch e {
+	case RoutineRunDeliveryDelivered:
+		return true
+	case RoutineRunDeliveryEmpty:
+		return true
+	case RoutineRunDeliveryNotDelivered:
+		return true
+	case RoutineRunDeliveryUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoutineRunStartedBy.
 const (
-	Manual   RoutineRunStartedBy = "manual"
-	Schedule RoutineRunStartedBy = "schedule"
+	RoutineRunStartedByEvent    RoutineRunStartedBy = "event"
+	RoutineRunStartedByManual   RoutineRunStartedBy = "manual"
+	RoutineRunStartedBySchedule RoutineRunStartedBy = "schedule"
 )
 
 // Valid indicates whether the value is a known member of the RoutineRunStartedBy enum.
 func (e RoutineRunStartedBy) Valid() bool {
 	switch e {
-	case Manual:
+	case RoutineRunStartedByEvent:
 		return true
-	case Schedule:
+	case RoutineRunStartedByManual:
+		return true
+	case RoutineRunStartedBySchedule:
 		return true
 	default:
 		return false
@@ -2622,6 +2730,30 @@ func (e RunStatus) Valid() bool {
 	case RunStatusFinished:
 		return true
 	case RunStatusOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SecretReadActor.
+const (
+	SecretReadActorBot      SecretReadActor = "bot"
+	SecretReadActorDispatch SecretReadActor = "dispatch"
+	SecretReadActorHost     SecretReadActor = "host"
+	SecretReadActorOwner    SecretReadActor = "owner"
+)
+
+// Valid indicates whether the value is a known member of the SecretReadActor enum.
+func (e SecretReadActor) Valid() bool {
+	switch e {
+	case SecretReadActorBot:
+		return true
+	case SecretReadActorDispatch:
+		return true
+	case SecretReadActorHost:
+		return true
+	case SecretReadActorOwner:
 		return true
 	default:
 		return false
@@ -2841,6 +2973,48 @@ func (e TakeSource) Valid() bool {
 	}
 }
 
+// Defines values for TaskCheckpointPhase.
+const (
+	TaskCheckpointPhasePost      TaskCheckpointPhase = "post"
+	TaskCheckpointPhasePre       TaskCheckpointPhase = "pre"
+	TaskCheckpointPhasePreRewind TaskCheckpointPhase = "pre_rewind"
+)
+
+// Valid indicates whether the value is a known member of the TaskCheckpointPhase enum.
+func (e TaskCheckpointPhase) Valid() bool {
+	switch e {
+	case TaskCheckpointPhasePost:
+		return true
+	case TaskCheckpointPhasePre:
+		return true
+	case TaskCheckpointPhasePreRewind:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskCheckpointStatus.
+const (
+	TaskCheckpointStatusMissing TaskCheckpointStatus = "missing"
+	TaskCheckpointStatusReady   TaskCheckpointStatus = "ready"
+	TaskCheckpointStatusStale   TaskCheckpointStatus = "stale"
+)
+
+// Valid indicates whether the value is a known member of the TaskCheckpointStatus enum.
+func (e TaskCheckpointStatus) Valid() bool {
+	switch e {
+	case TaskCheckpointStatusMissing:
+		return true
+	case TaskCheckpointStatusReady:
+		return true
+	case TaskCheckpointStatusStale:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TaskKind.
 const (
 	Broad  TaskKind = "broad"
@@ -2961,6 +3135,51 @@ func (e TaskStatus) Valid() bool {
 	case TaskStatusRunning:
 		return true
 	case TaskStatusSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskWorktreeDiffChangeType.
+const (
+	TaskWorktreeDiffChangeTypeChange        TaskWorktreeDiffChangeType = "change"
+	TaskWorktreeDiffChangeTypeDeleted       TaskWorktreeDiffChangeType = "deleted"
+	TaskWorktreeDiffChangeTypeNew           TaskWorktreeDiffChangeType = "new"
+	TaskWorktreeDiffChangeTypeRenameChanged TaskWorktreeDiffChangeType = "rename-changed"
+	TaskWorktreeDiffChangeTypeRenamePure    TaskWorktreeDiffChangeType = "rename-pure"
+)
+
+// Valid indicates whether the value is a known member of the TaskWorktreeDiffChangeType enum.
+func (e TaskWorktreeDiffChangeType) Valid() bool {
+	switch e {
+	case TaskWorktreeDiffChangeTypeChange:
+		return true
+	case TaskWorktreeDiffChangeTypeDeleted:
+		return true
+	case TaskWorktreeDiffChangeTypeNew:
+		return true
+	case TaskWorktreeDiffChangeTypeRenameChanged:
+		return true
+	case TaskWorktreeDiffChangeTypeRenamePure:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskWorktreeDiffScope.
+const (
+	Branch      TaskWorktreeDiffScope = "branch"
+	WorkingTree TaskWorktreeDiffScope = "working_tree"
+)
+
+// Valid indicates whether the value is a known member of the TaskWorktreeDiffScope enum.
+func (e TaskWorktreeDiffScope) Valid() bool {
+	switch e {
+	case Branch:
+		return true
+	case WorkingTree:
 		return true
 	default:
 		return false
@@ -3369,6 +3588,42 @@ func (e TranscriptItemKind) Valid() bool {
 	}
 }
 
+// Defines values for ValidateProviderRequestApiType.
+const (
+	ValidateProviderRequestApiTypeChat      ValidateProviderRequestApiType = "chat"
+	ValidateProviderRequestApiTypeResponses ValidateProviderRequestApiType = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ValidateProviderRequestApiType enum.
+func (e ValidateProviderRequestApiType) Valid() bool {
+	switch e {
+	case ValidateProviderRequestApiTypeChat:
+		return true
+	case ValidateProviderRequestApiTypeResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ValidateProviderRequestKind.
+const (
+	ValidateProviderRequestKindAnthropicCompatible ValidateProviderRequestKind = "anthropic_compatible"
+	ValidateProviderRequestKindOpenaiCompatible    ValidateProviderRequestKind = "openai_compatible"
+)
+
+// Valid indicates whether the value is a known member of the ValidateProviderRequestKind enum.
+func (e ValidateProviderRequestKind) Valid() bool {
+	switch e {
+	case ValidateProviderRequestKindAnthropicCompatible:
+		return true
+	case ValidateProviderRequestKindOpenaiCompatible:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for VideoAspect.
 const (
 	AspectAppStore  VideoAspect = "886x1920"
@@ -3710,19 +3965,19 @@ func (e WorkspaceKind) Valid() bool {
 
 // Defines values for WorkspaceChangeStatus.
 const (
-	Created  WorkspaceChangeStatus = "created"
-	Deleted  WorkspaceChangeStatus = "deleted"
-	Modified WorkspaceChangeStatus = "modified"
+	WorkspaceChangeStatusCreated  WorkspaceChangeStatus = "created"
+	WorkspaceChangeStatusDeleted  WorkspaceChangeStatus = "deleted"
+	WorkspaceChangeStatusModified WorkspaceChangeStatus = "modified"
 )
 
 // Valid indicates whether the value is a known member of the WorkspaceChangeStatus enum.
 func (e WorkspaceChangeStatus) Valid() bool {
 	switch e {
-	case Created:
+	case WorkspaceChangeStatusCreated:
 		return true
-	case Deleted:
+	case WorkspaceChangeStatusDeleted:
 		return true
-	case Modified:
+	case WorkspaceChangeStatusModified:
 		return true
 	default:
 		return false
@@ -3807,6 +4062,30 @@ func (e ListGatewayRequestsParamsPeriod) Valid() bool {
 	case ListGatewayRequestsParamsPeriodN30d:
 		return true
 	case ListGatewayRequestsParamsPeriodN7d:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListGatewayRequestsParamsStatus.
+const (
+	ListGatewayRequestsParamsStatusAll     ListGatewayRequestsParamsStatus = "all"
+	ListGatewayRequestsParamsStatusFailed  ListGatewayRequestsParamsStatus = "failed"
+	ListGatewayRequestsParamsStatusOk      ListGatewayRequestsParamsStatus = "ok"
+	ListGatewayRequestsParamsStatusRetried ListGatewayRequestsParamsStatus = "retried"
+)
+
+// Valid indicates whether the value is a known member of the ListGatewayRequestsParamsStatus enum.
+func (e ListGatewayRequestsParamsStatus) Valid() bool {
+	switch e {
+	case ListGatewayRequestsParamsStatusAll:
+		return true
+	case ListGatewayRequestsParamsStatusFailed:
+		return true
+	case ListGatewayRequestsParamsStatusOk:
+		return true
+	case ListGatewayRequestsParamsStatusRetried:
 		return true
 	default:
 		return false
@@ -5361,6 +5640,9 @@ type ConnectionUse struct {
 
 	// Proxy The proxy its requests go through: socks5://, socks5h://, http:// or https:// with a host and a port, no user or path. Empty clears it, and they go direct.
 	Proxy *string `json:"proxy,omitempty"`
+
+	// Workers For a remote MCP server only (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Another kind of Connection has no such switch, and is refused.
+	Workers *bool `json:"workers,omitempty"`
 }
 
 // CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
@@ -5575,6 +5857,11 @@ type Disconnected struct {
 	Revoked bool `json:"revoked"`
 }
 
+// DiscoverModelsResult defines model for DiscoverModelsResult.
+type DiscoverModelsResult struct {
+	Models []string `json:"models"`
+}
+
 // Dispatch defines model for Dispatch.
 type Dispatch struct {
 	// Activity One line about the newest thing the worker said or did.
@@ -5684,6 +5971,39 @@ type GatewayAntigravityModeChoice struct {
 // GatewayAntigravityModeChoiceMode defines model for GatewayAntigravityModeChoice.Mode.
 type GatewayAntigravityModeChoiceMode string
 
+// GatewayBreaker defines model for GatewayBreaker.
+type GatewayBreaker struct {
+	CooldownUntil     *time.Time          `json:"cooldown_until,omitempty"`
+	Cycles            int                 `json:"cycles"`
+	Failures          int                 `json:"failures"`
+	LastError         *string             `json:"last_error,omitempty"`
+	LastFailureAt     *time.Time          `json:"last_failure_at,omitempty"`
+	Model             string              `json:"model"`
+	Provider          string              `json:"provider"`
+	RetryAfterSeconds int                 `json:"retry_after_seconds"`
+	State             GatewayBreakerState `json:"state"`
+}
+
+// GatewayBreakerState defines model for GatewayBreaker.State.
+type GatewayBreakerState string
+
+// GatewayBreakerList defines model for GatewayBreakerList.
+type GatewayBreakerList struct {
+	Data []GatewayBreaker `json:"data"`
+}
+
+// GatewayBreakerResetRequest defines model for GatewayBreakerResetRequest.
+type GatewayBreakerResetRequest struct {
+	Model    *string `json:"model,omitempty"`
+	Provider *string `json:"provider,omitempty"`
+}
+
+// GatewayBreakerResetResult defines model for GatewayBreakerResetResult.
+type GatewayBreakerResetResult struct {
+	Data       []GatewayBreaker `json:"data"`
+	ResetCount int              `json:"reset_count"`
+}
+
 // GatewayEgress defines model for GatewayEgress.
 type GatewayEgress struct {
 	// Nodes Every node that still exists.
@@ -5767,7 +6087,10 @@ type GatewayKey struct {
 
 	// Endpoints What it may use besides chat (issue
 	Endpoints []GatewayEndpoint `json:"endpoints"`
-	Id        string            `json:"id"`
+
+	// ExpiresAt When the key stops authenticating; absent when it never expires.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Id        string     `json:"id"`
 
 	// LastUsedAt When the gateway last served a request with it; absent when never.
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
@@ -5782,8 +6105,20 @@ type GatewayKey struct {
 	// Prefix The key's start, to tell keys apart; empty for a key made before it was kept.
 	Prefix string `json:"prefix"`
 
+	// QuotaResetAt When the key's token quota watermark was last reset; absent when never reset.
+	QuotaResetAt *time.Time `json:"quota_reset_at,omitempty"`
+
+	// RpmLimit Maximum requests per minute; absent when unlimited.
+	RpmLimit *int `json:"rpm_limit,omitempty"`
+
 	// SearchOrder Its own web search order (issue #1277): these are asked first, the others after in the order of Settings. Empty for the order of Settings.
 	SearchOrder []WebSearchProvider `json:"search_order"`
+
+	// TokenQuota Maximum total tokens since creation or last quota reset; absent when unlimited.
+	TokenQuota *int `json:"token_quota,omitempty"`
+
+	// TpmLimit Maximum tokens per minute; absent when unlimited.
+	TpmLimit *int `json:"tpm_limit,omitempty"`
 }
 
 // GatewayKeyAccount defines model for GatewayKeyAccount.
@@ -5810,14 +6145,26 @@ type GatewayKeyUpdate struct {
 	// Endpoints The new list of kinds besides chat; empty means none, omitted means unchanged, and ["*"] means every kind, including kinds added later. The wildcard cannot be combined with named kinds.
 	Endpoints *[]GatewayEndpointSelection `json:"endpoints,omitempty"`
 
+	// ExpiresAt RFC3339 date-time when the key expires; empty string clears expiration, omitted leaves it unchanged.
+	ExpiresAt *string `json:"expires_at,omitempty"`
+
 	// Models The new list of model names; empty means every model, omitted means unchanged.
 	Models *[]string `json:"models,omitempty"`
 
 	// Name The new name; when omitted the name is unchanged.
 	Name *string `json:"name,omitempty"`
 
+	// RpmLimit Maximum requests per minute; 0 clears the limit, omitted leaves it unchanged.
+	RpmLimit *int `json:"rpm_limit,omitempty"`
+
 	// SearchOrder Its own web search order (issue #1277); empty means the order of Settings again, omitted means unchanged.
 	SearchOrder *[]WebSearchProvider `json:"search_order,omitempty"`
+
+	// TokenQuota Maximum total tokens; 0 clears the quota, omitted leaves it unchanged.
+	TokenQuota *int `json:"token_quota,omitempty"`
+
+	// TpmLimit Maximum tokens per minute; 0 clears the limit, omitted leaves it unchanged.
+	TpmLimit *int `json:"tpm_limit,omitempty"`
 }
 
 // GatewayKeyValue defines model for GatewayKeyValue.
@@ -7221,6 +7568,9 @@ type McpServerStatus struct {
 
 	// ToolsInclude The names of the tools agents are given, and no other; empty gives every tool.
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
+
+	// Workers The owner's switch that gives the server to every worker (issue #1772, PR 9): added to each Dispatch's Connections when its offer is made, its tools keeping their answers. Off for a new server.
+	Workers bool `json:"workers"`
 }
 
 // McpServerStatusAuth How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
@@ -7754,6 +8104,9 @@ type NewAccountConnection struct {
 	// ToolsInclude For an MCP server (issue #1772, decision 9): the names of its tools agents are given, and no other. Absent keeps the label's list; an empty list gives every tool.
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
 	Username     *string   `json:"username,omitempty"`
+
+	// Workers For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Absent keeps the label's; a new server starts off.
+	Workers *bool `json:"workers,omitempty"`
 }
 
 // NewAccountConnectionAuth For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
@@ -7844,14 +8197,26 @@ type NewGatewayKey struct {
 	// Endpoints What it may use besides chat; every kind when left out, none when empty. A key that may use every kind should leave it out, so a kind added later is given too.
 	Endpoints *[]GatewayEndpoint `json:"endpoints,omitempty"`
 
+	// ExpiresAt When the key expires; never expires when omitted.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
 	// Models The model names it may use; every model when left out or empty.
 	Models *[]string `json:"models,omitempty"`
 
 	// Name What the owner calls the client that uses it, such as opencode-laptop.
 	Name string `json:"name"`
 
+	// RpmLimit Maximum requests per minute; unlimited when omitted.
+	RpmLimit *int `json:"rpm_limit,omitempty"`
+
 	// SearchOrder Its own web search order (issue #1277): these are asked first, the others after in the order of Settings; the order of Settings when left out or empty. A provider switched off stays off.
 	SearchOrder *[]WebSearchProvider `json:"search_order,omitempty"`
+
+	// TokenQuota Maximum total tokens; unlimited when omitted.
+	TokenQuota *int `json:"token_quota,omitempty"`
+
+	// TpmLimit Maximum tokens per minute; unlimited when omitted.
+	TpmLimit *int `json:"tpm_limit,omitempty"`
 }
 
 // NewGitHost defines model for NewGitHost.
@@ -7978,7 +8343,7 @@ type NewSignIn struct {
 	// Chats The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
 	Chats *bool `json:"chats,omitempty"`
 
-	// ClientId For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+	// ClientId For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the one a sign-in without it names: the control plane's /api/v1/integrations/mcp/oauth/callback, or /api/v1/integrations/mcp/oauth/callback/<id> of the server for an authorization server that does not send iss. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there, or one registered at the authorization server's registration endpoint. Kept in the vault under the authorization server's issuer.
 	ClientId *string `json:"client_id,omitempty"`
 
 	// ClientSecret With client_id, the client's secret, for a confidential client. Kept in the vault, never answered.
@@ -8431,7 +8796,13 @@ type ProfileOwnUnavailableReason string
 type Provider struct {
 	// ApiKeyRef Where the API key is kept, by name; never the key.
 	ApiKeyRef *string `json:"api_key_ref,omitempty"`
-	BaseUrl   *string `json:"base_url,omitempty"`
+
+	// ApiType Wire protocol for openai_compatible providers (defaults to chat).
+	ApiType *ProviderApiType `json:"api_type,omitempty"`
+	BaseUrl *string          `json:"base_url,omitempty"`
+
+	// CustomHeaders Outbound custom HTTP headers for compatible providers (gateway-owned headers are blocked).
+	CustomHeaders *map[string]string `json:"custom_headers,omitempty"`
 
 	// HiddenModels The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
 	HiddenModels []string     `json:"hidden_models"`
@@ -8441,6 +8812,9 @@ type Provider struct {
 	Source       string       `json:"source"`
 	UpdatedAt    time.Time    `json:"updated_at"`
 }
+
+// ProviderApiType Wire protocol for openai_compatible providers (defaults to chat).
+type ProviderApiType string
 
 // ProviderKind defines model for Provider.Kind.
 type ProviderKind string
@@ -8638,6 +9012,11 @@ type ReviewStallChecks string
 // ReviewStallVerdict defines model for ReviewStall.Verdict.
 type ReviewStallVerdict string
 
+// RewindTaskRequest defines model for RewindTaskRequest.
+type RewindTaskRequest struct {
+	CheckpointId int64 `json:"checkpoint_id"`
+}
+
 // RoleMetric defines model for RoleMetric.
 type RoleMetric struct {
 	Attempts int64 `json:"attempts"`
@@ -8662,7 +9041,7 @@ type Routine struct {
 	// Access Full is the default. Read lets a prompt-only Routine read the owner's accounts without acting.
 	Access RoutineAccess `json:"access"`
 
-	// Announce A run's answer or a script's output goes to the chat it was made in.
+	// Announce A run's answer or a script's output goes to the chat it was made in, unless it is delivered outside (deliver).
 	Announce bool `json:"announce"`
 
 	// Bot The id of the Bot whose Routine it is.
@@ -8679,27 +9058,39 @@ type Routine struct {
 	CreatedAt time.Time `json:"created_at"`
 
 	// CreatedBy owner or bot.
-	CreatedBy    string  `json:"created_by"`
-	Cron         *string `json:"cron,omitempty"`
-	EveryMinutes *int    `json:"every_minutes,omitempty"`
+	CreatedBy string  `json:"created_by"`
+	Cron      *string `json:"cron,omitempty"`
+
+	// Deliver Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+	Deliver *[]string `json:"deliver,omitempty"`
+
+	// DeliverApproved The owner's approval of the destinations holds: he set exactly this list, and what the Routine runs, and when, has not changed since. When false, nothing is delivered until he sets it again.
+	DeliverApproved *bool `json:"deliver_approved,omitempty"`
+	EveryMinutes    *int  `json:"every_minutes,omitempty"`
 
 	// Failures The runs that failed in a row.
 	Failures int `json:"failures"`
 
 	// Grants What the owner allowed this Routine always.
-	Grants        []RoutineGrant `json:"grants"`
-	Id            string         `json:"id"`
-	Kind          RoutineKind    `json:"kind"`
-	LastRun       *RoutineRun    `json:"last_run,omitempty"`
-	LastSkippedAt *time.Time     `json:"last_skipped_at,omitempty"`
-	Name          string         `json:"name"`
-	NextRunAt     *time.Time     `json:"next_run_at,omitempty"`
-	PausedReason  *string        `json:"paused_reason,omitempty"`
+	Grants []RoutineGrant `json:"grants"`
+	Id     string         `json:"id"`
+	Kind   RoutineKind    `json:"kind"`
+
+	// LastDeliveries Each destination's last outcome: how the newest run that delivered, or tried to, went to each; absent before one has.
+	LastDeliveries *[]RoutineDelivery `json:"last_deliveries,omitempty"`
+
+	// LastDeliveryRunId The run last_deliveries are of.
+	LastDeliveryRunId *string     `json:"last_delivery_run_id,omitempty"`
+	LastRun           *RoutineRun `json:"last_run,omitempty"`
+	LastSkippedAt     *time.Time  `json:"last_skipped_at,omitempty"`
+	Name              string      `json:"name"`
+	NextRunAt         *time.Time  `json:"next_run_at,omitempty"`
+	PausedReason      *string     `json:"paused_reason,omitempty"`
 
 	// Prompt What a prompt Routine gives its Bot.
 	Prompt *string `json:"prompt,omitempty"`
 
-	// Schedule The schedule in words: every hour.
+	// Schedule The schedule in words: every hour, or on events.
 	Schedule string `json:"schedule"`
 
 	// Script The file a script Routine runs, or a prompt Routine runs first as a check, under the Bot's routines directory.
@@ -8721,13 +9112,92 @@ type Routine struct {
 	Summary *string `json:"summary,omitempty"`
 
 	// TimeoutSeconds A script's limit; 3600 for a prompt Routine without one.
-	TimeoutSeconds int       `json:"timeout_seconds"`
-	Timezone       *string   `json:"timezone,omitempty"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	TimeoutSeconds int     `json:"timeout_seconds"`
+	Timezone       *string `json:"timezone,omitempty"`
+
+	// Triggers Declarative event triggers that start the Routine outside or instead of a schedule (issue
+	Triggers  *[]RoutineEventTrigger `json:"triggers,omitempty"`
+	UpdatedAt time.Time              `json:"updated_at"`
 }
 
 // RoutineAccess Full is the default. Read lets a prompt-only Routine read the owner's accounts without acting.
 type RoutineAccess string
+
+// RoutineAttachment defines model for RoutineAttachment.
+type RoutineAttachment struct {
+	// Dir The run's output directory, as the script saw it.
+	Dir string `json:"dir"`
+
+	// File The file, at most 50 MiB.
+	File *[]byte `json:"file,omitempty"`
+
+	// Key The run's key, which its launcher was given.
+	Key string `json:"key"`
+
+	// Name The file's name in it.
+	Name *string `json:"name,omitempty"`
+
+	// Refusal Why the launcher gives no file, such as a link that leads outside the directory.
+	Refusal *string `json:"refusal,omitempty"`
+
+	// Size The file's size in bytes.
+	Size *int64 `json:"size,omitempty"`
+}
+
+// RoutineDelivery defines model for RoutineDelivery.
+type RoutineDelivery struct {
+	// Delivery How the output went there.
+	Delivery RoutineDeliveryDelivery `json:"delivery"`
+
+	// Error Why it was not delivered, or why it is unknown.
+	Error *string `json:"error,omitempty"`
+
+	// To The destination: <integration>:<label>:<chat id>.
+	To string `json:"to"`
+}
+
+// RoutineDeliveryDelivery How the output went there.
+type RoutineDeliveryDelivery string
+
+// RoutineEventTrigger One declarative event rule on a Routine (issue
+type RoutineEventTrigger struct {
+	// DebounceSeconds Optional debounce window in seconds for coalescing rapid events.
+	DebounceSeconds *int `json:"debounce_seconds,omitempty"`
+
+	// ExceptFrom Optional actor deny-list.
+	ExceptFrom *[]string `json:"except_from,omitempty"`
+
+	// From Optional actor allow-list.
+	From *[]string `json:"from,omitempty"`
+
+	// FromOwner Opt into matching the owner's own events (allowed only on github.pr_opened).
+	FromOwner *bool   `json:"from_owner,omitempty"`
+	Id        *string `json:"id,omitempty"`
+
+	// In Optional repository or source filter list.
+	In *[]string `json:"in,omitempty"`
+
+	// Kind Event kind for the source (github: pr_opened, pr_pushed, pr_merged, pr_closed, ci_failed, ci_passed, issue_opened, issue_labeled, comment, review_submitted; inbox: item_created).
+	Kind string `json:"kind"`
+
+	// Label Optional label filter (github events only).
+	Label *string `json:"label,omitempty"`
+
+	// MaxWaitSeconds Optional maximum coalescing wait in seconds (requires debounce_seconds > 0).
+	MaxWaitSeconds *int `json:"max_wait_seconds,omitempty"`
+
+	// Source Event producer source.
+	Source RoutineEventTriggerSource `json:"source"`
+
+	// Subject Optional subject filter (e.g. owner/repo#N).
+	Subject *string `json:"subject,omitempty"`
+
+	// TextContains Optional case-insensitive substring filter.
+	TextContains *string `json:"text_contains,omitempty"`
+}
+
+// RoutineEventTriggerSource Event producer source.
+type RoutineEventTriggerSource string
 
 // RoutineGrant An action of a Connection that passes in the Routine's runs without asking.
 type RoutineGrant struct {
@@ -8755,9 +9225,24 @@ type RoutineList struct {
 // RoutineRun defines model for RoutineRun.
 type RoutineRun struct {
 	// ChatId A prompt run's chat.
-	ChatId  *string    `json:"chat_id,omitempty"`
-	EndedAt *time.Time `json:"ended_at,omitempty"`
-	Error   string     `json:"error"`
+	ChatId *string `json:"chat_id,omitempty"`
+
+	// Deliveries How the output went to each destination, in the Routine's order.
+	Deliveries *[]RoutineDelivery `json:"deliveries,omitempty"`
+
+	// Delivery How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its answer was lost: it may be in the chat), empty when the output had nothing to send.
+	Delivery *RoutineRunDelivery `json:"delivery,omitempty"`
+	EndedAt  *time.Time          `json:"ended_at,omitempty"`
+	Error    string              `json:"error"`
+
+	// EventKind Kind of the event that started this run (e.g. pr_opened).
+	EventKind *string `json:"event_kind,omitempty"`
+
+	// EventSource Source of the event that started this run (e.g. github, inbox).
+	EventSource *string `json:"event_source,omitempty"`
+
+	// EventSubject Subject of the event that started this run (e.g. owner/repo#42).
+	EventSubject *string `json:"event_subject,omitempty"`
 
 	// ExitCode A script's exit code.
 	ExitCode *int   `json:"exit_code,omitempty"`
@@ -8768,14 +9253,17 @@ type RoutineRun struct {
 	RoutineId string    `json:"routine_id"`
 	StartedAt time.Time `json:"started_at"`
 
-	// StartedBy By the schedule or by hand.
+	// StartedBy By the schedule, by hand, or by an event trigger.
 	StartedBy RoutineRunStartedBy `json:"started_by"`
 
 	// State waiting is waiting for the owner's answer to an Approval; canceled is ended by his no, or by the Routine's removal.
 	State RoutineRunState `json:"state"`
 }
 
-// RoutineRunStartedBy By the schedule or by hand.
+// RoutineRunDelivery How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its answer was lost: it may be in the chat), empty when the output had nothing to send.
+type RoutineRunDelivery string
+
+// RoutineRunStartedBy By the schedule, by hand, or by an event trigger.
 type RoutineRunStartedBy string
 
 // RoutineRunState waiting is waiting for the owner's answer to an Approval; canceled is ended by his no, or by the Routine's removal.
@@ -8834,8 +9322,11 @@ type RoutineSettings struct {
 	ChatId *string `json:"chat_id,omitempty"`
 
 	// Cron Five fields; needs timezone.
-	Cron         *string `json:"cron,omitempty"`
-	EveryMinutes *int    `json:"every_minutes,omitempty"`
+	Cron *string `json:"cron,omitempty"`
+
+	// Deliver Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside Hypomnema, each whatsapp:<label>:<chat id> or zalo:<label>:<group id>, in order; an item may join several with commas. Setting it is his standing approval of what the Routine sends to exactly that list, as the Routine is now. An empty list, or none alone, delivers nowhere. Absent keeps what the Routine has.
+	Deliver      *[]string `json:"deliver,omitempty"`
+	EveryMinutes *int      `json:"every_minutes,omitempty"`
 
 	// FromRoutine The Routine whose run asks, when one does; it is refused.
 	FromRoutine *string     `json:"from_routine,omitempty"`
@@ -8852,6 +9343,9 @@ type RoutineSettings struct {
 
 	// Timezone An IANA time zone, such as Asia/Ho_Chi_Minh.
 	Timezone *string `json:"timezone,omitempty"`
+
+	// Triggers Declarative event triggers that start the Routine (issue #1983). When non-empty, every_minutes and cron may be omitted for an event-only Routine, or supplied for a hybrid schedule + event Routine.
+	Triggers *[]RoutineEventTrigger `json:"triggers,omitempty"`
 }
 
 // RoutineState on: it runs by its schedule. paused: it does not, by the owner or after repeated failures.
@@ -8999,6 +9493,41 @@ type Secret struct {
 // SecretList defines model for SecretList.
 type SecretList struct {
 	Data []Secret `json:"data"`
+}
+
+// SecretRead defines model for SecretRead.
+type SecretRead struct {
+	// Actor Who read it.
+	Actor SecretReadActor `json:"actor"`
+	At    time.Time       `json:"at"`
+
+	// Bot The Bot whose pi read it; empty otherwise.
+	Bot string `json:"bot"`
+
+	// ChatId The chat it was read in; empty otherwise.
+	ChatId string `json:"chat_id"`
+
+	// DispatchId The Dispatch that read it; empty otherwise.
+	DispatchId string `json:"dispatch_id"`
+	Id         int64  `json:"id"`
+
+	// RunId The Run of the Dispatch that read it; empty otherwise.
+	RunId  string `json:"run_id"`
+	Secret string `json:"secret"`
+
+	// TokenId The owner's token or session, the Bot's pi, the Dispatch, or "host".
+	TokenId string `json:"token_id"`
+
+	// Tool Read through the agents' secret tool; its value is masked from then on.
+	Tool bool `json:"tool"`
+}
+
+// SecretReadActor Who read it.
+type SecretReadActor string
+
+// SecretReadList defines model for SecretReadList.
+type SecretReadList struct {
+	Data []SecretRead `json:"data"`
 }
 
 // SecretValue defines model for SecretValue.
@@ -9630,6 +10159,47 @@ type TaskBoard struct {
 	Runs []Run `json:"runs"`
 }
 
+// TaskCheckpoint defines model for TaskCheckpoint.
+type TaskCheckpoint struct {
+	CommitOid  string               `json:"commit_oid"`
+	CreatedAt  time.Time            `json:"created_at"`
+	DispatchId string               `json:"dispatch_id"`
+	HeadOid    string               `json:"head_oid"`
+	Id         int64                `json:"id"`
+	Phase      TaskCheckpointPhase  `json:"phase"`
+	RefName    string               `json:"ref_name"`
+	Status     TaskCheckpointStatus `json:"status"`
+	TaskId     string               `json:"task_id"`
+}
+
+// TaskCheckpointDiff defines model for TaskCheckpointDiff.
+type TaskCheckpointDiff struct {
+	Files            []TaskCheckpointFile `json:"files"`
+	FromCheckpointId int64                `json:"from_checkpoint_id"`
+	Patch            string               `json:"patch"`
+	ToCheckpointId   int64                `json:"to_checkpoint_id"`
+	Truncated        bool                 `json:"truncated"`
+}
+
+// TaskCheckpointFile defines model for TaskCheckpointFile.
+type TaskCheckpointFile struct {
+	Additions int    `json:"additions"`
+	Binary    bool   `json:"binary"`
+	Deletions int    `json:"deletions"`
+	Path      string `json:"path"`
+}
+
+// TaskCheckpointList defines model for TaskCheckpointList.
+type TaskCheckpointList struct {
+	Data []TaskCheckpoint `json:"data"`
+}
+
+// TaskCheckpointPhase defines model for TaskCheckpointPhase.
+type TaskCheckpointPhase string
+
+// TaskCheckpointStatus defines model for TaskCheckpointStatus.
+type TaskCheckpointStatus string
+
 // TaskDetail defines model for TaskDetail.
 type TaskDetail struct {
 	// BlockedReason Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
@@ -9712,8 +10282,43 @@ type TaskMessageSenderKind string
 // TaskMessageStatus defines model for TaskMessageStatus.
 type TaskMessageStatus string
 
+// TaskRewindResult defines model for TaskRewindResult.
+type TaskRewindResult struct {
+	AlreadyPushed    bool           `json:"already_pushed"`
+	TargetCheckpoint TaskCheckpoint `json:"target_checkpoint"`
+	TaskId           string         `json:"task_id"`
+	UndoCheckpoint   TaskCheckpoint `json:"undo_checkpoint"`
+}
+
 // TaskStatus defines model for TaskStatus.
 type TaskStatus string
+
+// TaskWorktreeDiff defines model for TaskWorktreeDiff.
+type TaskWorktreeDiff struct {
+	BaseRef    string                 `json:"base_ref"`
+	Files      []TaskWorktreeDiffFile `json:"files"`
+	HeadRef    string                 `json:"head_ref"`
+	Incomplete bool                   `json:"incomplete"`
+	MergeBase  *string                `json:"merge_base,omitempty"`
+	Patch      string                 `json:"patch"`
+	Truncated  bool                   `json:"truncated"`
+}
+
+// TaskWorktreeDiffChangeType defines model for TaskWorktreeDiffChangeType.
+type TaskWorktreeDiffChangeType string
+
+// TaskWorktreeDiffFile defines model for TaskWorktreeDiffFile.
+type TaskWorktreeDiffFile struct {
+	Additions    int                        `json:"additions"`
+	Binary       bool                       `json:"binary"`
+	ChangeType   TaskWorktreeDiffChangeType `json:"change_type"`
+	Deletions    int                        `json:"deletions"`
+	Path         string                     `json:"path"`
+	PreviousPath *string                    `json:"previous_path,omitempty"`
+}
+
+// TaskWorktreeDiffScope defines model for TaskWorktreeDiffScope.
+type TaskWorktreeDiffScope string
 
 // TerminalTicket defines model for TerminalTicket.
 type TerminalTicket struct {
@@ -10159,6 +10764,36 @@ type TranscriptWord struct {
 	Speaker *string `json:"speaker,omitempty"`
 	Start   float32 `json:"start"`
 	Word    string  `json:"word"`
+}
+
+// ValidateProviderRequest defines model for ValidateProviderRequest.
+type ValidateProviderRequest struct {
+	// ApiKey Optional inline API key used only for this test connection probe (never stored).
+	ApiKey *string `json:"api_key,omitempty"`
+
+	// ApiKeyRef Optional Vault or environment key reference (e.g. vault:name) used when api_key is omitted.
+	ApiKeyRef     *string                         `json:"api_key_ref,omitempty"`
+	ApiType       *ValidateProviderRequestApiType `json:"api_type,omitempty"`
+	BaseUrl       string                          `json:"base_url"`
+	CustomHeaders *map[string]string              `json:"custom_headers,omitempty"`
+	Kind          ValidateProviderRequestKind     `json:"kind"`
+
+	// TestModel Optional model ID for minimal inference verification.
+	TestModel *string `json:"test_model,omitempty"`
+}
+
+// ValidateProviderRequestApiType defines model for ValidateProviderRequest.ApiType.
+type ValidateProviderRequestApiType string
+
+// ValidateProviderRequestKind defines model for ValidateProviderRequest.Kind.
+type ValidateProviderRequestKind string
+
+// ValidateProviderResult defines model for ValidateProviderResult.
+type ValidateProviderResult struct {
+	Error       *string `json:"error,omitempty"`
+	Method      *string `json:"method,omitempty"`
+	ModelsCount *int    `json:"models_count,omitempty"`
+	Valid       bool    `json:"valid"`
 }
 
 // Video A video made of one take (issue
@@ -11264,12 +11899,33 @@ type ListGatewayRequestsParams struct {
 
 	// Failed Only the requests that failed.
 	Failed *bool `form:"failed,omitempty" json:"failed,omitempty"`
-	Offset *int  `form:"offset,omitempty" json:"offset,omitempty"`
-	Limit  *int  `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Status Filter requests by status category (all, ok, failed, or retried).
+	Status *ListGatewayRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Provider Only requests served by this provider.
+	Provider *string `form:"provider,omitempty" json:"provider,omitempty"`
+
+	// Model Only requests for this requested model name.
+	Model *string `form:"model,omitempty" json:"model,omitempty"`
+
+	// KeyId Only requests made with this gateway key ID.
+	KeyId *string `form:"key_id,omitempty" json:"key_id,omitempty"`
+
+	// AccountId Only requests served by this subscription account ID.
+	AccountId *string `form:"account_id,omitempty" json:"account_id,omitempty"`
+
+	// Search Case-insensitive substring filter across model, provider, key name, error, moved-on reason, and request ID.
+	Search *string `form:"search,omitempty" json:"search,omitempty"`
+	Offset *int    `form:"offset,omitempty" json:"offset,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListGatewayRequestsParamsPeriod defines parameters for ListGatewayRequests.
 type ListGatewayRequestsParamsPeriod string
+
+// ListGatewayRequestsParamsStatus defines parameters for ListGatewayRequests.
+type ListGatewayRequestsParamsStatus string
 
 // ListTodosParams defines parameters for ListTodos.
 type ListTodosParams struct {
@@ -11578,6 +12234,13 @@ type CreateTasksParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// ListSecretReadsParams defines parameters for ListSecretReads.
+type ListSecretReadsParams struct {
+	// Secret Only the reads of this secret.
+	Secret *string `form:"secret,omitempty" json:"secret,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListSetupChangesParams defines parameters for ListSetupChanges.
 type ListSetupChangesParams struct {
 	// ChatId The chat the changes were made from.
@@ -11634,6 +12297,30 @@ type ListTasksParams struct {
 	// Since Tasks of Runs that are no longer open count only when they changed at or after it; 24 hours ago by default.
 	Since *time.Time `form:"since,omitempty" json:"since,omitempty"`
 	Limit *int       `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// DiffTaskCheckpointParams defines parameters for DiffTaskCheckpoint.
+type DiffTaskCheckpointParams struct {
+	// From Optional base checkpoint ID to diff from.
+	From *int64 `form:"from,omitempty" json:"from,omitempty"`
+
+	// MaxBytes Maximum unified patch bytes to return before truncating.
+	MaxBytes *int `form:"max_bytes,omitempty" json:"max_bytes,omitempty"`
+}
+
+// GetTaskDiffParams defines parameters for GetTaskDiff.
+type GetTaskDiffParams struct {
+	// Scope Baseline to diff against (`branch` or `working_tree`). Defaults to `branch`.
+	Scope *TaskWorktreeDiffScope `form:"scope,omitempty" json:"scope,omitempty"`
+
+	// Path Optional worktree-relative file path to scope the diff to a single file.
+	Path *string `form:"path,omitempty" json:"path,omitempty"`
+
+	// MetadataOnly When true, return changed file metadata without unified patch content.
+	MetadataOnly *bool `form:"metadata_only,omitempty" json:"metadata_only,omitempty"`
+
+	// MaxBytes Maximum unified patch bytes to return before truncating.
+	MaxBytes *int `form:"max_bytes,omitempty" json:"max_bytes,omitempty"`
 }
 
 // MakeVideoParams defines parameters for MakeVideo.
@@ -11807,6 +12494,9 @@ type SetAudioModelJSONRequestBody = AudioModelChoice
 
 // SetAudioVoiceJSONRequestBody defines body for SetAudioVoice for application/json ContentType.
 type SetAudioVoiceJSONRequestBody = AudioVoice
+
+// ResetGatewayBreakersJSONRequestBody defines body for ResetGatewayBreakers for application/json ContentType.
+type ResetGatewayBreakersJSONRequestBody = GatewayBreakerResetRequest
 
 // SetDecisionOrderJSONRequestBody defines body for SetDecisionOrder for application/json ContentType.
 type SetDecisionOrderJSONRequestBody = DecisionOrder
@@ -12024,6 +12714,9 @@ type ChangeProfileMemoryJSONRequestBody = MemoryChange
 // SetProfileMemoryJSONRequestBody defines body for SetProfileMemory for application/json ContentType.
 type SetProfileMemoryJSONRequestBody = MemoryText
 
+// ValidateProviderJSONRequestBody defines body for ValidateProvider for application/json ContentType.
+type ValidateProviderJSONRequestBody = ValidateProviderRequest
+
 // ApplyProviderJSONRequestBody defines body for ApplyProvider for application/json ContentType.
 type ApplyProviderJSONRequestBody = Source
 
@@ -12044,6 +12737,9 @@ type PreviewRoutineScheduleJSONRequestBody = RoutineSchedule
 
 // PatchRoutineJSONRequestBody defines body for PatchRoutine for application/json ContentType.
 type PatchRoutineJSONRequestBody PatchRoutineJSONBody
+
+// AttachRoutineFileJSONRequestBody defines body for AttachRoutineFile for application/json ContentType.
+type AttachRoutineFileJSONRequestBody = RoutineAttachment
 
 // LaunchRoutineScriptJSONRequestBody defines body for LaunchRoutineScript for application/json ContentType.
 type LaunchRoutineScriptJSONRequestBody = RoutineLaunchRequest
@@ -12074,6 +12770,9 @@ type FollowUpTaskJSONRequestBody = NewFollowUp
 
 // SendTaskMessageJSONRequestBody defines body for SendTaskMessage for application/json ContentType.
 type SendTaskMessageJSONRequestBody = SendTaskMessageRequest
+
+// RewindTaskJSONRequestBody defines body for RewindTask for application/json ContentType.
+type RewindTaskJSONRequestBody = RewindTaskRequest
 
 // MakeVideoJSONRequestBody defines body for MakeVideo for application/json ContentType.
 type MakeVideoJSONRequestBody = VideoMake
@@ -13602,6 +14301,25 @@ type ClientInterface interface {
 	// Corresponds with GET /gateway/audio/voices (the `ListAudioVoices` operationId).
 	ListAudioVoices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	//
+	// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+	ListGatewayBreakers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetGatewayBreakersWithBody Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakers(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	//
 	// The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
@@ -13800,6 +14518,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /gateway/keys/{key_id}/connect/{tool} (the `GetGatewayToolConfig` operationId).
 	GetGatewayToolConfig(ctx context.Context, keyId string, tool GatewayTool, params *GetGatewayToolConfigParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+	ResetGatewayKeyQuota(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+	//
+	// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+	RotateGatewayKey(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	//
@@ -15306,6 +16036,20 @@ type ClientInterface interface {
 	// Corresponds with GET /providers (the `ListProviders` operationId).
 	ListProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ValidateProviderWithBody Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProviderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProvider(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DeleteProvider Remove a provider and its models; only the owner
 	//
 	// A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -15326,6 +16070,11 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	//
+	// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+	DiscoverProviderModels(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	//
@@ -15507,6 +16256,24 @@ type ClientInterface interface {
 	// Corresponds with PATCH /routines/{routine_id} (the `PatchRoutine` operationId).
 	PatchRoutine(ctx context.Context, routineId RoutineID, body PatchRoutineJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// AttachRoutineFileWithBody The file a script run delivers with its text, given by its launcher
+	//
+	// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+	AttachRoutineFileWithBody(ctx context.Context, routineId RoutineID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AttachRoutineFile The file a script run delivers with its text, given by its launcher
+	//
+	// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+	AttachRoutineFile(ctx context.Context, routineId RoutineID, body AttachRoutineFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RevokeRoutineGrant Take back an "always for this Routine"; only the owner
 	//
 	// The action asks again from the Routine's next request.
@@ -15628,6 +16395,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /runs/{run_id}/tasks (the `CreateTasks` operationId).
 	CreateTasks(ctx context.Context, runId RunID, params *CreateTasksParams, body CreateTasksJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSecretReads Who read the vault's values, newest first; only the owner
+	//
+	// Every read of a secret's value is recorded before the value is returned: by the owner (his token or web session), the control plane host, a Bot's pi in a chat, or a worker's Dispatch with its Run (issue #1785). A read through the agents' secret tool marks the value to be masked as `***` in chats, transcripts, events, logs and tools' answers. The value is never part of a record.
+	//
+	// Corresponds with GET /secret-reads (the `ListSecretReads` operationId).
+	ListSecretReads(ctx context.Context, params *ListSecretReadsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListSecrets The vault's secrets, without their values; only the owner
 	//
@@ -15856,6 +16630,27 @@ type ClientInterface interface {
 	// Corresponds with POST /tasks/{task_id}/cancel (the `CancelTask` operationId).
 	CancelTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListTaskCheckpoints Turn-level hidden Git checkpoints captured for a Task, oldest first
+	//
+	// Returns the hidden Git worktree snapshots recorded before and after each Dispatch of the Task, plus any pre_rewind undo checkpoints created by earlier rewinds (issue #1980).
+	//
+	// Corresponds with GET /tasks/{task_id}/checkpoints (the `ListTaskCheckpoints` operationId).
+	ListTaskCheckpoints(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DiffTaskCheckpoint File summary and unified patch for a Task checkpoint
+	//
+	// Asks the Task's node to diff the target checkpoint against the base checkpoint named by `from` (or, when omitted, the matching `pre` checkpoint of the same Dispatch or the immediately preceding checkpoint).
+	//
+	// Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
+	DiffTaskCheckpoint(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTaskDiff Changed file summary and bounded unified patch for a Task's worktree
+	//
+	// Asks the Task's node to diff its managed worktree against the Task's base branch (`scope=branch`, default, including committed branch commits, staged, unstaged, and non-ignored untracked files) or against HEAD (`scope=working_tree`). Pass `metadata_only=true` to list changed files without patch bodies, or `path` to load a single file's patch on demand (issue #1981).
+	//
+	// Corresponds with GET /tasks/{task_id}/diff (the `GetTaskDiff` operationId).
+	GetTaskDiff(ctx context.Context, taskId TaskID, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	//
 	// For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
@@ -15905,6 +16700,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
 	ReopenTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RewindTaskWithBody Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	//
+	// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+	RewindTaskWithBody(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RewindTask Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	//
+	// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+	RewindTask(ctx context.Context, taskId TaskID, body RewindTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTools Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	//
@@ -18955,6 +19768,55 @@ func (c *Client) ListAudioVoices(ctx context.Context, reqEditors ...RequestEdito
 	return c.Client.Do(req)
 }
 
+// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+//
+// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+func (c *Client) ListGatewayBreakers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListGatewayBreakersRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetGatewayBreakersWithBody Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *Client) ResetGatewayBreakersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetGatewayBreakersRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *Client) ResetGatewayBreakers(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetGatewayBreakersRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 //
 // The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
@@ -19414,6 +20276,38 @@ func (c *Client) UpdateGatewayKey(ctx context.Context, keyId string, body Update
 // Corresponds with GET /gateway/keys/{key_id}/connect/{tool} (the `GetGatewayToolConfig` operationId).
 func (c *Client) GetGatewayToolConfig(ctx context.Context, keyId string, tool GatewayTool, params *GetGatewayToolConfigParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetGatewayToolConfigRequest(c.Server, keyId, tool, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+//
+// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+func (c *Client) ResetGatewayKeyQuota(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetGatewayKeyQuotaRequest(c.Server, keyId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+//
+// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+//
+// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+func (c *Client) RotateGatewayKey(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRotateGatewayKeyRequest(c.Server, keyId)
 	if err != nil {
 		return nil, err
 	}
@@ -22899,6 +23793,40 @@ func (c *Client) ListProviders(ctx context.Context, reqEditors ...RequestEditorF
 	return c.Client.Do(req)
 }
 
+// ValidateProviderWithBody Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *Client) ValidateProviderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewValidateProviderRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *Client) ValidateProvider(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewValidateProviderRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DeleteProvider Remove a provider and its models; only the owner
 //
 // A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -22940,6 +23868,21 @@ func (c *Client) ApplyProviderWithBody(ctx context.Context, name Name, contentTy
 // Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 func (c *Client) ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewApplyProviderRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+//
+// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+func (c *Client) DiscoverProviderModels(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDiscoverProviderModelsRequest(c.Server, name)
 	if err != nil {
 		return nil, err
 	}
@@ -23410,6 +24353,44 @@ func (c *Client) PatchRoutine(ctx context.Context, routineId RoutineID, body Pat
 	return c.Client.Do(req)
 }
 
+// AttachRoutineFileWithBody The file a script run delivers with its text, given by its launcher
+//
+// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+func (c *Client) AttachRoutineFileWithBody(ctx context.Context, routineId RoutineID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAttachRoutineFileRequestWithBody(c.Server, routineId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AttachRoutineFile The file a script run delivers with its text, given by its launcher
+//
+// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+func (c *Client) AttachRoutineFile(ctx context.Context, routineId RoutineID, body AttachRoutineFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAttachRoutineFileRequest(c.Server, routineId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // RevokeRoutineGrant Take back an "always for this Routine"; only the owner
 //
 // The action asks again from the Routine's next request.
@@ -23702,6 +24683,23 @@ func (c *Client) CreateTasksWithBody(ctx context.Context, runId RunID, params *C
 // Corresponds with POST /runs/{run_id}/tasks (the `CreateTasks` operationId).
 func (c *Client) CreateTasks(ctx context.Context, runId RunID, params *CreateTasksParams, body CreateTasksJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateTasksRequest(c.Server, runId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListSecretReads Who read the vault's values, newest first; only the owner
+//
+// Every read of a secret's value is recorded before the value is returned: by the owner (his token or web session), the control plane host, a Bot's pi in a chat, or a worker's Dispatch with its Run (issue #1785). A read through the agents' secret tool marks the value to be masked as `***` in chats, transcripts, events, logs and tools' answers. The value is never part of a record.
+//
+// Corresponds with GET /secret-reads (the `ListSecretReads` operationId).
+func (c *Client) ListSecretReads(ctx context.Context, params *ListSecretReadsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSecretReadsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -24269,6 +25267,57 @@ func (c *Client) CancelTask(ctx context.Context, taskId TaskID, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
+// ListTaskCheckpoints Turn-level hidden Git checkpoints captured for a Task, oldest first
+//
+// Returns the hidden Git worktree snapshots recorded before and after each Dispatch of the Task, plus any pre_rewind undo checkpoints created by earlier rewinds (issue #1980).
+//
+// Corresponds with GET /tasks/{task_id}/checkpoints (the `ListTaskCheckpoints` operationId).
+func (c *Client) ListTaskCheckpoints(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListTaskCheckpointsRequest(c.Server, taskId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DiffTaskCheckpoint File summary and unified patch for a Task checkpoint
+//
+// Asks the Task's node to diff the target checkpoint against the base checkpoint named by `from` (or, when omitted, the matching `pre` checkpoint of the same Dispatch or the immediately preceding checkpoint).
+//
+// Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
+func (c *Client) DiffTaskCheckpoint(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDiffTaskCheckpointRequest(c.Server, taskId, checkpointId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTaskDiff Changed file summary and bounded unified patch for a Task's worktree
+//
+// Asks the Task's node to diff its managed worktree against the Task's base branch (`scope=branch`, default, including committed branch commits, staged, unstaged, and non-ignored untracked files) or against HEAD (`scope=working_tree`). Pass `metadata_only=true` to list changed files without patch bodies, or `path` to load a single file's patch on demand (issue #1981).
+//
+// Corresponds with GET /tasks/{task_id}/diff (the `GetTaskDiff` operationId).
+func (c *Client) GetTaskDiff(ctx context.Context, taskId TaskID, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTaskDiffRequest(c.Server, taskId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 //
 // For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
@@ -24369,6 +25418,44 @@ func (c *Client) SendTaskMessage(ctx context.Context, taskId TaskID, body SendTa
 // Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
 func (c *Client) ReopenTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReopenTaskRequest(c.Server, taskId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RewindTaskWithBody Safely rewind a repo-backed Task's worktree to a captured checkpoint
+//
+// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+func (c *Client) RewindTaskWithBody(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRewindTaskRequestWithBody(c.Server, taskId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RewindTask Safely rewind a repo-backed Task's worktree to a captured checkpoint
+//
+// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+func (c *Client) RewindTask(ctx context.Context, taskId TaskID, body RewindTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRewindTaskRequest(c.Server, taskId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -30369,6 +31456,73 @@ func NewListAudioVoicesRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListGatewayBreakersRequest constructs an http.Request for the ListGatewayBreakers method
+func NewListGatewayBreakersRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/breakers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewResetGatewayBreakersRequest calls the generic ResetGatewayBreakers builder with application/json body
+func NewResetGatewayBreakersRequest(server string, body ResetGatewayBreakersJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewResetGatewayBreakersRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewResetGatewayBreakersRequestWithBody constructs an http.Request for the ResetGatewayBreakers method, with any body, and a specified content type
+func NewResetGatewayBreakersRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/breakers/reset")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetDecisionsRequest constructs an http.Request for the GetDecisions method
 func NewGetDecisionsRequest(server string) (*http.Request, error) {
 	var err error
@@ -31056,6 +32210,74 @@ func NewGetGatewayToolConfigRequest(server string, keyId string, tool GatewayToo
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewResetGatewayKeyQuotaRequest constructs an http.Request for the ResetGatewayKeyQuota method
+func NewResetGatewayKeyQuotaRequest(server string, keyId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "key_id", keyId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/keys/%s/reset-quota", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRotateGatewayKeyRequest constructs an http.Request for the RotateGatewayKey method
+func NewRotateGatewayKeyRequest(server string, keyId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "key_id", keyId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/keys/%s/rotate", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -31939,6 +33161,78 @@ func NewListGatewayRequestsRequest(server string, params *ListGatewayRequestsPar
 		if params.Failed != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "failed", *params.Failed, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Provider != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "provider", *params.Provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Model != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "model", *params.Model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.KeyId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "key_id", *params.KeyId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.AccountId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "account_id", *params.AccountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Search != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "search", *params.Search, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -37450,6 +38744,46 @@ func NewListProvidersRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewValidateProviderRequest calls the generic ValidateProvider builder with application/json body
+func NewValidateProviderRequest(server string, body ValidateProviderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewValidateProviderRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewValidateProviderRequestWithBody constructs an http.Request for the ValidateProvider method, with any body, and a specified content type
+func NewValidateProviderRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/validate")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteProviderRequest constructs an http.Request for the DeleteProvider method
 func NewDeleteProviderRequest(server string, name Name) (*http.Request, error) {
 	var err error
@@ -37527,6 +38861,40 @@ func NewApplyProviderRequestWithBody(server string, name Name, contentType strin
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDiscoverProviderModelsRequest constructs an http.Request for the DiscoverProviderModels method
+func NewDiscoverProviderModelsRequest(server string, name Name) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/discover-models", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -38477,6 +39845,53 @@ func NewPatchRoutineRequestWithBody(server string, routineId RoutineID, contentT
 	return req, nil
 }
 
+// NewAttachRoutineFileRequest calls the generic AttachRoutineFile builder with application/json body
+func NewAttachRoutineFileRequest(server string, routineId RoutineID, body AttachRoutineFileJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAttachRoutineFileRequestWithBody(server, routineId, "application/json", bodyReader)
+}
+
+// NewAttachRoutineFileRequestWithBody constructs an http.Request for the AttachRoutineFile method, with any body, and a specified content type
+func NewAttachRoutineFileRequestWithBody(server string, routineId RoutineID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "routine_id", routineId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/routines/%s/attachment", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewRevokeRoutineGrantRequest constructs an http.Request for the RevokeRoutineGrant method
 func NewRevokeRoutineGrantRequest(server string, routineId RoutineID, integration IntegrationID, label ConnectionLabel, action string) (*http.Request, error) {
 	var err error
@@ -39139,6 +40554,72 @@ func NewCreateTasksRequestWithBody(server string, runId RunID, params *CreateTas
 			req.Header.Set("Idempotency-Key", headerParam0)
 		}
 
+	}
+
+	return req, nil
+}
+
+// NewListSecretReadsRequest constructs an http.Request for the ListSecretReads method
+func NewListSecretReadsRequest(server string, params *ListSecretReadsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/secret-reads")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Secret != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "secret", *params.Secret, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil
@@ -40339,6 +41820,217 @@ func NewCancelTaskRequest(server string, taskId TaskID) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListTaskCheckpointsRequest constructs an http.Request for the ListTaskCheckpoints method
+func NewListTaskCheckpointsRequest(server string, taskId TaskID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/checkpoints", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDiffTaskCheckpointRequest constructs an http.Request for the DiffTaskCheckpoint method
+func NewDiffTaskCheckpointRequest(server string, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "checkpoint_id", checkpointId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/checkpoints/%s/diff", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.MaxBytes != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "max_bytes", *params.MaxBytes, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetTaskDiffRequest constructs an http.Request for the GetTaskDiff method
+func NewGetTaskDiffRequest(server string, taskId TaskID, params *GetTaskDiffParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/diff", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Scope != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "scope", *params.Scope, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Path != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "path", *params.Path, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.MetadataOnly != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "metadata_only", *params.MetadataOnly, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.MaxBytes != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "max_bytes", *params.MaxBytes, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewEndUnconfirmedStopRequest constructs an http.Request for the EndUnconfirmedStop method
 func NewEndUnconfirmedStopRequest(server string, taskId TaskID) (*http.Request, error) {
 	var err error
@@ -40497,6 +42189,53 @@ func NewReopenTaskRequest(server string, taskId TaskID) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewRewindTaskRequest calls the generic RewindTask builder with application/json body
+func NewRewindTaskRequest(server string, taskId TaskID, body RewindTaskJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRewindTaskRequestWithBody(server, taskId, "application/json", bodyReader)
+}
+
+// NewRewindTaskRequestWithBody constructs an http.Request for the RewindTask method, with any body, and a specified content type
+func NewRewindTaskRequestWithBody(server string, taskId TaskID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/rewind", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -42701,6 +44440,27 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/audio/voices (the `ListAudioVoices` operationId).
 	ListAudioVoicesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAudioVoicesResponse, error)
 
+	// ListGatewayBreakersWithResponse Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+	ListGatewayBreakersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListGatewayBreakersResponse, error)
+
+	// ResetGatewayBreakersWithBodyWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakersWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error)
+
+	// ResetGatewayBreakersWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakersWithResponse(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error)
+
 	// GetDecisionsWithResponse The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	//
 	// The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
@@ -42913,6 +44673,22 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /gateway/keys/{key_id}/connect/{tool} (the `GetGatewayToolConfig` operationId).
 	GetGatewayToolConfigWithResponse(ctx context.Context, keyId string, tool GatewayTool, params *GetGatewayToolConfigParams, reqEditors ...RequestEditorFn) (*GetGatewayToolConfigResponse, error)
+
+	// ResetGatewayKeyQuotaWithResponse Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+	ResetGatewayKeyQuotaWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*ResetGatewayKeyQuotaResponse, error)
+
+	// RotateGatewayKeyWithResponse Rotate an owner-made key in place and return its new value once; only the owner
+	//
+	// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+	RotateGatewayKeyWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*RotateGatewayKeyResponse, error)
 
 	// GetGatewayKeyValueWithResponse Read the stored value of an owner-made key; only the owner
 	//
@@ -44563,6 +46339,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /providers (the `ListProviders` operationId).
 	ListProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListProvidersResponse, error)
 
+	// ValidateProviderWithBodyWithResponse Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProviderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error)
+
+	// ValidateProviderWithResponse Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProviderWithResponse(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error)
+
 	// DeleteProviderWithResponse Remove a provider and its models; only the owner
 	//
 	// A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -44585,6 +46375,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProviderWithResponse(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ApplyProviderResponse, error)
+
+	// DiscoverProviderModelsWithResponse Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+	DiscoverProviderModelsWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*DiscoverProviderModelsResponse, error)
 
 	// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
 	//
@@ -44798,6 +46595,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /routines/{routine_id} (the `PatchRoutine` operationId).
 	PatchRoutineWithResponse(ctx context.Context, routineId RoutineID, body PatchRoutineJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchRoutineResponse, error)
 
+	// AttachRoutineFileWithBodyWithResponse The file a script run delivers with its text, given by its launcher
+	//
+	// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+	AttachRoutineFileWithBodyWithResponse(ctx context.Context, routineId RoutineID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AttachRoutineFileResponse, error)
+
+	// AttachRoutineFileWithResponse The file a script run delivers with its text, given by its launcher
+	//
+	// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+	AttachRoutineFileWithResponse(ctx context.Context, routineId RoutineID, body AttachRoutineFileJSONRequestBody, reqEditors ...RequestEditorFn) (*AttachRoutineFileResponse, error)
+
 	// RevokeRoutineGrantWithResponse Take back an "always for this Routine"; only the owner
 	//
 	// The action asks again from the Routine's next request.
@@ -44939,6 +46754,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /runs/{run_id}/tasks (the `CreateTasks` operationId).
 	CreateTasksWithResponse(ctx context.Context, runId RunID, params *CreateTasksParams, body CreateTasksJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTasksResponse, error)
+
+	// ListSecretReadsWithResponse Who read the vault's values, newest first; only the owner
+	//
+	// Every read of a secret's value is recorded before the value is returned: by the owner (his token or web session), the control plane host, a Bot's pi in a chat, or a worker's Dispatch with its Run (issue #1785). A read through the agents' secret tool marks the value to be masked as `***` in chats, transcripts, events, logs and tools' answers. The value is never part of a record.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /secret-reads (the `ListSecretReads` operationId).
+	ListSecretReadsWithResponse(ctx context.Context, params *ListSecretReadsParams, reqEditors ...RequestEditorFn) (*ListSecretReadsResponse, error)
 
 	// ListSecretsWithResponse The vault's secrets, without their values; only the owner
 	//
@@ -45215,6 +47039,33 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /tasks/{task_id}/cancel (the `CancelTask` operationId).
 	CancelTaskWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*CancelTaskResponse, error)
 
+	// ListTaskCheckpointsWithResponse Turn-level hidden Git checkpoints captured for a Task, oldest first
+	//
+	// Returns the hidden Git worktree snapshots recorded before and after each Dispatch of the Task, plus any pre_rewind undo checkpoints created by earlier rewinds (issue #1980).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tasks/{task_id}/checkpoints (the `ListTaskCheckpoints` operationId).
+	ListTaskCheckpointsWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*ListTaskCheckpointsResponse, error)
+
+	// DiffTaskCheckpointWithResponse File summary and unified patch for a Task checkpoint
+	//
+	// Asks the Task's node to diff the target checkpoint against the base checkpoint named by `from` (or, when omitted, the matching `pre` checkpoint of the same Dispatch or the immediately preceding checkpoint).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
+	DiffTaskCheckpointWithResponse(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*DiffTaskCheckpointResponse, error)
+
+	// GetTaskDiffWithResponse Changed file summary and bounded unified patch for a Task's worktree
+	//
+	// Asks the Task's node to diff its managed worktree against the Task's base branch (`scope=branch`, default, including committed branch commits, staged, unstaged, and non-ignored untracked files) or against HEAD (`scope=working_tree`). Pass `metadata_only=true` to list changed files without patch bodies, or `path` to load a single file's patch on demand (issue #1981).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tasks/{task_id}/diff (the `GetTaskDiff` operationId).
+	GetTaskDiffWithResponse(ctx context.Context, taskId TaskID, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*GetTaskDiffResponse, error)
+
 	// EndUnconfirmedStopWithResponse End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	//
 	// For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
@@ -45268,6 +47119,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
 	ReopenTaskWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*ReopenTaskResponse, error)
+
+	// RewindTaskWithBodyWithResponse Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	//
+	// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+	RewindTaskWithBodyWithResponse(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RewindTaskResponse, error)
+
+	// RewindTaskWithResponse Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	//
+	// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+	RewindTaskWithResponse(ctx context.Context, taskId TaskID, body RewindTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*RewindTaskResponse, error)
 
 	// ListToolsWithResponse Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	//
@@ -51019,6 +52888,102 @@ func (r ListAudioVoicesResponse) ContentType() string {
 	return ""
 }
 
+type ListGatewayBreakersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayBreakerList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListGatewayBreakersResponse) GetJSON200() *GatewayBreakerList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListGatewayBreakersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListGatewayBreakersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListGatewayBreakersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListGatewayBreakersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListGatewayBreakersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetGatewayBreakersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayBreakerResetResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResetGatewayBreakersResponse) GetJSON200() *GatewayBreakerResetResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ResetGatewayBreakersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetGatewayBreakersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetGatewayBreakersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetGatewayBreakersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetGatewayBreakersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetDecisionsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -51787,6 +53752,109 @@ func (r GetGatewayToolConfigResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetGatewayToolConfigResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetGatewayKeyQuotaResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayKey
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResetGatewayKeyQuotaResponse) GetJSON200() *GatewayKey {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ResetGatewayKeyQuotaResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetGatewayKeyQuotaResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetGatewayKeyQuotaResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetGatewayKeyQuotaResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetGatewayKeyQuotaResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// RotateGatewayKeyResponse200Headers the declared response headers of an HTTP 200 response for RotateGatewayKey
+type RotateGatewayKeyResponse200Headers struct {
+	CacheControl *string
+}
+
+type RotateGatewayKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CreatedGatewayKey
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *RotateGatewayKeyResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RotateGatewayKeyResponse) GetJSON200() *CreatedGatewayKey {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RotateGatewayKeyResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RotateGatewayKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RotateGatewayKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RotateGatewayKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RotateGatewayKeyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -58230,6 +60298,54 @@ func (r ListProvidersResponse) ContentType() string {
 	return ""
 }
 
+type ValidateProviderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ValidateProviderResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ValidateProviderResponse) GetJSON200() *ValidateProviderResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ValidateProviderResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ValidateProviderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ValidateProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ValidateProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ValidateProviderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type DeleteProviderResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -58313,6 +60429,54 @@ func (r ApplyProviderResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ApplyProviderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DiscoverProviderModelsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DiscoverModelsResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DiscoverProviderModelsResponse) GetJSON200() *DiscoverModelsResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DiscoverProviderModelsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DiscoverProviderModelsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DiscoverProviderModelsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DiscoverProviderModelsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DiscoverProviderModelsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -59340,6 +61504,47 @@ func (r PatchRoutineResponse) ContentType() string {
 	return ""
 }
 
+type AttachRoutineFileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AttachRoutineFileResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AttachRoutineFileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AttachRoutineFileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AttachRoutineFileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AttachRoutineFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type RevokeRoutineGrantResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -59999,6 +62204,54 @@ func (r CreateTasksResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateTasksResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListSecretReadsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SecretReadList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListSecretReadsResponse) GetJSON200() *SecretReadList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListSecretReadsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListSecretReadsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSecretReadsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListSecretReadsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListSecretReadsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -61369,6 +63622,150 @@ func (r CancelTaskResponse) ContentType() string {
 	return ""
 }
 
+type ListTaskCheckpointsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TaskCheckpointList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListTaskCheckpointsResponse) GetJSON200() *TaskCheckpointList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListTaskCheckpointsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListTaskCheckpointsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListTaskCheckpointsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListTaskCheckpointsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListTaskCheckpointsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DiffTaskCheckpointResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TaskCheckpointDiff
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DiffTaskCheckpointResponse) GetJSON200() *TaskCheckpointDiff {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DiffTaskCheckpointResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DiffTaskCheckpointResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DiffTaskCheckpointResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DiffTaskCheckpointResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DiffTaskCheckpointResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetTaskDiffResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TaskWorktreeDiff
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTaskDiffResponse) GetJSON200() *TaskWorktreeDiff {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetTaskDiffResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTaskDiffResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTaskDiffResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTaskDiffResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTaskDiffResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type EndUnconfirmedStopResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -61555,6 +63952,54 @@ func (r ReopenTaskResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ReopenTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RewindTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TaskRewindResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RewindTaskResponse) GetJSON200() *TaskRewindResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RewindTaskResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RewindTaskResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RewindTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RewindTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RewindTaskResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -64776,6 +67221,45 @@ func (c *ClientWithResponses) ListAudioVoicesWithResponse(ctx context.Context, r
 	return ParseListAudioVoicesResponse(rsp)
 }
 
+// ListGatewayBreakersWithResponse Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+func (c *ClientWithResponses) ListGatewayBreakersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListGatewayBreakersResponse, error) {
+	rsp, err := c.ListGatewayBreakers(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListGatewayBreakersResponse(rsp)
+}
+
+// ResetGatewayBreakersWithBodyWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *ClientWithResponses) ResetGatewayBreakersWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error) {
+	rsp, err := c.ResetGatewayBreakersWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetGatewayBreakersResponse(rsp)
+}
+
+// ResetGatewayBreakersWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *ClientWithResponses) ResetGatewayBreakersWithResponse(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error) {
+	rsp, err := c.ResetGatewayBreakers(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetGatewayBreakersResponse(rsp)
+}
+
 // GetDecisionsWithResponse The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 //
 // The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
@@ -65149,6 +67633,34 @@ func (c *ClientWithResponses) GetGatewayToolConfigWithResponse(ctx context.Conte
 		return nil, err
 	}
 	return ParseGetGatewayToolConfigResponse(rsp)
+}
+
+// ResetGatewayKeyQuotaWithResponse Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+func (c *ClientWithResponses) ResetGatewayKeyQuotaWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*ResetGatewayKeyQuotaResponse, error) {
+	rsp, err := c.ResetGatewayKeyQuota(ctx, keyId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetGatewayKeyQuotaResponse(rsp)
+}
+
+// RotateGatewayKeyWithResponse Rotate an owner-made key in place and return its new value once; only the owner
+//
+// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+func (c *ClientWithResponses) RotateGatewayKeyWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*RotateGatewayKeyResponse, error) {
+	rsp, err := c.RotateGatewayKey(ctx, keyId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRotateGatewayKeyResponse(rsp)
 }
 
 // GetGatewayKeyValueWithResponse Read the stored value of an owner-made key; only the owner
@@ -67982,6 +70494,32 @@ func (c *ClientWithResponses) ListProvidersWithResponse(ctx context.Context, req
 	return ParseListProvidersResponse(rsp)
 }
 
+// ValidateProviderWithBodyWithResponse Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *ClientWithResponses) ValidateProviderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error) {
+	rsp, err := c.ValidateProviderWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseValidateProviderResponse(rsp)
+}
+
+// ValidateProviderWithResponse Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *ClientWithResponses) ValidateProviderWithResponse(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error) {
+	rsp, err := c.ValidateProvider(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseValidateProviderResponse(rsp)
+}
+
 // DeleteProviderWithResponse Remove a provider and its models; only the owner
 //
 // A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -68021,6 +70559,19 @@ func (c *ClientWithResponses) ApplyProviderWithResponse(ctx context.Context, nam
 		return nil, err
 	}
 	return ParseApplyProviderResponse(rsp)
+}
+
+// DiscoverProviderModelsWithResponse Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+func (c *ClientWithResponses) DiscoverProviderModelsWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*DiscoverProviderModelsResponse, error) {
+	rsp, err := c.DiscoverProviderModels(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDiscoverProviderModelsResponse(rsp)
 }
 
 // ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
@@ -68403,6 +70954,36 @@ func (c *ClientWithResponses) PatchRoutineWithResponse(ctx context.Context, rout
 	return ParsePatchRoutineResponse(rsp)
 }
 
+// AttachRoutineFileWithBodyWithResponse The file a script run delivers with its text, given by its launcher
+//
+// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+func (c *ClientWithResponses) AttachRoutineFileWithBodyWithResponse(ctx context.Context, routineId RoutineID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AttachRoutineFileResponse, error) {
+	rsp, err := c.AttachRoutineFileWithBody(ctx, routineId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAttachRoutineFileResponse(rsp)
+}
+
+// AttachRoutineFileWithResponse The file a script run delivers with its text, given by its launcher
+//
+// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+func (c *ClientWithResponses) AttachRoutineFileWithResponse(ctx context.Context, routineId RoutineID, body AttachRoutineFileJSONRequestBody, reqEditors ...RequestEditorFn) (*AttachRoutineFileResponse, error) {
+	rsp, err := c.AttachRoutineFile(ctx, routineId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAttachRoutineFileResponse(rsp)
+}
+
 // RevokeRoutineGrantWithResponse Take back an "always for this Routine"; only the owner
 //
 // The action asks again from the Routine's next request.
@@ -68651,6 +71232,21 @@ func (c *ClientWithResponses) CreateTasksWithResponse(ctx context.Context, runId
 		return nil, err
 	}
 	return ParseCreateTasksResponse(rsp)
+}
+
+// ListSecretReadsWithResponse Who read the vault's values, newest first; only the owner
+//
+// Every read of a secret's value is recorded before the value is returned: by the owner (his token or web session), the control plane host, a Bot's pi in a chat, or a worker's Dispatch with its Run (issue #1785). A read through the agents' secret tool marks the value to be masked as `***` in chats, transcripts, events, logs and tools' answers. The value is never part of a record.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /secret-reads (the `ListSecretReads` operationId).
+func (c *ClientWithResponses) ListSecretReadsWithResponse(ctx context.Context, params *ListSecretReadsParams, reqEditors ...RequestEditorFn) (*ListSecretReadsResponse, error) {
+	rsp, err := c.ListSecretReads(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSecretReadsResponse(rsp)
 }
 
 // ListSecretsWithResponse The vault's secrets, without their values; only the owner
@@ -69126,6 +71722,51 @@ func (c *ClientWithResponses) CancelTaskWithResponse(ctx context.Context, taskId
 	return ParseCancelTaskResponse(rsp)
 }
 
+// ListTaskCheckpointsWithResponse Turn-level hidden Git checkpoints captured for a Task, oldest first
+//
+// Returns the hidden Git worktree snapshots recorded before and after each Dispatch of the Task, plus any pre_rewind undo checkpoints created by earlier rewinds (issue #1980).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tasks/{task_id}/checkpoints (the `ListTaskCheckpoints` operationId).
+func (c *ClientWithResponses) ListTaskCheckpointsWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*ListTaskCheckpointsResponse, error) {
+	rsp, err := c.ListTaskCheckpoints(ctx, taskId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListTaskCheckpointsResponse(rsp)
+}
+
+// DiffTaskCheckpointWithResponse File summary and unified patch for a Task checkpoint
+//
+// Asks the Task's node to diff the target checkpoint against the base checkpoint named by `from` (or, when omitted, the matching `pre` checkpoint of the same Dispatch or the immediately preceding checkpoint).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
+func (c *ClientWithResponses) DiffTaskCheckpointWithResponse(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*DiffTaskCheckpointResponse, error) {
+	rsp, err := c.DiffTaskCheckpoint(ctx, taskId, checkpointId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDiffTaskCheckpointResponse(rsp)
+}
+
+// GetTaskDiffWithResponse Changed file summary and bounded unified patch for a Task's worktree
+//
+// Asks the Task's node to diff its managed worktree against the Task's base branch (`scope=branch`, default, including committed branch commits, staged, unstaged, and non-ignored untracked files) or against HEAD (`scope=working_tree`). Pass `metadata_only=true` to list changed files without patch bodies, or `path` to load a single file's patch on demand (issue #1981).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tasks/{task_id}/diff (the `GetTaskDiff` operationId).
+func (c *ClientWithResponses) GetTaskDiffWithResponse(ctx context.Context, taskId TaskID, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*GetTaskDiffResponse, error) {
+	rsp, err := c.GetTaskDiff(ctx, taskId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTaskDiffResponse(rsp)
+}
+
 // EndUnconfirmedStopWithResponse End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 //
 // For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
@@ -69214,6 +71855,36 @@ func (c *ClientWithResponses) ReopenTaskWithResponse(ctx context.Context, taskId
 		return nil, err
 	}
 	return ParseReopenTaskResponse(rsp)
+}
+
+// RewindTaskWithBodyWithResponse Safely rewind a repo-backed Task's worktree to a captured checkpoint
+//
+// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+func (c *ClientWithResponses) RewindTaskWithBodyWithResponse(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RewindTaskResponse, error) {
+	rsp, err := c.RewindTaskWithBody(ctx, taskId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRewindTaskResponse(rsp)
+}
+
+// RewindTaskWithResponse Safely rewind a repo-backed Task's worktree to a captured checkpoint
+//
+// Restores the Task's managed worktree files to the target checkpoint without rewriting HEAD or branch history (never requires a force-push). Captures a pre_rewind checkpoint before mutating the worktree so the rewind can be undone, marks later checkpoints stale, and refuses with a conflict while any Dispatch is active.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tasks/{task_id}/rewind (the `RewindTask` operationId).
+func (c *ClientWithResponses) RewindTaskWithResponse(ctx context.Context, taskId TaskID, body RewindTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*RewindTaskResponse, error) {
+	rsp, err := c.RewindTask(ctx, taskId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRewindTaskResponse(rsp)
 }
 
 // ListToolsWithResponse Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
@@ -73399,6 +76070,72 @@ func ParseListAudioVoicesResponse(rsp *http.Response) (*ListAudioVoicesResponse,
 	return response, nil
 }
 
+// ParseListGatewayBreakersResponse parses an HTTP response from a ListGatewayBreakersWithResponse call
+func ParseListGatewayBreakersResponse(rsp *http.Response) (*ListGatewayBreakersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListGatewayBreakersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayBreakerList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetGatewayBreakersResponse parses an HTTP response from a ResetGatewayBreakersWithResponse call
+func ParseResetGatewayBreakersResponse(rsp *http.Response) (*ResetGatewayBreakersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetGatewayBreakersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayBreakerResetResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetDecisionsResponse parses an HTTP response from a GetDecisionsWithResponse call
 func ParseGetDecisionsResponse(rsp *http.Response) (*GetDecisionsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -73914,6 +76651,85 @@ func ParseGetGatewayToolConfigResponse(rsp *http.Response) (*GetGatewayToolConfi
 	switch {
 	case rsp.StatusCode == 200:
 		var headers GetGatewayToolConfigResponse200Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseResetGatewayKeyQuotaResponse parses an HTTP response from a ResetGatewayKeyQuotaWithResponse call
+func ParseResetGatewayKeyQuotaResponse(rsp *http.Response) (*ResetGatewayKeyQuotaResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetGatewayKeyQuotaResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRotateGatewayKeyResponse parses an HTTP response from a RotateGatewayKeyWithResponse call
+func ParseRotateGatewayKeyResponse(rsp *http.Response) (*RotateGatewayKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RotateGatewayKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CreatedGatewayKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers RotateGatewayKeyResponse200Headers
 		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
@@ -78372,6 +81188,39 @@ func ParseListProvidersResponse(rsp *http.Response) (*ListProvidersResponse, err
 	return response, nil
 }
 
+// ParseValidateProviderResponse parses an HTTP response from a ValidateProviderWithResponse call
+func ParseValidateProviderResponse(rsp *http.Response) (*ValidateProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ValidateProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ValidateProviderResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDeleteProviderResponse parses an HTTP response from a DeleteProviderWithResponse call
 func ParseDeleteProviderResponse(rsp *http.Response) (*DeleteProviderResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -78417,6 +81266,39 @@ func ParseApplyProviderResponse(rsp *http.Response) (*ApplyProviderResponse, err
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDiscoverProviderModelsResponse parses an HTTP response from a DiscoverProviderModelsWithResponse call
+func ParseDiscoverProviderModelsResponse(rsp *http.Response) (*DiscoverProviderModelsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DiscoverProviderModelsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DiscoverModelsResult
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -79140,6 +82022,35 @@ func ParsePatchRoutineResponse(rsp *http.Response) (*PatchRoutineResponse, error
 	return response, nil
 }
 
+// ParseAttachRoutineFileResponse parses an HTTP response from a AttachRoutineFileWithResponse call
+func ParseAttachRoutineFileResponse(rsp *http.Response) (*AttachRoutineFileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AttachRoutineFileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseRevokeRoutineGrantResponse parses an HTTP response from a RevokeRoutineGrantWithResponse call
 func ParseRevokeRoutineGrantResponse(rsp *http.Response) (*RevokeRoutineGrantResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -79585,6 +82496,39 @@ func ParseCreateTasksResponse(rsp *http.Response) (*CreateTasksResponse, error) 
 			return nil, err
 		}
 		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListSecretReadsResponse parses an HTTP response from a ListSecretReadsWithResponse call
+func ParseListSecretReadsResponse(rsp *http.Response) (*ListSecretReadsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListSecretReadsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecretReadList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
@@ -80560,6 +83504,105 @@ func ParseCancelTaskResponse(rsp *http.Response) (*CancelTaskResponse, error) {
 	return response, nil
 }
 
+// ParseListTaskCheckpointsResponse parses an HTTP response from a ListTaskCheckpointsWithResponse call
+func ParseListTaskCheckpointsResponse(rsp *http.Response) (*ListTaskCheckpointsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListTaskCheckpointsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TaskCheckpointList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDiffTaskCheckpointResponse parses an HTTP response from a DiffTaskCheckpointWithResponse call
+func ParseDiffTaskCheckpointResponse(rsp *http.Response) (*DiffTaskCheckpointResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DiffTaskCheckpointResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TaskCheckpointDiff
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTaskDiffResponse parses an HTTP response from a GetTaskDiffWithResponse call
+func ParseGetTaskDiffResponse(rsp *http.Response) (*GetTaskDiffResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTaskDiffResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TaskWorktreeDiff
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseEndUnconfirmedStopResponse parses an HTTP response from a EndUnconfirmedStopWithResponse call
 func ParseEndUnconfirmedStopResponse(rsp *http.Response) (*EndUnconfirmedStopResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -80675,6 +83718,39 @@ func ParseReopenTaskResponse(rsp *http.Response) (*ReopenTaskResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Task
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRewindTaskResponse parses an HTTP response from a RewindTaskWithResponse call
+func ParseRewindTaskResponse(rsp *http.Response) (*RewindTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RewindTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TaskRewindResult
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -81636,6 +84712,12 @@ type ServerInterface interface {
 	// ListAudioVoices The voices of the text-to-speech providers that are on and have a key, by name and id
 	// (GET /gateway/audio/voices)
 	ListAudioVoices(w http.ResponseWriter, r *http.Request)
+	// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	// (GET /gateway/breakers)
+	ListGatewayBreakers(w http.ResponseWriter, r *http.Request)
+	// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	// (POST /gateway/breakers/reset)
+	ResetGatewayBreakers(w http.ResponseWriter, r *http.Request)
 	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	// (GET /gateway/decisions)
 	GetDecisions(w http.ResponseWriter, r *http.Request)
@@ -81687,6 +84769,12 @@ type ServerInterface interface {
 	// GetGatewayToolConfig The file that points a tool at the gateway with an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/connect/{tool})
 	GetGatewayToolConfig(w http.ResponseWriter, r *http.Request, keyId string, tool GatewayTool, params GetGatewayToolConfigParams)
+	// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	// (POST /gateway/keys/{key_id}/reset-quota)
+	ResetGatewayKeyQuota(w http.ResponseWriter, r *http.Request, keyId string)
+	// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+	// (POST /gateway/keys/{key_id}/rotate)
+	RotateGatewayKey(w http.ResponseWriter, r *http.Request, keyId string)
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(w http.ResponseWriter, r *http.Request, keyId string)
@@ -82092,12 +85180,18 @@ type ServerInterface interface {
 	// ListProviders The sources of models, with the models each offers
 	// (GET /providers)
 	ListProviders(w http.ResponseWriter, r *http.Request)
+	// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+	// (POST /providers/validate)
+	ValidateProvider(w http.ResponseWriter, r *http.Request)
 	// DeleteProvider Remove a provider and its models; only the owner
 	// (DELETE /providers/{name})
 	DeleteProvider(w http.ResponseWriter, r *http.Request, name Name)
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(w http.ResponseWriter, r *http.Request, name Name)
+	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	// (POST /providers/{name}/discover-models)
+	DiscoverProviderModels(w http.ResponseWriter, r *http.Request, name Name)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
@@ -82164,6 +85258,9 @@ type ServerInterface interface {
 	// PatchRoutine Set a Routine's access; only the owner
 	// (PATCH /routines/{routine_id})
 	PatchRoutine(w http.ResponseWriter, r *http.Request, routineId RoutineID)
+	// AttachRoutineFile The file a script run delivers with its text, given by its launcher
+	// (POST /routines/{routine_id}/attachment)
+	AttachRoutineFile(w http.ResponseWriter, r *http.Request, routineId RoutineID)
 	// RevokeRoutineGrant Take back an "always for this Routine"; only the owner
 	// (DELETE /routines/{routine_id}/grants/{integration}/{label}/{action})
 	RevokeRoutineGrant(w http.ResponseWriter, r *http.Request, routineId RoutineID, integration IntegrationID, label ConnectionLabel, action string)
@@ -82206,6 +85303,9 @@ type ServerInterface interface {
 	// CreateTasks Add Tasks to an open Run, with their dependencies
 	// (POST /runs/{run_id}/tasks)
 	CreateTasks(w http.ResponseWriter, r *http.Request, runId RunID, params CreateTasksParams)
+	// ListSecretReads Who read the vault's values, newest first; only the owner
+	// (GET /secret-reads)
+	ListSecretReads(w http.ResponseWriter, r *http.Request, params ListSecretReadsParams)
 	// ListSecrets The vault's secrets, without their values; only the owner
 	// (GET /secrets)
 	ListSecrets(w http.ResponseWriter, r *http.Request)
@@ -82293,6 +85393,15 @@ type ServerInterface interface {
 	// CancelTask Cancel a Task; a running worker is stopped first
 	// (POST /tasks/{task_id}/cancel)
 	CancelTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
+	// ListTaskCheckpoints Turn-level hidden Git checkpoints captured for a Task, oldest first
+	// (GET /tasks/{task_id}/checkpoints)
+	ListTaskCheckpoints(w http.ResponseWriter, r *http.Request, taskId TaskID)
+	// DiffTaskCheckpoint File summary and unified patch for a Task checkpoint
+	// (GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff)
+	DiffTaskCheckpoint(w http.ResponseWriter, r *http.Request, taskId TaskID, checkpointId int64, params DiffTaskCheckpointParams)
+	// GetTaskDiff Changed file summary and bounded unified patch for a Task's worktree
+	// (GET /tasks/{task_id}/diff)
+	GetTaskDiff(w http.ResponseWriter, r *http.Request, taskId TaskID, params GetTaskDiffParams)
 	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	// (POST /tasks/{task_id}/end-stop)
 	EndUnconfirmedStop(w http.ResponseWriter, r *http.Request, taskId TaskID)
@@ -82305,6 +85414,9 @@ type ServerInterface interface {
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	// (POST /tasks/{task_id}/reopen)
 	ReopenTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
+	// RewindTask Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	// (POST /tasks/{task_id}/rewind)
+	RewindTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
 	// ListTools Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	// (GET /tools)
 	ListTools(w http.ResponseWriter, r *http.Request)
@@ -86044,6 +89156,34 @@ func (siw *ServerInterfaceWrapper) ListAudioVoices(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListGatewayBreakers operation middleware
+func (siw *ServerInterfaceWrapper) ListGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGatewayBreakers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetGatewayBreakers operation middleware
+func (siw *ServerInterfaceWrapper) ResetGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetGatewayBreakers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetDecisions operation middleware
 func (siw *ServerInterfaceWrapper) GetDecisions(w http.ResponseWriter, r *http.Request) {
 
@@ -86419,6 +89559,58 @@ func (siw *ServerInterfaceWrapper) GetGatewayToolConfig(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetGatewayToolConfig(w, r, keyId, tool, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetGatewayKeyQuota operation middleware
+func (siw *ServerInterfaceWrapper) ResetGatewayKeyQuota(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetGatewayKeyQuota(w, r, keyId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RotateGatewayKey operation middleware
+func (siw *ServerInterfaceWrapper) RotateGatewayKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RotateGatewayKey(w, r, keyId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -86962,6 +90154,84 @@ func (siw *ServerInterfaceWrapper) ListGatewayRequests(w http.ResponseWriter, r 
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "failed"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "failed", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "provider" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "provider", r.URL.Query(), &params.Provider, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provider"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "model" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "model", r.URL.Query(), &params.Model, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "model"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "key_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "key_id", r.URL.Query(), &params.KeyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "key_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "account_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "account_id", r.URL.Query(), &params.AccountId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "account_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
 		}
 		return
 	}
@@ -90699,6 +93969,20 @@ func (siw *ServerInterfaceWrapper) ListProviders(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ValidateProvider operation middleware
+func (siw *ServerInterfaceWrapper) ValidateProvider(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ValidateProvider(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteProvider operation middleware
 func (siw *ServerInterfaceWrapper) DeleteProvider(w http.ResponseWriter, r *http.Request) {
 
@@ -90742,6 +94026,32 @@ func (siw *ServerInterfaceWrapper) ApplyProvider(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ApplyProvider(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DiscoverProviderModels operation middleware
+func (siw *ServerInterfaceWrapper) DiscoverProviderModels(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DiscoverProviderModels(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -91375,6 +94685,32 @@ func (siw *ServerInterfaceWrapper) PatchRoutine(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// AttachRoutineFile operation middleware
+func (siw *ServerInterfaceWrapper) AttachRoutineFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "routine_id" -------------
+	var routineId RoutineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "routine_id", r.PathValue("routine_id"), &routineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "routine_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AttachRoutineFile(w, r, routineId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RevokeRoutineGrant operation middleware
 func (siw *ServerInterfaceWrapper) RevokeRoutineGrant(w http.ResponseWriter, r *http.Request) {
 
@@ -91871,6 +95207,52 @@ func (siw *ServerInterfaceWrapper) CreateTasks(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateTasks(w, r, runId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSecretReads operation middleware
+func (siw *ServerInterfaceWrapper) ListSecretReads(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSecretReadsParams
+
+	// ------------- Optional query parameter "secret" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "secret", r.URL.Query(), &params.Secret, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "secret"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "secret", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSecretReads(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -92727,6 +96109,177 @@ func (siw *ServerInterfaceWrapper) CancelTask(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// ListTaskCheckpoints operation middleware
+func (siw *ServerInterfaceWrapper) ListTaskCheckpoints(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTaskCheckpoints(w, r, taskId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DiffTaskCheckpoint operation middleware
+func (siw *ServerInterfaceWrapper) DiffTaskCheckpoint(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "checkpoint_id" -------------
+	var checkpointId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "checkpoint_id", r.PathValue("checkpoint_id"), &checkpointId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkpoint_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DiffTaskCheckpointParams
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "max_bytes" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "max_bytes", r.URL.Query(), &params.MaxBytes, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "max_bytes"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "max_bytes", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DiffTaskCheckpoint(w, r, taskId, checkpointId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTaskDiff operation middleware
+func (siw *ServerInterfaceWrapper) GetTaskDiff(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTaskDiffParams
+
+	// ------------- Optional query parameter "scope" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "scope", r.URL.Query(), &params.Scope, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "scope"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "metadata_only" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "metadata_only", r.URL.Query(), &params.MetadataOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "metadata_only"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "metadata_only", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "max_bytes" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "max_bytes", r.URL.Query(), &params.MaxBytes, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "max_bytes"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "max_bytes", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTaskDiff(w, r, taskId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // EndUnconfirmedStop operation middleware
 func (siw *ServerInterfaceWrapper) EndUnconfirmedStop(w http.ResponseWriter, r *http.Request) {
 
@@ -92822,6 +96375,32 @@ func (siw *ServerInterfaceWrapper) ReopenTask(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReopenTask(w, r, taskId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RewindTask operation middleware
+func (siw *ServerInterfaceWrapper) RewindTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RewindTask(w, r, taskId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -93565,6 +97144,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/reopen", wrapper.ReopenTask)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/follow-ups", wrapper.FollowUpTask)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/messages", wrapper.SendTaskMessage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks/{task_id}/diff", wrapper.GetTaskDiff)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks/{task_id}/checkpoints", wrapper.ListTaskCheckpoints)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks/{task_id}/checkpoints/{checkpoint_id}/diff", wrapper.DiffTaskCheckpoint)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/rewind", wrapper.RewindTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/dispatches/{dispatch_id}/items", wrapper.ListDispatchItems)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/questions", wrapper.ListQuestions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/questions/{question_id}", wrapper.GetQuestion)
@@ -93662,6 +97245,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/secrets/{name}", wrapper.DeleteSecret)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/secrets/{name}", wrapper.PutSecret)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/secrets/{name}/value", wrapper.GetSecretValue)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/secret-reads", wrapper.ListSecretReads)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repos", wrapper.ListRepos)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/repos/{name}", wrapper.DeleteRepo)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/repos/{name}", wrapper.PutRepo)
@@ -93696,9 +97280,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateway/keys/{key_id}", wrapper.RevokeGatewayKey)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/gateway/keys/{key_id}", wrapper.UpdateGatewayKey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys/{key_id}/value", wrapper.GetGatewayKeyValue)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/keys/{key_id}/rotate", wrapper.RotateGatewayKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/keys/{key_id}/reset-quota", wrapper.ResetGatewayKeyQuota)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys/{key_id}/connect/{tool}", wrapper.GetGatewayToolConfig)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage", wrapper.GetGatewayUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/requests", wrapper.ListGatewayRequests)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/breakers", wrapper.ListGatewayBreakers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/breakers/reset", wrapper.ResetGatewayBreakers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/web-search", wrapper.GetWebSearch)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/web-search/providers/{provider}", wrapper.SetWebSearchProvider)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/web-search/providers/{provider}/keys", wrapper.AddWebSearchKey)
@@ -93792,6 +97380,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/routines/{routine_id}", wrapper.PatchRoutine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/routines/{routine_id}/undo", wrapper.UndoRoutine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/routines/{routine_id}/launch", wrapper.LaunchRoutineScript)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/routines/{routine_id}/attachment", wrapper.AttachRoutineFile)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/routines/{routine_id}/pause", wrapper.PauseRoutine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/routines/{routine_id}/resume", wrapper.ResumeRoutine)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/routines/{routine_id}/runs", wrapper.ListRoutineRuns)
@@ -93817,8 +97406,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/owner-memory", wrapper.ChangeOwnerMemory)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/owner-memory", wrapper.SetOwnerMemory)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/providers", wrapper.ListProviders)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/providers/validate", wrapper.ValidateProvider)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}", wrapper.DeleteProvider)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}", wrapper.ApplyProvider)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/providers/{name}/discover-models", wrapper.DiscoverProviderModels)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.ShowProviderModel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.HideProviderModel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/models", wrapper.ListModels)
@@ -98602,6 +102193,83 @@ func (response ListAudioVoicesdefaultJSONResponse) VisitListAudioVoicesResponse(
 	return err
 }
 
+type ListGatewayBreakersRequestObject struct {
+}
+
+type ListGatewayBreakersResponseObject interface {
+	VisitListGatewayBreakersResponse(w http.ResponseWriter) error
+}
+
+type ListGatewayBreakers200JSONResponse GatewayBreakerList
+
+func (response ListGatewayBreakers200JSONResponse) VisitListGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListGatewayBreakersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListGatewayBreakersdefaultJSONResponse) VisitListGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayBreakersRequestObject struct {
+	Body *ResetGatewayBreakersJSONRequestBody
+}
+
+type ResetGatewayBreakersResponseObject interface {
+	VisitResetGatewayBreakersResponse(w http.ResponseWriter) error
+}
+
+type ResetGatewayBreakers200JSONResponse GatewayBreakerResetResult
+
+func (response ResetGatewayBreakers200JSONResponse) VisitResetGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayBreakersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ResetGatewayBreakersdefaultJSONResponse) VisitResetGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetDecisionsRequestObject struct {
 }
 
@@ -99160,6 +102828,94 @@ type GetGatewayToolConfigdefaultJSONResponse struct {
 }
 
 func (response GetGatewayToolConfigdefaultJSONResponse) VisitGetGatewayToolConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayKeyQuotaRequestObject struct {
+	KeyId string `json:"key_id"`
+}
+
+type ResetGatewayKeyQuotaResponseObject interface {
+	VisitResetGatewayKeyQuotaResponse(w http.ResponseWriter) error
+}
+
+type ResetGatewayKeyQuota200JSONResponse GatewayKey
+
+func (response ResetGatewayKeyQuota200JSONResponse) VisitResetGatewayKeyQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayKeyQuotadefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ResetGatewayKeyQuotadefaultJSONResponse) VisitResetGatewayKeyQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateGatewayKeyRequestObject struct {
+	KeyId string `json:"key_id"`
+}
+
+type RotateGatewayKeyResponseObject interface {
+	VisitRotateGatewayKeyResponse(w http.ResponseWriter) error
+}
+
+type RotateGatewayKey200ResponseHeaders struct {
+	CacheControl *string
+}
+
+type RotateGatewayKey200JSONResponse struct {
+	Body    CreatedGatewayKey
+	Headers RotateGatewayKey200ResponseHeaders
+}
+
+func (response RotateGatewayKey200JSONResponse) VisitRotateGatewayKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.CacheControl != nil {
+		w.Header().Set("Cache-Control", fmt.Sprint(*response.Headers.CacheControl))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateGatewayKeydefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RotateGatewayKeydefaultJSONResponse) VisitRotateGatewayKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -104539,6 +108295,45 @@ func (response ListProvidersdefaultJSONResponse) VisitListProvidersResponse(w ht
 	return err
 }
 
+type ValidateProviderRequestObject struct {
+	Body *ValidateProviderJSONRequestBody
+}
+
+type ValidateProviderResponseObject interface {
+	VisitValidateProviderResponse(w http.ResponseWriter) error
+}
+
+type ValidateProvider200JSONResponse ValidateProviderResult
+
+func (response ValidateProvider200JSONResponse) VisitValidateProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ValidateProviderdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ValidateProviderdefaultJSONResponse) VisitValidateProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteProviderRequestObject struct {
 	Name Name `json:"name"`
 }
@@ -104601,6 +108396,45 @@ type ApplyProviderdefaultJSONResponse struct {
 }
 
 func (response ApplyProviderdefaultJSONResponse) VisitApplyProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscoverProviderModelsRequestObject struct {
+	Name Name `json:"name"`
+}
+
+type DiscoverProviderModelsResponseObject interface {
+	VisitDiscoverProviderModelsResponse(w http.ResponseWriter) error
+}
+
+type DiscoverProviderModels200JSONResponse DiscoverModelsResult
+
+func (response DiscoverProviderModels200JSONResponse) VisitDiscoverProviderModelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscoverProviderModelsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response DiscoverProviderModelsdefaultJSONResponse) VisitDiscoverProviderModelsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -105442,6 +109276,40 @@ func (response PatchRoutinedefaultJSONResponse) VisitPatchRoutineResponse(w http
 	return err
 }
 
+type AttachRoutineFileRequestObject struct {
+	RoutineId RoutineID `json:"routine_id"`
+	Body      *AttachRoutineFileJSONRequestBody
+}
+
+type AttachRoutineFileResponseObject interface {
+	VisitAttachRoutineFileResponse(w http.ResponseWriter) error
+}
+
+type AttachRoutineFile204Response struct {
+}
+
+func (response AttachRoutineFile204Response) VisitAttachRoutineFileResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AttachRoutineFiledefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response AttachRoutineFiledefaultJSONResponse) VisitAttachRoutineFileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RevokeRoutineGrantRequestObject struct {
 	RoutineId   RoutineID       `json:"routine_id"`
 	Integration IntegrationID   `json:"integration"`
@@ -105980,6 +109848,45 @@ type CreateTasksdefaultJSONResponse struct {
 }
 
 func (response CreateTasksdefaultJSONResponse) VisitCreateTasksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSecretReadsRequestObject struct {
+	Params ListSecretReadsParams
+}
+
+type ListSecretReadsResponseObject interface {
+	VisitListSecretReadsResponse(w http.ResponseWriter) error
+}
+
+type ListSecretReads200JSONResponse SecretReadList
+
+func (response ListSecretReads200JSONResponse) VisitListSecretReadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSecretReadsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListSecretReadsdefaultJSONResponse) VisitListSecretReadsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -107192,6 +111099,126 @@ func (response CancelTaskdefaultJSONResponse) VisitCancelTaskResponse(w http.Res
 	return err
 }
 
+type ListTaskCheckpointsRequestObject struct {
+	TaskId TaskID `json:"task_id"`
+}
+
+type ListTaskCheckpointsResponseObject interface {
+	VisitListTaskCheckpointsResponse(w http.ResponseWriter) error
+}
+
+type ListTaskCheckpoints200JSONResponse TaskCheckpointList
+
+func (response ListTaskCheckpoints200JSONResponse) VisitListTaskCheckpointsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTaskCheckpointsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListTaskCheckpointsdefaultJSONResponse) VisitListTaskCheckpointsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiffTaskCheckpointRequestObject struct {
+	TaskId       TaskID `json:"task_id"`
+	CheckpointId int64  `json:"checkpoint_id"`
+	Params       DiffTaskCheckpointParams
+}
+
+type DiffTaskCheckpointResponseObject interface {
+	VisitDiffTaskCheckpointResponse(w http.ResponseWriter) error
+}
+
+type DiffTaskCheckpoint200JSONResponse TaskCheckpointDiff
+
+func (response DiffTaskCheckpoint200JSONResponse) VisitDiffTaskCheckpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiffTaskCheckpointdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response DiffTaskCheckpointdefaultJSONResponse) VisitDiffTaskCheckpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTaskDiffRequestObject struct {
+	TaskId TaskID `json:"task_id"`
+	Params GetTaskDiffParams
+}
+
+type GetTaskDiffResponseObject interface {
+	VisitGetTaskDiffResponse(w http.ResponseWriter) error
+}
+
+type GetTaskDiff200JSONResponse TaskWorktreeDiff
+
+func (response GetTaskDiff200JSONResponse) VisitGetTaskDiffResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTaskDiffdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetTaskDiffdefaultJSONResponse) VisitGetTaskDiffResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type EndUnconfirmedStopRequestObject struct {
 	TaskId TaskID `json:"task_id"`
 }
@@ -107339,6 +111366,46 @@ type ReopenTaskdefaultJSONResponse struct {
 }
 
 func (response ReopenTaskdefaultJSONResponse) VisitReopenTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RewindTaskRequestObject struct {
+	TaskId TaskID `json:"task_id"`
+	Body   *RewindTaskJSONRequestBody
+}
+
+type RewindTaskResponseObject interface {
+	VisitRewindTaskResponse(w http.ResponseWriter) error
+}
+
+type RewindTask200JSONResponse TaskRewindResult
+
+func (response RewindTask200JSONResponse) VisitRewindTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RewindTaskdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RewindTaskdefaultJSONResponse) VisitRewindTaskResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -108507,6 +112574,12 @@ type StrictServerInterface interface {
 	// ListAudioVoices The voices of the text-to-speech providers that are on and have a key, by name and id
 	// (GET /gateway/audio/voices)
 	ListAudioVoices(ctx context.Context, request ListAudioVoicesRequestObject) (ListAudioVoicesResponseObject, error)
+	// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	// (GET /gateway/breakers)
+	ListGatewayBreakers(ctx context.Context, request ListGatewayBreakersRequestObject) (ListGatewayBreakersResponseObject, error)
+	// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	// (POST /gateway/breakers/reset)
+	ResetGatewayBreakers(ctx context.Context, request ResetGatewayBreakersRequestObject) (ResetGatewayBreakersResponseObject, error)
 	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	// (GET /gateway/decisions)
 	GetDecisions(ctx context.Context, request GetDecisionsRequestObject) (GetDecisionsResponseObject, error)
@@ -108558,6 +112631,12 @@ type StrictServerInterface interface {
 	// GetGatewayToolConfig The file that points a tool at the gateway with an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/connect/{tool})
 	GetGatewayToolConfig(ctx context.Context, request GetGatewayToolConfigRequestObject) (GetGatewayToolConfigResponseObject, error)
+	// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	// (POST /gateway/keys/{key_id}/reset-quota)
+	ResetGatewayKeyQuota(ctx context.Context, request ResetGatewayKeyQuotaRequestObject) (ResetGatewayKeyQuotaResponseObject, error)
+	// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+	// (POST /gateway/keys/{key_id}/rotate)
+	RotateGatewayKey(ctx context.Context, request RotateGatewayKeyRequestObject) (RotateGatewayKeyResponseObject, error)
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(ctx context.Context, request GetGatewayKeyValueRequestObject) (GetGatewayKeyValueResponseObject, error)
@@ -108963,12 +113042,18 @@ type StrictServerInterface interface {
 	// ListProviders The sources of models, with the models each offers
 	// (GET /providers)
 	ListProviders(ctx context.Context, request ListProvidersRequestObject) (ListProvidersResponseObject, error)
+	// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+	// (POST /providers/validate)
+	ValidateProvider(ctx context.Context, request ValidateProviderRequestObject) (ValidateProviderResponseObject, error)
 	// DeleteProvider Remove a provider and its models; only the owner
 	// (DELETE /providers/{name})
 	DeleteProvider(ctx context.Context, request DeleteProviderRequestObject) (DeleteProviderResponseObject, error)
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(ctx context.Context, request ApplyProviderRequestObject) (ApplyProviderResponseObject, error)
+	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	// (POST /providers/{name}/discover-models)
+	DiscoverProviderModels(ctx context.Context, request DiscoverProviderModelsRequestObject) (DiscoverProviderModelsResponseObject, error)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(ctx context.Context, request ShowProviderModelRequestObject) (ShowProviderModelResponseObject, error)
@@ -109035,6 +113120,9 @@ type StrictServerInterface interface {
 	// PatchRoutine Set a Routine's access; only the owner
 	// (PATCH /routines/{routine_id})
 	PatchRoutine(ctx context.Context, request PatchRoutineRequestObject) (PatchRoutineResponseObject, error)
+	// AttachRoutineFile The file a script run delivers with its text, given by its launcher
+	// (POST /routines/{routine_id}/attachment)
+	AttachRoutineFile(ctx context.Context, request AttachRoutineFileRequestObject) (AttachRoutineFileResponseObject, error)
 	// RevokeRoutineGrant Take back an "always for this Routine"; only the owner
 	// (DELETE /routines/{routine_id}/grants/{integration}/{label}/{action})
 	RevokeRoutineGrant(ctx context.Context, request RevokeRoutineGrantRequestObject) (RevokeRoutineGrantResponseObject, error)
@@ -109077,6 +113165,9 @@ type StrictServerInterface interface {
 	// CreateTasks Add Tasks to an open Run, with their dependencies
 	// (POST /runs/{run_id}/tasks)
 	CreateTasks(ctx context.Context, request CreateTasksRequestObject) (CreateTasksResponseObject, error)
+	// ListSecretReads Who read the vault's values, newest first; only the owner
+	// (GET /secret-reads)
+	ListSecretReads(ctx context.Context, request ListSecretReadsRequestObject) (ListSecretReadsResponseObject, error)
 	// ListSecrets The vault's secrets, without their values; only the owner
 	// (GET /secrets)
 	ListSecrets(ctx context.Context, request ListSecretsRequestObject) (ListSecretsResponseObject, error)
@@ -109164,6 +113255,15 @@ type StrictServerInterface interface {
 	// CancelTask Cancel a Task; a running worker is stopped first
 	// (POST /tasks/{task_id}/cancel)
 	CancelTask(ctx context.Context, request CancelTaskRequestObject) (CancelTaskResponseObject, error)
+	// ListTaskCheckpoints Turn-level hidden Git checkpoints captured for a Task, oldest first
+	// (GET /tasks/{task_id}/checkpoints)
+	ListTaskCheckpoints(ctx context.Context, request ListTaskCheckpointsRequestObject) (ListTaskCheckpointsResponseObject, error)
+	// DiffTaskCheckpoint File summary and unified patch for a Task checkpoint
+	// (GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff)
+	DiffTaskCheckpoint(ctx context.Context, request DiffTaskCheckpointRequestObject) (DiffTaskCheckpointResponseObject, error)
+	// GetTaskDiff Changed file summary and bounded unified patch for a Task's worktree
+	// (GET /tasks/{task_id}/diff)
+	GetTaskDiff(ctx context.Context, request GetTaskDiffRequestObject) (GetTaskDiffResponseObject, error)
 	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	// (POST /tasks/{task_id}/end-stop)
 	EndUnconfirmedStop(ctx context.Context, request EndUnconfirmedStopRequestObject) (EndUnconfirmedStopResponseObject, error)
@@ -109176,6 +113276,9 @@ type StrictServerInterface interface {
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	// (POST /tasks/{task_id}/reopen)
 	ReopenTask(ctx context.Context, request ReopenTaskRequestObject) (ReopenTaskResponseObject, error)
+	// RewindTask Safely rewind a repo-backed Task's worktree to a captured checkpoint
+	// (POST /tasks/{task_id}/rewind)
+	RewindTask(ctx context.Context, request RewindTaskRequestObject) (RewindTaskResponseObject, error)
 	// ListTools Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	// (GET /tools)
 	ListTools(ctx context.Context, request ListToolsRequestObject) (ListToolsResponseObject, error)
@@ -112633,6 +116736,64 @@ func (sh *strictHandler) ListAudioVoices(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+// ListGatewayBreakers operation middleware
+func (sh *strictHandler) ListGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+	var request ListGatewayBreakersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListGatewayBreakers(ctx, request.(ListGatewayBreakersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListGatewayBreakers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListGatewayBreakersResponseObject); ok {
+		if err := validResponse.VisitListGatewayBreakersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetGatewayBreakers operation middleware
+func (sh *strictHandler) ResetGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+	var request ResetGatewayBreakersRequestObject
+
+	var body ResetGatewayBreakersJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResetGatewayBreakers(ctx, request.(ResetGatewayBreakersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetGatewayBreakers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetGatewayBreakersResponseObject); ok {
+		if err := validResponse.VisitResetGatewayBreakersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetDecisions operation middleware
 func (sh *strictHandler) GetDecisions(w http.ResponseWriter, r *http.Request) {
 	var request GetDecisionsRequestObject
@@ -113124,6 +117285,58 @@ func (sh *strictHandler) GetGatewayToolConfig(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetGatewayToolConfigResponseObject); ok {
 		if err := validResponse.VisitGetGatewayToolConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetGatewayKeyQuota operation middleware
+func (sh *strictHandler) ResetGatewayKeyQuota(w http.ResponseWriter, r *http.Request, keyId string) {
+	var request ResetGatewayKeyQuotaRequestObject
+
+	request.KeyId = keyId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResetGatewayKeyQuota(ctx, request.(ResetGatewayKeyQuotaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetGatewayKeyQuota")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetGatewayKeyQuotaResponseObject); ok {
+		if err := validResponse.VisitResetGatewayKeyQuotaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RotateGatewayKey operation middleware
+func (sh *strictHandler) RotateGatewayKey(w http.ResponseWriter, r *http.Request, keyId string) {
+	var request RotateGatewayKeyRequestObject
+
+	request.KeyId = keyId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RotateGatewayKey(ctx, request.(RotateGatewayKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RotateGatewayKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RotateGatewayKeyResponseObject); ok {
+		if err := validResponse.VisitRotateGatewayKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -117052,6 +121265,37 @@ func (sh *strictHandler) ListProviders(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ValidateProvider operation middleware
+func (sh *strictHandler) ValidateProvider(w http.ResponseWriter, r *http.Request) {
+	var request ValidateProviderRequestObject
+
+	var body ValidateProviderJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ValidateProvider(ctx, request.(ValidateProviderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ValidateProvider")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ValidateProviderResponseObject); ok {
+		if err := validResponse.VisitValidateProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DeleteProvider operation middleware
 func (sh *strictHandler) DeleteProvider(w http.ResponseWriter, r *http.Request, name Name) {
 	var request DeleteProviderRequestObject
@@ -117104,6 +121348,32 @@ func (sh *strictHandler) ApplyProvider(w http.ResponseWriter, r *http.Request, n
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ApplyProviderResponseObject); ok {
 		if err := validResponse.VisitApplyProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DiscoverProviderModels operation middleware
+func (sh *strictHandler) DiscoverProviderModels(w http.ResponseWriter, r *http.Request, name Name) {
+	var request DiscoverProviderModelsRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DiscoverProviderModels(ctx, request.(DiscoverProviderModelsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DiscoverProviderModels")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DiscoverProviderModelsResponseObject); ok {
+		if err := validResponse.VisitDiscoverProviderModelsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -117715,6 +121985,39 @@ func (sh *strictHandler) PatchRoutine(w http.ResponseWriter, r *http.Request, ro
 	}
 }
 
+// AttachRoutineFile operation middleware
+func (sh *strictHandler) AttachRoutineFile(w http.ResponseWriter, r *http.Request, routineId RoutineID) {
+	var request AttachRoutineFileRequestObject
+
+	request.RoutineId = routineId
+
+	var body AttachRoutineFileJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AttachRoutineFile(ctx, request.(AttachRoutineFileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AttachRoutineFile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AttachRoutineFileResponseObject); ok {
+		if err := validResponse.VisitAttachRoutineFileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RevokeRoutineGrant operation middleware
 func (sh *strictHandler) RevokeRoutineGrant(w http.ResponseWriter, r *http.Request, routineId RoutineID, integration IntegrationID, label ConnectionLabel, action string) {
 	var request RevokeRoutineGrantRequestObject
@@ -118105,6 +122408,32 @@ func (sh *strictHandler) CreateTasks(w http.ResponseWriter, r *http.Request, run
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateTasksResponseObject); ok {
 		if err := validResponse.VisitCreateTasksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSecretReads operation middleware
+func (sh *strictHandler) ListSecretReads(w http.ResponseWriter, r *http.Request, params ListSecretReadsParams) {
+	var request ListSecretReadsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListSecretReads(ctx, request.(ListSecretReadsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSecretReads")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSecretReadsResponseObject); ok {
+		if err := validResponse.VisitListSecretReadsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -118886,6 +123215,87 @@ func (sh *strictHandler) CancelTask(w http.ResponseWriter, r *http.Request, task
 	}
 }
 
+// ListTaskCheckpoints operation middleware
+func (sh *strictHandler) ListTaskCheckpoints(w http.ResponseWriter, r *http.Request, taskId TaskID) {
+	var request ListTaskCheckpointsRequestObject
+
+	request.TaskId = taskId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTaskCheckpoints(ctx, request.(ListTaskCheckpointsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTaskCheckpoints")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListTaskCheckpointsResponseObject); ok {
+		if err := validResponse.VisitListTaskCheckpointsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DiffTaskCheckpoint operation middleware
+func (sh *strictHandler) DiffTaskCheckpoint(w http.ResponseWriter, r *http.Request, taskId TaskID, checkpointId int64, params DiffTaskCheckpointParams) {
+	var request DiffTaskCheckpointRequestObject
+
+	request.TaskId = taskId
+	request.CheckpointId = checkpointId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DiffTaskCheckpoint(ctx, request.(DiffTaskCheckpointRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DiffTaskCheckpoint")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DiffTaskCheckpointResponseObject); ok {
+		if err := validResponse.VisitDiffTaskCheckpointResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTaskDiff operation middleware
+func (sh *strictHandler) GetTaskDiff(w http.ResponseWriter, r *http.Request, taskId TaskID, params GetTaskDiffParams) {
+	var request GetTaskDiffRequestObject
+
+	request.TaskId = taskId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTaskDiff(ctx, request.(GetTaskDiffRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTaskDiff")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTaskDiffResponseObject); ok {
+		if err := validResponse.VisitGetTaskDiffResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // EndUnconfirmedStop operation middleware
 func (sh *strictHandler) EndUnconfirmedStop(w http.ResponseWriter, r *http.Request, taskId TaskID) {
 	var request EndUnconfirmedStopRequestObject
@@ -118997,6 +123407,39 @@ func (sh *strictHandler) ReopenTask(w http.ResponseWriter, r *http.Request, task
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReopenTaskResponseObject); ok {
 		if err := validResponse.VisitReopenTaskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RewindTask operation middleware
+func (sh *strictHandler) RewindTask(w http.ResponseWriter, r *http.Request, taskId TaskID) {
+	var request RewindTaskRequestObject
+
+	request.TaskId = taskId
+
+	var body RewindTaskJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RewindTask(ctx, request.(RewindTaskRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RewindTask")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RewindTaskResponseObject); ok {
+		if err := validResponse.VisitRewindTaskResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

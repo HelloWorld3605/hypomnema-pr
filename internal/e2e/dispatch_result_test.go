@@ -99,7 +99,7 @@ func (w *world) lapsed() (statedb.Dispatch, orchestration.Task) {
 	task := w.task()
 
 	worker := first.worker(w.t)
-	require.NoError(w.t, worker.Started(w.t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(w.t, worker.Started(w.t.Context(), "pid:42@1", "sess_1", nil))
 	w.startRecorded(worker.ID())
 	require.NoError(w.t, stop())
 
@@ -202,7 +202,7 @@ func TestAFinishDuringALoopStopConfirmsTheStopAndTheTaskRunsAgain(t *testing.T) 
 	w.startNode(r, w.token)
 	task := w.task()
 	worker := r.worker(t)
-	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1", nil))
 	w.startRecorded(worker.ID())
 
 	w.loops(w.dispatch(worker.ID()))

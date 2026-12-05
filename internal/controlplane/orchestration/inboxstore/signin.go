@@ -126,6 +126,10 @@ func (s *Store) SignInFailed(ctx context.Context, bot Actor, account, runID, why
 		return Todo{}, false, err
 	}
 
+	if added {
+		s.emitCreated(ctx, t)
+	}
+
 	return t, added, nil
 }
 
