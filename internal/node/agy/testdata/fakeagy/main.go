@@ -9,8 +9,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,6 +111,7 @@ func main() {
 	sessions := 0
 	bridges := map[string]string{}
 	tools := map[string]string{}
+	mcpSpecs := map[string]mcpServerSpec{}
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
 
 	for {
@@ -142,6 +145,11 @@ func main() {
 			version := fakeVersion(mode)
 
 			caps := `"loadSession":true`
+			if os.Getenv("FAKE_AGY_CAP_IMAGE") == "0" {
+				caps += `,"promptCapabilities":{"image":false,"audio":false,"embeddedContext":true}`
+			} else {
+				caps += `,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":true}`
+			}
 			if os.Getenv("FAKE_AGY_CAP_RESUME") != "" {
 				caps += `,"sessionCapabilities":{"resume":{}}`
 			}
@@ -152,8 +160,9 @@ func main() {
 			var p struct {
 				Cwd        string `json:"cwd"`
 				MCPServers []struct {
-					URL  string   `json:"url"`
-					Args []string `json:"args"`
+					URL     string   `json:"url"`
+					Command string   `json:"command"`
+					Args    []string `json:"args"`
 				} `json:"mcpServers"`
 			}
 
@@ -163,6 +172,7 @@ func main() {
 
 			if len(p.MCPServers) > 0 {
 				bridges[sid] = p.MCPServers[0].URL
+				mcpSpecs[sid] = mcpServerSpec{Command: p.MCPServers[0].Command, Args: p.MCPServers[0].Args}
 
 				// A worker's tools server is a stdio server, `<node> mcp --dir D`: D is where finish is written.
 				if args := p.MCPServers[0].Args; len(args) == 3 {
@@ -246,6 +256,14 @@ func main() {
 			_ = json.Unmarshal(m.Params, &p)
 			prompts++
 
+			if dumpPath := os.Getenv("FAKE_AGY_PROMPT_FILE"); dumpPath != "" {
+				var raw struct {
+					Prompt json.RawMessage `json:"prompt"`
+				}
+				_ = json.Unmarshal(m.Params, &raw)
+				_ = os.WriteFile(dumpPath, raw.Prompt, 0o600)
+			}
+
 			text := ""
 			if len(p.Prompt) > 0 {
 				text = p.Prompt[0].Text
@@ -259,7 +277,8 @@ func main() {
 			cancels[p.SessionID] = cancelled
 			mu.Unlock()
 
-			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], tools[p.SessionID], cancelled)
+			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], tools[p.SessionID],
+				mcpSpecs[p.SessionID], cancelled)
 		case "":
 			if len(m.ID) == 0 {
 				continue
@@ -288,7 +307,14 @@ func fakeChunks() []string {
 	return chunks
 }
 
-func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cancelled chan struct{}) {
+type mcpServerSpec struct {
+	Command string
+	Args    []string
+}
+
+func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, mcpSpec mcpServerSpec,
+	cancelled chan struct{},
+) {
 	switch mode {
 	case "permission":
 		reqRaw := os.Getenv("FAKE_AGY_PERMISSION_REQ")
@@ -330,6 +356,32 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 			logLine("permission fake-timeout")
 			end(id, "cancelled")
 		}
+	case "worker-mcp-image":
+		toolName := os.Getenv("FAKE_AGY_MCP_TOOL")
+		if toolName == "" {
+			toolName = "agent_browser_screenshot"
+		}
+
+		content, err := callStdioMCPTool(mcpSpec, toolName)
+		if err != nil {
+			chunk(sid, "agent_message_chunk", "mcp error: "+err.Error())
+			end(id, "end_turn")
+
+			return
+		}
+
+		if resultPath := os.Getenv("FAKE_AGY_MCP_RESULT"); resultPath != "" {
+			_ = os.WriteFile(resultPath, content, 0o600)
+		}
+
+		logLine("mcp-tool-result " + string(content))
+		chunk(sid, "agent_message_chunk", "Saw image from "+toolName)
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "saw tool image"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
+		end(id, "end_turn")
 	case "worker":
 		if delay, err := time.ParseDuration(os.Getenv("FAKE_AGY_PROMPT_DELAY")); err == nil && delay > 0 {
 			select {
@@ -541,4 +593,131 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 	}
 
 	_ = n
+}
+
+func callStdioMCPTool(spec mcpServerSpec, toolName string) (json.RawMessage, error) {
+	if spec.Command == "" {
+		return nil, fmt.Errorf("session/new provided no stdio mcpServer command")
+	}
+
+	cmd := exec.Command(spec.Command, spec.Args...)
+	inW, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+
+	outR, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = inW.Close()
+
+		return nil, err
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = inW.Close()
+		_ = outR.Close()
+
+		return nil, err
+	}
+
+	defer func() {
+		_ = inW.Close()
+		_ = cmd.Wait()
+	}()
+
+	reader := bufio.NewReaderSize(outR, 1<<20)
+
+	send := func(msg map[string]any) error {
+		b, err := json.Marshal(msg)
+		if err != nil {
+			return err
+		}
+
+		_, err = inW.Write(append(b, '\n'))
+
+		return err
+	}
+
+	readResp := func(wantID int) (json.RawMessage, error) {
+		for {
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				if err == io.EOF && len(line) == 0 {
+					return nil, fmt.Errorf("mcp server closed before replying to id %d", wantID)
+				}
+				if err != io.EOF {
+					return nil, err
+				}
+			}
+
+			var resp struct {
+				ID     *int            `json:"id"`
+				Result json.RawMessage `json:"result"`
+				Error  *struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(bytes.TrimSpace(line), &resp) != nil || resp.ID == nil {
+				continue
+			}
+
+			if *resp.ID != wantID {
+				continue
+			}
+
+			if resp.Error != nil {
+				return nil, fmt.Errorf("mcp error: %s", resp.Error.Message)
+			}
+
+			return resp.Result, nil
+		}
+	}
+
+	if err := send(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-06-18",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "fakeagy", "version": "1.5.24"},
+		},
+	}); err != nil {
+		return nil, err
+	}
+
+	if _, err := readResp(1); err != nil {
+		return nil, err
+	}
+
+	if err := send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}); err != nil {
+		return nil, err
+	}
+
+	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}}); err != nil {
+		return nil, err
+	}
+
+	if _, err := readResp(2); err != nil {
+		return nil, err
+	}
+
+	if err := send(map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": toolName, "arguments": map[string]any{}},
+	}); err != nil {
+		return nil, err
+	}
+
+	res, err := readResp(3)
+	if err != nil {
+		return nil, err
+	}
+
+	var toolRes struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(res, &toolRes); err != nil {
+		return nil, err
+	}
+
+	return toolRes.Content, nil
 }

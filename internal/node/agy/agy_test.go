@@ -4,9 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -591,6 +595,206 @@ func TestBuildPromptFoldsTheConversation(t *testing.T) {
 		`<message role="tool" tool_call_id="call_1" name="">`, "\nresult\n</message>", continuationInstruction} {
 		assert.Contains(t, blocks[0].Text, want)
 	}
+}
+
+// tinyPNG builds a deterministic 2x2 PNG in memory (no real images of people) and returns its standard base64.
+func tinyPNG(t *testing.T, c color.RGBA) string {
+	t.Helper()
+
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for y := range 2 {
+		for x := range 2 {
+			img.SetRGBA(x, y, c)
+		}
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// Text-only chats stay byte-identical to main before image prompt blocks (issue #2056).
+func TestBuildPromptTextOnlyGolden(t *testing.T) {
+	req := &ChatRequest{Messages: []ChatMessage{
+		{Role: "system", Content: json.RawMessage(`"be terse"`)},
+		{Role: "user", Content: json.RawMessage(`"hello"`)},
+		{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"part1"},{"type":"text","text":"part2"}]`)},
+		{
+			Role:    "assistant",
+			Content: json.RawMessage(`null`),
+			ToolCalls: json.RawMessage(`[{"id":"call_1","type":"function",` +
+				`"function":{"name":"get_weather","arguments":"{\"city\":\"Hanoi\"}"}}]`),
+		},
+		{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"sunny"`)},
+		{Role: "user", Content: json.RawMessage(`"thanks"`)},
+	}}
+
+	blocks := BuildPrompt(req)
+
+	want := gatewayPreamble + "\n\n" +
+		"\n\n[System]\nbe terse" +
+		"\n\n[User]\nhello" +
+		"\n\n[User]\npart1part2" +
+		"\n\n[Assistant]\n\n<tool_call id=\"call_1\" name=\"get_weather\">{\"city\":\"Hanoi\"}</tool_call>" +
+		"\n\n<message role=\"tool\" tool_call_id=\"call_1\" name=\"get_weather\">\nsunny\n</message>" +
+		"\n\n[User]\nthanks" +
+		"\n\n" + continuationInstruction
+
+	require.Len(t, blocks, 1)
+	assert.Equal(t, PromptBlock{Type: "text", Text: want}, blocks[0])
+
+	raw, err := json.Marshal(blocks)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"data"`)
+	assert.NotContains(t, string(raw), `"mimeType"`)
+}
+
+// Scenario (issue #2056): gateway turns carry user image_url data URLs and tool-result images as ACP image prompt
+// blocks in transcript order when agy declares promptCapabilities.image; when the capability is off or an image
+// exceeds maxInlineImage (5 MiB), a short text marker replaces it instead of dropping silently.
+func TestServeImagesInPromptsAndToolResults(t *testing.T) {
+	userPNG := tinyPNG(t, color.RGBA{R: 255, A: 255})
+	toolPNG := tinyPNG(t, color.RGBA{B: 255, A: 255})
+
+	chatWithTwoImages := func(toolImageBlock map[string]any) json.RawMessage {
+		return chatBody(t,
+			map[string]any{
+				"role": "user",
+				"content": []map[string]any{
+					{"type": "text", "text": "check the header"},
+					{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + userPNG}},
+				},
+			},
+			map[string]any{
+				"role":    "assistant",
+				"content": nil,
+				"tool_calls": []map[string]any{{
+					"id": "call_1", "type": "function",
+					"function": map[string]any{"name": "agent_browser_screenshot", "arguments": `{}`},
+				}},
+			},
+			map[string]any{
+				"role":         "tool",
+				"tool_call_id": "call_1",
+				"content": []map[string]any{
+					{"type": "text", "text": "captured viewport"},
+					toolImageBlock,
+				},
+			},
+			map[string]any{"role": "user", "content": "compare them"},
+		)
+	}
+
+	type wireBlock struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		Data     string `json:"data"`
+		MimeType string `json:"mimeType"`
+	}
+
+	runAndDump := func(t *testing.T, body json.RawMessage, capImage string) []wireBlock {
+		t.Helper()
+
+		s, _ := newTestService(t, "hello")
+		dump := filepath.Join(t.TempDir(), "prompt.json")
+		t.Setenv("FAKE_AGY_PROMPT_FILE", dump)
+		t.Setenv("FAKE_AGY_CAP_IMAGE", capImage)
+
+		events := serve(t, s, t.Context(), turnRequest(body))
+		require.Equal(t, nodeproto.AgyDone, events[len(events)-1].Kind)
+
+		raw, err := os.ReadFile(dump) //nolint:gosec // test output file
+		require.NoError(t, err)
+
+		var got []wireBlock
+		require.NoError(t, json.Unmarshal(raw, &got))
+
+		return got
+	}
+
+	t.Run("capability on delivers user and tool-result images in order", func(t *testing.T) {
+		body := chatWithTwoImages(map[string]any{"type": "image", "data": toolPNG, "mimeType": "image/png"})
+		got := runAndDump(t, body, "")
+
+		var imgIdx []int
+		for i, b := range got {
+			if b.Type == "image" {
+				imgIdx = append(imgIdx, i)
+			}
+		}
+
+		require.Len(t, imgIdx, 2, "expected two image blocks, got %+v", got)
+		assert.Equal(t, "image/png", got[imgIdx[0]].MimeType)
+		assert.Equal(t, userPNG, got[imgIdx[0]].Data)
+		assert.Equal(t, "image/png", got[imgIdx[1]].MimeType)
+		assert.Equal(t, toolPNG, got[imgIdx[1]].Data)
+
+		// Text around the two images keeps transcript order and omp's reference wording for tool-result images.
+		require.Greater(t, imgIdx[0], 0)
+		require.Greater(t, imgIdx[1], imgIdx[0]+1)
+		require.Less(t, imgIdx[1], len(got)-1)
+
+		before := got[imgIdx[0]-1].Text
+		between := got[imgIdx[0]+1].Text
+		after := got[imgIdx[1]+1].Text
+
+		assert.Contains(t, before, "[User]\ncheck the header")
+		assert.Contains(t, between, `<tool_call id="call_1" name="agent_browser_screenshot">{}</tool_call>`)
+		assert.Contains(t, between, `<message role="tool" tool_call_id="call_1" name="agent_browser_screenshot">`)
+		assert.Contains(t, between, "captured viewport")
+		assert.Contains(t, between,
+			`[Images delivered in the matching <tool_result id="call_1" name="agent_browser_screenshot"> prompt block]`)
+		assert.Contains(t, between, `<tool_result id="call_1" name="agent_browser_screenshot">`)
+		assert.Contains(t, after, "</tool_result>")
+		assert.Contains(t, after, "[User]\ncompare them")
+		assert.Contains(t, after, continuationInstruction)
+	})
+
+	t.Run("capability on also accepts OpenAI image_url in tool results", func(t *testing.T) {
+		body := chatWithTwoImages(map[string]any{
+			"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + toolPNG},
+		})
+		got := runAndDump(t, body, "")
+
+		var imgs []wireBlock
+		for _, b := range got {
+			if b.Type == "image" {
+				imgs = append(imgs, b)
+			}
+		}
+
+		require.Len(t, imgs, 2)
+		assert.Equal(t, userPNG, imgs[0].Data)
+		assert.Equal(t, toolPNG, imgs[1].Data)
+	})
+
+	t.Run("capability off emits two markers and no image blocks", func(t *testing.T) {
+		body := chatWithTwoImages(map[string]any{"type": "image", "data": toolPNG, "mimeType": "image/png"})
+		got := runAndDump(t, body, "0")
+
+		require.Len(t, got, 1, "expected one folded text block when capability is off, got %+v", got)
+		assert.Equal(t, "text", got[0].Type)
+		assert.Equal(t, 2, strings.Count(got[0].Text, "[image omitted: model does not support vision]"))
+		assert.NotContains(t, got[0].Text, "<tool_result id=")
+	})
+
+	t.Run("oversize image becomes a marker instead of an image block", func(t *testing.T) {
+		oversize := base64.StdEncoding.EncodeToString(make([]byte, (5<<20)+1))
+		body := chatBody(t, map[string]any{
+			"role": "user",
+			"content": []map[string]any{
+				{"type": "text", "text": "huge shot"},
+				{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + oversize}},
+			},
+		})
+
+		got := runAndDump(t, body, "")
+
+		require.Len(t, got, 1, "oversize image must not be emitted as an ACP image block")
+		assert.Equal(t, "text", got[0].Type)
+		assert.Contains(t, got[0].Text, "[image omitted: larger than 5 MiB]")
+	})
 }
 
 func TestMCPBridgeCapturesEveryCall(t *testing.T) {

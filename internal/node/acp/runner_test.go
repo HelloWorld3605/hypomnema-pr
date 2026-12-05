@@ -20,6 +20,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+	"github.com/kl3inIT/hypomnema/internal/node/workertools"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -28,6 +29,14 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) == 4 && os.Args[1] == "shim" && os.Args[2] == "--dir" {
 		if err := shim.Main(context.Background(), os.Args[3]); err != nil {
+			os.Exit(2)
+		}
+
+		os.Exit(0)
+	}
+
+	if len(os.Args) == 4 && os.Args[1] == "mcp" && os.Args[2] == "--dir" {
+		if err := workertools.Serve(context.Background(), os.Stdin, os.Stdout, os.Args[3]); err != nil {
 			os.Exit(2)
 		}
 
