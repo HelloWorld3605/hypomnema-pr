@@ -74,3 +74,39 @@ export function entryUnavailable(
       return { label: "No key", tone: "warning" }
   }
 }
+
+export type ChainGroup = {
+  // kinds lists the Task kinds that share this chain, in the server's order.
+  kinds: TaskKind[]
+  // efforts holds each of those kinds' effort, in the same order.
+  efforts: string[]
+  entries: RoleRoutingEntry[]
+}
+
+const entryKey = (e: RoleRoutingEntry) => `${e.runtime}/${e.provider}/${e.model}`
+
+// groupChains merges the Task kinds whose chains list the same entries in the same order, so a role that runs every
+// kind on one chain shows it once (issue #2130; owner, 2026-12-05). Kinds that differ keep their own group.
+export function groupChains(chains: RoleRoutingChain[]): ChainGroup[] {
+  const groups: ChainGroup[] = []
+  const byKey = new Map<string, ChainGroup>()
+  for (const chain of chains) {
+    const key = chain.entries.map(entryKey).join("|")
+    const group = byKey.get(key)
+    if (group) {
+      group.kinds.push(chain.kind)
+      group.efforts.push(chain.effort)
+    } else {
+      const next = { kinds: [chain.kind], efforts: [chain.effort], entries: chain.entries }
+      byKey.set(key, next)
+      groups.push(next)
+    }
+  }
+  return groups
+}
+
+// chainGroupLabel names the kinds a group serves: "All Task kinds" when one group holds every chain of the role.
+export function chainGroupLabel(group: ChainGroup, total: number) {
+  if (group.kinds.length > 1 && group.kinds.length === total) return "All Task kinds"
+  return group.kinds.map(taskKindLabel).join(" · ")
+}
