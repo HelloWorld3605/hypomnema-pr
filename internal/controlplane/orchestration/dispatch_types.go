@@ -229,6 +229,11 @@ type NodeCall struct {
 	// Checkpoint is optional hidden Git snapshot metadata captured by the node at turn start/end (issue #1980).
 	// Like ConfirmsExits, it is excluded from receipt payload hashing so retries stay backwards-compatible.
 	Checkpoint *ReportedCheckpoint
+	// BackgroundWork is set on a ReportHeartbeat when the worker is actively waiting on an in-turn non-daemon
+	// backgrounded command (issue #2057), so Heartbeat refreshes progress_at instead of letting StallAfter
+	// escalate a healthy silent turn. Like ConfirmsExits and Checkpoint, it is excluded from receipt payload
+	// hashing so retries stay backwards-compatible.
+	BackgroundWork bool
 }
 
 // Outcome is a worker's final report: success when Class is FailureNone.
@@ -332,9 +337,14 @@ const (
 const (
 	ReasonNoNode    = "no_node"
 	ReasonNoAccount = "no_account"
-	// ReasonAccountsCooling: every account of the runtime cools down. It is a
-	// profile's reason only; a Task that waits for one is not escalated by it.
+	// ReasonAccountsCooling: every account of the runtime cools down or is occupied
+	// by another native worker. A Task that waits for one is not escalated by it.
 	ReasonAccountsCooling = "accounts_cooling"
+	// ReasonUsageLimit: every active worker account of the runtime rests in
+	// account_cooldowns (none is free or merely occupied by an active worker) and at
+	// least one rests on CoolingUsageLimit (issue #2027). Distinguishes exhausted
+	// quota from accounts busy running native workers.
+	ReasonUsageLimit = "usage_limit"
 	// ReasonNeedsGateway: a Claude Code worker runs only through the model
 	// gateway, and the Task's profile, or its own runtime, names no provider
 	// of kind model_gateway (issue #381).

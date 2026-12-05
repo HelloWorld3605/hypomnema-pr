@@ -222,6 +222,9 @@ type resolved struct {
 	fallbackUntil int64
 	// handoff says the backup takes over work another worker began.
 	handoff bool
+	// role and kind are the Task's, for the chain entries that failed lately (issue #1997); handoffFrom and
+	// handoffReason say from which entry the Task moved and why, when it moved because its Dispatch failed.
+	role, kind, handoffFrom, handoffReason string
 	// req is what a worker of the profile version asks of a node (issue #731).
 	req request
 	// chain is the chain the Dispatch records it ran with, and chainIndex its entry there.

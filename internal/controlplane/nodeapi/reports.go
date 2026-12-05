@@ -89,6 +89,13 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 
 		return nil, svc.DeclineLowDisk(ctx, call, disk)
 	case nodeproto.ReportHeartbeat:
+		p, err := decode[nodeproto.DispatchHeartbeat](r.Payload)
+		if err != nil {
+			return nil, err
+		}
+
+		call.BackgroundWork = p.BackgroundWork
+
 		beat, err := svc.Heartbeat(ctx, call)
 		for i, a := range beat.Answers {
 			beat.Answers[i] = s.questionFor(call.NodeID, a)

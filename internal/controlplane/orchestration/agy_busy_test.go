@@ -259,3 +259,126 @@ func TestReview2068MixedCooldownText(t *testing.T) {
 
 	assert.Equal(t, "gemini-4-neon-high: 3 of 3 busy on 1 account, 1 cooling", w.readyTask(tasks).WaitingReason)
 }
+
+// Issue #2071: when every Antigravity account of a Task's entry is cooling (rate-limited or on a usage limit, not just
+// busy), roleCoolingUntil sees them and the Task goes straight down its chain to the next free entry (Sonnet), as a
+// rate-limited gateway entry does.
+func TestAllCoolingAgyAccountsFallDownChain(t *testing.T) {
+	t.Parallel()
+
+	w, accounts, _ := newAgyChainWorld(t, 2, "node_agy")
+
+	coolAccount := func(ref string, wantAccount string, resets time.Time) {
+		t.Helper()
+		task := w.tasks(NewTask{Ref: ref, Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: ref})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		d := w.dispatchOf(created[0])
+		require.Equal(t, task.ID, d.TaskID)
+		require.Equal(t, wantAccount, w.conversation(d.ConversationID).AccountRef)
+		require.NoError(t, w.finish(w.begin(created[0]), Outcome{
+			Class: FailureRateLimited, ResetsAt: &resets,
+			Result: Result{Summary: "agy: the account is out of use", CoolingCode: CoolingUsageLimit},
+		}))
+	}
+
+	resets1 := t0.Add(2 * time.Hour)
+	resets2 := t0.Add(3 * time.Hour)
+	coolAccount("cool-a", accounts[0].ID, resets1)
+	coolAccount("cool-b", accounts[1].ID, resets2)
+
+	target := w.tasks(NewTask{Ref: "target", Kind: "narrow", Spec: "work"})[0]
+	sched := w.schedule()
+	require.Len(t, sched.Created, 1, "wait: %s", w.task(target.ID).WaitingReason)
+	d := w.dispatchOf(sched.Created[0])
+	assert.Equal(t, target.ID, d.TaskID)
+	assert.Equal(t, "claude-subscription/claude-sonnet-5-5", d.Model)
+	require.NotNil(t, d.ChainEntry)
+	assert.Equal(t, 2, *d.ChainEntry)
+	assert.Empty(t, w.task(target.ID).WaitingReason)
+
+	require.Len(t, sched.Escalations, 1)
+	assert.Equal(t, EscalationFallback, sched.Escalations[0].Kind)
+	assert.Equal(t, resets1.UnixMilli(), sched.Escalations[0].Until)
+}
+
+// Issue #2074: six workers hold every Antigravity slot, and the agy host still has CPU but reports under 1 GiB free
+// RAM (nodes_low_memory). Because the entry is full, the seventh narrow Task reports the full entry and goes down its
+// chain to Sonnet at EntryFullWait instead of staying stuck on nodes_low_memory.
+func TestFullAgyEntryLowMemoryHostFallsBack(t *testing.T) {
+	t.Parallel()
+
+	w, _, _ := newAgyChainWorld(t, 2)
+	node := w.sizedAgy("agy_low_mem", 12, 32*gib)
+
+	made := make([]NewTask, 2*agyWorkersPerAccount)
+	for i := range made {
+		made[i] = NewTask{Ref: string(rune('a' + i)), Kind: "narrow", Spec: "work"}
+	}
+	w.tasks(made...)
+	require.Len(t, w.schedule().Created, 2*agyWorkersPerAccount)
+
+	// Host still has CPU, but reports under NodeMemoryFloor available RAM.
+	lowMem := SystemStats{MemoryUsedBytes: 32*gib - NodeMemoryFloor + 1}
+	require.NoError(t, w.s.NodeStats(t.Context(), node.ID, lowMem))
+	seventh := w.tasks(NewTask{Ref: "g", Kind: "narrow", Spec: "work"})[0]
+
+	require.Empty(t, w.schedule().Created)
+	const busy = "ag/gemini-4-neon-high: 3 of 3 busy on each account"
+	assert.Equal(t, busy, w.task(seventh.ID).WaitingReason)
+
+	w.advance(EntryFullWait - time.Second)
+	w.aliveAll(node)
+	require.NoError(t, w.s.NodeStats(t.Context(), node.ID, lowMem))
+	require.Empty(t, w.schedule().Created, "one second short of EntryFullWait it still waits")
+	assert.Equal(t, busy, w.task(seventh.ID).WaitingReason)
+
+	w.advance(time.Second)
+	w.aliveAll(node)
+	require.NoError(t, w.s.NodeStats(t.Context(), node.ID, lowMem))
+	next := w.schedule().Created
+	require.Len(t, next, 1, "wait: %s", w.task(seventh.ID).WaitingReason)
+	d := w.dispatchOf(next[0])
+	assert.Equal(t, seventh.ID, d.TaskID)
+	assert.Equal(t, "claude-subscription/claude-sonnet-5-5", d.Model)
+	require.NotNil(t, d.ChainEntry)
+	assert.Equal(t, 2, *d.ChainEntry)
+	assert.Zero(t, w.cooldownRows())
+}
+
+// Issue #2074: a Task whose entry is not full (a third Antigravity account still has room) keeps its ordinary
+// nodes_low_memory wait and escalates after UnplaceableAfter instead of falling down the chain.
+func TestNotFullAgyEntryLowMemoryHostWaits(t *testing.T) {
+	t.Parallel()
+
+	w, _, _ := newAgyChainWorld(t, 3)
+	node := w.sizedAgy("agy_low_mem", 12, 32*gib)
+
+	made := make([]NewTask, 2*agyWorkersPerAccount)
+	for i := range made {
+		made[i] = NewTask{Ref: string(rune('a' + i)), Kind: "narrow", Spec: "work"}
+	}
+	w.tasks(made...)
+	require.Len(t, w.schedule().Created, 2*agyWorkersPerAccount)
+
+	lowMem := SystemStats{MemoryUsedBytes: 32*gib - NodeMemoryFloor + 1}
+	require.NoError(t, w.s.NodeStats(t.Context(), node.ID, lowMem))
+	seventh := w.tasks(NewTask{Ref: "g", Kind: "narrow", Spec: "work"})[0]
+
+	require.Empty(t, w.schedule().Created)
+	assert.Equal(t, ReasonNodesLowMemory, w.task(seventh.ID).WaitingReason)
+
+	w.advance(EntryFullWait)
+	w.aliveAll(node)
+	require.NoError(t, w.s.NodeStats(t.Context(), node.ID, lowMem))
+	require.Empty(t, w.schedule().Created, "entry is not full: it waits on nodes_low_memory, not another model")
+	assert.Equal(t, ReasonNodesLowMemory, w.task(seventh.ID).WaitingReason)
+
+	w.advance(UnplaceableAfter - EntryFullWait)
+	w.aliveAll(node)
+	require.NoError(t, w.s.NodeStats(t.Context(), node.ID, lowMem))
+	out := w.schedule()
+	require.Empty(t, out.Created)
+	require.Len(t, out.Escalations, 1)
+	assert.Equal(t, ReasonNodesLowMemory, out.Escalations[0].Reason)
+}

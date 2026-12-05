@@ -166,15 +166,19 @@ func prepareOpencode(l launch) ([]string, []string, error) {
 
 	env := []string{"OPENCODE_CONFIG=" + configFile}
 
-	for name, sub := range map[string]string{
-		"XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache",
+	// Keep config, data and state isolated per Conversation; XDG_CACHE_HOME stays on the node's shared cache root
+	// from runner.SharedCacheEnv so build/package caches are shared across runtimes.
+	for _, entry := range [][2]string{
+		{"XDG_CONFIG_HOME", "config"},
+		{"XDG_DATA_HOME", "data"},
+		{"XDG_STATE_HOME", "state"},
 	} {
-		dir := filepath.Join(l.Dir, sub)
+		dir := filepath.Join(l.Dir, entry[1])
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, nil, fmt.Errorf("making opencode's %s directory: %w", sub, err)
+			return nil, nil, fmt.Errorf("making opencode's %s directory: %w", entry[1], err)
 		}
 
-		env = append(env, name+"="+dir)
+		env = append(env, entry[0]+"="+dir)
 	}
 
 	// The last three are Orca's: no fetch of the models list, no project

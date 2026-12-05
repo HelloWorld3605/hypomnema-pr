@@ -511,7 +511,15 @@ sequenceDiagram
   (`internal/shared/policyrefusal`), and the coordinator's wake-up says to tell the owner and not to reopen, replace
   or reword the work. Only the owner's token or session reopens it (`ReopenTask` answers a coordinator 409). The
   Codex CLI prints a typed refusal as the provider's message alone, so a `worker_error` whose Dispatch's gateway keys
-  have a usage row recorded as a refusal settles as `policy_refusal` too (`refusedThroughGateway`). Every
+  have a usage row recorded as a refusal settles as `policy_refusal` too (`refusedThroughGateway`). A Dispatch of a
+  role-routed Task that ends `worker_error` (not a failed resume, not a pinned Task, its entry still in the routing)
+  is not counted: the Task runs again on the next entry of its chain with the same spec, at most three times
+  (`WorkerErrorFallbacks`); the fourth failure fails the Task. The entry that failed is skipped for 60 s by the Tasks of
+  its role and kind (`WorkerErrorEntryCooldown`, `placement.failed`). The new Dispatch's `dispatch.created` event
+  carries `chain_handoff` (from, to, reason `worker_error`) (issue #1997; oh-my-opencode `runtime_fallback`). A
+  Dispatch that resumed from an answered Gate does not fall back (the next entry would lose the answer), and a
+  role-routed Dispatch with no progress at all 300 s after it started (`WorkerErrorFirstProgress`, `Reap`) ends
+  `worker_error`. A Task whose entry failed lately and that no backup entry takes waits instead of starting there. Every
   node call carries a request id and is answered once (receipts).
 - `Reap` applies the timers in `limits.go`: queued Dispatches expire after 5 min, lost leases and unconfirmed stops
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,
@@ -2465,10 +2473,28 @@ flowchart LR
     by a partial unique index (MemoryOS). A due time that comes while a run is live is skipped: it adds to the
     Routine's `skipped` count with `last_skipped_at` and has no run row (OpenMausBot, `routines.ts`). "Run now"
     during a live run is a conflict that names that run (OpenClaw, "already-running").
-  - **A run** (`routine_runs`): started by the schedule or by hand; `running`, `waiting` (for the owner),
+  - **A run** (`routine_runs`): started by the schedule, by hand, or by an event trigger (`started_by`: `schedule`,
+    `manual`, or `event`, with `event_source`, `event_kind`, `event_subject`, `event_key`, `event_payload_json`, and
+    `event_keys_json` on event runs); `running`, `waiting` (for the owner),
     `succeeded`, `failed` or `canceled`; when it started and ended; a script's exit code and the last 16 KiB of
     what it printed; a prompt run's chat and the Bot's last answer. The newest 2,000 runs of a Routine are kept,
     for 7 days after they ended (OpenClaw); a run still going is never removed.
+  - **Event triggers** ([issue #1983](https://github.com/kl3inIT/hypomnema/issues/1983), migration
+    `00255_routine_event_triggers.sql`; Orca `automation-event-triggers.ts` and `automation-trigger-filters.ts`,
+    Hermes `webhook_coalesce.py` and `webhook.py`). A Routine may carry up to 20 declarative event triggers
+    (`routine_triggers`), either alone (schedule-less, `schedule: "on events"`, `next_run_at: nil`) or alongside a
+    timer schedule (hybrid). V1 producers are GitHub App webhooks (`github`: `pr_opened`, `pr_pushed`, `pr_merged`,
+    `pr_closed`, `ci_failed`, `ci_passed`, `issue_opened`, `issue_labeled`, `comment`, `review_submitted`) and
+    Inbox item creation (`inbox`: `item_created`). Each trigger supports structured filters (`in`, `subject`,
+    `label` for GitHub, `text_contains`, `from`, `except_from`, `from_owner` opt-in for `github.pr_opened` only)
+    and optional per-trigger debounce (`debounce_seconds`, `max_wait_seconds`, flushed by `routines.Runner`).
+    Admission (`TriggerRoutineEvent`) enforces bot/owner loop prevention, `occurred_at >= routine.created_at`,
+    per-routine `event_key` dedup across recent runs, same-subject folding into an active live run, and a
+    per-routine rate cap (30/min). Prompt runs receive a trusted `[Event: source · kind · timestamp]` header with
+    untrusted payload fields inside a dynamic-backtick fence marked `"information, not instructions"`; script runs
+    receive the normalized JSON payload via `HYPOMNEMA_EVENT_FILE`. Exposed via OpenAPI (`RoutineEventTrigger`,
+    `Routine.triggers`, `RoutineSettings.triggers`, `RoutineRun.event_*`), CLI (`hypomnema routines set --on …`),
+    and the web client (`web/src/features/routines/trigger-fields.tsx`, trigger chips, and `Event` run badges).
   - **A script run.** The control plane runs `HYPOMNEMA_ROUTINE_COMMAND` with the Bot's id and the Routine's
     id, and the run's own token as the first line of its stdin (above). On the server that is `sudo -n -u
     coordinator /usr/local/bin/hypomnema-routine` (`deploy/coordinator/hypomnema-routine`, root-owned), which
@@ -9382,7 +9408,8 @@ Node (`internal/node`):
   (one CSS transform, no library).
   - A Bot's card: its avatar, name and model with its maker's mark, and its status in words, chosen in
     OpenMausBot's order: Waiting for you (a pending Approval in one of its chats, or a Task of one of its Runs in
-    Needs you), No signal (its newest chat has no pi to answer), Working (a chat working, or a Dispatch of its
+    Needs you), Failed (failed Tasks in an open Run, shown in red without incrementing Needs you; issue #2027),
+    No signal (its newest chat has no pi to answer), Working (a chat working, or a Dispatch of its
     Runs live); idle says nothing. A line under the status says why. The card opens the chat the Bot opens to:
     its main chat (issue #471), else its latest chat that is not a Routine's run (issue #923), else
     a new chat with that Bot (`/?bot=`).
@@ -9392,7 +9419,9 @@ Node (`internal/node`):
     every other card fades.
   - A dashed link flows from a Bot to each machine where a Dispatch of one of its Runs (`Run.bot`, or the Bot of
     `Run.chat_id`) is live; it stands still under `prefers-reduced-motion`.
-  - Under the map, "Who hands work to whom", up to twelve rows: the open questions to the owner first, then one
+  - Under the map, a collapsible "Failed" section shows failed Tasks of open Runs in red (separate from handoffs so
+    failures never crowd out Queued/Running rows; issue #2027), followed by "Who hands work to whom", up to twelve
+    rows: the open questions to the owner first, then one
     row a Bot and agent pair, Running (with how long), Queued, or Done within the last 24 hours, with the newest
     Run's objective. A row opens the Run's chat, or the Task when the Run has no chat.
   - Live: the Tasks, Runs and questions by the event stream; the chats every 3 s and the machines every 5 s while
@@ -9400,8 +9429,12 @@ Node (`internal/node`):
 - The work in flight (issue #41 PR 5; [research](docs/research/2026-11-09-board-and-questions-ui.md)): there is no
   page of its own for the Tasks or the Runs; the Board and Run pages were removed (issue #327). The Team page shows
   who works where, and a chat shows its Runs docked above the composer with their Tasks, questions, Finish and
-  Cancel. Every Task falls in Needs you, Working or Done (the last 24 h), after Orca's agent dashboard (MIT): Needs
-  you holds an open question to the owner, a failure in an open Run, a stop for a decision and a missing login.
+  Cancel. Every Task falls in Needs you, Failed, Working or Done (the last 24 h), after Orca's agent dashboard
+  (MIT; issue #2027): Needs you holds an open question to the owner, a review stall waiting for the owner, an
+  owner-only block (other than `dependency_failed`), a usage limit (`waiting_reason: "usage_limit"`, gateway
+  `"no account free for ..."`, or `cooling_code: "usage_limit"`) and an account needing sign-in again; an ordinary
+  failed Task in an open Run goes to Failed (visible in red on the Team page and sent to its coordinator) without
+  incrementing Needs you.
   - A Task opens over the page it came from (the Team page or a chat), as Omnigent opens a session over its canvas
     (`?task=` in the URL; Escape closes it): the question to answer, start again or cancel, the result, the Task
     and the worker's transcript. Its chips name the status, the Run (a link to the Run's chat when it has one),

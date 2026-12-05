@@ -268,7 +268,7 @@ func TestRoutinesFromTheCLI(t *testing.T) {
 	var run openapi.RoutineRun
 	w.jsonCmd(t, &run, "", "routines", "run", sync.Id)
 	assert.Equal(t, openapi.RoutineRunStateRunning, run.State)
-	assert.Equal(t, openapi.Manual, run.StartedBy)
+	assert.Equal(t, openapi.RoutineRunStartedByManual, run.StartedBy)
 
 	_, err = w.cmd(t, "routines", "run", sync.Id)
 	require.ErrorContains(t, err, run.Id+" of the routine is still running")
@@ -550,4 +550,90 @@ func TestAScriptsRequestsBelongToItsRun(t *testing.T) { //nolint:paralleltest //
 
 	assert.Contains(t, w.logs.String(), `verdict="approved for the routine"`)
 	assert.NotContains(t, w.logs.String(), "hyp_run_v1_", "a run's key is in no log line")
+}
+
+func TestRoutinesEventTriggersCLI(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+
+	// Create an event-only Routine without --every or --cron.
+	var made openapi.Routine
+	w.jsonCmd(t, &made, "Review the opened PR.\n",
+		"routines", "set", "pr-watch",
+		"--on", "github.pr_opened",
+		"--in", "kl3inIT/hypomnema",
+		"--label", "urgent",
+		"--from-owner",
+		"--prompt-file", "-",
+	)
+	assert.Equal(t, "on events", made.Schedule)
+	assert.Nil(t, made.EveryMinutes)
+	assert.Nil(t, made.Cron)
+	require.NotNil(t, made.Triggers)
+	require.Len(t, *made.Triggers, 1)
+	assert.Equal(t, openapi.RoutineEventTriggerSourceGithub, (*made.Triggers)[0].Source)
+	assert.Equal(t, routinestore.GitHubEventPROpened, (*made.Triggers)[0].Kind)
+	assert.Equal(t, []string{"kl3inIT/hypomnema"}, *(*made.Triggers)[0].In)
+	assert.Equal(t, "urgent", *(*made.Triggers)[0].Label)
+	assert.True(t, *(*made.Triggers)[0].FromOwner)
+
+	// Trigger an event run and verify routines list + routines show print triggers and event metadata.
+	started, err := w.svc.TriggerRoutineEvent(t.Context(), routinestore.IncomingEvent{
+		Source:     routinestore.EventSourceGitHub,
+		Kind:       routinestore.GitHubEventPROpened,
+		Key:        "gh:pr:77:opened",
+		Subject:    "kl3inIT/hypomnema#77",
+		OccurredAt: made.CreatedAt.Add(time.Second),
+		Actor:      "octocat",
+		ActorID:    "101",
+		FromOwner:  true,
+		Place:      "kl3inIT/hypomnema",
+		Labels:     []string{"urgent"},
+		Text:       "Fix event triggers",
+	})
+	require.NoError(t, err)
+	require.Len(t, started, 1)
+
+	listOut, err := w.cmd(t, "routines", "list")
+	require.NoError(t, err)
+	assert.Contains(t, listOut, "on events")
+	assert.Contains(t, listOut, "triggers github.pr_opened")
+
+	showOut, err := w.cmd(t, "routines", "show", made.Id)
+	require.NoError(t, err)
+	assert.Contains(t, showOut, "triggers:\n- github.pr_opened (in=kl3inIT/hypomnema, label=urgent, from_owner)")
+	assert.Contains(t, showOut, "event github.pr_opened kl3inIT/hypomnema#77")
+
+	// Setting --debounce updates debounce_seconds and shows debounce=30s/300s.
+	var debounced openapi.Routine
+	w.jsonCmd(t, &debounced, "", "routines", "set", "pr-watch", "--on", "github.pr_opened", "--debounce", "30")
+	require.NotNil(t, debounced.Triggers)
+	require.Len(t, *debounced.Triggers, 1)
+	assert.Equal(t, 30, *(*debounced.Triggers)[0].DebounceSeconds)
+
+	showDebounced, err := w.cmd(t, "routines", "show", made.Id)
+	require.NoError(t, err)
+	assert.Contains(t, showDebounced, "debounce=30s/300s")
+
+	// Updating summary preserves existing triggers.
+	var edited openapi.Routine
+	w.jsonCmd(t, &edited, "", "routines", "set", "pr-watch", "--summary", "Watch urgent PRs")
+	require.NotNil(t, edited.Triggers)
+	assert.Len(t, *edited.Triggers, 1)
+
+	// Filter flags without --on fail with usage error.
+	_, err = w.cmdIn(t, "Check.\n", "routines", "set", "bad-filter", "--in", "kl3inIT/hypomnema", "--prompt-file", "-")
+	require.ErrorContains(t, err, "require --on")
+
+	// Clearing triggers on an event-only Routine fails unless a schedule is added.
+	_, err = w.cmd(t, "routines", "set", "pr-watch", "--on", "none")
+	require.Error(t, err)
+
+	// Switching to a schedule and clearing triggers succeeds.
+	var scheduled openapi.Routine
+	w.jsonCmd(t, &scheduled, "", "routines", "set", "pr-watch", "--every", "60", "--on", "none")
+	assert.Equal(t, "every hour", scheduled.Schedule)
+	assert.Nil(t, scheduled.Triggers)
 }

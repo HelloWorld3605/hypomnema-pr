@@ -198,7 +198,7 @@ export type Task = {
   not_before?: string;
   cancel_requested_at?: string;
   /**
-   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it is tried again (issue #1424).
+   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
    */
   waiting_reason?: string;
   /**
@@ -534,6 +534,7 @@ export type TranscriptItemList = {
 export type DispatchResult = {
   summary: string;
   evidence: Array<Evidence>;
+  cooling_code?: CoolingCode;
 };
 
 export type Evidence = {
@@ -5248,7 +5249,11 @@ export type Routine = {
   cron?: string;
   timezone?: string;
   /**
-   * The schedule in words: every hour.
+   * Declarative event triggers that start the Routine outside or instead of a schedule (issue
+   */
+  triggers?: Array<RoutineEventTrigger>;
+  /**
+   * The schedule in words: every hour, or on events.
    */
   schedule: string;
   /**
@@ -5348,6 +5353,10 @@ export type RoutineSettings = {
    */
   timezone?: string;
   /**
+   * Declarative event triggers that start the Routine (issue #1983). When non-empty, every_minutes and cron may be omitted for an event-only Routine, or supplied for a hybrid schedule + event Routine.
+   */
+  triggers?: Array<RoutineEventTrigger>;
+  /**
    * How long a script, or a prompt's check, may run; 600 when absent. A prompt run works for at most an hour.
    */
   timeout_seconds?: number;
@@ -5368,6 +5377,57 @@ export type RoutineSettings = {
    * The Routine whose run asks, when one does; it is refused.
    */
   from_routine?: string;
+};
+
+/**
+ * One declarative event rule on a Routine (issue
+ */
+export type RoutineEventTrigger = {
+  id?: string;
+  /**
+   * Event producer source.
+   */
+  source: 'github' | 'inbox';
+  /**
+   * Event kind for the source (github: pr_opened, pr_pushed, pr_merged, pr_closed, ci_failed, ci_passed, issue_opened, issue_labeled, comment, review_submitted; inbox: item_created).
+   */
+  kind: string;
+  /**
+   * Optional repository or source filter list.
+   */
+  in?: Array<string>;
+  /**
+   * Optional subject filter (e.g. owner/repo#N).
+   */
+  subject?: string;
+  /**
+   * Optional label filter (github events only).
+   */
+  label?: string;
+  /**
+   * Optional case-insensitive substring filter.
+   */
+  text_contains?: string;
+  /**
+   * Optional actor allow-list.
+   */
+  from?: Array<string>;
+  /**
+   * Optional actor deny-list.
+   */
+  except_from?: Array<string>;
+  /**
+   * Opt into matching the owner's own events (allowed only on github.pr_opened).
+   */
+  from_owner?: boolean;
+  /**
+   * Optional debounce window in seconds for coalescing rapid events.
+   */
+  debounce_seconds?: number;
+  /**
+   * Optional maximum coalescing wait in seconds (requires debounce_seconds > 0).
+   */
+  max_wait_seconds?: number;
 };
 
 export type RoutineUndone = {
@@ -5403,9 +5463,9 @@ export type RoutineRun = {
   id: string;
   routine_id: string;
   /**
-   * By the schedule or by hand.
+   * By the schedule, by hand, or by an event trigger.
    */
-  started_by: 'schedule' | 'manual';
+  started_by: 'schedule' | 'manual' | 'event';
   /**
    * waiting is waiting for the owner's answer to an Approval; canceled is ended by his no, or by the Routine's removal.
    */
@@ -5425,6 +5485,18 @@ export type RoutineRun = {
    * A prompt run's chat.
    */
   chat_id?: string;
+  /**
+   * Source of the event that started this run (e.g. github, inbox).
+   */
+  event_source?: string;
+  /**
+   * Kind of the event that started this run (e.g. pr_opened).
+   */
+  event_kind?: string;
+  /**
+   * Subject of the event that started this run (e.g. owner/repo#42).
+   */
+  event_subject?: string;
   /**
    * How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its answer was lost: it may be in the chat), empty when the output had nothing to send.
    */
