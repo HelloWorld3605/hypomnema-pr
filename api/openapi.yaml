@@ -13092,7 +13092,11 @@ components:
         every_minutes: { type: integer }
         cron: { type: string }
         timezone: { type: string }
-        schedule: { type: string, description: "The schedule in words: every hour." }
+        triggers:
+          type: array
+          description: Declarative event triggers that start the Routine outside or instead of a schedule (issue #1983).
+          items: { $ref: "#/components/schemas/RoutineEventTrigger" }
+        schedule: { type: string, description: "The schedule in words: every hour, or on events." }
         sentence:
           type: string
           description: One sentence that restates the schedule and the work.
@@ -13180,6 +13184,13 @@ components:
           type: string
           description: Five fields; needs timezone.
         timezone: { type: string, description: "An IANA time zone, such as Asia/Ho_Chi_Minh." }
+        triggers:
+          type: array
+          maxItems: 20
+          description: >-
+            Declarative event triggers that start the Routine (issue #1983). When non-empty, every_minutes and cron
+            may be omitted for an event-only Routine, or supplied for a hybrid schedule + event Routine.
+          items: { $ref: "#/components/schemas/RoutineEventTrigger" }
         timeout_seconds:
           type: integer
           minimum: 1
@@ -13206,6 +13217,54 @@ components:
           type: string
           maxLength: 64
           description: The Routine whose run asks, when one does; it is refused.
+    RoutineEventTrigger:
+      type: object
+      additionalProperties: false
+      required: [source, kind]
+      description: One declarative event rule on a Routine (issue #1983).
+      properties:
+        id: { type: string, maxLength: 128 }
+        source:
+          type: string
+          enum: [github, inbox]
+          description: Event producer source.
+        kind:
+          type: string
+          maxLength: 64
+          description: >-
+            Event kind for the source (github: pr_opened, pr_pushed, pr_merged, pr_closed, ci_failed, ci_passed,
+            issue_opened, issue_labeled, comment, review_submitted; inbox: item_created).
+        in:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 128 }
+          description: Optional repository or source filter list.
+        subject: { type: string, maxLength: 200, description: "Optional subject filter (e.g. owner/repo#N)." }
+        label: { type: string, maxLength: 200, description: "Optional label filter (github events only)." }
+        text_contains: { type: string, maxLength: 200, description: "Optional case-insensitive substring filter." }
+        from:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 128 }
+          description: Optional actor allow-list.
+        except_from:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 128 }
+          description: Optional actor deny-list.
+        from_owner:
+          type: boolean
+          description: Opt into matching the owner's own events (allowed only on github.pr_opened).
+        debounce_seconds:
+          type: integer
+          minimum: 0
+          maximum: 3600
+          description: Optional debounce window in seconds for coalescing rapid events.
+        max_wait_seconds:
+          type: integer
+          minimum: 0
+          maximum: 3600
+          description: Optional maximum coalescing wait in seconds (requires debounce_seconds > 0).
     RoutineUndone:
       type: object
       required: [removed]
@@ -13239,8 +13298,8 @@ components:
         routine_id: { type: string }
         started_by:
           type: string
-          enum: [schedule, manual]
-          description: By the schedule or by hand.
+          enum: [schedule, manual, event]
+          description: By the schedule, by hand, or by an event trigger.
         state:
           type: string
           enum: [running, waiting, succeeded, failed, canceled]
@@ -13253,6 +13312,9 @@ components:
         output: { type: string, description: "The end of what a script printed, or a prompt run's answer." }
         error: { type: string }
         chat_id: { type: string, description: A prompt run's chat. }
+        event_source: { type: string, description: "Source of the event that started this run (e.g. github, inbox)." }
+        event_kind: { type: string, description: "Kind of the event that started this run (e.g. pr_opened)." }
+        event_subject: { type: string, description: "Subject of the event that started this run (e.g. owner/repo#42)." }
         delivery:
           type: string
           enum: [delivered, not_delivered, unknown, empty]

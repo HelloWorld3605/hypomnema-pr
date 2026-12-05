@@ -17,7 +17,7 @@ import { AvatarName } from "@/components/agent-avatar"
 import { PageHeader, PageHeading } from "@/components/page-header"
 import { cn } from "@/lib/utils"
 
-import { FixButton, RoutineDestination, StatusMark } from "./parts"
+import { FixButton, RoutineDestination, RoutineTriggers, StatusMark } from "./parts"
 import { RoutineForm } from "./routine-form"
 import { RoutinePanel } from "./routine-panel"
 import { errorText } from "@/lib/server-error"
@@ -168,6 +168,7 @@ export function RoutinesScreen({
                           </p>
                         )}
                         <RoutineDestination to={r.deliver} className="mt-0.5 text-[13px]" />
+                        <RoutineTriggers triggers={r.triggers} className="mt-1.5" />
                       </div>
                       <span className="mt-1 shrink-0">
                         <Switch

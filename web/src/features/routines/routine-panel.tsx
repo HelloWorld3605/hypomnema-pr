@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router"
-import { Pause, Pencil, Play, Trash2, X } from "lucide-react"
+import { Pause, Pencil, Play, Trash2, X, Zap } from "lucide-react"
 import type { ReactNode } from "react"
 
 import type { Routine } from "@/api/generated/types.gen"
 import { useBotName } from "@/features/bots/use-bots"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { PendingApprovals } from "@/features/approvals/approval-card"
@@ -16,6 +17,7 @@ import { errorText } from "@/lib/server-error"
 import {
   deliverWords,
   deliveryWords,
+  eventRunBadge,
   kindLine,
   lastWhen,
   lasted,
@@ -25,6 +27,8 @@ import {
   runLine,
   startedByWords,
   statusWords,
+  triggerChipLabel,
+  triggerDetails,
 } from "./routines-state"
 import {
   useRemove,
@@ -145,6 +149,30 @@ function Body({
 
         <Facts routine={routine} />
 
+        {routine.triggers && routine.triggers.length > 0 && (
+          <Section title="Event triggers">
+            <ul className="flex flex-col gap-1.5" data-testid="routine-triggers">
+              {routine.triggers.map((t, i) => {
+                const details = triggerDetails(t)
+                return (
+                  <li
+                    key={t.id ?? `${t.source}-${t.kind}-${i}`}
+                    className="flex flex-col gap-1 rounded-lg border px-3 py-2 text-xs"
+                  >
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <Zap className="size-3.5 text-primary" aria-hidden />
+                      {triggerChipLabel(t)}
+                    </span>
+                    {details.length > 0 && (
+                      <span className="text-muted-foreground">{details.join(" · ")}</span>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </Section>
+        )}
+
         {routine.kind === "prompt" && (
           <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm">
             <span>
@@ -241,7 +269,9 @@ function Facts({ routine }: { routine: Routine }) {
       "Next run",
       routine.state === "on" && routine.next_run_at
         ? nextWhen(routine.next_run_at)
-        : "Not scheduled",
+        : routine.state === "on" && routine.triggers?.length
+          ? "On matching events"
+          : "Not scheduled",
     ],
     ["Time limit", routine.kind === "script" ? limitLine(routine.timeout_seconds) : "1 hour"],
     [
@@ -388,17 +418,35 @@ function Runs({ routine }: { routine: Routine }) {
         <ul className="-mx-2 flex flex-col">
           {shown.map((run) => {
             const line = runLine(run)
+            const eventBadge = eventRunBadge(run)
             const body = (
-              <>
-                <span className="shrink-0 text-muted-foreground">{line.when}</span>
-                <span className={cn("shrink-0 font-semibold", markTone[line.mark])}>
-                  {line.mark}
-                </span>
-                <span className="min-w-0 flex-1 truncate">{line.text}</span>
-              </>
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex items-baseline gap-2">
+                  <span className="shrink-0 text-muted-foreground">{line.when}</span>
+                  <span className={cn("shrink-0 font-semibold", markTone[line.mark])}>
+                    {line.mark}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{line.text}</span>
+                </div>
+                {eventBadge && (
+                  <div
+                    data-testid="run-event-badge"
+                    className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
+                  >
+                    <Badge variant="secondary">
+                      <Zap className="size-2.5" aria-hidden />
+                      Event
+                    </Badge>
+                    {eventBadge.detail && <span>{eventBadge.detail}</span>}
+                    {eventBadge.subject && (
+                      <span className="truncate font-mono text-[11px]">{eventBadge.subject}</span>
+                    )}
+                  </div>
+                )}
+              </div>
             )
             const title = `${startedByWords[run.started_by]}${lasted(run) ? ` · took ${lasted(run)}` : ""}`
-            const row = "flex w-full items-baseline gap-2 rounded-lg px-2 py-1.5 text-left text-sm"
+            const row = "flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm"
 
             return (
               <li key={run.id} data-testid="run" data-state={run.state}>

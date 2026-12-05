@@ -1,9 +1,10 @@
-import { TriangleAlert } from "lucide-react"
+import { TriangleAlert, Zap } from "lucide-react"
 
-import type { Routine } from "@/api/generated/types.gen"
+import type { Routine, RoutineEventTrigger } from "@/api/generated/types.gen"
+import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 
-import { deliverWords, fixWords, type Status } from "./routines-state"
+import { deliverWords, fixWords, triggerChipLabel, type Status } from "./routines-state"
 
 // StatusMark and FixButton are adapted from OpenMausBot (Apache License 2.0, Copyright 2026 Milind Soni and
 // OpenMausBot contributors, https://github.com/milind-soni/OpenMausBot; src/components/automations/parts.tsx):
@@ -72,6 +73,27 @@ export function RoutineDestination({ to, className }: { to?: string[]; className
   return (
     <span className={cn("block wrap-anywhere text-muted-foreground", className)}>
       {to.length === 1 ? "Destination" : "Destinations"}: {to.map(deliverWords).join(", ")}
+    </span>
+  )
+}
+
+export function RoutineTriggers({
+  triggers,
+  className,
+}: {
+  triggers?: RoutineEventTrigger[]
+  className?: string
+}) {
+  if (!triggers?.length) return null
+
+  return (
+    <span className={cn("flex flex-wrap items-center gap-1.5", className)}>
+      {triggers.map((t, i) => (
+        <Badge key={t.id ?? `${t.source}-${t.kind}-${i}`} variant="secondary">
+          <Zap className="size-3" aria-hidden />
+          {triggerChipLabel(t)}
+        </Badge>
+      ))}
     </span>
   )
 }

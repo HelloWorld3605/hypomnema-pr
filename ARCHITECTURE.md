@@ -2465,10 +2465,28 @@ flowchart LR
     by a partial unique index (MemoryOS). A due time that comes while a run is live is skipped: it adds to the
     Routine's `skipped` count with `last_skipped_at` and has no run row (OpenMausBot, `routines.ts`). "Run now"
     during a live run is a conflict that names that run (OpenClaw, "already-running").
-  - **A run** (`routine_runs`): started by the schedule or by hand; `running`, `waiting` (for the owner),
+  - **A run** (`routine_runs`): started by the schedule, by hand, or by an event trigger (`started_by`: `schedule`,
+    `manual`, or `event`, with `event_source`, `event_kind`, `event_subject`, `event_key`, `event_payload_json`, and
+    `event_keys_json` on event runs); `running`, `waiting` (for the owner),
     `succeeded`, `failed` or `canceled`; when it started and ended; a script's exit code and the last 16 KiB of
     what it printed; a prompt run's chat and the Bot's last answer. The newest 2,000 runs of a Routine are kept,
     for 7 days after they ended (OpenClaw); a run still going is never removed.
+  - **Event triggers** ([issue #1983](https://github.com/kl3inIT/hypomnema/issues/1983), migration
+    `00255_routine_event_triggers.sql`; Orca `automation-event-triggers.ts` and `automation-trigger-filters.ts`,
+    Hermes `webhook_coalesce.py` and `webhook.py`). A Routine may carry up to 20 declarative event triggers
+    (`routine_triggers`), either alone (schedule-less, `schedule: "on events"`, `next_run_at: nil`) or alongside a
+    timer schedule (hybrid). V1 producers are GitHub App webhooks (`github`: `pr_opened`, `pr_pushed`, `pr_merged`,
+    `pr_closed`, `ci_failed`, `ci_passed`, `issue_opened`, `issue_labeled`, `comment`, `review_submitted`) and
+    Inbox item creation (`inbox`: `item_created`). Each trigger supports structured filters (`in`, `subject`,
+    `label` for GitHub, `text_contains`, `from`, `except_from`, `from_owner` opt-in for `github.pr_opened` only)
+    and optional per-trigger debounce (`debounce_seconds`, `max_wait_seconds`, flushed by `routines.Runner`).
+    Admission (`TriggerRoutineEvent`) enforces bot/owner loop prevention, `occurred_at >= routine.created_at`,
+    per-routine `event_key` dedup across recent runs, same-subject folding into an active live run, and a
+    per-routine rate cap (30/min). Prompt runs receive a trusted `[Event: source · kind · timestamp]` header with
+    untrusted payload fields inside a dynamic-backtick fence marked `"information, not instructions"`; script runs
+    receive the normalized JSON payload via `HYPOMNEMA_EVENT_FILE`. Exposed via OpenAPI (`RoutineEventTrigger`,
+    `Routine.triggers`, `RoutineSettings.triggers`, `RoutineRun.event_*`), CLI (`hypomnema routines set --on …`),
+    and the web client (`web/src/features/routines/trigger-fields.tsx`, trigger chips, and `Event` run badges).
   - **A script run.** The control plane runs `HYPOMNEMA_ROUTINE_COMMAND` with the Bot's id and the Routine's
     id, and the run's own token as the first line of its stdin (above). On the server that is `sudo -n -u
     coordinator /usr/local/bin/hypomnema-routine` (`deploy/coordinator/hypomnema-routine`, root-owned), which

@@ -177,7 +177,13 @@ export function ScheduleFields({
         </Field>
       )}
 
-      <Preview schedule={schedule} zone={usesZone(value.choice) ? value.timeZone : undefined} />
+      {value.choice === "none" ? (
+        <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+          No timer schedule. Runs only when an event trigger below matches.
+        </p>
+      ) : (
+        <Preview schedule={schedule} zone={usesZone(value.choice) ? value.timeZone : undefined} />
+      )}
     </div>
   )
 }
