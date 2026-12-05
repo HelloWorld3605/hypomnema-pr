@@ -569,6 +569,8 @@ const (
 	AgyErrQuota = "quota"
 	// AgyErrPolicy: the account is disabled or banned, or has no license.
 	AgyErrPolicy = "policy"
+	// AgyErrVerification: Google wants the account verified; agy prints "⚠ Verification Required" (issue #2009).
+	AgyErrVerification = "verification"
 	// AgyErrRefusal: the model refused the request (stop reason refusal); nothing of the account is at fault.
 	AgyErrRefusal = "refusal"
 	// AgyErrStall: agy only ever said it checks something in the background.

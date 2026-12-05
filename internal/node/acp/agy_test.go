@@ -212,6 +212,9 @@ func TestHowAnAgyWorkerEnds(t *testing.T) {
 			banner: "⚠ Gemini has been disabled in this account for violation of Terms of Service.",
 			class:  "rate_limited", code: "auth",
 		},
+		"verification": {
+			mode: "banner", banner: "⚠ Verification Required", class: "rate_limited", code: "auth",
+		},
 		"sign-in": {mode: "banner", banner: "⚠ Unauthorized: invalid_grant", class: "needs_auth"},
 		"words":   {mode: "banner", banner: "I could not finish: the quota of my patience ran out.", class: "worker_error"},
 		// The session is refused its model before any prompt: the worker never started.

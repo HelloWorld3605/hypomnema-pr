@@ -4974,7 +4974,11 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   background" line); Orca's quota notices ("Individual quota reached", "You have exhausted your quota/capacity on this
   model") are quota failures. The gateway maps them to the direct path's handling: a quota waits for the reset (or 30 minutes),
   a ban takes the account out of use for 24 hours, a refused token is refreshed once and the turn sent again, then the
-  account rests for a new sign-in; a refusal and an unknown model rest nothing. A failure before the first event is a
+  account rests for a new sign-in; a refusal and an unknown model rest nothing. The one-line notice `⚠ Verification
+  Required` (the whole trimmed reply line, under 2 KB; Orca's notice rule bounded to this exact line) is a verification
+  failure: the account enters the Verification state of issue #822 (claiming each due retry with `CheckVerification`
+  before contacting a node) and the next account serves, and an agy worker ends its Dispatch rate_limited
+  with the `auth` cooling code (issue #2009). A failure before the first event is a
   status the gateway fails over on, never a 200. A node without agy is left out for 10 minutes; with no node the answer
   is a 503 and nothing rests. agy reports each turn's usage in its `session/prompt` result (input, output, cache read and write, thought tokens), which the node sums onto the done event and the gateway records as the request's tokens and cost (issue #1996); a turn with no `usage` (an older agy) is recorded without token counts or a cost, not with the gateway's estimate. When
   agy declares `agentCapabilities.promptCapabilities.image` (verified offline on agy 1.5.24), user and tool-result
