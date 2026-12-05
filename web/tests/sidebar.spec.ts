@@ -212,12 +212,11 @@ async function showList(page: Page) {
 // that chat; a Bot with no main chat opens New chat with it picked.
 test("the sidebar lists the Bots, each opening its main chat", async ({ page }) => {
   await fakeServer(page)
-  await page.goto("/")
+  await page.goto("/chats/cht_2")
   await openMenu(page)
 
   // The places are the daily ones; the agents and the machines are in Settings (issue #857).
   await expect(page.getByRole("navigation", { name: "Places" }).getByRole("link")).toHaveText([
-    "New chat",
     "Inbox",
     "Team",
     "Routines",

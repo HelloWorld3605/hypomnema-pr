@@ -34,7 +34,9 @@ func TestAnOwnerRunKeepsItsChatAcrossACreateRetry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, testRunCoordinator, token.Name)
 
-	fresh, err := w.svc.StartMainChat(ctx, "", "", "new main chat", orchestration.ChatModel{})
+	fresh, err := w.svc.CreateChatWithID(ctx, "", "", "new main chat", orchestration.ChatModel{})
+	require.NoError(t, err)
+	_, err = w.svc.SetMainChat(ctx, orchestration.DefaultBotID, fresh.ID)
 	require.NoError(t, err)
 	again, err := owner.CreateRunWithResponse(ctx, params, body)
 	require.NoError(t, err)

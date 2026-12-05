@@ -6232,7 +6232,7 @@ export const listChatsInfiniteOptions = (options?: Options<ListChatsData>) => {
 /**
  * Start a chat with the coordinator
  *
- * The chat made becomes its Bot's main chat (issue #471): the web's New chat and the CLI's --new. The Bot's former main chat stays as it was, with its id and whatever still runs in it; it is only no longer the one a click on the Bot opens.
+ * Starts a separate chat with a Bot without changing its main chat (issue #2156): a Bot-scoped New chat in the web, `/new` in a chat, and the CLI's `--new` or `/new`. The Bot's main chat and its open Runs stay untouched.
  */
 export const createChatMutation = (options?: Partial<Options<CreateChatData>>): UseMutationOptions<CreateChatResponse, CreateChatError, Options<CreateChatData>> => {
   const mutationOptions: UseMutationOptions<CreateChatResponse, CreateChatError, Options<CreateChatData>> = {

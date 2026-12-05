@@ -452,10 +452,14 @@ test("switching to another tab of the pane keeps the owner's hold on the phone",
   await expect(page.getByText("You hold the phone.")).toBeVisible({ timeout: 10_000 })
 
   const phonePane = page.getByRole("region", { name: "Phone" })
-  await phonePane.getByRole("button", { name: "Open new" }).click()
-  await page.getByRole("menuitem", { name: "New chat" }).click()
-  // With several Bots, New chat asks which.
-  await page.getByRole("menuitem", { name: "coordinator" }).click()
+  const box = (await phonePane.boundingBox())!
+  await page
+    .getByRole("navigation", { name: "Bots" })
+    .getByRole("link", { name: other.title })
+    .hover()
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 })
+  await page.mouse.up()
   await expect(page.getByTestId("phone-view")).toHaveCount(0)
   await expect.poll(() => closed).toBe(1)
   expect(server.of("releaseControl")).toHaveLength(0)

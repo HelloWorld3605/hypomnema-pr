@@ -1616,12 +1616,12 @@ func TestChatWritesToTheBotsMainChat(t *testing.T) {
 
 	var bot openapi.Bot
 	w.jsonCmd(t, &bot, "", "bots", "show", vmap.Id)
-	assert.Equal(t, freshID, val(bot.MainChat), "--new moves the main chat")
+	assert.Equal(t, mainID, val(bot.MainChat), "--new leaves the main chat unchanged")
 
 	shown, err := w.cmd(t, "chat", "--bot", vmap.Id)
 	require.NoError(t, err)
-	assert.Contains(t, shown, "chat "+freshID)
-	assert.Contains(t, shown, "you: a second topic")
+	assert.Contains(t, shown, "chat "+mainID)
+	assert.Contains(t, shown, "you: again")
 
 	none, err := w.cmd(t, "chat", "--bot", maps.Id)
 	require.NoError(t, err)
@@ -1639,13 +1639,13 @@ func TestChatWritesToTheBotsMainChat(t *testing.T) {
 	w.jsonCmd(t, &chats, "", "chats", "--bot", maps.Id)
 	assert.Empty(t, chats.Data, "reading a Bot with no main chat made none")
 
-	// /new is --new without a message: a new main chat, and nothing sent.
+	// /new is --new without a message: a new separate chat, nothing sent, main chat unchanged.
 	started, err := w.cmd(t, "chat", "--bot", vmap.Id, "/new")
 	require.NoError(t, err)
 	startedID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(started)[1]
 	assert.NotContains(t, started, "you: /new")
 	w.jsonCmd(t, &bot, "", "bots", "show", vmap.Id)
-	assert.Equal(t, startedID, val(bot.MainChat), "/new moves the main chat")
+	assert.Equal(t, mainID, val(bot.MainChat), "/new leaves the main chat unchanged")
 	assert.NotEqual(t, freshID, startedID)
 }
 

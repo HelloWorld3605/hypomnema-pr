@@ -215,7 +215,7 @@ function Reply({
 function Notice({ message }: { message: ChatMessage }) {
   const danger = failed(message)
   const wake = message.kind === "wake"
-  const [label, detail] = splitNotice(message.text)
+  const [label, detail] = splitNotice(message.display_text || message.text)
   const Icon = danger ? CircleAlert : Info
 
   return (

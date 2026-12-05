@@ -216,25 +216,27 @@ taken (409). Before a chat with that id is made, the folder calls the attachment
 take `bot`, naming the Bot whose folder `bot` is; once the chat is made, `bot` must be its Bot (409). A Bot has
 one **main chat** (issue #471, after OpenClaw's main session per agent, `src/routing/session-key.ts`, and Hermes
 Desktop's Bot Chat): `bots.main_chat` (migration 138, `Bot.main_chat`) points at the chat a click on the Bot opens
-and the web and the CLI write to. `POST /chats` (the web's New chat, `hypomnema chat --new`) makes a chat that
-becomes its Bot's main chat in the same write, as OpenClaw's `/new` starts a new session (`/new` typed in a web
-chat does the same for that chat's Bot and opens the new chat; `hypomnema chat /new` is `--new`); `POST /chats/main`
-returns the Bot's main chat, making one when it has none, read and made in one write so that the web and the CLI
-at once end in one. The web's first message to a Bot with no main chat goes through it with the id its page chose
-(and its title and model, used only when the chat is made): a main chat the CLI made meanwhile is answered instead
-(200, its own id), the message goes there, and files put under the page's id are refused rather than lost. Which
-of the two a first message is, the page reads in the Bots: one sent before they are read waits for them, still in the
-box and the draft, and a read that fails or a browser gone offline says so and leaves it there (issue #1055); a chat
-already under the page's id (409) is one a send of this page made whose answer was lost, and the message goes to it. A Lark chat (direct or a group's, mapped in `channel_chats` as before) and a Routine's chat are
-never a main chat. The former main chat is not archived: every chat keeps its id and its whole lifecycle (ended
-Runs and the wake-ups it was given, approvals, Routines and their report cards, the queue, a cut turn, files,
-artifacts, pi's sessions), and only leaves the sidebar's row; its open Runs move to the new main chat (issue #1169,
-Run custody below). Deleting the main chat clears the pointer, and the next message
-from the web or the CLI makes another. The owner also points a Bot at one of its own chats (issue #923, after
-OpenMausBot's "Set as main thread", `mainThreadChoice` in its `PATCH /api/bots/:id`): `main_chat` in `PATCH
-/bots/{id}` (`BotChange`), only the owner (403 for the main Bot's pi), refused (400) for a chat of another Bot or not
-there, a Routine's chat and a Lark chat; the web's Bot row menu and `hypomnema chats main <chat>` send it. Opening
-another chat to read it (a card, a question, an approval, a link) does not move the main chat. A chat carries
+and the web and the CLI write to. `POST /chats` (a Bot's New chat, `hypomnema chat --new`, `/new` in a web chat,
+`hypomnema chat /new`) makes a separate chat and never changes `bots.main_chat` or moves open Runs (issue #2156;
+replacing the earlier OpenClaw `/new` behaviour per the owner on 2026-12-05, after OpenMausBot's
+`server/main-thread.ts:24-26` `mainThreadChoice`, where the chosen main thread wins over newer threads).
+`POST /chats/main` returns the Bot's main chat, making one when it has none, read and made in one write so that the
+web and the CLI at once end in one. The web's first message to a Bot with no main chat goes through it with the id
+its page chose (and its title and model, used only when the chat is made): a main chat the CLI made meanwhile is
+answered instead (200, its own id), the message goes there, and files put under the page's id are refused rather than
+lost. Which of the two a first message is, the page reads in the Bots: one sent before they are read waits for them,
+still in the box and the draft, and a read that fails or a browser gone offline says so and leaves it there (issue
+#1055); a chat already under the page's id (409) is one a send of this page made whose answer was lost, and the
+message goes to it. A Lark chat (direct or a group's, mapped in `channel_chats` as before) and a Routine's chat are
+never a main chat. Every other chat keeps its id and its whole lifecycle (ended Runs and the wake-ups it was given,
+approvals, Routines and their report cards, the queue, a cut turn, files, artifacts, pi's sessions). Deleting the
+main chat clears the pointer, and the next message from the web or the CLI makes another. Only Set as main chat
+changes a Bot's main chat (issue #923, #2156, after OpenMausBot's "Set as main thread", `mainThreadChoice` in its
+`PATCH /api/bots/:id`): `main_chat` in `PATCH /bots/{id}` (`BotChange`), only the owner (403 for the main Bot's pi),
+refused (400) for a chat of another Bot or not there, a Routine's chat and a Lark chat; the web's Bot row menu and
+`hypomnema chats main <chat>` send it, moving the former main chat's open Runs to the chosen chat (issue #1169, Run
+custody below). Opening another chat to read it (a card, a question, an approval, a link) does not move the main
+chat. A chat carries
 `routine` (opened for a Routine's run: named by a run, or opened with a Routine's prompt) and `channel` (a Lark chat:
 mapped in `channel_chats`, a group's, one someone other than the owner wrote in, or another person's chat from
 before sender ids: titled "Lark: <name>", as migration 138 tells them, with a line Lark labelled "[Lark message from <name>, who is not the owner. …]", so
@@ -1652,20 +1654,22 @@ sequenceDiagram
     (one assignee, a second checkout is a 409) and `docs/specs/external-task-protocol.md:634-647` (the route is
     resolved before the issue is made). The binding by repository is the owner's (2026-11-28); the lines in both
     chats follow AdoptRun and `moveMainRunsTx`.
-  - A main chat's Runs follow the main chat (issue #1169, `moveMainRunsTx`): when a Bot's main chat changes (New
-    chat, `/new`, `chat --new`, or Set as main chat), the open Runs bound to the former main chat move to the new
-    one in the same write. Each keeps its coordinator token and takes the Run's latest event as its cutoff, as an
-    adoption does; the new chat gets one undelivered notice naming the Runs and telling pi to read each, the
-    former chat gets a line (not given to pi) saying where they went, and the former chat's undelivered wake-ups
-    of those Runs are marked delivered, since its pi's token may no longer change them. Runs of any other chat (an
+  - A main chat's Runs follow the main chat (issue #1169, `moveMainRunsTx`): when the owner changes a Bot's main chat
+    with Set as main chat (`PATCH /bots/{id}` `main_chat`, `hypomnema chats main <chat>`; New chat, `/new`, and
+    `chat --new` no longer change the main chat, replacing the OpenClaw `/new` behaviour per the owner on 2026-12-05
+    with OpenMausBot's `server/main-thread.ts:24-26` `mainThreadChoice`, issue #2156), the open Runs bound to the
+    former main chat move to the new one in the same write. Each keeps its coordinator token and takes the Run's
+    latest event as its cutoff, as an adoption does; the new chat gets one undelivered notice naming the Runs and
+    telling pi to read each, the former chat gets a line (not given to pi) saying where they went, and the former
+    chat's undelivered wake-ups of those Runs are marked delivered, since its pi's token may no longer change them.
+    Both notices store a plain `display_text` with no internal ids ("2 Runs moved to this chat" / "2 Runs moved to
+    the main chat", issue #2156), which the web renders as a small, muted `Notice` system line (`text-2xs
+    text-muted-foreground`) while pi still reads `text`. Runs of any other chat (an
     Inbox item's, a Routine's, a Lark chat, or a chat that was not the main chat at the change) stay. Migration
-    `former_main_chat_runs` did this once for the Runs left open on a former main chat before: any chat of a Bot
-    with a main chat other than it that is not a Routine's, a Lark or an Inbox item's chat, since the web and the
-    CLI make every other chat as the main chat. A notice the chat left had not delivered yet stays in it.
-    From: OpenClaw `30fcea7e2`, `src/routing/session-key.ts` (`buildAgentMainSessionKey`, a stable main key a reset
-    gives a new session id) and `src/agents/subagents/announce/subagent-announce-direct-delivery.ts:116-119,184-185`
-    with `subagent-announce-delivery.test.ts:801-816` (a sub-agent's completion goes to the requester's current
-    session read by its key, also after a reset).
+    `former_main_chat_runs` did this once for the Runs left open on a former main chat before. A notice the chat left
+    had not delivered yet stays in it.
+    From: OpenMausBot `server/main-thread.ts:24-26` (`mainThreadChoice`, owner 2026-12-05, #2156); OpenClaw
+    `30fcea7e2`, `src/routing/session-key.ts` and `subagent-announce-direct-delivery.ts` for Run follow-on (#1169).
   - One controller per Run: once a Run has a chat, that chat's Bot alone follows up, answers coordinator
     questions and creates reviews; another coordinator token, or the same parent token from another chat, is
     refused (`clientapi/policy.go`, `checkPolicy`). The owner's principal is not fenced: the web's session and the
@@ -8197,7 +8201,7 @@ The owner's commands:
 - `chat [message]` writes to pi and prints its replies and the tools it ran until it is idle (`--chat`, `--new`,
   `--text-file`). Without `--chat` it writes to the main chat of the Bot `--bot <id>` names, the main Bot's
   without it (`POST /chats/main`, which makes the main chat when the Bot has none; issue #471); `--new` starts a
-  new chat, which becomes the Bot's main chat; `--bot` and `--new` are refused with `--chat` (issue #616); without
+  separate chat without changing the Bot's main chat (issue #2156); `--bot` and `--new` are refused with `--chat` (issue #616); without
   a message it shows the chat, and a Bot with no main chat shows none and makes none; the message `/new` is
   `--new`. `chats` lists them, one Bot's with `--bot`, the next page with `--offset`; `chats main <chat>` makes a
   chat its Bot's main chat (owner; issue #923). `runs create` sends a chat only
@@ -9674,9 +9678,13 @@ Node (`internal/node`):
     Markdown with the chat's renderer; source and text in the read-only Monaco. Text is read up to 1 MiB and a
     table shows 1,000 rows; a file cut so says so beside the download of the whole. A pptx, an old .doc and any
     other file is its name and a download (Onyx's `unsupportedVariant`).
-  - The sidebar lists the places in the order they are used (issue #371, after OpenClaw's navigation): New chat,
+  - The sidebar lists the places in the order they are used (issue #371, after OpenClaw's navigation; general New
+    chat removed in issue #2156 per owner, 2026-12-05): Inbox,
     Team with the count that needs the owner, Routines, Meetings, Studio, then Bots; the Agents and the Machines
-    are in Settings (issue #857). The places sit above the Bots (issue #361, after OpenMausBot's sidebar): a row every Bot, with chats or
+    are in Settings (issue #857). A new chat starts only from a Bot: from the Bot's row when it has no chat, from the
+    Bot row's menu ("New chat"), or from the Bot's page (`/?bot=<id>`); `/` without `?bot=` resumes the last place or
+    opens the main Bot's main chat (or `/?bot=<main>` when it has none). The pane's "+" menu no longer offers New
+    chat. The places sit above the Bots (issue #361, after OpenMausBot's sidebar): a row every Bot, with chats or
     not ("No chats yet"), in the one order the owner sets (issue #470): the main Bot (`Bot.main`) first, then each
     department (issue #471) under its header, an empty one too, then the Bots in none, the departments by their
     position and the Bots by `Bot.position`. The owner drags a Bot by its avatar, which turns into a grabber on
@@ -9698,7 +9706,7 @@ Node (`internal/node`):
     none. When another chat of the
     Bot waits on the owner and that chat does not, the row opens the newest such chat. Dragging the row carries the
     chat it opens to the grid. The Bot row's menu (issue #484, after t3code's thread menu), shown on hover or focus
-    and always on a phone, carries Set as main chat for the chat being viewed when it is the Bot's (issue #923, a
+    and always on a phone, carries New chat for that Bot (`/?bot=<id>`, issue #2156), Set as main chat for the chat being viewed when it is the Bot's (issue #923, a
     star, disabled with "This is already the main chat" on the main one, absent on a Routine's or a Lark chat), and
     the Delete ("Delete chat") of the chat the row opens to, which asks first and, for the open chat, then opens New
     chat with its Bot. The chat being viewed is the chat in front of a pane, not the address: on a chat's page, the

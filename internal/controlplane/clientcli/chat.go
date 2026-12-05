@@ -41,7 +41,7 @@ func chat(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	bot := str(fs, "bot")
 	if (bot != "" || fresh) && str(fs, "chat") != "" {
-		return errors.New("--chat names a chat, whose Bot is fixed; --bot and --new pick a Bot's main chat")
+		return errors.New("--chat names a chat, whose Bot is fixed; --bot and --new pick a Bot or start a new chat")
 	}
 
 	if strings.TrimSpace(text) == "" && !fresh && str(fs, "chat") == "" {
@@ -103,8 +103,8 @@ func chat(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	return followChat(ctx, e, c.Id, sent.JSON201.Seq, durationFlag(fs, "timeout"))
 }
 
-// pickChat returns the chat named, a new main chat of bot (the main Bot when
-// empty) titled title, or the Bot's main chat, made when it has none.
+// pickChat returns the chat named, a new separate chat of bot (the main Bot
+// when empty) titled title, or the Bot's main chat, made when it has none.
 func pickChat(ctx context.Context, e *env, id string, fresh bool, bot, title string) (openapi.Chat, error) {
 	if id != "" {
 		r, err := e.api.GetChatWithResponse(ctx, id)
@@ -407,7 +407,7 @@ func chatCommands() []command {
 			flags: func(fs *flag.FlagSet) {
 				fs.String("chat", "", "the chat to use (default the Bot's main chat)")
 				fs.String("bot", "", "the Bot to write to, by its id from bots list (default the main Bot)")
-				fs.Bool("new", false, "start a new chat, which becomes the Bot's main chat (as the message /new)")
+				fs.Bool("new", false, "start a new separate chat without changing the Bot's main chat (as the message /new)")
 				fs.String("text-file", "", "read the message from this file, or - for standard input")
 				fs.String("timeout", "10m", "stop printing replies after this long")
 				fs.Int("last", 20, "without a message, how many messages to show")

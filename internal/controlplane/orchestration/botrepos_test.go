@@ -316,7 +316,9 @@ func TestARunCreateWithNamedChatRetriesAfterTheMainChatMoves(t *testing.T) {
 	assert.Equal(t, w.main.ID, ownFirst.ChatID)
 	assert.Equal(t, RoutedOwnChat, ownFirst.RoutedBy)
 
-	fresh, err := w.s.StartMainChat(ctx, "", DefaultBotID, "new main chat", ChatModel{})
+	fresh, err := w.s.CreateChatWithID(ctx, "", DefaultBotID, "new main chat", ChatModel{})
+	require.NoError(t, err)
+	_, err = w.s.SetMainChat(ctx, DefaultBotID, fresh.ID)
 	require.NoError(t, err)
 	require.NotEqual(t, w.main.ID, fresh.ID)
 

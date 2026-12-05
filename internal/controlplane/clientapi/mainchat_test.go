@@ -41,14 +41,14 @@ func TestABotsMainChatThroughTheAPI(t *testing.T) {
 	fresh, err := owner.CreateChatWithResponse(ctx, openapi.NewChat{Id: &id, Title: ptr("a new topic")})
 	require.NoError(t, err)
 	require.NotNil(t, fresh.JSON201, "%s", fresh.Body)
-	assert.Equal(t, id, mainChat(t, owner, orchestration.DefaultBotID), "New chat moves the main chat")
+	assert.Equal(t, made.JSON201.Id, mainChat(t, owner, orchestration.DefaultBotID), "New chat leaves the main chat")
 
 	refused, err := owner.SendChatMessageWithResponse(ctx, id, openapi.NewChatMessage{
 		Text: strings.Repeat("x", orchestration.MaxChatText+1),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, refused.StatusCode())
-	assert.Equal(t, id, mainChat(t, owner, orchestration.DefaultBotID), "a refused first message keeps the chat")
+	assert.Equal(t, made.JSON201.Id, mainChat(t, owner, orchestration.DefaultBotID), "main chat stays unchanged")
 
 	sent, err := owner.SendChatMessageWithResponse(ctx, id, openapi.NewChatMessage{Text: "a new topic"})
 	require.NoError(t, err)
@@ -202,6 +202,26 @@ func TestNewChatLeavesMainChatAndOpenRunsUnchanged(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, side.JSON201.Id, got.ChatID, "Set as main chat moves open Runs")
 	}
+
+	// Moved-Runs notices: pi text keeps Run ids, display_text is plain with no ids.
+	newMsgs, err := owner.ListChatMessagesWithResponse(ctx, side.JSON201.Id, nil)
+	require.NoError(t, err)
+	require.NotNil(t, newMsgs.JSON200)
+	require.Len(t, newMsgs.JSON200.Data, 1)
+	assert.Contains(t, newMsgs.JSON200.Data[0].Text, r1.Id)
+	assert.Contains(t, newMsgs.JSON200.Data[0].Text, r2.Id)
+	assert.Equal(t, "2 Runs moved to this chat", val(newMsgs.JSON200.Data[0].DisplayText))
+	assert.NotContains(t, val(newMsgs.JSON200.Data[0].DisplayText), "run_")
+	assert.NotContains(t, val(newMsgs.JSON200.Data[0].DisplayText), "cht_")
+
+	oldMsgs, err := owner.ListChatMessagesWithResponse(ctx, first.JSON201.Id, nil)
+	require.NoError(t, err)
+	require.NotNil(t, oldMsgs.JSON200)
+	require.NotEmpty(t, oldMsgs.JSON200.Data)
+	lastOld := oldMsgs.JSON200.Data[len(oldMsgs.JSON200.Data)-1]
+	assert.Equal(t, "2 Runs moved to the main chat", val(lastOld.DisplayText))
+	assert.NotContains(t, val(lastOld.DisplayText), "run_")
+	assert.NotContains(t, val(lastOld.DisplayText), "cht_")
 }
 
 // Scenario: the owner makes an older chat of a Bot its main chat through the API (issue #923). The Bot names it at

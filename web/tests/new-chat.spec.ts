@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
 
-import { choose } from "./choose.js"
 import { shot } from "./shot.js"
 
 // The New chat page with files attached before its chat is made (issue #357), against a fake client API: the page
@@ -223,14 +222,13 @@ function gate() {
   return { opened, open: () => open() }
 }
 
-// Scenario: on the New chat page the owner attaches a report, then picks another Bot, then sends (issue #357). The
-// report goes into the first Bot's folder under the chat's id chosen when the page opened, then again into the
-// picked Bot's, and the first copy is deleted. The first message makes the chat under that id with the picked Bot,
-// and the chat opens with the report in its first message.
+// Scenario: on a Bot's New chat page the owner attaches a report and sends (issue #357). The report goes into
+// the Bot's folder under the chat's id chosen when the page opened, and the first message makes the chat under
+// that id with the report.
 test("files attached on the New chat page go with the first message", async ({ page }) => {
   const { calls, posted, files } = await fakeServer(page)
-  await page.goto("/")
-  await expect(page.getByLabel("Bot", { exact: true })).toContainText("coordinator")
+  await page.goto("/?bot=researcher")
+  await expect(page.getByText("Chat with researcher")).toBeVisible()
 
   await page.getByLabel("Files to attach").setInputFiles({
     name: "report.pdf",
@@ -242,19 +240,13 @@ test("files attached on the New chat page go with the first message", async ({ p
   await expect(chips.getByText("Uploading", { exact: false })).toHaveCount(0)
 
   const begun = calls.find((c) => c.startsWith("POST uploads "))
-  const id = /attachments\/(cht_[a-z2-7]{26})\/report\.pdf coordinator$/.exec(begun ?? "")?.[1]
+  const id = /attachments\/(cht_[a-z2-7]{26})\/report\.pdf researcher$/.exec(begun ?? "")?.[1]
   expect(id, `${begun}`).toBeDefined()
-  expect([...files]).toEqual([`coordinator:attachments/${id}/report.pdf`])
+  expect([...files]).toEqual([`researcher:attachments/${id}/report.pdf`])
 
   const box = page.getByRole("textbox", { name: "Message" })
   await box.fill("summarise this report")
   await shot(page, "new-chat-attach")
-
-  await choose(page, page.getByLabel("Bot", { exact: true }), "researcher")
-  await expect.poll(() => [...files]).toEqual([`researcher:attachments/${id}/report.pdf`])
-  expect(calls).toContain(`POST uploads attachments/${id}/report.pdf researcher`)
-  expect(calls).toContain(`DELETE file attachments/${id}/report.pdf coordinator`)
-  await expect(chips.getByText("report.pdf")).toBeVisible()
 
   await box.press("Enter")
   await expect(page).toHaveURL(new RegExp(`/chats/${id}$`))
@@ -282,8 +274,8 @@ test("files attached on the New chat page go with the first message", async ({ p
 // message makes the chat with them; a model that does not reason has no effort. The open chat shows what was chosen.
 test("the model and effort chosen on the New chat page are the chat's", async ({ page }) => {
   const { posted } = await fakeServer(page)
-  await page.goto("/")
-  await expect(page.getByLabel("Bot", { exact: true })).toContainText("coordinator")
+  await page.goto("/?bot=coordinator")
+  await expect(page.getByText("Chat with coordinator")).toBeVisible()
 
   const model = page.getByRole("combobox", { name: /^Model:/ })
   await expect(model).toHaveAccessibleName("Model: Default model")
@@ -328,8 +320,8 @@ test("the model and effort chosen on the New chat page are the chat's", async ({
 // under that id with them.
 test("the New chat page keeps its draft across a reload", async ({ page }) => {
   const { calls, posted } = await fakeServer(page)
-  await page.goto("/")
-  await expect(page.getByLabel("Bot", { exact: true })).toContainText("coordinator")
+  await page.goto("/?bot=coordinator")
+  await expect(page.getByText("Chat with coordinator")).toBeVisible()
 
   await page.getByLabel("Files to attach").setInputFiles({
     name: "report.pdf",
@@ -362,7 +354,7 @@ test("the New chat page keeps its draft across a reload", async ({ page }) => {
     ],
   })
 
-  await page.goto("/")
+  await page.goto("/?bot=coordinator")
   await expect(box).toHaveValue("")
   await expect(chips).toHaveCount(0)
 })
@@ -376,7 +368,7 @@ test("New chat makes a new chat with a Bot that has a main chat while the Bots a
   const { posted, slow } = await fakeServer(page)
   const bots = gate()
   slow.until = bots.opened
-  await page.goto("/")
+  await page.goto("/?bot=coordinator")
 
   await page.getByRole("textbox", { name: "Message" }).fill("plan the release")
   await page.keyboard.press("Enter")
@@ -398,7 +390,7 @@ test("New chat makes a new chat when the CLI starts one meanwhile while the Bots
   const { posted, slow, cliNew } = await fakeServer(page)
   const bots = gate()
   slow.until = bots.opened
-  await page.goto("/")
+  await page.goto("/?bot=coordinator")
 
   const box = page.getByRole("textbox", { name: "Message" })
   await expect(box).toBeVisible()
@@ -420,9 +412,8 @@ test("a file on the New chat page goes with the first message while the Bots are
   page,
 }) => {
   const { calls, posted, slow } = await fakeServer(page)
-  await page.goto("/")
-  await expect(page.getByLabel("Bot", { exact: true })).toContainText("coordinator")
-  await choose(page, page.getByLabel("Bot", { exact: true }), "researcher")
+  await page.goto("/?bot=researcher")
+  await expect(page.getByText("Chat with researcher")).toBeVisible()
 
   await page.getByLabel("Files to attach").setInputFiles({
     name: "report.pdf",

@@ -278,6 +278,9 @@ type ChatMessage struct {
 	// Kind is what a system message is; empty for other messages.
 	Kind ChatKind
 	Text string
+	// DisplayText is the plain line the web shows in place of Text when Text carries internal ids or instructions
+	// for pi (issue #2156); empty when Text itself is shown.
+	DisplayText string
 	// Parts is a JSON array of a reply's or a tool's parts (text, thinking,
 	// tool_call, tool_result); nil for other messages.
 	Parts json.RawMessage
@@ -404,19 +407,9 @@ func IsChatID(id string) bool { return platform.IsID(ChatIDPrefix, id) }
 // thread exists). The id must have the shape of the ids made here and not be
 // taken. The page's choice of model and effort is the chat's from its start
 // (issue #369, as t3code's draft thread keeps its model); an empty one is the
-// Bot's.
+// Bot's. It never changes bots.main_chat (issue #2156).
 func (s *Service) CreateChatWithID(ctx context.Context, id, bot, title string, m ChatModel) (Chat, error) {
 	chat, _, err := s.createChat(ctx, id, bot, title, m, notMain)
-	return chat, err
-}
-
-// StartMainChat is CreateChatWithID for the web's New chat and the CLI's --new or /new (issue #471): the chat made
-// becomes its Bot's main chat, the one a click on the Bot opens, as OpenClaw's /new starts a new session under the
-// agent's main key (docs/concepts/session.md). The Bot's former main chat stays as it was, with its id and its
-// history; it is only no longer the Bot's row, and its open Runs move to the chat made (issue #1169, moveMainRunsTx).
-// Lark's chats and a Routine's never take this path.
-func (s *Service) StartMainChat(ctx context.Context, id, bot, title string, m ChatModel) (Chat, error) {
-	chat, _, err := s.createChat(ctx, id, bot, title, m, moveMain)
 	return chat, err
 }
 
@@ -436,10 +429,8 @@ func (s *Service) OpenMainChat(ctx context.Context, bot, id, title string, m Cha
 type mainMode int
 
 const (
-	// notMain leaves it: a Lark chat, a test's.
+	// notMain leaves bots.main_chat unchanged: New chat, Lark chats, Routine chats, tests (issue #2156).
 	notMain mainMode = iota
-	// moveMain makes the chat the main chat.
-	moveMain
 	// mainIfNone returns the main chat when the Bot has one, and makes the chat its main chat when not.
 	mainIfNone
 )
@@ -514,13 +505,8 @@ func (s *Service) createChatTx(ctx context.Context, q *store.Queries, now int64,
 		return "", false, err
 	}
 
-	if mode != notMain {
+	if mode == mainIfNone {
 		if err := q.SetBotMainChat(ctx, store.SetBotMainChatParams{ChatID: nullString(id), Bot: bot}); err != nil {
-			return "", false, err
-		}
-
-		// The open Runs of the former main chat move with it (issue #1169).
-		if err := moveMainRunsTx(ctx, q, now, row.MainChat.String, id); err != nil {
 			return "", false, err
 		}
 	}
@@ -1121,6 +1107,7 @@ func chatMessages(rows []store.ChatMessage) []ChatMessage {
 func chatMessage(r store.ChatMessage) ChatMessage {
 	return ChatMessage{
 		Seq: r.Seq, ChatID: r.ChatID, Role: ChatRole(r.Role), Kind: ChatKind(r.Kind), Text: r.Text,
+		DisplayText: r.DisplayText.String,
 		Parts:       rawParts(r.Parts),
 		Attachments: attachmentsOf(r.Attachments),
 		EventSeq:    r.EventSeq.Int64,

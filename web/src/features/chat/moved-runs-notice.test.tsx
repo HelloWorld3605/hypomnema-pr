@@ -9,7 +9,7 @@ import { chatItems, chatReducer, emptyChat } from "./chat-state"
 // Issue #2156 (rows 3 & 5): a moved-Runs notice stays for pi with the Run ids, while the web shows it as a small,
 // muted system line with no internal ids and no message bubble.
 describe("moved-Runs notice", () => {
-  const renderNotice = (m: ChatMessage & { display_text?: string }) => {
+  const renderNotice = (m: ChatMessage) => {
     const items = chatItems(chatReducer(emptyChat, { type: "message", message: m }))
     expect(items).toHaveLength(1)
     expect(items[0]?.kind).toBe("notice")

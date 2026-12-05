@@ -597,8 +597,8 @@ func (q *Queries) InsertChatBackground(ctx context.Context, arg InsertChatBackgr
 }
 
 const insertChatMessage = `-- name: InsertChatMessage :one
-INSERT INTO chat_messages (chat_id, role, kind, text, parts, attachments, event_seq, sender_id, sender_name, created_at, via)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+INSERT INTO chat_messages (chat_id, role, kind, text, display_text, parts, attachments, event_seq, sender_id, sender_name, created_at, via)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
 RETURNING seq
 `
 
@@ -607,6 +607,7 @@ type InsertChatMessageParams struct {
 	Role        string
 	Kind        string
 	Text        string
+	DisplayText sql.NullString
 	Parts       sql.NullString
 	Attachments sql.NullString
 	EventSeq    sql.NullInt64
@@ -622,6 +623,7 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 		arg.Role,
 		arg.Kind,
 		arg.Text,
+		arg.DisplayText,
 		arg.Parts,
 		arg.Attachments,
 		arg.EventSeq,
@@ -713,18 +715,24 @@ func (q *Queries) InsertRestartBoot(ctx context.Context, at int64) error {
 }
 
 const insertRunAdoptionNotice = `-- name: InsertRunAdoptionNotice :exec
-INSERT INTO chat_messages (chat_id, role, kind, text, to_coordinator, created_at)
-VALUES (?1, 'system', 'wake', ?2, 1, ?3)
+INSERT INTO chat_messages (chat_id, role, kind, text, display_text, to_coordinator, created_at)
+VALUES (?1, 'system', 'wake', ?2, ?3, 1, ?4)
 `
 
 type InsertRunAdoptionNoticeParams struct {
-	ChatID string
-	Text   string
-	Now    int64
+	ChatID      string
+	Text        string
+	DisplayText sql.NullString
+	Now         int64
 }
 
 func (q *Queries) InsertRunAdoptionNotice(ctx context.Context, arg InsertRunAdoptionNoticeParams) error {
-	_, err := q.db.ExecContext(ctx, insertRunAdoptionNotice, arg.ChatID, arg.Text, arg.Now)
+	_, err := q.db.ExecContext(ctx, insertRunAdoptionNotice,
+		arg.ChatID,
+		arg.Text,
+		arg.DisplayText,
+		arg.Now,
+	)
 	return err
 }
 
@@ -852,7 +860,7 @@ func (q *Queries) ListArtifactBlobsOfChat(ctx context.Context, chatID string) ([
 }
 
 const listChatArtifactMessages = `-- name: ListChatArtifactMessages :many
-SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind,
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text,
        artifacts.id         AS artifact_id,
        artifacts.revision   AS artifact_revision,
        artifacts.updated_at AS artifact_updated_at,
@@ -906,6 +914,7 @@ func (q *Queries) ListChatArtifactMessages(ctx context.Context, chatID string) (
 			&i.ChatMessage.WakeTodo,
 			&i.ChatMessage.Via,
 			&i.ChatMessage.Kind,
+			&i.ChatMessage.DisplayText,
 			&i.ArtifactID,
 			&i.ArtifactRevision,
 			&i.ArtifactUpdatedAt,
@@ -987,7 +996,7 @@ func (q *Queries) ListChatIDsOfBot(ctx context.Context, bot string) ([]string, e
 }
 
 const listChatMessages = `-- name: ListChatMessages :many
-SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind,
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text,
        CAST(coalesce(events.kind, '') AS TEXT)        AS event_kind,
        CAST(coalesce(events.run_id, '') AS TEXT)      AS event_run_id,
        CAST(coalesce(events.task_id, '') AS TEXT)     AS event_task_id,
@@ -1089,6 +1098,7 @@ func (q *Queries) ListChatMessages(ctx context.Context, arg ListChatMessagesPara
 			&i.ChatMessage.WakeTodo,
 			&i.ChatMessage.Via,
 			&i.ChatMessage.Kind,
+			&i.ChatMessage.DisplayText,
 			&i.EventKind,
 			&i.EventRunID,
 			&i.EventTaskID,
@@ -1362,8 +1372,8 @@ type SetBotMainChatParams struct {
 	Bot    string
 }
 
-// The chat becomes its Bot's main chat (issue #471): the web's New chat, the CLI's --new, the first message to a
-// Bot that has none, or the owner's Set as main chat (issue #923).
+// The chat becomes its Bot's main chat: the first message to a Bot that has none (issue #471), or the owner's Set as
+// main chat (issue #923, #2156).
 func (q *Queries) SetBotMainChat(ctx context.Context, arg SetBotMainChatParams) error {
 	_, err := q.db.ExecContext(ctx, setBotMainChat, arg.ChatID, arg.Bot)
 	return err
@@ -1478,7 +1488,7 @@ func (q *Queries) TouchChat(ctx context.Context, arg TouchChatParams) error {
 }
 
 const undeliveredChatMessages = `-- name: UndeliveredChatMessages :many
-SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind FROM chat_messages
+SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text FROM chat_messages
 WHERE chat_id = ?1 AND delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1)
 ORDER BY seq
 `
@@ -1513,6 +1523,7 @@ func (q *Queries) UndeliveredChatMessages(ctx context.Context, chatID string) ([
 			&i.WakeTodo,
 			&i.Via,
 			&i.Kind,
+			&i.DisplayText,
 		); err != nil {
 			return nil, err
 		}

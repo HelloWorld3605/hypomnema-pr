@@ -19,7 +19,7 @@ import { since } from "@/lib/time"
 import { said } from "@/lib/said"
 import { cn } from "@/lib/utils"
 
-import { BotMenu, MoveItem, SetMainItem } from "./bot-menu"
+import { BotMenu, MoveItem, NewChatItem, SetMainItem } from "./bot-menu"
 import { type BotRow, botSections, type DepartmentRows, opensTo, rowChat } from "./bot-rows"
 import { ChatMenu } from "./chat-menu"
 import { useChat, useChats } from "./chats"
@@ -219,9 +219,9 @@ function BotItem({
   const setMain = viewed && !viewed.routine && !viewed.channel && (
     <SetMainItem bot={bot} chat={viewed.id} isMain={viewed.id === row.mainChat} />
   )
-  // Every Bot but the main one has a menu, to move it between departments; a Bot with a chat it opens to has that chat's too, and a Bot
-  // whose chat is viewed has Set as main chat.
-  const hasMenu = Boolean(homeChat) || !main || Boolean(setMain)
+  // Every Bot has a menu with New chat (issue #2156); non-main Bots also have Move to department, a Bot with a chat
+  // it opens to has that chat's Delete, and a Bot whose chat is viewed has Set as main chat.
+  const hasMenu = true
   const menuPlace =
     "absolute end-1 top-1.5 transition-opacity md:pointer-events-none md:opacity-0 md:group-focus-within/bot:pointer-events-auto md:group-focus-within/bot:opacity-100 md:group-hover/bot:pointer-events-auto md:group-hover/bot:opacity-100 md:has-[[data-popup-open]]:pointer-events-auto"
 
@@ -304,9 +304,9 @@ function BotItem({
             {face}
           </span>
         )}
-        {/* The row's menu, as OpenMausBot's Bot row has an actions button: Set as main chat (issue #923), Move to
-            department (issue #471), and, on a Bot with a chat it opens to, that chat's Delete (issue #503). Shown on hover
-            or focus, always on a phone. */}
+        {/* The row's menu, as OpenMausBot's Bot row has an actions button: New chat (issue #2156), Set as main chat
+            (issue #923), Move to department (issue #471), and, on a Bot with a chat it opens to, that chat's Delete
+            (issue #503). Shown on hover or focus, always on a phone. */}
         {homeChat ? (
           <ChatMenu
             chat={homeChat}
@@ -314,24 +314,20 @@ function BotItem({
             label={`Actions for ${name}`}
             className={menuPlace}
           >
-            {(setMain || !main) && (
-              <>
-                {setMain}
-                {!main && (
-                  <MoveItem bot={bot} department={department} onNewDepartment={onNewDepartment} />
-                )}
-              </>
+            <NewChatItem bot={bot} />
+            {setMain}
+            {!main && (
+              <MoveItem bot={bot} department={department} onNewDepartment={onNewDepartment} />
             )}
           </ChatMenu>
         ) : (
-          hasMenu && (
-            <BotMenu name={name} className={menuPlace}>
-              {setMain}
-              {!main && (
-                <MoveItem bot={bot} department={department} onNewDepartment={onNewDepartment} />
-              )}
-            </BotMenu>
-          )
+          <BotMenu name={name} className={menuPlace}>
+            <NewChatItem bot={bot} />
+            {setMain}
+            {!main && (
+              <MoveItem bot={bot} department={department} onNewDepartment={onNewDepartment} />
+            )}
+          </BotMenu>
         )}
       </div>
     </div>

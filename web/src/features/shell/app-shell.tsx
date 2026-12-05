@@ -9,7 +9,6 @@ import {
   Mic,
   Repeat2,
   Settings,
-  SquarePen,
   UsersRound,
 } from "lucide-react"
 
@@ -72,10 +71,6 @@ function Places() {
 
   return (
     <nav aria-label="Places" className="flex flex-col gap-px">
-      <Link to="/" activeOptions={{ exact: true }} className={placeClass}>
-        <SquarePen className="size-4" />
-        New chat
-      </Link>
       <Link
         to="/inbox"
         className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}

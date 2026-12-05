@@ -132,7 +132,6 @@ async function fakeServer(page: Page, net: Network = {}) {
       }
       const made = chat(asked.id ?? "cht_new", asked.title ?? "Chat", target.id)
       chats.push(made)
-      target.main_chat = made.id
 
       return json(made, 201)
     }
@@ -301,7 +300,7 @@ test("a first message sent again after a lost answer goes to the chat made under
 
   const box = page.getByRole("textbox", { name: "Message" })
   await expect(box).toHaveValue("draft the release notes")
-  await expect(page.getByLabel("Bot", { exact: true })).toContainText("writer")
+  await expect(page.getByText("Chat with writer")).toBeVisible()
   await box.press("Enter")
 
   await expect(page).toHaveURL(new RegExp(`/chats/${id}$`))
@@ -309,8 +308,10 @@ test("a first message sent again after a lost answer goes to the chat made under
 })
 
 // Scenario: the owner submits /new in writer's chat before the chat details or the Bots have loaded (issue #1208).
-// The new chat belongs to writer and /new is not sent as a message (issue #471).
-test("/new in a chat starts a new main chat with its Bot", async ({ page }) => {
+// The new chat belongs to writer, /new is not sent as a message, and writer's main chat stays unchanged (issue #2156).
+test("/new in a chat starts a separate chat without changing the Bot's main chat", async ({
+  page,
+}) => {
   const read = gate()
   const calls = await fakeServer(page, {
     writerChat: "cht_writer",
@@ -327,6 +328,11 @@ test("/new in a chat starts a new main chat with its Bot", async ({ page }) => {
 
   await expect(page).toHaveURL(/\/chats\/cht_new$/)
   expect(calls).toEqual([{ call: "POST /chats", body: { bot: "writer" } }])
+  await expect(page.getByRole("button", { name: "Back to main chat" })).toBeVisible()
+
+  await openMenu(page)
+  await page.getByRole("navigation", { name: "Bots" }).getByRole("link", { name: /writer/ }).click()
+  await expect(page).toHaveURL(/\/chats\/cht_writer$/)
 })
 
 // Scenario: the owner reads an older chat of coordinator, opened from a link (issue #923). The page leads back to the
@@ -530,4 +536,76 @@ test("nothing acts on a chat behind a draft, and Back to main chat lands on the 
     "true",
   )
   expect(calls).toEqual([])
+})
+
+// Scenario (issue #2156, row 4): the sidebar has no general New chat link; a new chat starts from a Bot's row menu,
+// creates a separate chat, and leaves the Bot's main chat unchanged so clicking the Bot row still opens it.
+test("New chat starts only from a Bot and keeps the main chat unchanged", async ({ page }) => {
+  const calls = await fakeServer(page)
+  await page.goto("/chats/cht_1")
+
+  await openMenu(page)
+  const places = page.getByRole("navigation", { name: "Places" })
+  await expect(places.getByRole("link", { name: "New chat" })).toHaveCount(0)
+  await shot(page, "sidebar-no-new-chat")
+
+  const nav = page.getByRole("navigation", { name: "Bots" })
+  await nav.getByRole("link", { name: /coordinator/ }).hover()
+  await nav.getByRole("button", { name: "Actions for coordinator" }).click()
+  await page.getByRole("menuitem", { name: "New chat" }).click()
+
+  await expect(page).toHaveURL(/\/\?bot=coordinator$/)
+  await expect(page.getByText("Chat with coordinator")).toBeVisible()
+  const box = page.getByRole("textbox", { name: "Message" })
+  await box.fill("side task")
+  await box.press("Enter")
+
+  await expect(page).toHaveURL(/\/chats\/cht_\w+$/)
+  expect(calls.map((c) => c.call)[0]).toBe("POST /chats")
+  await expect(page.getByRole("button", { name: "Back to main chat" })).toBeVisible()
+
+  await openMenu(page)
+  await nav.getByRole("link", { name: /coordinator/ }).click()
+  await expect(page).toHaveURL(/\/chats\/cht_1$/)
+})
+
+// Scenario (issue #2156, rows 3 & 5): moved-Runs notices render as small, muted system lines with no internal ids
+// and no message bubble, while pi's text still names the Runs.
+test("moved-Runs notice renders as a muted system line without internal ids", async ({ page }) => {
+  await fakeServer(page)
+  await page.route("**/api/v1/chats/cht_1/messages**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: [
+          {
+            seq: 1,
+            chat_id: "cht_1",
+            role: "owner",
+            text: "Continue the release work here.",
+            created_at: ago(120),
+          },
+          {
+            seq: 2,
+            chat_id: "cht_1",
+            role: "system",
+            kind: "wake",
+            text: "Runs run_aaa, run_bbb moved here from chat cht_old when this chat became the Bot's main chat; this chat coordinates them now and their events wake it. Read each one's current Tasks, unanswered questions and review evidence before acting: hypomnema runs show <run> --json",
+            display_text: "2 Runs moved to this chat",
+            created_at: ago(60),
+          },
+        ],
+        next_after: 2,
+        has_more: false,
+      }),
+    }),
+  )
+  await page.goto("/chats/cht_1")
+
+  const note = page.getByRole("note", { name: "Update from the control plane" })
+  await expect(note).toBeVisible()
+  await expect(note).toHaveText("2 Runs moved to this chat")
+  await expect(note).not.toContainText(/run_|cht_/)
+  await shot(page, "moved-runs-notice")
 })
