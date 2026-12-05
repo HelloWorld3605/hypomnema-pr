@@ -203,14 +203,21 @@ func TestNewChatLeavesMainChatAndOpenRunsUnchanged(t *testing.T) {
 		assert.Equal(t, side.JSON201.Id, got.ChatID, "Set as main chat moves open Runs")
 	}
 
-	// Moved-Runs notices: pi text keeps Run ids, display_text is plain with no ids.
+	// Moved-Runs notices: stored DB text for pi keeps Run ids; client API prefers display_text with no ids.
+	storedNew, err := w.svc.ListChatMessages(ctx, side.JSON201.Id, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, storedNew, 1)
+	assert.Contains(t, storedNew[0].Text, r1.Id)
+	assert.Contains(t, storedNew[0].Text, r2.Id)
+
 	newMsgs, err := owner.ListChatMessagesWithResponse(ctx, side.JSON201.Id, nil)
 	require.NoError(t, err)
 	require.NotNil(t, newMsgs.JSON200)
 	require.Len(t, newMsgs.JSON200.Data, 1)
-	assert.Contains(t, newMsgs.JSON200.Data[0].Text, r1.Id)
-	assert.Contains(t, newMsgs.JSON200.Data[0].Text, r2.Id)
+	assert.Equal(t, "2 Runs moved to this chat", newMsgs.JSON200.Data[0].Text)
 	assert.Equal(t, "2 Runs moved to this chat", val(newMsgs.JSON200.Data[0].DisplayText))
+	assert.NotContains(t, newMsgs.JSON200.Data[0].Text, "run_")
+	assert.NotContains(t, newMsgs.JSON200.Data[0].Text, "cht_")
 	assert.NotContains(t, val(newMsgs.JSON200.Data[0].DisplayText), "run_")
 	assert.NotContains(t, val(newMsgs.JSON200.Data[0].DisplayText), "cht_")
 
@@ -219,7 +226,10 @@ func TestNewChatLeavesMainChatAndOpenRunsUnchanged(t *testing.T) {
 	require.NotNil(t, oldMsgs.JSON200)
 	require.NotEmpty(t, oldMsgs.JSON200.Data)
 	lastOld := oldMsgs.JSON200.Data[len(oldMsgs.JSON200.Data)-1]
+	assert.Equal(t, "2 Runs moved to the main chat", lastOld.Text)
 	assert.Equal(t, "2 Runs moved to the main chat", val(lastOld.DisplayText))
+	assert.NotContains(t, lastOld.Text, "run_")
+	assert.NotContains(t, lastOld.Text, "cht_")
 	assert.NotContains(t, val(lastOld.DisplayText), "run_")
 	assert.NotContains(t, val(lastOld.DisplayText), "cht_")
 }
