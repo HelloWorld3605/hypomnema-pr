@@ -338,6 +338,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 
 		return exec.LookPath("agy")
 	}, logger)
+	agyTurns.NodeExe = exe
 	defer agyTurns.Close()
 
 	go func() {

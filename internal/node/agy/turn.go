@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,9 @@ var (
 	// ErrNativeTool is agy starting one of its own tools: they run in the account's home, not at the client, so the
 	// turn ends (Hermes plugin design.md 3.4, which kills the run on the ACTIVE event).
 	ErrNativeTool = errors.New("agy started one of its own tools; only the client's tools may act")
+	// ErrRelayAgent is agy failing to load the relay agent or its --ide-mcp-port tool bridge (issue #2026); the turn
+	// fails before any prompt runs, never silently on agy's default agent.
+	ErrRelayAgent = errors.New("agy relay agent setup failed")
 )
 
 // TurnEvent is one thing a turn shows: text, thinking or a call of a client's tool.
@@ -56,6 +60,9 @@ type TurnOptions struct {
 	Credentials Credentials
 	// MCPTools are the client's tools on the loopback bridge; none makes the turn text only.
 	MCPTools []MCPTool
+	// FallbackNC is the hypomnema-node executable used to supply a loopback-only `nc` wrapper when system `nc`
+	// is missing from PATH. Empty preserves the fail-fast `nc` check.
+	FallbackNC string
 }
 
 // runTurn runs one prompt on a warm worker of the account and gives what it shows to onEvent until the turn ends.
@@ -69,30 +76,18 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 	}
 	defer l.release() //nolint:contextcheck // The worker and its refill belong to the pool, not the turn.
 
-	var bridge *MCPBridge
+	bridge := l.entry.bridge
 
 	sid := l.sid
 	if sid == "" {
-		mcpServers := []any{}
-
-		if len(opts.MCPTools) > 0 {
-			bridge, err = StartMCPBridge(ctx, opts.MCPTools)
-			if err != nil {
-				l.dirty = true
-
-				return err
-			}
-			defer bridge.Close() //nolint:errcheck,contextcheck // The turn is over; the bridge has its own bound.
-
-			// The shape 9router-go sends agy: a name and the bridge's URL.
-			mcpServers = append(mcpServers, map[string]any{"name": "client_tools", "url": bridge.URL()})
-		}
-
-		sid, err = l.newSession(ctx, model, mcpServers)
+		sid, err = l.newSession(ctx, model)
 		if err != nil {
 			return err
 		}
 	}
+
+	bridge.beginTurn(sid)
+	defer bridge.endTurn()
 
 	prompt := BuildPrompt(chat, l.entry.acceptsImages)
 
@@ -408,9 +403,9 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 var nativeKinds = map[string]bool{"read": true, "edit": true, "delete": true, "move": true, "search": true,
 	"execute": true, "fetch": true}
 
-// mcpToolTitle is how agy titles a call to the MCP server's tools: "call_mcp_tool" (Hermes) or
-// "mcp_ide-tools_<name>" (omp).
-var mcpToolTitle = regexp.MustCompile(`^(?:call_mcp_tool|mcp_ide-tools_\S+)$`)
+// mcpToolTitle is how agy titles a call to the MCP server's tools: "call_mcp_tool" (Hermes),
+// "mcp_ide-tools_<name>" (omp), or "Run mcp_ide-tools_<name>" (agy 1.5.24 live probe).
+var mcpToolTitle = regexp.MustCompile(`^(?:call_mcp_tool|(?:Run\s+)?mcp_ide-tools_\S+)$`)
 
 // nativeToolStarted says a tool_call update is one of agy's own tools: a kind that acts on the node whose title is
 // not an MCP call. Only the parsed title is compared, whole, never the payload.
@@ -706,6 +701,7 @@ func classifyError(err error) error {
 	if errors.Is(err, ErrAuth) || errors.Is(err, ErrQuota) || errors.Is(err, ErrPolicy) ||
 		errors.Is(err, ErrVerification) ||
 		errors.Is(err, ErrNoModel) || errors.Is(err, ErrBinary) || errors.Is(err, ErrStall) || errors.Is(err, ErrRefusal) ||
+		errors.Is(err, ErrRelayAgent) || errors.Is(err, ErrNativeTool) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
@@ -821,12 +817,23 @@ func stripped(key string) bool {
 	return strings.HasPrefix(k, "GOOGLE_") || strings.HasPrefix(k, "AGY_ACP_")
 }
 
-// acp is `agy acp` on the account's home. The client's tools are approved without a prompt: they run at the
-// client, and the bridge only hands their calls back.
-func (c commandSpec) acp() *exec.Cmd {
-	//nolint:gosec,noctx // agy's own path; the pool owns the process.
-	cmd := exec.Command(c.bin, acpArgs(c.dir.Root, relayAgentName)...)
-	cmd.Dir, cmd.Env = c.dir.Root, c.env
+// acp is `agy acp` on the account's home as the gateway relay agent. The client's tools are served over
+// --ide-mcp-port when present (oh-my-pi host.ts:885-894) and approved without a prompt: they run at the client, and
+// the bridge only hands their calls back. When extraPathDir is non-empty, it is prepended to PATH so agy finds
+// the fallback `nc` wrapper on nodes without system netcat.
+func (c commandSpec) acp(ideMCPPort int, extraPathDir string) *exec.Cmd {
+	args := append(acpArgs(c.dir.Root, relayAgentName), "--log-file", c.dir.logFile())
+	if ideMCPPort > 0 {
+		args = append(args, "--ide-mcp-port", strconv.Itoa(ideMCPPort))
+	}
+
+	env := c.env
+	if extraPathDir != "" {
+		env = withPathDir(env, extraPathDir)
+	}
+
+	cmd := exec.Command(c.bin, args...) //nolint:gosec,noctx // agy's own path; the pool owns the process.
+	cmd.Dir, cmd.Env = c.dir.Root, env
 
 	return cmd
 }

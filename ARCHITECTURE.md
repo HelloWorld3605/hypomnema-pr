@@ -4961,11 +4961,17 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   2026-12-04: no reference does). The node (`internal/node/agy`) writes the pair as agy's file token store into the
   account's own home (`<node home>/agy/<account>`, `HOME`/`XDG_*` there, `SSH_CONNECTION` set to force the file store,
   no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, every `GOOGLE_*`, `GEMINI_API_KEY` and `AGY_ACP_*` removed), keeps
-  one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --dangerously-skip-permissions` worker per account
-  home (at most four, idle 5 minutes, handshake 30 s, 32 waiters for 30 s; a changed token pair replaces the worker;
-  a second turn of the account waits up to 30 s for its worker, then answers busy, which the gateway passes over),
-  refuses an agy older than 1.5.5 (Orca), and runs `initialize`, `session/new` with the client's tools on a loopback MCP
-  bridge, `session/set_model` (agy ignores `session/new`'s model) and `session/prompt`, folding the conversation into
+  one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --agent hypomnema-relay --dangerously-skip-permissions --log-file <home>/acp.log`
+  worker per account home (with `--ide-mcp-port <port>` when the turn carries client tools, served over a loopback TCP
+  NDJSON MCP bridge adapted from omp `mcp-bridge.ts`; new machines install `netcat-openbsd` in first boot so `nc` is on
+  `PATH`, and on upgraded or minimal nodes without system `nc`, `hypomnema-node` puts an owner-only `nc` wrapper
+  calling its loopback-only `agy-nc` subcommand on `agy`'s `PATH`; at most four workers, idle 5 minutes,
+  handshake 30 s, 32 waiters for 30 s; a changed token pair or changed tool set replaces the worker; a second turn of
+  the account waits up to 30 s for its worker, then answers busy, which the gateway passes over), writes the flat relay
+  agent (`<home>/.gemini/config/agents/hypomnema-relay.md`, omp's frontmatter, removing any legacy directory form),
+  refuses an agy older than 1.5.5 (Orca), and runs `initialize`, `session/new` (`mcpServers: []`), `session/set_model`
+  (agy ignores `session/new`'s model), verifies from the ACP log and bridge that agy loaded `hypomnema-relay` (never
+  running on the default agent) and fetched the bridge's tools, and runs `session/prompt`, folding the conversation into
   one labelled prompt after a gateway preamble; a call of one of the client's tools ends the turn as OpenAI's
   `tool_calls` and cancels the prompt, and the tool's result sent back is given to agy by name. agy reports faults as
   `⚠` text then `end_turn`: the leading text is held until real output, and a fault line is classified (auth, quota

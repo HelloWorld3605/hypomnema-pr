@@ -157,6 +157,24 @@ func (c *Client) appendStderr(p []byte) {
 	}
 }
 
+func (c *Client) stderrLen() int {
+	c.errMu.Lock()
+	defer c.errMu.Unlock()
+
+	return len(c.stderrTail)
+}
+
+func (c *Client) stderrSince(offset int) string {
+	c.errMu.Lock()
+	defer c.errMu.Unlock()
+
+	if offset >= len(c.stderrTail) {
+		return ""
+	}
+
+	return string(c.stderrTail[offset:])
+}
+
 func (c *Client) waitLoop() {
 	err := c.cmd.Wait()
 
