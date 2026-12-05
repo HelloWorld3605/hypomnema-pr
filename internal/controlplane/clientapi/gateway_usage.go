@@ -21,7 +21,7 @@ import (
 type GatewayUsage interface {
 	Usage(ctx context.Context, period string, offset time.Duration) (modelgateway.UsageReport, error)
 	UsageRequests(
-		ctx context.Context, period string, failedOnly bool, limit, offset int,
+		ctx context.Context, period string, filter modelgateway.UsageRequestsFilter, limit, offset int,
 	) ([]modelgateway.Usage, bool, error)
 }
 
@@ -72,7 +72,17 @@ func (s *Server) ListGatewayRequests(ctx context.Context, req openapi.ListGatewa
 		return nil, fmt.Errorf("%w: this control plane runs no model gateway", orchestration.ErrUnavailable)
 	}
 
-	rows, more, err := s.gatewayUsage.UsageRequests(ctx, string(req.Params.Period), val(req.Params.Failed),
+	filter := modelgateway.UsageRequestsFilter{
+		FailedOnly: val(req.Params.Failed),
+		Status:     string(val(req.Params.Status)),
+		Provider:   val(req.Params.Provider),
+		Model:      val(req.Params.Model),
+		KeyID:      val(req.Params.KeyId),
+		AccountID:  val(req.Params.AccountId),
+		Search:     val(req.Params.Search),
+	}
+
+	rows, more, err := s.gatewayUsage.UsageRequests(ctx, string(req.Params.Period), filter,
 		val(req.Params.Limit), val(req.Params.Offset))
 	if err != nil {
 		return nil, gatewayKeyError(err)

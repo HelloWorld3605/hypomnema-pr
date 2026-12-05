@@ -12409,6 +12409,30 @@ export type ListGatewayRequestsData = {
      * Only the requests that failed.
      */
     failed?: boolean;
+    /**
+     * Filter requests by status category (all, ok, failed, or retried).
+     */
+    status?: 'all' | 'ok' | 'failed' | 'retried';
+    /**
+     * Only requests served by this provider.
+     */
+    provider?: string;
+    /**
+     * Only requests for this requested model name.
+     */
+    model?: string;
+    /**
+     * Only requests made with this gateway key ID.
+     */
+    key_id?: string;
+    /**
+     * Only requests served by this subscription account ID.
+     */
+    account_id?: string;
+    /**
+     * Case-insensitive substring filter across model, provider, key name, error, moved-on reason, and request ID.
+     */
+    search?: string;
     offset?: number;
     limit?: number;
   };

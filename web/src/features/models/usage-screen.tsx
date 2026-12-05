@@ -1,5 +1,5 @@
-import { ChevronLeft, ChevronRight, ChartColumn, Info } from "lucide-react"
-import { useState } from "react"
+import { Check, ChevronLeft, ChevronRight, ChartColumn, Copy, Info, X } from "lucide-react"
+import { useEffect, useState } from "react"
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts"
 
 import "@/api/client"
@@ -20,7 +20,15 @@ import {
   ChartTooltipContent,
 } from "@/components/ui/chart"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   Sheet,
   SheetContent,
@@ -48,8 +56,23 @@ import { SettingsPage } from "@/components/settings-page"
 import { usePrivacyMask } from "@/hooks/use-privacy"
 import { modelName } from "@/lib/model-name"
 import { formatAccountLabel } from "@/lib/privacy"
+import { said } from "@/lib/said"
 
 import { PrivacyToggle } from "./privacy-toggle"
+import {
+  buildRequestCopyText,
+  computeRequestsSignature,
+  coolingCodeLabel,
+  countActiveRequestFilters,
+  deriveRequestFilterOptions,
+  emptyRequestLogsFilter,
+  getResilienceBadges,
+  hasActiveRequestFilters,
+  resolveInitialVisibility,
+  shouldAutoRefresh,
+  type RequestLogsFilter,
+  type RequestStatusFilter,
+} from "./request-logs-state"
 
 import {
   bars,
@@ -181,7 +204,7 @@ export function UsageScreen() {
           <TokensChart usage={usage.data} />
           <Breakdown usage={usage.data} />
           <Performance usage={usage.data} />
-          <RequestsOf period={period} />
+          <RequestsOf period={period} usage={usage.data} />
         </>
       )}
     </SettingsPage>
@@ -441,11 +464,20 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
   second: "2-digit",
 })
 
+const allFilterValue = "__all__"
+
+const statusFilterOptions: { value: RequestStatusFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "ok", label: "Success" },
+  { value: "failed", label: "Failed" },
+  { value: "retried", label: "Retried" },
+]
+
 // RequestsOf lists the requests of a period they are still kept for, and says why a longer one has none.
-function RequestsOf({ period }: { period: Period }) {
+function RequestsOf({ period, usage }: { period: Period; usage: GatewayUsage }) {
   const kept = requestPeriod(period)
 
-  if (kept) return <Requests period={kept} />
+  if (kept) return <Requests period={kept} usage={usage} />
 
   return (
     <section aria-labelledby="usage-requests" className="flex flex-col gap-2">
@@ -459,12 +491,40 @@ function RequestsOf({ period }: { period: Period }) {
   )
 }
 
-function Requests({ period }: { period: RequestPeriod }) {
-  const [failedOnly, setFailedOnly] = useState(false)
+function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsage }) {
+  const [filter, setFilter] = useState<RequestLogsFilter>(emptyRequestLogsFilter)
   const [offset, setOffset] = useState(0)
   const [open, setOpen] = useState<GatewayRequest | null>(null)
-  const requests = useGatewayRequests(period, failedOnly, offset, pageSize)
-  const rows = requests.data?.data ?? []
+  const [liveRefresh, setLiveRefresh] = useState(false)
+  const [tabVisible, setTabVisible] = useState(resolveInitialVisibility)
+
+  useEffect(() => {
+    const onVisibility = () => setTabVisible(document.visibilityState === "visible")
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => document.removeEventListener("visibilitychange", onVisibility)
+  }, [])
+
+  const autoRefreshActive = shouldAutoRefresh(liveRefresh, tabVisible, offset)
+  const requests = useGatewayRequests(period, filter, offset, pageSize, autoRefreshActive)
+
+  // Skip noisy row re-renders when a poll returns an identical snapshot (learned from OmniRoute).
+  const rawRows = requests.data?.data ?? []
+  const signature = computeRequestsSignature(rawRows)
+  const [snapshot, setSnapshot] = useState<{ signature: string; rows: GatewayRequest[] }>({
+    signature: "",
+    rows: [],
+  })
+  if (signature !== snapshot.signature) {
+    setSnapshot({ signature, rows: rawRows })
+  }
+  const rows = snapshot.rows
+
+  const options = deriveRequestFilterOptions(usage, rows)
+  const activeFilterCount = countActiveRequestFilters(filter)
+  const updateFilter = (patch: Partial<RequestLogsFilter>) => {
+    setFilter((prev) => ({ ...prev, ...patch }))
+    setOffset(0)
+  }
 
   return (
     <section aria-labelledby="usage-requests" className="flex min-w-0 flex-col gap-3">
@@ -474,15 +534,140 @@ function Requests({ period }: { period: RequestPeriod }) {
         </h2>
         <div className="flex items-center gap-2">
           <Switch
-            id="failed-only"
-            checked={failedOnly}
-            onCheckedChange={(checked: boolean) => {
-              setFailedOnly(checked)
+            id="live-refresh"
+            checked={liveRefresh}
+            onCheckedChange={(checked: boolean) => setLiveRefresh(checked)}
+          />
+          <Label htmlFor="live-refresh">Live</Label>
+          {liveRefresh && !autoRefreshActive && (
+            <span className="text-xs text-muted-foreground">
+              {offset > 0 ? "Paused (page > 1)" : "Paused"}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <ToggleGroup
+          aria-label="Request status"
+          value={[filter.status]}
+          onValueChange={(next: string[]) =>
+            next[0] && updateFilter({ status: next[0] as RequestStatusFilter })
+          }
+          variant="choice"
+          size="sm"
+          spacing={1}
+        >
+          {statusFilterOptions.map((opt) => (
+            <ToggleGroupItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <Select
+          value={filter.provider || allFilterValue}
+          onValueChange={(value) =>
+            updateFilter({ provider: !value || value === allFilterValue ? "" : value })
+          }
+        >
+          <SelectTrigger aria-label="Filter by provider" size="sm">
+            <SelectValue>{filter.provider || "All providers"}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={allFilterValue}>All providers</SelectItem>
+            {options.providers.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={filter.model || allFilterValue}
+          onValueChange={(value) =>
+            updateFilter({ model: !value || value === allFilterValue ? "" : value })
+          }
+        >
+          <SelectTrigger aria-label="Filter by model" size="sm">
+            <SelectValue>{filter.model ? modelName(filter.model) : "All models"}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={allFilterValue}>All models</SelectItem>
+            {options.models.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={filter.keyId || allFilterValue}
+          onValueChange={(value) =>
+            updateFilter({ keyId: !value || value === allFilterValue ? "" : value })
+          }
+        >
+          <SelectTrigger aria-label="Filter by API key" size="sm">
+            <SelectValue>
+              {filter.keyId
+                ? (options.keys.find((k) => k.value === filter.keyId)?.label ?? filter.keyId)
+                : "All keys"}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={allFilterValue}>All keys</SelectItem>
+            {options.keys.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {options.accounts.length > 0 && (
+          <Select
+            value={filter.accountId || allFilterValue}
+            onValueChange={(value) =>
+              updateFilter({ accountId: !value || value === allFilterValue ? "" : value })
+            }
+          >
+            <SelectTrigger aria-label="Filter by account" size="sm">
+              <SelectValue>
+                {filter.accountId
+                  ? (options.accounts.find((a) => a.value === filter.accountId)?.label ??
+                    filter.accountId)
+                  : "All accounts"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={allFilterValue}>All accounts</SelectItem>
+              {options.accounts.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+        <div className="min-w-44 flex-1 sm:max-w-64">
+          <Input
+            type="search"
+            aria-label="Search requests"
+            placeholder="Search model, error, key…"
+            value={filter.search}
+            onChange={(e) => updateFilter({ search: e.target.value })}
+          />
+        </div>
+        {hasActiveRequestFilters(filter) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setFilter(emptyRequestLogsFilter)
               setOffset(0)
             }}
-          />
-          <Label htmlFor="failed-only">Failed only</Label>
-        </div>
+          >
+            <X data-icon="inline-start" />
+            Clear filters ({activeFilterCount})
+          </Button>
+        )}
       </div>
       <ErrorAlert error={requests.error} />
       <div className="min-w-0 overflow-x-auto rounded-xl border bg-card">
@@ -514,6 +699,7 @@ function Requests({ period }: { period: RequestPeriod }) {
           <TableBody>
             {rows.map((r) => {
               const o = outcome(r.outcome)
+              const resilience = getResilienceBadges(r)
 
               return (
                 <TableRow
@@ -563,7 +749,19 @@ function Requests({ period }: { period: RequestPeriod }) {
                   </TableCell>
                   <TableCell>
                     <span className="flex flex-col items-start gap-1">
-                      <Badge variant={o.tone}>{o.label}</Badge>
+                      <span className="flex flex-wrap items-center gap-1">
+                        <Badge variant={o.tone}>{o.label}</Badge>
+                        {resilience.map((b) => (
+                          <Tooltip key={b.key}>
+                            <TooltipTrigger>
+                              <Badge variant={b.tone}>{b.label}</Badge>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              <span className="block max-w-64 text-pretty">{b.title}</span>
+                            </TooltipContent>
+                          </Tooltip>
+                        ))}
+                      </span>
                       {r.error && (
                         <span
                           className="block max-w-48 truncate text-xs text-destructive"
@@ -604,8 +802,8 @@ function Requests({ period }: { period: RequestPeriod }) {
               <TableRow>
                 <TableCell colSpan={10}>
                   <p className="py-6 text-center text-muted-foreground">
-                    {failedOnly
-                      ? "No request failed in this period."
+                    {hasActiveRequestFilters(filter)
+                      ? "No request matches the current filters."
                       : "No request in this period."}
                   </p>
                 </TableCell>
@@ -665,9 +863,23 @@ function RequestSheet({
   request: GatewayRequest | null
   onClose: () => void
 }) {
+  const [copiedId, setCopiedId] = useState<string | null>(null)
   const { masked } = usePrivacyMask()
   const o = request ? outcome(request.outcome) : null
+  const resilience = request ? getResilienceBadges(request) : []
   const noAccount = request?.outcome === "no_account"
+  const isCopied = request !== null && copiedId === request.id
+
+  const copyAll = () => {
+    if (!request) return
+    void navigator.clipboard.writeText(buildRequestCopyText(request)).then(() => {
+      setCopiedId(request.id)
+      said("Request details copied")
+      window.setTimeout(() => {
+        setCopiedId((current) => (current === request.id ? null : current))
+      }, 2000)
+    })
+  }
 
   return (
     <Sheet open={request !== null} onOpenChange={(next: boolean) => !next && onClose()}>
@@ -686,11 +898,28 @@ function RequestSheet({
                 </span>
               </SheetTitle>
               <SheetDescription>
-                {timeFormat.format(new Date(request.created_at))} ·{" "}
-                <Badge variant={o.tone}>{o.label}</Badge>
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span>{timeFormat.format(new Date(request.created_at))} ·</span>
+                  <Badge variant={o.tone}>{o.label}</Badge>
+                  {resilience.map((b) => (
+                    <Badge key={b.key} variant={b.tone} title={b.title}>
+                      {b.label}
+                    </Badge>
+                  ))}
+                </span>
               </SheetDescription>
             </SheetHeader>
             <div className="flex flex-col gap-4 overflow-y-auto px-4 pb-4">
+              <div className="flex justify-end">
+                <Button variant="outline" size="sm" onClick={copyAll}>
+                  {isCopied ? (
+                    <Check data-icon="inline-start" />
+                  ) : (
+                    <Copy data-icon="inline-start" />
+                  )}
+                  {isCopied ? "Copied" : "Copy details"}
+                </Button>
+              </div>
               {request.error && (
                 <div
                   role={noAccount ? undefined : "alert"}
@@ -729,6 +958,15 @@ function RequestSheet({
                   label="Targets tried"
                   value={request.attempts === 1 ? "1" : `${request.attempts}, the last served`}
                 />
+                {request.cooling_code && (
+                  <Detail label="Cooling reason" value={coolingCodeLabel(request.cooling_code)} />
+                )}
+                {request.moved_on_reason && (
+                  <Detail label="Moved on" value={request.moved_on_reason} />
+                )}
+                {request.refusal === "policy_refusal" && (
+                  <Detail label="Refusal" value="Policy refusal" />
+                )}
                 <Detail label="Stream" value={request.stream ? "Yes" : "No"} />
                 <Detail label="Took" value={duration(request.duration_ms)} />
                 {request.ttft_ms !== undefined && (

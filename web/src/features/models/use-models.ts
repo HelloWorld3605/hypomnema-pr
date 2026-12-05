@@ -68,6 +68,7 @@ import type {
 } from "@/api/generated/types.gen"
 import { callsOf, everyCall } from "@/lib/query-keys"
 
+import type { RequestLogsFilter } from "./request-logs-state"
 import type { Period, RequestPeriod } from "./usage-state"
 
 // An account rests and comes back on its own, so the list is read again now and then while the page is open.
@@ -392,19 +393,34 @@ export function useGatewayUsage(period: Period) {
   })
 }
 
-// A page of the requests the gateway served in a period, all or only the failed ones. The last page stays shown
-// while the next one is read.
+// A page of the requests the gateway served in a period, narrowed by optional multi-facet filters.
+// Live auto-refresh polls every 5s only when active (opted-in, visible tab, page 1).
 export function useGatewayRequests(
   period: RequestPeriod,
-  failedOnly: boolean,
+  filter: RequestLogsFilter,
   offset: number,
   limit: number,
+  autoRefreshActive: boolean,
 ) {
+  const search = filter.search.trim()
+
   return useQuery({
     ...listGatewayRequestsOptions({
-      query: { period, failed: failedOnly || undefined, offset, limit },
+      query: {
+        period,
+        status: filter.status === "all" ? undefined : filter.status,
+        provider: filter.provider || undefined,
+        model: filter.model || undefined,
+        key_id: filter.keyId || undefined,
+        account_id: filter.accountId || undefined,
+        search: search || undefined,
+        offset,
+        limit,
+      },
     }),
     placeholderData: keepPreviousData,
+    refetchInterval: autoRefreshActive ? 5_000 : false,
+    refetchIntervalInBackground: false,
   })
 }
 

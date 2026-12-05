@@ -1620,12 +1620,39 @@ const listUsageRequests = `-- name: ListUsageRequests :many
 SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 WHERE u.created_at >= ?1
   AND (CAST(?2 AS INTEGER) = 0 OR u.outcome IN ('upstream_error', 'transport_error', 'truncated'))
-ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?4 OFFSET ?3
+  AND (
+    CAST(?3 AS TEXT) = ''
+    OR CAST(?3 AS TEXT) = 'all'
+    OR (CAST(?3 AS TEXT) = 'ok' AND u.outcome = 'ok')
+    OR (CAST(?3 AS TEXT) = 'failed' AND u.outcome IN ('upstream_error', 'transport_error', 'truncated'))
+    OR (CAST(?3 AS TEXT) = 'retried' AND u.attempts > 1)
+  )
+  AND (CAST(?4 AS TEXT) = '' OR u.provider = CAST(?4 AS TEXT))
+  AND (CAST(?5 AS TEXT) = '' OR u.model = CAST(?5 AS TEXT))
+  AND (CAST(?6 AS TEXT) = '' OR u.key_id = CAST(?6 AS TEXT))
+  AND (CAST(?7 AS TEXT) = '' OR u.account_id = CAST(?7 AS TEXT))
+  AND (
+    CAST(?8 AS TEXT) = ''
+    OR INSTR(LOWER(u.model), LOWER(CAST(?8 AS TEXT))) > 0
+    OR INSTR(LOWER(u.upstream_model), LOWER(CAST(?8 AS TEXT))) > 0
+    OR INSTR(LOWER(u.provider), LOWER(CAST(?8 AS TEXT))) > 0
+    OR INSTR(LOWER(k.name), LOWER(CAST(?8 AS TEXT))) > 0
+    OR INSTR(LOWER(u.error), LOWER(CAST(?8 AS TEXT))) > 0
+    OR INSTR(LOWER(u.moved_on_reason), LOWER(CAST(?8 AS TEXT))) > 0
+    OR INSTR(LOWER(u.id), LOWER(CAST(?8 AS TEXT))) > 0
+  )
+ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?10 OFFSET ?9
 `
 
 type ListUsageRequestsParams struct {
 	Since      int64
 	FailedOnly int64
+	Status     string
+	Provider   string
+	Model      string
+	KeyID      string
+	AccountID  string
+	Search     string
 	RowOffset  int64
 	RowLimit   int64
 }
@@ -1670,6 +1697,12 @@ func (q *Queries) ListUsageRequests(ctx context.Context, arg ListUsageRequestsPa
 	rows, err := q.db.QueryContext(ctx, listUsageRequests,
 		arg.Since,
 		arg.FailedOnly,
+		arg.Status,
+		arg.Provider,
+		arg.Model,
+		arg.KeyID,
+		arg.AccountID,
+		arg.Search,
 		arg.RowOffset,
 		arg.RowLimit,
 	)

@@ -308,6 +308,27 @@ GROUP BY account_id ORDER BY SUM(prompt_tokens + completion_tokens) DESC, accoun
 SELECT u.*, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 WHERE u.created_at >= @since
   AND (CAST(@failed_only AS INTEGER) = 0 OR u.outcome IN ('upstream_error', 'transport_error', 'truncated'))
+  AND (
+    CAST(@status AS TEXT) = ''
+    OR CAST(@status AS TEXT) = 'all'
+    OR (CAST(@status AS TEXT) = 'ok' AND u.outcome = 'ok')
+    OR (CAST(@status AS TEXT) = 'failed' AND u.outcome IN ('upstream_error', 'transport_error', 'truncated'))
+    OR (CAST(@status AS TEXT) = 'retried' AND u.attempts > 1)
+  )
+  AND (CAST(@provider AS TEXT) = '' OR u.provider = CAST(@provider AS TEXT))
+  AND (CAST(@model AS TEXT) = '' OR u.model = CAST(@model AS TEXT))
+  AND (CAST(@key_id AS TEXT) = '' OR u.key_id = CAST(@key_id AS TEXT))
+  AND (CAST(@account_id AS TEXT) = '' OR u.account_id = CAST(@account_id AS TEXT))
+  AND (
+    CAST(@search AS TEXT) = ''
+    OR INSTR(LOWER(u.model), LOWER(CAST(@search AS TEXT))) > 0
+    OR INSTR(LOWER(u.upstream_model), LOWER(CAST(@search AS TEXT))) > 0
+    OR INSTR(LOWER(u.provider), LOWER(CAST(@search AS TEXT))) > 0
+    OR INSTR(LOWER(k.name), LOWER(CAST(@search AS TEXT))) > 0
+    OR INSTR(LOWER(u.error), LOWER(CAST(@search AS TEXT))) > 0
+    OR INSTR(LOWER(u.moved_on_reason), LOWER(CAST(@search AS TEXT))) > 0
+    OR INSTR(LOWER(u.id), LOWER(CAST(@search AS TEXT))) > 0
+  )
 ORDER BY u.created_at DESC, u.rowid DESC LIMIT @row_limit OFFSET @row_offset;
 
 -- What the owner set for the web search providers (issues #354, #393).
