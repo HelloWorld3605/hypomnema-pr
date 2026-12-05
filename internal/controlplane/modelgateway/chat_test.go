@@ -581,6 +581,37 @@ func TestUsageIsEstimatedWhenTheProviderReportsNone(t *testing.T) {
 	assert.Equal(t, int64((len(chunkText)+len(chunkFinish))/4), u.Tokens.Completion)
 }
 
+// Scenario (issue #2106): a provider's usage that holds a count is reported, a 0 among its counts, and is kept as it
+// is; a usage that holds no count is none, and the record is estimated.
+func TestAReportedZeroCountIsKeptAndAnEmptyUsageEstimated(t *testing.T) {
+	t.Parallel()
+
+	request := `{"model":"gpt","messages":[{"role":"user","content":"a question of some length"}]}`
+
+	for _, c := range []struct {
+		usage string
+		want  modelgateway.Tokens
+	}{
+		{`{"prompt_tokens":12,"completion_tokens":0}`, modelgateway.Tokens{Prompt: 12}},
+		{`{"total_tokens":0}`, modelgateway.Tokens{}},
+		{`{}`, modelgateway.Tokens{Prompt: int64(len(request) / 4), Estimated: true}},
+		{`{"prompt_tokens":null}`, modelgateway.Tokens{Prompt: int64(len(request) / 4), Estimated: true}},
+	} {
+		body := `{"choices":[{"message":{"content":"hello there"}}],"usage":` + c.usage + `}`
+		p, _ := provider(t, plain(http.StatusOK, body))
+		g := newChatGateway(t, modelgateway.Config{}, p)
+
+		_, _, answer := g.call(t, g.key, request)
+
+		want := c.want
+		if want.Estimated {
+			want.Completion = int64(len(answer) / 4)
+		}
+
+		assert.Equal(t, want, g.lastUsage(t).Tokens, c.usage)
+	}
+}
+
 // Scenario: the provider's stream stops without a finish reason or an end
 // mark (it crashed), or goes silent. The client is told the answer ended
 // early instead of taking half an answer for a whole one, and the record says
