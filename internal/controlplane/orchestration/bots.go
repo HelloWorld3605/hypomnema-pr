@@ -925,13 +925,14 @@ func (s *Service) ChangeBotMemory(ctx context.Context, id string, op MemoryOp) (
 			return notFound(err, "bot", id)
 		}
 
-		memory, err := memorystore.Apply(row.Memory, op, MaxMemory)
+		memory, written, err := memorystore.Apply(row.Memory, op, MaxMemory)
 		if err != nil {
 			return err
 		}
 
 		return q.SetBotMemory(ctx, store.SetBotMemoryParams{
-			ID: id, Memory: memory, MemoryDates: memorystore.Stamp(row.Memory, row.MemoryDates, memory, now), Now: now,
+			ID: id, Memory: memory, Now: now,
+			MemoryDates: memorystore.StampWritten(row.Memory, row.MemoryDates, memory, written, now),
 		})
 	}); err != nil {
 		return Bot{}, fmt.Errorf("changing the memory of bot %s: %w", id, err)

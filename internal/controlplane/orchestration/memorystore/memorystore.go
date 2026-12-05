@@ -190,13 +190,14 @@ func (s *Store) changeMemory(ctx context.Context, kind, name string, op Op) (Mem
 			return err
 		}
 
-		text, err := Apply(m.Text, op, limit)
+		text, written, err := Apply(m.Text, op, limit)
 		if err != nil {
 			return err
 		}
 
 		return q.SetMemory(ctx, store.SetMemoryParams{
-			Kind: kind, Name: name, Memory: text, EntryDates: Stamp(m.Text, m.dates, text, now), Now: now,
+			Kind: kind, Name: name, Memory: text, EntryDates: StampWritten(m.Text, m.dates, text, written, now),
+			Now: now,
 		})
 	}); err != nil {
 		return Memory{}, fmt.Errorf("changing %s: %w", memoryNoun(kind, name), err)
@@ -305,22 +306,24 @@ func memoryNoun(kind, name string) string {
 
 // Apply is a memory with one change made: an entry is one line; a change
 // that would pass the limit is refused, so the agent shortens or removes
-// entries itself and nothing is cut silently (Hermes).
-func Apply(memory string, op Op, limit int) (string, error) {
+// entries itself and nothing is cut silently (Hermes). It also gives the
+// position of the entry the change wrote, or -1 when it wrote none, for
+// StampWritten.
+func Apply(memory string, op Op, limit int) (string, int, error) {
 	text := strings.Join(strings.Fields(op.Text), " ")
 
-	entries, err := changeEntries(memoryEntries(memory), op.Kind, text, strings.TrimSpace(op.Match))
+	entries, written, err := changeEntries(memoryEntries(memory), op.Kind, text, strings.TrimSpace(op.Match))
 	if err != nil {
-		return "", err
+		return "", -1, err
 	}
 
 	out := strings.Join(entries, "\n")
 	if n := utf8.RuneCountInString(out); n > limit {
-		return "", fmt.Errorf("%w: the memory would be %d characters, over its limit of %d; replace or remove "+
+		return "", -1, fmt.Errorf("%w: the memory would be %d characters, over its limit of %d; replace or remove "+
 			"entries first", storeerr.ErrInvalid, n, limit)
 	}
 
-	return out, nil
+	return out, written, nil
 }
 
 // FromOwner is the owner's text as a memory: each line an entry, empty lines
@@ -352,24 +355,25 @@ func memoryEntries(memory string) []string {
 	return strings.Split(memory, "\n")
 }
 
-func changeEntries(entries []string, kind, text, match string) ([]string, error) {
+// changeEntries is the entries with one change made, and the position of the entry it wrote, -1 for none.
+func changeEntries(entries []string, kind, text, match string) ([]string, int, error) {
 	if kind == Add {
 		switch {
 		case text == "":
-			return nil, fmt.Errorf("%w: an entry needs text", storeerr.ErrInvalid)
+			return nil, -1, fmt.Errorf("%w: an entry needs text", storeerr.ErrInvalid)
 		case slices.Contains(entries, text):
-			return entries, nil
+			return entries, -1, nil
 		}
 
-		return append(entries, text), nil
+		return append(entries, text), len(entries), nil
 	}
 
 	if kind != Replace && kind != Remove {
-		return nil, fmt.Errorf("%w: unknown change %q; known: add, replace, remove", storeerr.ErrInvalid, kind)
+		return nil, -1, fmt.Errorf("%w: unknown change %q; known: add, replace, remove", storeerr.ErrInvalid, kind)
 	}
 
 	if match == "" {
-		return nil, fmt.Errorf("%w: say part of the entry to %s", storeerr.ErrInvalid, kind)
+		return nil, -1, fmt.Errorf("%w: say part of the entry to %s", storeerr.ErrInvalid, kind)
 	}
 
 	found := -1
@@ -380,7 +384,7 @@ func changeEntries(entries []string, kind, text, match string) ([]string, error)
 		}
 
 		if found >= 0 {
-			return nil, fmt.Errorf("%w: %q is in more than one entry; say more of the one you mean",
+			return nil, -1, fmt.Errorf("%w: %q is in more than one entry; say more of the one you mean",
 				storeerr.ErrInvalid, match)
 		}
 
@@ -389,14 +393,14 @@ func changeEntries(entries []string, kind, text, match string) ([]string, error)
 
 	switch {
 	case found < 0:
-		return nil, fmt.Errorf("%w: no entry has %q", storeerr.ErrInvalid, match)
+		return nil, -1, fmt.Errorf("%w: no entry has %q", storeerr.ErrInvalid, match)
 	case kind == Remove:
-		return slices.Delete(entries, found, found+1), nil
+		return slices.Delete(entries, found, found+1), -1, nil
 	case text == "":
-		return nil, fmt.Errorf("%w: say what replaces the entry", storeerr.ErrInvalid)
+		return nil, -1, fmt.Errorf("%w: say what replaces the entry", storeerr.ErrInvalid)
 	}
 
 	entries[found] = text
 
-	return entries, nil
+	return entries, found, nil
 }

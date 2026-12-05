@@ -54,6 +54,13 @@ func Dated(text, dates string) []Entry {
 // held keeps its date, or stays undated, and every other entry, added or changed, was written now. Of the entries
 // with one text, the first as many as before held keep the dates they had, in order, and any more were written now.
 func Stamp(before, beforeDates, after string, now int64) string {
+	return StampWritten(before, beforeDates, after, -1, now)
+}
+
+// StampWritten is Stamp after a change that wrote the entry at position written of after (Apply), -1 for none. That
+// entry was written now even when another entry holds its text: of two entries with one text, the one the change
+// wrote is dated by it, wherever it stands, and the other keeps its date (issue #2176 review).
+func StampWritten(before, beforeDates, after string, written int, now int64) string {
 	stamps := readDates(beforeDates)
 	held := map[string]int{}
 
@@ -62,11 +69,12 @@ func Stamp(before, beforeDates, after string, now int64) string {
 	}
 
 	out := map[string][]int64{}
+	kept := map[string]int{}
 
-	for _, e := range memoryEntries(after) {
-		k := len(out[e])
-		if k < held[e] {
+	for i, e := range memoryEntries(after) {
+		if k := kept[e]; i != written && k < held[e] {
 			out[e] = append(out[e], nth(stamps[e], k))
+			kept[e]++
 		} else {
 			out[e] = append(out[e], now)
 		}
