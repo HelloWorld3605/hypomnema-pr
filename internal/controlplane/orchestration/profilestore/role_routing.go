@@ -19,7 +19,7 @@ import (
 var DefaultRoleRouting string
 
 // Roles are the profiles a Task's kind routes, by role routing, to a chain of runtimes and models.
-var Roles = []string{"implementer", "planner", "explorer", "reviewer"}
+var Roles = []string{"implementer", "architect", "explorer", "reviewer"}
 
 var taskKinds = []string{"broad", "narrow", "quick"}
 
@@ -69,6 +69,9 @@ func (s *Store) ApplyRoleRouting(ctx context.Context, source string) error {
 }
 
 func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting) error {
+	if _, ok := routing["planner"]; ok {
+		return fmt.Errorf("%w: role planner was renamed to architect; use architect instead", storeerr.ErrInvalid)
+	}
 	if len(routing) != len(Roles) {
 		return fmt.Errorf("%w: routing must contain %s", storeerr.ErrInvalid, strings.Join(Roles, ", "))
 	}
@@ -165,7 +168,7 @@ func RoleChainTx(ctx context.Context, q *store.Queries, role, kind string) ([]Ro
 
 // RoleEffort is the effort a role works a Task of the kind with, unless the Task names one.
 func RoleEffort(role, kind string) string {
-	if role == "planner" || role == "reviewer" || kind == "broad" {
+	if role == "architect" || role == "reviewer" || kind == "broad" {
 		return "high"
 	}
 	if kind == "quick" {

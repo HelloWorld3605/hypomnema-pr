@@ -121,7 +121,7 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 	turnCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	err = runTurn(turnCtx, s.pool, opts, bin, req.Model, BuildPrompt(&chat), func(ev TurnEvent) {
+	err = runTurn(turnCtx, s.pool, opts, bin, req.Model, &chat, func(ev TurnEvent) {
 		if sendErr != nil {
 			return
 		}

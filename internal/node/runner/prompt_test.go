@@ -31,7 +31,7 @@ func TestRoutedReadOnlyPromptsDoNotAskForPullRequests(t *testing.T) {
 	d.Offer.Repo, d.Offer.Base = "kl3inIT/second-bite", "main"
 	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
 	d.Offer.RoleRouted = true
-	for _, role := range []string{"planner", "explorer", "reviewer"} {
+	for _, role := range []string{"architect", "explorer", "reviewer"} {
 		d.Offer.Profile = role
 		prompt := Prompt(d)
 		assert.Contains(t, prompt, "Do not edit project files")
@@ -50,7 +50,7 @@ func TestRoutedReadOnlyPromptsDoNotAskForPullRequests(t *testing.T) {
 			"a %s shares the GitHub quota too (issue #1259)", role)
 		assert.NotContains(t, prompt, "Do not end your turn on a plan")
 		assert.NotContains(t, prompt, "never a polling loop", "a read-only worker pushes nothing")
-		if role == "planner" {
+		if role == "architect" {
 			assert.Contains(t, prompt, "this CLI's subagents for independent read-only lookups")
 			assert.NotContains(t, prompt, "Do not start subagents")
 		} else {

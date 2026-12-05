@@ -1003,7 +1003,7 @@ func TestOnlyTheOwnerChangesRoleRouting(t *testing.T) {
 	routing, err := coordinator.GetRoleRoutingWithResponse(ctx)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, routing.StatusCode())
-	assert.Contains(t, routing.JSON200.Source, "planner:")
+	assert.Contains(t, routing.JSON200.Source, "architect:")
 	put, err := coordinator.PutRoleRoutingWithResponse(ctx, *routing.JSON200)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, put.StatusCode())
@@ -1880,4 +1880,27 @@ func TestTheOwnerReadsAndAnswersAGateOfTwoDecisions(t *testing.T) {
 	require.Equal(t, http.StatusOK, answered.StatusCode(), string(answered.Body))
 	assert.Equal(t, openapi.QuestionStatusAnswered, answered.JSON200.Status)
 	assert.Equal(t, &[]openapi.Choice{{Option: new(1), Text: new("after the release")}}, answered.JSON200.Answer.More)
+}
+
+func TestToDispatchExposesCoolingCode(t *testing.T) {
+	t.Parallel()
+
+	withCode := toDispatch(orchestration.Dispatch{
+		ID: "dsp_1", TaskID: "tsk_1", NodeID: "nod_1", Status: orchestration.DispatchFailed,
+		FailureClass: orchestration.FailureRateLimited,
+		Result: &orchestration.Result{
+			Summary: "quota exhausted", CoolingCode: orchestration.CoolingUsageLimit,
+		},
+	})
+	require.NotNil(t, withCode.Result)
+	require.NotNil(t, withCode.Result.CoolingCode)
+	assert.Equal(t, openapi.CoolingUsageLimit, *withCode.Result.CoolingCode)
+
+	withoutCode := toDispatch(orchestration.Dispatch{
+		ID: "dsp_2", TaskID: "tsk_1", NodeID: "nod_1", Status: orchestration.DispatchFailed,
+		FailureClass: orchestration.FailureWorkerError,
+		Result:       &orchestration.Result{Summary: "boom"},
+	})
+	require.NotNil(t, withoutCode.Result)
+	assert.Nil(t, withoutCode.Result.CoolingCode)
 }

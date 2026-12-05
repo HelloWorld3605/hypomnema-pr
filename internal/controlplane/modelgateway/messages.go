@@ -205,6 +205,7 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 
 	var (
 		chat          *chatRequest
+		agyChat       *chatRequest
 		imagesOmitted bool
 		cooling       modelCooling
 	)
@@ -248,8 +249,15 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		case a.claude:
 			resp, err = s.claudeMessages(attempt, &call, a.upstream.Model)
 		default:
-			if chat == nil {
-				translated, terr := chatFromMessages(call.raw)
+			inlineToolImages := a.upstream.Kind == "antigravity_subscription" && s.usesAgy(ctx, a.upstream.Provider)
+
+			chosen := &chat
+			if inlineToolImages {
+				chosen = &agyChat
+			}
+
+			if *chosen == nil {
+				translated, terr := chatFromMessages(call.raw, inlineToolImages)
 				if terr != nil {
 					if probe {
 						s.modelBreakers.releaseProbe(a.upstream.Provider, a.upstream.Model)
@@ -262,10 +270,10 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 					return
 				}
 
-				chat = &translated
+				*chosen = &translated
 			}
 
-			resp, err = s.send(attempt, chatCall{req: *chat, keyID: call.keyID, model: model.Name}, a.target)
+			resp, err = s.send(attempt, chatCall{req: **chosen, keyID: call.keyID, model: model.Name}, a.target)
 		}
 
 		if first != nil {
@@ -333,7 +341,7 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 			// The same target is asked again, without the images (issue #796).
 			drain(resp)
 
-			chat, imagesOmitted = nil, true
+			chat, agyChat, imagesOmitted = nil, nil, true
 			i--
 
 			continue
@@ -488,9 +496,21 @@ func (s *Server) openCodeMessages(
 	return s.underOpenCode(ctx, p, upstreamModel, openCodeGoSession(call.session), goWireMessages, body, accept, nil)
 }
 
-// chatFromMessages is a Messages request as the chat route reads one.
-func chatFromMessages(raw []byte) (chatRequest, error) {
-	body, err := claude.ChatFromMessages(raw)
+// chatFromMessages is a Messages request as the chat route reads one. When inlineToolImages is true (the agy path,
+// issue #2056), each tool_result's images stay inside its own role="tool" message rather than being lifted into a
+// trailing user message.
+func chatFromMessages(raw []byte, inlineToolImages bool) (chatRequest, error) {
+	var (
+		body []byte
+		err  error
+	)
+
+	if inlineToolImages {
+		body, err = claude.ChatFromMessagesWithInlineToolImages(raw)
+	} else {
+		body, err = claude.ChatFromMessages(raw)
+	}
+
 	if err != nil {
 		return chatRequest{}, fmt.Errorf("translating the request: %w", err)
 	}

@@ -27,7 +27,13 @@ type Maintenance struct {
 	// diskguard.ErrStopUnproven saying why for an ended Dispatch whose stop is not proven (issue #1705).
 	Stopped       func(id string, missingOK bool) error
 	CleanTemp     func(ctx context.Context, id string) error
+	CleanRunDir   func(ctx context.Context, id string) error
 	CleanWorktree func(ctx context.Context, path string, hasRepo bool, stopped func() bool) error
+	// RunDirRetention and RunDirMaxBytes override the settled run-directory GC defaults when positive (issue #2082).
+	RunDirRetention time.Duration
+	RunDirMaxBytes  int64
+	// Now overrides time.Now in cleanup passes when set (for deterministic tests).
+	Now func() time.Time
 	// TrimCaches frees room on the worktree volume and reports whether it is still below its floor.
 	TrimCaches func(ctx context.Context, whileIdle func(func())) (blocked bool)
 	// CacheAges measures the build caches by age, for the record of a pass that left the node blocked or of a
@@ -79,6 +85,7 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 		if err == nil {
 			d.cleanTemps(guarded, &r)
 			d.cleanConversationTemps(guarded, &r)
+			d.cleanRunDirs(guarded, &r)
 			if r.DryRun {
 				r.notLookedAt(ClassGoCache, "a dry run trims no cache")
 				// What the last real trim found, which a heartbeat's recovery clears (issue #1517).
@@ -93,6 +100,9 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 	if err != nil {
 		d.cleanupWarning(ctx, d.cfg.WorktreeRoot, err)
 		r.notLookedAt(ClassDispatchTemp, "no protections from the control plane")
+		if d.cfg.Maintenance.CleanRunDir != nil {
+			r.notLookedAt(ClassDispatchRun, "no protections from the control plane")
+		}
 		r.notLookedAt(ClassConversationTemp, "no protections from the control plane")
 		r.notLookedAt(ClassGoCache, "no protections from the control plane")
 	}

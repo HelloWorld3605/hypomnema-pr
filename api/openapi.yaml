@@ -7607,12 +7607,13 @@ components:
             it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could
             run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor),
             nodes_low_memory (every node that could run it has less than 1 GiB of memory
-            available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and
-            no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain
-            of models was tried has that line first and, after it, a line for each other entry of the chain saying
-            why it cannot run now: resting until when, skipped because it already answered the Task or is of the
-            author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it
-            is tried again (issue #1424).
+            available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every
+            active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node,
+            no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free
+            for <model> until <time>". A Task that waits after its chain of models was tried has that line first and,
+            after it, a line for each other entry of the chain saying why it cannot run now: resting until when,
+            skipped because it already answered the Task or is of the author's vendor, or no node or account fits;
+            under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
         continues:
           type: string
           description: The Task whose branch and pull request this Task continues (issue #690).
@@ -8000,6 +8001,11 @@ components:
         evidence:
           type: array
           items: { $ref: "#/components/schemas/Evidence" }
+        cooling_code:
+          $ref: "#/components/schemas/CoolingCode"
+          description: >-
+            Why a rate_limited Dispatch cooled its account, when the worker reported one (usage_limit, rate_limit or
+            auth; issue #2027).
     Evidence:
       type: object
       required: [kind, ref]
@@ -14341,7 +14347,7 @@ components:
       required: [id, server, tool, title]
       properties:
         id: { type: string }
-        server: { type: string, description: "The server's Connection label, mcp:<server>." }
+        server: { type: string, description: "The server's Connection label (the <server> part of mcp:<server>)." }
         tool: { type: string, description: The tool's own name on its server. }
         title: { type: string }
     MCPAppCSP:

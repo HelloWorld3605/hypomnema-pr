@@ -169,9 +169,11 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 	ctx := r.Context()
 	label, _ := integration.MCPToolLabel(asked.Tool)
 
-	tool, ok, err := s.mcpToolOf(ctx, a, label, func(t integration.MCPTool) bool {
+	wanted := func(t integration.MCPTool) bool {
 		return t.Name == asked.Tool && t.ForModel()
-	})
+	}
+
+	tool, ok, err := s.mcpToolOf(ctx, a, label, wanted)
 	if err != nil {
 		s.fail(w, r, err)
 
@@ -199,7 +201,7 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 
 	canonical, _ := json.Marshal(object) //nolint:errchkjson // a decoded JSON object always encodes
 
-	res, failure, err := s.runMCP(ctx, a, r, label, tool, canonical)
+	res, failure, err := s.runMCP(ctx, a, r, label, tool, wanted, canonical)
 	if err != nil {
 		s.answerErr(w, r, err)
 
@@ -212,12 +214,23 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 		return
 	}
 
-	if tool.App != "" && a.isBotPi() {
-		s.keepMCPApp(ctx, a, label, tool, canonical, res)
-	}
-
 	w.Header().Set("Cache-Control", "no-store")
 	answer(w, res)
+
+	if tool.App != "" && a.isBotPi() {
+		// Read the app page asynchronously after answering pi so a slow resources/read never delays the agent
+		// (issue #1994), bounded by its own short timeout.
+		s.appReads.Add(1)
+
+		go func() {
+			defer s.appReads.Done()
+
+			readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mcpAppReadTimeout)
+			defer cancel()
+
+			s.keepMCPApp(readCtx, a, label, tool, canonical, res)
+		}()
+	}
 }
 
 // runMCP calls a server's tool for an agent once the owner's answer for it lets it, answering each of the server's
@@ -225,7 +238,7 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 // failed (a refusal, the server's error), or an error of the control plane. opened is the agent's request, whose
 // credential the service proxy reads again after a wait; nil for an app's call, made by the control plane.
 func (s *Server) runMCP(ctx context.Context, a agent, opened *http.Request, label string, tool integration.MCPTool,
-	canonical []byte,
+	wanted func(integration.MCPTool) bool, canonical []byte,
 ) (*mcp.CallToolResult, string, error) {
 	if s.judge == nil {
 		return nil, "the tools of MCP servers are not set up on this control plane", nil
@@ -245,22 +258,47 @@ func (s *Server) runMCP(ctx context.Context, a agent, opened *http.Request, labe
 		return nil, refusal, err
 	}
 
+	// Re-check Bot Connections and server include/exclude lists after any approval wait (issue #1994).
+	if a.bot != "" {
+		bot, err := s.store.GetBot(ctx, a.bot)
+		if err != nil {
+			return nil, "", err
+		}
+
+		a.may = s.botMay(ctx, bot, a.chatID, a.readRun)
+		a.offered = bot.MayUse
+		a.botRow = bot
+	}
+
+	if opened != nil {
+		may, err := s.May(ctx, opened, integration.MCPID, label)
+		if err != nil {
+			return nil, "", err
+		}
+
+		if !may {
+			return nil, "Refused: this agent may no longer use " + orchestration.Use(integration.MCPID, label), nil
+		}
+	}
+
+	if wanted != nil {
+		if _, ok, err := s.mcpToolOf(ctx, a, label, wanted); err != nil {
+			return nil, "", err
+		} else if !ok {
+			if opened == nil {
+				return nil, "", fmt.Errorf("%w: %q", ErrNoAppTool, tool.Tool)
+			}
+
+			return nil, "Refused: this agent may no longer use " + tool.Name, nil
+		}
+	}
+
 	// Which agent used which server's tool, and never its arguments or what it answered.
 	s.logger.InfoContext(ctx, "an agent used an MCP server's tool", slog.String("event", "agentapi.mcp_call"),
 		slog.String("agent", a.name), slog.String("connection", orchestration.Use(integration.MCPID, label)),
 		slog.String("tool", tool.Tool))
 
 	call := mcpclient.Call{Tool: tool.Tool, Operation: tool.Operation, Arguments: canonical}
-	if tool.Operation != "" && opened != nil {
-		// The approval may have waited while the owner took back this Connection.
-		may, err := s.May(ctx, opened, integration.MCPID, label)
-		if err != nil {
-			return nil, "", err
-		}
-		if !may {
-			return nil, "Refused: this agent may no longer use " + orchestration.Use(integration.MCPID, label), nil
-		}
-	}
 
 	for round := 0; ; round++ {
 		res, err := s.remote.CallMCP(ctx, label, call)

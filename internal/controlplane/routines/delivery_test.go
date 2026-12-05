@@ -399,6 +399,12 @@ func TestAFileThatIsNotTheRunsOwnOrTooLargeIsNotDelivered(t *testing.T) {
 			Dir: dir, Name: "report.xlsx",
 			Refusal: "the file report.xlsx is a link that leads outside the run's output directory, or to no file",
 		}, "the file report.xlsx is a link that leads outside the run's output directory"},
+		{"an empty file, refused by the launcher", "Hôm qua\nMEDIA:empty.csv\n", &routines.Attachment{
+			Dir: dir, Name: "empty.csv", Refusal: "the file empty.csv is empty",
+		}, "the file empty.csv is empty"},
+		{"an empty file given without refusal", "Hôm qua\nMEDIA:empty.csv\n", &routines.Attachment{
+			Dir: dir, Name: "empty.csv", Data: []byte{},
+		}, "the file empty.csv is empty"},
 	}
 
 	for i, c := range cases {

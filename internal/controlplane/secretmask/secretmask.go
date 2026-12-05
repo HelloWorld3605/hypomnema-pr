@@ -424,13 +424,45 @@ func (m *Masker) Handler(h slog.Handler) slog.Handler { return &handler{m: m, ne
 type handler struct {
 	m    *Masker
 	next slog.Handler
+	// goas retains WithAttrs/WithGroup layers so pre-attached logger.With fields are masked against the current
+	// masker snapshot at Handle time, even when With was called before a secret was read (issue #2020).
+	goas []groupOrAttrs
+}
+
+type groupOrAttrs struct {
+	group string
+	attrs []slog.Attr
 }
 
 func (h *handler) Enabled(ctx context.Context, l slog.Level) bool { return h.next.Enabled(ctx, l) }
 
 func (h *handler) Handle(ctx context.Context, r slog.Record) error {
-	if h.m.Len() == 0 {
-		return h.next.Handle(ctx, r)
+	masking := h.m.Len() > 0
+
+	next := h.next
+	for _, g := range h.goas {
+		if g.group != "" {
+			next = next.WithGroup(g.group)
+
+			continue
+		}
+
+		if !masking {
+			next = next.WithAttrs(g.attrs)
+
+			continue
+		}
+
+		masked := make([]slog.Attr, 0, len(g.attrs))
+		for _, a := range g.attrs {
+			masked = append(masked, h.attr(a))
+		}
+
+		next = next.WithAttrs(masked)
+	}
+
+	if !masking {
+		return next.Handle(ctx, r)
 	}
 
 	out := slog.NewRecord(r.Time, r.Level, h.m.String(r.Message), r.PC)
@@ -440,7 +472,7 @@ func (h *handler) Handle(ctx context.Context, r slog.Record) error {
 		return true
 	})
 
-	return h.next.Handle(ctx, out)
+	return next.Handle(ctx, out)
 }
 
 func (h *handler) attr(a slog.Attr) slog.Attr {
@@ -477,14 +509,25 @@ func (h *handler) attr(a slog.Attr) slog.Attr {
 }
 
 func (h *handler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	masked := make([]slog.Attr, 0, len(attrs))
-	for _, a := range attrs {
-		masked = append(masked, h.attr(a))
+	if len(attrs) == 0 {
+		return h
 	}
 
-	return &handler{m: h.m, next: h.next.WithAttrs(masked)}
+	goas := make([]groupOrAttrs, len(h.goas), len(h.goas)+1)
+	copy(goas, h.goas)
+	goas = append(goas, groupOrAttrs{attrs: slices.Clone(attrs)})
+
+	return &handler{m: h.m, next: h.next, goas: goas}
 }
 
 func (h *handler) WithGroup(name string) slog.Handler {
-	return &handler{m: h.m, next: h.next.WithGroup(name)}
+	if name == "" {
+		return h
+	}
+
+	goas := make([]groupOrAttrs, len(h.goas), len(h.goas)+1)
+	copy(goas, h.goas)
+	goas = append(goas, groupOrAttrs{group: name})
+
+	return &handler{m: h.m, next: h.next, goas: goas}
 }

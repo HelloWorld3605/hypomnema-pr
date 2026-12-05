@@ -111,6 +111,13 @@ type TurnSteerer interface {
 	Steer(ctx context.Context, w *Worker, m nodeproto.SteerMessage) (ok bool, fallbackReason string)
 }
 
+// TurnBackgroundWorker is optionally implemented by a Turn whose CLI keeps
+// session/prompt open while an in-turn non-daemon backgrounded command runs
+// (issue #2057; agy 1.5.10+, Orca antigravity-dialect.ts:253-254).
+type TurnBackgroundWorker interface {
+	BackgroundWork() bool
+}
+
 // Result is what the CLI said of its turn.
 type Result struct {
 	// Done says the CLI ended the turn with its result.
@@ -836,6 +843,10 @@ func (s *Supervisor) watch(ctx context.Context, w *Worker) {
 // Stop sends the turn's interrupt and closes the worker's input; one still
 // alive after stopGrace is killed. A turn with no interrupt is killed at once.
 func (s *Supervisor) Stop(id string) {
+	if bridgeDir := bridge.Dir(s.dir(id)); bridge.AskHoldEnabled(bridgeDir) {
+		bridge.WithdrawOpen(bridgeDir)
+	}
+
 	w := s.get(id)
 	if w == nil {
 		_ = shim.RevokeLaunch(s.dir(id))
@@ -1091,6 +1102,10 @@ func (s *Supervisor) Release(id string) {
 	w, emptying := s.dropForRelease(id)
 	dir := s.dir(id)
 
+	if bridgeDir := bridge.Dir(dir); bridge.AskHoldEnabled(bridgeDir) {
+		bridge.WithdrawOpen(bridgeDir)
+	}
+
 	if w != nil {
 		// A retried stop's kill in flight ends first; none starts once the worker is dropped (killScope).
 		w.killMu.Lock()
@@ -1202,6 +1217,26 @@ func (s *Supervisor) Answer(id string, q nodeproto.Question) {
 
 		return
 	}
+}
+
+// WorkingInBackground reports whether the active worker of Dispatch id is waiting on an in-turn non-daemon
+// backgrounded command (issue #2057).
+func (s *Supervisor) WorkingInBackground(id string) bool {
+	w := s.get(id)
+	if w == nil {
+		return false
+	}
+
+	w.mu.Lock()
+	inactive := w.stopping || w.confirming
+	w.mu.Unlock()
+	if inactive {
+		return false
+	}
+
+	bw, ok := w.turn.(TurnBackgroundWorker)
+
+	return ok && bw.BackgroundWork()
 }
 
 // Steer enqueues a live message for a running worker in strict arrival FIFO order

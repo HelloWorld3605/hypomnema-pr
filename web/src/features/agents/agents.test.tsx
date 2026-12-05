@@ -33,7 +33,7 @@ vi.mock("./yaml-editor", () => ({
   ),
 }))
 import { profileSchema } from "./profile-schema"
-import { cpuText, memoryText, toYaml, type Draft } from "./profiles-state"
+import { cpuText, memoryText, problem, toYaml, type Draft } from "./profiles-state"
 import { SidebarProvider } from "@/components/ui/sidebar"
 
 beforeEach(() => {
@@ -708,4 +708,14 @@ test("an agent is duplicated into the new agent's form", async () => {
   await vi.waitFor(() => expect(applied).toHaveLength(1))
   expect(applied[0]?.name).toBe("reviewer-copy-3")
   expect(applied[0]?.source).toContain("  name: claude-opus-5-5\n  effort: high\n")
+})
+
+// Scenario (issue #2065): architect is a role-routed profile; planner is no longer accepted for role routing.
+test("role routing allows architect and refuses planner", () => {
+  expect(
+    problem(draft({ name: "architect", description: "Whole-system design.", runtime: "" })),
+  ).toBeNull()
+  expect(problem(draft({ name: "planner", description: "Old role.", runtime: "" }))).toBe(
+    "Only implementer, architect, explorer and reviewer can use role routing.",
+  )
 })

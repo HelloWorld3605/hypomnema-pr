@@ -118,6 +118,48 @@ func TestAReadValueIsKeptMaskedInAChat(t *testing.T) {
 	assert.Equal(t, "again ***", queued[0].Text)
 }
 
+// Scenario (issue #2020): a message queued before a secret is read is masked when dequeued into the chat (both via
+// SendQueuedNow and TakeChatQueue), and the chat's auto-title is masked too.
+func TestQueuedMessageIsMaskedOnDequeue(t *testing.T) {
+	t.Parallel()
+
+	s, _, _ := newTestService(t)
+	mask := secretmask.New()
+	s.mask = mask
+	ctx := t.Context()
+
+	chat, err := s.CreateChat(ctx, DefaultBotID, "")
+	require.NoError(t, err)
+
+	q1, err := s.QueueChatMessage(ctx, chat.ID, NewChatMessage{Role: ChatOwner, Text: "first " + fakeVaultValue})
+	require.NoError(t, err)
+	_, err = s.QueueChatMessage(ctx, chat.ID, NewChatMessage{Role: ChatOwner, Text: "second " + fakeVaultValue})
+	require.NoError(t, err)
+
+	// Secret is read while the messages wait in the queue.
+	mask.Add(fakeVaultValue)
+
+	msg1, err := s.SendQueuedNow(ctx, chat.ID, q1.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "first ***", msg1.Text)
+	assert.NotContains(t, msg1.Text, fakeVaultValue)
+
+	n, err := s.TakeChatQueue(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+
+	msgs, err := s.ListChatMessages(ctx, chat.ID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "first ***", msgs[0].Text)
+	assert.Equal(t, "second ***", msgs[1].Text)
+
+	got, err := s.GetChat(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, got.Title, fakeVaultValue)
+	assert.Contains(t, got.Title, "***")
+}
+
 // Scenario (review round 1 of PR #1789): a 3-byte value, and a 3-byte line of a multi-line value, are masked in a
 // chat as GitHub Actions' runner masks any non-empty value and each line of one (SecretMasker.cs:78-110,
 // Worker.cs:159-172). Made-up values only.

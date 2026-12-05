@@ -240,6 +240,11 @@ func TestASendThatCannotGoSaysWhy(t *testing.T) {
 	_, err = a.Send(ctx, messaging.Outgoing{Chat: "user:7"})
 	require.Error(t, err)
 
+	_, err = a.Send(ctx, messaging.Outgoing{
+		Chat: "user:7", Text: "Hôm qua: 12 đơn", File: []byte{}, FileName: "empty.csv",
+	})
+	require.ErrorContains(t, err, "the file empty.csv is empty")
+
 	a.setClient(nil)
 	_, err = a.Send(ctx, messaging.Outgoing{Chat: "user:7", Text: "hi"})
 	require.Error(t, err)

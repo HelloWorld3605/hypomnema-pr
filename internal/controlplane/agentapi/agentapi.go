@@ -46,6 +46,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -195,7 +196,12 @@ type Server struct {
 	logger *slog.Logger
 	// calls is how many tool calls run now (ToolCalls).
 	calls atomic.Int64
+	// appReads tracks asynchronous MCP App page reads (issue #1994).
+	appReads sync.WaitGroup
 }
+
+// WaitMCPApps waits for any in-flight asynchronous MCP App page reads to finish.
+func (s *Server) WaitMCPApps() { s.appReads.Wait() }
 
 // ToolCalls is how many agents' tool calls run now, for `hypomnema update` to wait for before it stops the control
 // plane, as it waits for Bots' turns (issue #1060).

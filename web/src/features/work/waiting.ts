@@ -23,6 +23,8 @@ export function waitingText(reason: string | undefined): string | undefined {
       return "Waiting: no suitable machine has enough measured free disk space"
     case "accounts_cooling":
       return "Waiting: every account of its agent waits for its limit to reset"
+    case "usage_limit":
+      return "Waiting: every account of its agent reached its usage limit"
     case "no_node":
       return "Waiting: no machine online can run its agent"
     case "no_account":

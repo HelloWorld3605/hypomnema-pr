@@ -878,35 +878,35 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// Scenario (issue #1820, P2 1): a read-only planner Task uses `continues` on a branch that already has an
-// implementer's pull request. The planner never pushes, so it must not be counted as the pull request's author
-// (creating a broad review of the planner) nor block the implementer's own narrow review while running or after it
+// Scenario (issue #1820, P2 1): a read-only architect Task uses `continues` on a branch that already has an
+// implementer's pull request. The architect never pushes, so it must not be counted as the pull request's author
+// (creating a broad review of the architect) nor block the implementer's own narrow review while running or after it
 // succeeds.
-func TestAPlannerContinuingABranchIsNotCountedAsItsAuthor(t *testing.T) {
+func TestAnArchitectContinuingABranchIsNotCountedAsItsAuthor(t *testing.T) {
 	t.Parallel()
 
-	addPlanner := func(t *testing.T, w *reviewWorld) {
+	addArchitect := func(t *testing.T, w *reviewWorld) {
 		t.Helper()
 
-		_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "planner",
-			"name: planner\ndescription: Plan without editing.\npreset: report\nruntime: codex\n")
+		_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "architect",
+			"name: architect\ndescription: Design without editing.\npreset: report\nruntime: codex\n")
 		require.NoError(t, err)
 	}
 
-	t.Run("after planner succeeds", func(t *testing.T) {
+	t.Run("after architect succeeds", func(t *testing.T) {
 		t.Parallel()
 
 		w := newReviewWorld(t)
-		addPlanner(t, w)
+		addArchitect(t, w)
 		w.branchHello(w.node.ID, true)
 		author := w.author("narrow", "Fix the retry loop.")
 
 		w.advance(time.Minute)
-		planner := w.tasks(NewTask{
-			Ref: "plan", Profile: "planner", Kind: "broad", Continues: author.ID,
+		architect := w.tasks(NewTask{
+			Ref: "design", Profile: "architect", Kind: "broad", Continues: author.ID,
 			Spec: "Review the design on this branch without changing files.",
 		})[0]
-		_, c := w.start(planner.ID)
+		_, c := w.start(architect.ID)
 		require.NoError(t, w.finish(c, success("Read-only design notes; nothing pushed.")))
 
 		w.pr = green(firstHead, "")
@@ -914,31 +914,31 @@ func TestAPlannerContinuingABranchIsNotCountedAsItsAuthor(t *testing.T) {
 
 		reviews := w.reviews()
 		require.Len(t, reviews, 1, "one reviewer Task for the implementer's pull request")
-		assert.Equal(t, "narrow", reviews[0].Kind, "review follows the implementer's kind, not the planner's broad")
+		assert.Equal(t, "narrow", reviews[0].Kind, "review follows the implementer's kind, not the architect's broad")
 		assert.Contains(t, reviews[0].Spec, "## The spec the change was made from (Task "+author.ID+")")
-		assert.NotContains(t, reviews[0].Spec, planner.ID)
+		assert.NotContains(t, reviews[0].Spec, architect.ID)
 	})
 
-	t.Run("while planner runs", func(t *testing.T) {
+	t.Run("while architect runs", func(t *testing.T) {
 		t.Parallel()
 
 		w := newReviewWorld(t)
-		addPlanner(t, w)
+		addArchitect(t, w)
 		w.branchHello(w.node.ID, true)
 		author := w.author("narrow", "Fix the retry loop.")
 
 		w.advance(time.Minute)
-		planner := w.tasks(NewTask{
-			Ref: "plan", Profile: "planner", Kind: "broad", Continues: author.ID,
+		architect := w.tasks(NewTask{
+			Ref: "design", Profile: "architect", Kind: "broad", Continues: author.ID,
 			Spec: "Read-only follow-up analysis.",
 		})[0]
-		w.start(planner.ID)
+		w.start(architect.ID)
 
 		w.pr = green(firstHead, "")
 		w.follow()
 
 		reviews := w.reviews()
-		require.Len(t, reviews, 1, "a running read-only planner does not block the implementer's review")
+		require.Len(t, reviews, 1, "a running read-only architect does not block the implementer's review")
 		assert.Equal(t, "narrow", reviews[0].Kind)
 		assert.Contains(t, reviews[0].Spec, "## The spec the change was made from (Task "+author.ID+")")
 	})
