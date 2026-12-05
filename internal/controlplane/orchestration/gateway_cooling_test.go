@@ -70,7 +70,8 @@ func (w *world) roleGateway(reset time.Time, backend *httptest.Server) (*modelga
 			provider, err := w.s.Profiles().GetProvider(ctx, name)
 			return modelgateway.ProviderInfo{Name: provider.Name, Kind: provider.Kind, Models: provider.Models,
 				BaseURL: provider.BaseURL, APIKeyRef: provider.APIKeyRef}, err
-		}, func(context.Context, string) (string, error) { return "test-api-key", nil })
+		}, func(context.Context, string) (string, error) { return "test-api-key", nil }).
+		WithAllowPrivateProviders(true)
 	config := modelgateway.Config{Subscriptions: &roleGatewayAccounts{clock: w.clock, reset: reset}}
 	if backend != nil {
 		config.CodexBaseURL, config.ClaudeBaseURL = backend.URL, backend.URL
