@@ -448,7 +448,7 @@ func (s ToolSwitches) Decision(tool string) (allowed bool, source, reason string
 			case PresetFull:
 				allowed = family.Name != "phone"
 			case PresetReport:
-				allowed = slices.Contains([]string{"memory", "artifacts", "routines", "web", "superset"}, family.Name)
+				allowed = slices.Contains([]string{"memory", "artifacts", "routines", "web", "superset", "secrets"}, family.Name)
 			}
 
 			break

@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router"
 import { Box, Brain, CircleAlert, CircleCheck, History, LifeBuoy, Search } from "lucide-react"
 import { useState, type ReactNode } from "react"
 
-import type { Profile } from "@/api/generated/types.gen"
+import type { Profile, RoleRoutingChain, RoleRoutingRole } from "@/api/generated/types.gen"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import {
@@ -29,7 +29,9 @@ import {
   withStatus,
 } from "./profiles-state"
 import { RuntimeMark } from "@/components/icons/runtime-mark"
-import { useProfiles } from "./use-profiles"
+import { RoleRoutingCardChains, RoleRoutingTableSummary } from "./role-routing-chains"
+import { roleChainsOf } from "./role-routing-state"
+import { useProfiles, useRoleRoutingChains } from "./use-profiles"
 
 type Layout = "grid" | "table"
 
@@ -55,6 +57,7 @@ export function AgentsScreen() {
   // The search over names and descriptions, and "No results." when it finds none, are Omnara's toolbar
   // (components/data-table/ResourceListToolbar.tsx) and Omnigent's list (SettingsCustomAgentsSection.tsx).
   const profiles = useProfiles()
+  const roleRouting = useRoleRoutingChains()
   const [layout, setLayout] = useState<Layout>(readLayout)
   const [query, setQuery] = useState("")
   const [visibility, show] = useColumnVisibility(columnsKey, hiddenColumns)
@@ -174,12 +177,17 @@ export function AgentsScreen() {
         ) : layout === "table" ? (
           <AgentsTable
             profiles={list}
+            roles={roleRouting.data}
             columns={tableColumns.filter((column) => isVisible(visibility, column.id))}
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {list.map((profile) => (
-              <AgentCard key={profile.name} profile={profile} />
+              <AgentCard
+                key={profile.name}
+                profile={profile}
+                chains={profile.runtime ? undefined : roleChainsOf(roleRouting.data, profile.name)}
+              />
             ))}
           </div>
         )}
@@ -239,8 +247,9 @@ function Face({ profile }: { profile: Profile }) {
 // AgentCard is the Machines page's card (machines-screen.tsx, after Beszel's SystemCard): a header with the status
 // dot, the name and the state in words, then the description and one row a fact, each with its icon and its name.
 // The name is a link that covers the card, as Omnara's.
-function AgentCard({ profile }: { profile: Profile }) {
+function AgentCard({ profile, chains }: { profile: Profile; chains?: RoleRoutingChain[] }) {
   const s = standing(profile)
+  const hasChains = !profile.runtime && chains !== undefined && chains.length > 0
   const rows = [
     ...(s
       ? [
@@ -263,31 +272,35 @@ function AgentCard({ profile }: { profile: Profile }) {
       icon: <RuntimeMark runtime={profile.runtime} className="size-4" />,
       value: runtimeName(profile.runtime),
     },
-    {
-      name: "Model",
-      icon: profile.model ? (
-        <ModelMark name={profile.model} className="size-4" />
-      ) : (
-        <Box className="size-4 text-muted-foreground" aria-hidden />
-      ),
-      value: (
-        <>
-          <span className={cn("shrink-0 text-xs", modelIsId(profile.model) && "font-mono")}>
-            {modelLine(profile)}
-          </span>
-          {profile.provider && (
-            <span className="ms-1.5 truncate text-xs text-muted-foreground">
-              ({profile.provider})
-            </span>
-          )}
-        </>
-      ),
-    },
-    {
-      name: "Effort",
-      icon: <Brain className="size-4 text-muted-foreground" aria-hidden />,
-      value: profile.effort ? effortLabel(profile.effort) : "Default",
-    },
+    ...(!hasChains
+      ? [
+          {
+            name: "Model",
+            icon: profile.model ? (
+              <ModelMark name={profile.model} className="size-4" />
+            ) : (
+              <Box className="size-4 text-muted-foreground" aria-hidden />
+            ),
+            value: (
+              <>
+                <span className={cn("shrink-0 text-xs", modelIsId(profile.model) && "font-mono")}>
+                  {modelLine(profile)}
+                </span>
+                {profile.provider && (
+                  <span className="ms-1.5 truncate text-xs text-muted-foreground">
+                    ({profile.provider})
+                  </span>
+                )}
+              </>
+            ),
+          },
+          {
+            name: "Effort",
+            icon: <Brain className="size-4 text-muted-foreground" aria-hidden />,
+            value: profile.effort ? effortLabel(profile.effort) : "Default",
+          },
+        ]
+      : []),
     ...(profile.fallbacks.length > 0
       ? [
           {
@@ -350,6 +363,7 @@ function AgentCard({ profile }: { profile: Profile }) {
           </div>
         ))}
       </dl>
+      {hasChains && <RoleRoutingCardChains chains={chains} />}
     </article>
   )
 }
@@ -357,7 +371,7 @@ function AgentCard({ profile }: { profile: Profile }) {
 type TableColumn = {
   id: string
   name: string
-  cell: (profile: Profile) => ReactNode
+  cell: (profile: Profile, roles?: RoleRoutingRole[]) => ReactNode
   className?: string
   enableHiding?: false
 }
@@ -418,25 +432,31 @@ const tableColumns: TableColumn[] = [
     id: "model",
     name: "Model",
     className: "whitespace-nowrap",
-    cell: (profile) => (
-      <>
-        <span className="inline-flex items-center gap-1.5">
-          <ModelMark name={profile.model ?? ""} className="size-3.5 shrink-0" />
-          <span className={cn("text-xs", modelIsId(profile.model) && "font-mono")}>
-            {modelLine(profile)}
+    cell: (profile, roles) => {
+      const chains = profile.runtime ? undefined : roleChainsOf(roles, profile.name)
+      if (chains && chains.length > 0) return <RoleRoutingTableSummary chains={chains} />
+
+      return (
+        <>
+          <span className="inline-flex items-center gap-1.5">
+            <ModelMark name={profile.model ?? ""} className="size-3.5 shrink-0" />
+            <span className={cn("text-xs", modelIsId(profile.model) && "font-mono")}>
+              {modelLine(profile)}
+            </span>
           </span>
-        </span>
-        {profile.provider && (
-          <span className="ms-1.5 text-xs text-muted-foreground">({profile.provider})</span>
-        )}
-      </>
-    ),
+          {profile.provider && (
+            <span className="ms-1.5 text-xs text-muted-foreground">({profile.provider})</span>
+          )}
+        </>
+      )
+    },
   },
   {
     id: "effort",
     name: "Effort",
     className: "whitespace-nowrap",
-    cell: (profile) => (profile.effort ? effortLabel(profile.effort) : "Default"),
+    cell: (profile) =>
+      !profile.runtime ? "By Task kind" : profile.effort ? effortLabel(profile.effort) : "Default",
   },
   {
     id: "version",
@@ -446,7 +466,15 @@ const tableColumns: TableColumn[] = [
   },
 ]
 
-function AgentsTable({ profiles, columns }: { profiles: Profile[]; columns: TableColumn[] }) {
+function AgentsTable({
+  profiles,
+  roles,
+  columns,
+}: {
+  profiles: Profile[]
+  roles?: RoleRoutingRole[]
+  columns: TableColumn[]
+}) {
   return (
     <div className="relative max-w-full overflow-auto rounded-lg border">
       <table className="w-full text-sm">
@@ -468,7 +496,7 @@ function AgentsTable({ profiles, columns }: { profiles: Profile[]; columns: Tabl
             <tr key={profile.name} data-testid="agent" className="border-b last:border-b-0">
               {columns.map((column) => (
                 <td key={column.id} className={cn("px-3 py-2.5", column.className)}>
-                  {column.cell(profile)}
+                  {column.cell(profile, roles)}
                 </td>
               ))}
             </tr>

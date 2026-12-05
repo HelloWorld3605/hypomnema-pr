@@ -160,3 +160,20 @@ func TestALoggedListHoldsNoReadValue(t *testing.T) {
 
 	assert.NotContains(t, buf.String(), fakeKey)
 }
+
+// A logger derived with With/WithGroup before a secret is read still masks those fields once the value is added
+// (issue #2020).
+func TestLoggerWithFieldsCreatedBeforeAddAreMasked(t *testing.T) {
+	var buf bytes.Buffer
+
+	m := secretmask.New()
+	base := slog.New(m.Handler(slog.NewJSONHandler(&buf, nil)))
+	derived := base.With(slog.String("early", fakeKey)).WithGroup("req").With(slog.String("nested", "Bearer "+fakeKey))
+
+	m.Add(fakeKey)
+	derived.Info("after add")
+
+	assert.NotContains(t, buf.String(), fakeKey)
+	assert.Contains(t, buf.String(), `"early":"***"`)
+	assert.Contains(t, buf.String(), `"nested":"Bearer ***"`)
+}

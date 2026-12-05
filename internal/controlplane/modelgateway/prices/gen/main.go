@@ -33,6 +33,7 @@ var inputs = []string{"text", "image"}
 
 type snapshot map[string]struct {
 	Models map[string]struct {
+		Name string `json:"name"`
 		Cost *struct {
 			Input      *float64 `json:"input"`
 			Output     *float64 `json:"output"`
@@ -57,6 +58,7 @@ type snapshot map[string]struct {
 type price struct {
 	Vendor     string   `json:"vendor"`
 	Model      string   `json:"model"`
+	Name       string   `json:"name,omitempty"`
 	Input      *int64   `json:"input"`
 	Output     *int64   `json:"output"`
 	CacheRead  *int64   `json:"cache_read"`
@@ -89,7 +91,8 @@ func main() {
 	for _, vendor := range vendors {
 		for model, m := range snap[vendor].Models {
 			p := price{
-				Vendor: vendor, Model: model, Context: positive(m.Limit.Context), MaxOutput: positive(m.Limit.Output),
+				Vendor: vendor, Model: model, Name: m.Name,
+				Context: positive(m.Limit.Context), MaxOutput: positive(m.Limit.Output),
 				Reasoning: m.Reasoning,
 			}
 

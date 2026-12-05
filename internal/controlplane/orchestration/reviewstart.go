@@ -314,12 +314,12 @@ func pushedSinceRead(ctx context.Context, q *store.Queries, author store.Task, r
 	return pushed > 0, nil
 }
 
-// readOnlyProfile reports whether profile is a read-only role (reviewer, planner, explorer) that never pushes
-// commits or opens a pull request: a planner or explorer given `continues` on a branch with a pull request is not
+// readOnlyProfile reports whether profile is a read-only role (reviewer, architect, explorer) that never pushes
+// commits or opens a pull request: an architect or explorer given `continues` on a branch with a pull request is not
 // its author and does not push to it (issue #1820).
 func readOnlyProfile(profile string) bool {
 	return reviewerProfile(profile) ||
-		profile == "planner" || strings.HasPrefix(profile, "planner-") ||
+		profile == "architect" || strings.HasPrefix(profile, "architect-") ||
 		profile == "explorer" || strings.HasPrefix(profile, "explorer-")
 }
 
@@ -436,15 +436,7 @@ func (s *Service) applyReviewPlan(ctx context.Context, q *store.Queries, now int
 func reviewTask(ctx context.Context, q *store.Queries, author store.Task, pr, head string,
 	verdicts []store.ReviewVerdict,
 ) (NewTask, error) {
-	origin := author
-	for seen := map[string]bool{origin.ID: true}; origin.Continues.Valid && !seen[origin.Continues.String]; {
-		prev, err := q.GetTask(ctx, origin.Continues.String)
-		if err != nil {
-			break // a continued Task no longer kept: its own spec is the best there is
-		}
-
-		seen[prev.ID], origin = true, prev
-	}
+	origin := originOf(ctx, q, author)
 
 	var b strings.Builder
 

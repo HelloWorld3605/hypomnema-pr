@@ -84,6 +84,16 @@ const (
 	// (agent/auxiliary_rate_limit_backoff.py:24-26, e93b3da9a8); 10 minutes
 	// matches BackoffMax (inferred).
 	RateLimitEntryMaxWait = 10 * time.Minute
+	// WorkerErrorFallbacks: how many times a Task whose Dispatch ended worker_error moves to the next entry of its
+	// chain before it fails (issue #1997). From: oh-my-opencode runtime_fallback max_fallback_attempts: 3
+	// (docs/reference/configuration.md:1130-1166); applying it to a run that stops without finishing is inference.
+	WorkerErrorFallbacks = 3
+	// WorkerErrorFirstProgress: a role-routed Dispatch that made no progress at all this long after it started ends
+	// worker_error (issue #1997). From: oh-my-opencode runtime_fallback first_prompt_timeout_seconds: 300.
+	WorkerErrorFirstProgress = 5 * time.Minute
+	// WorkerErrorEntryCooldown: how long a chain entry whose Dispatch ended worker_error is skipped by the other
+	// Tasks of its role and kind (issue #1997). From: oh-my-opencode runtime_fallback cooldown_seconds: 60.
+	WorkerErrorEntryCooldown = time.Minute
 	// TaskExpiryPenaltyWindow ranks down nodes where this Task went unclaimed (Nomad's rescheduling penalty).
 	TaskExpiryPenaltyWindow = time.Hour
 	// ExpiriesBeforeUnavailable within NodeExpiryWindow escalate node_unavailable (Nezha's windowed offline rule).
@@ -101,6 +111,10 @@ const (
 	// reference reminds). A Gate never expires (Orca, Omnara).
 	ReminderFirst = time.Hour
 	ReminderEvery = 24 * time.Hour
+	// CoordinatorQuestionWait: a question to the coordinator left open this long wakes the coordinator once more,
+	// and one still open as long again after that is forwarded to the owner (issue #2091; oh-my-opencode re-injects
+	// an idle session's prompt a capped number of times, docs/guide/orchestration.md:178).
+	CoordinatorQuestionWait = time.Hour
 	// MaxQuestionText, MaxAnswerText and MaxOptions bound a question and its
 	// answer (inferred; Omnara caps an answer at 50 KB). A question's bounds
 	// are declared in nodeproto, which the worker's tools check too (issue

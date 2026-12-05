@@ -38,6 +38,7 @@ type Price struct {
 type Model struct {
 	Price
 
+	Name      string `json:"name,omitempty"`
 	Context   *int64 `json:"context"`
 	MaxOutput *int64 `json:"max_output"`
 	// Inputs are the inputs it takes of text and image.
@@ -171,6 +172,18 @@ func antigravityEffortBase(model string) (string, bool) {
 // OpenCode Go's rows are for pricing; its model list supplies live metadata.
 func Find(kind string, models ...string) (Model, bool) {
 	return find(kind, func(m Model) bool { return m.Vendor != "opencode-go" }, models)
+}
+
+// DisplayName returns the full display name models.dev gives a model under the provider's vendors (issue #2021).
+// OpenCode Free shares OpenCode Go's catalog entries when its live list has not been read yet.
+func DisplayName(kind string, models ...string) (string, bool) {
+	if kind == "opencode_free" {
+		kind = "opencode_go"
+	}
+
+	m, ok := find(kind, func(m Model) bool { return m.Name != "" }, models)
+
+	return m.Name, ok
 }
 
 func find(kind string, keep func(Model) bool, models []string) (Model, bool) {

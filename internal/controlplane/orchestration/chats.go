@@ -1379,6 +1379,12 @@ func wakeText(e store.Event) string {
 			return mergedCIWakeText(e, p)
 		case EscalationReview:
 			return reviewRefusedWakeText(e, p)
+		case EscalationReviewRound:
+			return reviewRoundWakeText(e, p)
+		case EscalationQuestionReminder:
+			if str("reason") == questionUnanswered {
+				return unansweredQuestionWakeText(e)
+			}
 		}
 
 		return fmt.Sprintf("Escalation (%s) on task %s of run %s: hypomnema tasks show %s --json", str("kind"),
@@ -1429,6 +1435,19 @@ func refusalWakeText(e store.Event, str func(string) string) string {
 
 func reviewWakeText(e store.Event, review map[string]any, item string) string {
 	action := "Run stalled after review; follow the coordinator's review reference."
+
+	// The control plane takes these steps itself for a pull request it follows (issue #2091, reviewrounds.go).
+	switch review["verdict"] {
+	case "incorrect":
+		action = "The control plane creates the fix round from these findings on its next read of the pull request, " +
+			"and wakes you with it: do not send them yourself. Send them as the review reference says only for a pull " +
+			"request it does not follow."
+	case "correct":
+		action = "Once its checks are green with auto-merge off, the control plane asks the author to turn auto-merge " +
+			"on, and wakes you with it. Act only on what it does not: a conflict or red checks before auto-merge is " +
+			"on, as the review reference's step 5 says."
+	}
+
 	if review["waiting_for_owner"] == true {
 		action = "Review limit reached. Leave the Run open and add no Task."
 		if item != "" {

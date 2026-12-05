@@ -56,6 +56,10 @@ func (a *Account) liveFull() (fullAPI, error) {
 // Send sends a text, or a file with the text as its caption, in a chat as the owner, replying to ReplyTo when it is
 // set, and keeps it.
 func (a *Account) Send(ctx context.Context, out messaging.Outgoing) (messaging.Message, error) {
+	if out.FileName != "" && len(out.File) == 0 {
+		return messaging.Message{}, fmt.Errorf("telegram: the file %s is empty", out.FileName)
+	}
+
 	if strings.TrimSpace(out.Text) == "" && len(out.File) == 0 {
 		return messaging.Message{}, errors.New("telegram: a message needs a text or a file")
 	}

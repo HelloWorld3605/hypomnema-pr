@@ -32,7 +32,7 @@ const tokenShape = /^[A-Za-z0-9\-._~+/]+=*$/
 const titles: Record<Kind, string> = {
   question: 'A worker asks you',
   review: 'A review waits for you',
-  failed: 'A Task failed',
+  limited: 'A Task hit a usage limit',
   blocked: 'A Task is blocked'
 }
 

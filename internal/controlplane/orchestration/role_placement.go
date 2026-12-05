@@ -13,6 +13,14 @@ import (
 )
 
 func (p *placement) roleCoolingUntil(r resolved) int64 {
+	until := p.accountsCoolingUntil(r)
+	if failed := p.failedEntryUntil(r); failed != 0 {
+		return max(until, failed)
+	}
+	return until
+}
+
+func (p *placement) accountsCoolingUntil(r resolved) int64 {
 	if r.gateway {
 		return p.gatewayCoolingUntil(r)
 	}
@@ -175,6 +183,8 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			continue
 		}
 		backup.stored = current.stored
+		// The Task moved off a failed entry keeps saying so when the next entry rests and a later one runs.
+		backup.handoffFrom, backup.handoffReason = current.handoffFrom, current.handoffReason
 		backup.fresh = len(current.stored) > 0 && entryIndex(current.stored, current.routing[index]) < 0
 		if rests := p.roleCoolingUntil(backup); rests != 0 {
 			*tried = append(*tried, restingLine(name, rests))
@@ -238,7 +248,7 @@ func restingLine(name string, until int64) string {
 // moved it from is not the new entry's time.
 func (p *placement) withOwnLine(task store.Task, r resolved, holds bool, first string, tried []string, at int,
 ) []string {
-	if first != ReasonAccountsCooling || len(r.chain) == 0 || r.chainIndex >= len(r.chain) {
+	if (first != ReasonAccountsCooling && first != ReasonUsageLimit) || len(r.chain) == 0 || r.chainIndex >= len(r.chain) {
 		return tried
 	}
 	until := p.roleCoolingUntil(r)

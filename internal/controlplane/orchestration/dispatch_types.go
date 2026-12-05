@@ -306,7 +306,8 @@ const (
 	EscalationOverrun EscalationKind = "overrun"
 	// EscalationNodeUnavailable: the node let ExpiriesBeforeUnavailable Dispatches expire within NodeExpiryWindow.
 	EscalationNodeUnavailable EscalationKind = "node_unavailable"
-	// EscalationQuestionReminder: a question to the owner is still open (after ReminderFirst, then every ReminderEvery).
+	// EscalationQuestionReminder: a question to the owner is still open (after ReminderFirst, then every ReminderEvery),
+	// or one to the coordinator has been open CoordinatorQuestionWait, once (reason unanswered_by_coordinator, issue #2091).
 	EscalationQuestionReminder EscalationKind = "question_reminder"
 	// EscalationUnplaceable: a ready Task found no node or no account for UnplaceableAfter.
 	EscalationUnplaceable EscalationKind = "unplaceable"
@@ -331,15 +332,24 @@ const (
 	// EscalationReview: the control plane could not create the reviewer Task of a green pull request's head (issue
 	// #1801, reviewstart.go); once per Task and head.
 	EscalationReview EscalationKind = "review"
+	// EscalationReviewRound: after the verdict of a followed pull request's head the control plane created the fix
+	// round of an incorrect one, or asked the author to turn auto-merge on after a correct one with its checks green
+	// (issue #2091, reviewrounds.go); once per head and step.
+	EscalationReviewRound EscalationKind = "review_round"
 )
 
 // Reasons a Task is unplaceable.
 const (
 	ReasonNoNode    = "no_node"
 	ReasonNoAccount = "no_account"
-	// ReasonAccountsCooling: every account of the runtime cools down. It is a
-	// profile's reason only; a Task that waits for one is not escalated by it.
+	// ReasonAccountsCooling: every account of the runtime cools down or is occupied
+	// by another native worker. A Task that waits for one is not escalated by it.
 	ReasonAccountsCooling = "accounts_cooling"
+	// ReasonUsageLimit: every active worker account of the runtime rests in
+	// account_cooldowns (none is free or merely occupied by an active worker) and at
+	// least one rests on CoolingUsageLimit (issue #2027). Distinguishes exhausted
+	// quota from accounts busy running native workers.
+	ReasonUsageLimit = "usage_limit"
 	// ReasonNeedsGateway: a Claude Code worker runs only through the model
 	// gateway, and the Task's profile, or its own runtime, names no provider
 	// of kind model_gateway (issue #381).
