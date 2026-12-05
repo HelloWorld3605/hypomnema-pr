@@ -8613,7 +8613,9 @@ Node (`internal/node`):
   URL/network target, and `think`) are auto-answered with `allow_once` alone (never `allow_always`). Every other
   permission or choice is raised through the worker's bridge question path to the coordinator (or owner) and canceled
   with `session/cancel` and a recorded failure reason if refused or unanswered within 165 s (`agyPermissionDeadline`,
-  omp). Each `session/prompt` result's `usage` (a Dispatch sends more than one prompt for a deferred-status nudge,
+  omp). An agy that has not answered `session/prompt` within 5 s of that `session/cancel` (`agyCancelDeadline`, omp's
+  `CANCEL_TIMEOUT_MS`) is stopped and the turn ends `worker_error` with the cancel reason (issue #2042). Each
+  `session/prompt` result's `usage` (a Dispatch sends more than one prompt for a deferred-status nudge,
   #2044, or a late ask's answer, #2077) is one turn: the node reports it as it ends (`turn_usage`, turn n numbered
   from 1 and kept across an adoption, under the report id `rep_<dispatch>_u<n>` so a replay is one report, held until
   the Dispatch's start is acknowledged; omp `step-writer.ts:92-108` writes each step's usage as it ends), and the

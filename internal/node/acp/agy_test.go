@@ -1272,6 +1272,97 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 	})
 }
 
+// Scenario (issue #2042): after the runtime cancels a pending agy permission (no answer in time, or the question
+// refused) it sends session/cancel. An agy that takes the cancel but keeps its process alive and never answers
+// session/prompt is stopped within agyCancelDeadline of that cancel, and the turn ends as a failure that names the
+// cancel reason, instead of waiting for the control plane's 15 minute stall timer. An agy that answers the cancel
+// ends the turn as before, with the reason alone.
+func TestAnAgyTurnEndsWhenAgyIgnoresACancelledPermission(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		ignore bool
+		refuse bool
+		reason string
+	}{
+		"timed out, cancel ignored":  {ignore: true, reason: "timed out waiting for an answer"},
+		"refused, cancel ignored":    {ignore: true, refuse: true, reason: "dispatch already waits for an answer"},
+		"timed out, cancel answered": {reason: "timed out waiting for an answer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_hang",` +
+				`"title":"Run command: make deploy","kind":"execute","status":"pending"},"options":[` +
+				`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+				`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+			pidFile := filepath.Join(t.TempDir(), "agy.pid")
+			env := []string{"FAKE_AGY_PERMISSION_REQ=" + req, "FAKE_AGY_PID=" + pidFile}
+			if c.ignore {
+				env = append(env, "FAKE_AGY_IGNORE_CANCEL=1")
+			}
+
+			g := newAgyRig(t, "permission", env...)
+			g.rt.permissionDeadline = agyPermissionWait
+			if !c.refuse {
+				g.rt.permissionDeadline = 500 * time.Millisecond
+			}
+
+			r := newReporter()
+			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+			var asked recordedAsk
+			select {
+			case asked = <-r.asked:
+			case <-r.done:
+				t.Fatalf("runtime ended without asking; agy log:\n%s", g.said())
+			case <-time.After(agyPermissionWait):
+				g.sup.Release("dsp_1")
+				t.Fatal("timed out waiting for permission question")
+			}
+
+			if c.refuse {
+				g.sup.Refused("dsp_1", asked.reportID, "dispatch already waits for an answer")
+			}
+
+			// The permission deadline (500 ms) and agyCancelDeadline (5 s) pass well within this bound; without a
+			// deadline after the cancel the turn never ends.
+			select {
+			case <-r.done:
+			case <-time.After(20 * time.Second):
+				g.sup.Release("dsp_1")
+				t.Fatalf("the turn did not end after the permission was canceled; agy log:\n%s", g.said())
+			}
+
+			said := g.said()
+			assert.Contains(t, said, "cancel s-1")
+			assert.NotContains(t, said, "permission selected")
+
+			require.Len(t, r.finished, 1)
+			f := r.finished[0]
+			assert.Equal(t, "worker_error", f.Class, f.Summary)
+			assert.Contains(t, f.Summary, c.reason)
+			assert.Contains(t, f.Summary, "Run command: make deploy")
+
+			if c.ignore {
+				assert.Contains(t, said, "permission cancel ignored")
+				assert.Contains(t, f.Summary, "agy did not end the turn")
+
+				//nolint:gosec // The test's own temp file.
+				raw, err := os.ReadFile(pidFile)
+				require.NoError(t, err)
+				pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+				require.NoError(t, err)
+				assert.False(t, shim.Alive(pid), "the agy that ignored the cancel must be stopped")
+
+				return
+			}
+
+			assert.NotContains(t, f.Summary, "agy did not end the turn", "an answered cancel ends the turn as before")
+		})
+	}
+}
+
 // waitForAgy waits for the worker to end within agyPermissionWait; reporter.wait's 20 s is too tight for a fake agy
 // started under -race beside other tests.
 func waitForAgy(t *testing.T, r *reporter) {

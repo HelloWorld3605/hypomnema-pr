@@ -566,9 +566,18 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 
 		write(`{"jsonrpc":"2.0","id":77,"method":"session/request_permission","params":%s}`, reqRaw)
 
+		// FAKE_AGY_IGNORE_CANCEL=1 is an agy that takes a cancelled permission and the session/cancel after it but
+		// keeps its process alive and never answers session/prompt (issue #2042).
+		ignoreCancel := os.Getenv("FAKE_AGY_IGNORE_CANCEL") == "1"
+
 		select {
 		case resp := <-ch:
 			logLine(strings.TrimSpace("permission " + resp.Outcome + " " + resp.OptionID))
+
+			if resp.Outcome != "selected" && ignoreCancel {
+				logLine("permission cancel ignored")
+				select {}
+			}
 
 			if resp.Outcome == "selected" {
 				if os.Getenv("FAKE_AGY_NO_FINISH") != "1" {
@@ -585,6 +594,12 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 			end(id, "cancelled")
 		case <-cancelled:
 			logLine("permission cancelled-by-turn")
+
+			if ignoreCancel {
+				logLine("permission cancel ignored")
+				select {}
+			}
+
 			end(id, "cancelled")
 		case <-time.After(90 * time.Second):
 			// Must clearly outlast the acp tests' agyPermissionWait (60 s): the runtime's deadline or the test's own

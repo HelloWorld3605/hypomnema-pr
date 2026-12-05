@@ -225,6 +225,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.pendingPermissions = s.PendingPermissions
 		t.nudges, t.turnWorked = s.Nudges, s.TurnWorked
 		t.promptID, t.promptIdle, t.lateAskBy, t.turnID = s.PromptID, s.PromptIdle, s.LateAskBy, s.TurnID
+		t.cancelBy = s.CancelBy
 		t.executeCalls = maps.Clone(s.ExecuteCalls)
 		if t.signsIn {
 			t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
@@ -264,6 +265,7 @@ type saved struct {
 	PromptID           int                 `json:"prompt_id,omitempty"`
 	PromptIdle         bool                `json:"prompt_idle,omitempty"`
 	LateAskBy          time.Time           `json:"late_ask_by,omitzero"`
+	CancelBy           time.Time           `json:"cancel_by,omitzero"`
 	ExecuteCalls       map[string]bool     `json:"execute_calls,omitempty"`
 	TurnID             string              `json:"turn_id,omitempty"`
 }
@@ -387,6 +389,9 @@ type turn struct {
 	startupBy          time.Time
 	startupFailure     string
 	pendingPermissions []pendingPermission
+	// cancelBy is when an agy that was sent session/cancel after a canceled permission is stopped if it has not
+	// answered session/prompt (issue #2042); zero when no such cancel waits.
+	cancelBy time.Time
 	// nudges counts deferred-status nudges already sent on this agy session; turnWorked says the current prompt
 	// attempt invoked a tool or requested permission (issue #2023, gap 9). promptID is the JSON-RPC request id of
 	// the active (or last) session/prompt; promptIdle says the previous prompt ended while waiting for a late ask
@@ -628,7 +633,7 @@ func (t *turn) State() []byte {
 		ReplyNotice: t.replyNotice, Fault: t.fault, SteeringSupported: t.steeringSupported,
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
-		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy,
+		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy, CancelBy: t.cancelBy,
 		ExecuteCalls: maps.Clone(t.executeCalls), TurnID: t.turnID,
 	})
 
@@ -659,7 +664,9 @@ func (t *turn) BackgroundWork() bool {
 // session/set_model) before session/prompt is sent (issue #2023, gap 3; omp STARTUP_TIMEOUT_MS and Orca
 // HANDSHAKE_TIMEOUT_MS, 60 s) and resolves any pending agy permission questions waiting on the bridge (issue #2023,
 // gap 8). Returning a non-empty reason asks the Supervisor to stop the shim through its existing stopShim path so
-// the hung process is killed and the Dispatch ends start_failed.
+// the hung process is killed and the Dispatch ends start_failed. The same path stops an agy that has not answered
+// session/prompt within agyCancelDeadline of the session/cancel sent after a canceled permission (issue #2042); that
+// turn has started, so it ends worker_error with the cancel reason.
 func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool, string) {
 	t.mu.Lock()
 	signsIn := t.signsIn
@@ -681,11 +688,15 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 		return changed, t.startupFailure
 	}
 
+	now := time.Now()
+	if reason := t.expireCancelLocked(now, caughtUp); reason != "" {
+		return true, reason
+	}
+
 	if t.startupStep == "" {
 		return changed, ""
 	}
 
-	now := time.Now()
 	if t.startupBy.IsZero() {
 		t.startupBy = now.Add(t.deadline())
 
@@ -847,6 +858,11 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	_ = json.Unmarshal(result, &ended)
+
+	// agy answered session/prompt: a deadline armed by a cancel is met (issue #2042).
+	t.mu.Lock()
+	t.cancelBy = time.Time{}
+	t.mu.Unlock()
 
 	// Each session/prompt is a turn that reports what it consumed as it ends, a nudge's or a late answer's too,
 	// before any of them decides whether the Dispatch goes on (issue #2118; omp attaches a turn's usage at its end,
@@ -1014,6 +1030,7 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 	t.answered = strings.TrimSpace(text)
 	t.promptIdle = false
 	t.executeCalls = nil
+	t.cancelBy = time.Time{}
 	t.clearStartupLocked()
 	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
