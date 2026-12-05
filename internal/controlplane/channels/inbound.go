@@ -322,8 +322,9 @@ func (cn *conn) stop(ctx context.Context, out *said, m Message) error {
 // message, or nothing when they may.
 func (cn *conn) refusal(ctx context.Context, ch channelstore.Channel, m Message) string {
 	// A custom app belongs to one organization, which every event names (MemoryOS, rule 2). In a group the
-	// check is not made: there everyone is every member of the group (owner, 2026-11-12).
-	if m.SenderOrg == "" || m.SenderOrg != m.Org {
+	// check is not made: there everyone is every member of the group (owner, 2026-11-12). A service with no
+	// organization (WhatsApp) leaves it to the mode alone (OpenClaw's dmPolicy).
+	if cn.caps.Organization && (m.SenderOrg == "" || m.SenderOrg != m.Org) {
 		return fmt.Sprintf(noticeOutsider, cn.caps.Platform)
 	}
 

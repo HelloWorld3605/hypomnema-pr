@@ -2,7 +2,11 @@ import { expect, test, type Page } from "@playwright/test"
 import { shot } from "./shot.js"
 
 import { choose } from "./choose.js"
-import type { LarkChannel as Channel } from "../src/api/generated/types.gen.js"
+import type {
+  LarkChannel as Channel,
+  WhatsAppChannel,
+  WhatsAppChannelGroup,
+} from "../src/api/generated/types.gen.js"
 
 // The Channels page, built, against a fake client API, on a phone and a desktop.
 
@@ -163,6 +167,8 @@ async function fakeServer(page: Page, start: Channel[] = []) {
         return json({ id: "usr_1", name: "admin", kind: "owner" })
       case "GET /channels/lark":
         return json({ data: channels })
+      case "GET /channels/whatsapp":
+        return json({ data: [] })
       case "GET /integrations":
         return json({
           data: [
@@ -503,5 +509,146 @@ test("the owner switches a Lark group of a channel on and off", async ({ page })
   expect(calls).toEqual([
     { call: "PUT /channels/lark/main/groups/oc_maps", body: { enabled: true } },
     { call: "PUT /channels/lark/main/groups/oc_maps", body: { enabled: false } },
+  ])
+})
+
+// fakeWhatsApp keeps the WhatsApp Channels as the control plane does (issue #2153), over fakeServer: a channel is
+// made by linking its number, whose code the phone scans when the test says so; its group is off, and set to answer
+// every message apart. Every number and id is a fake one.
+async function fakeWhatsApp(page: Page) {
+  let channels: WhatsAppChannel[] = []
+  const calls: { call: string; body: unknown }[] = []
+  let scanned = () => {}
+  const scan = new Promise<void>((resolve) => (scanned = resolve))
+
+  await page.route("**/api/v1/channels/whatsapp**", async (route) => {
+    const request = route.request()
+    const path = decodeURIComponent(new URL(request.url()).pathname.replace("/api/v1", ""))
+    const call = `${request.method()} ${path}`
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
+
+    if (request.method() !== "GET") calls.push({ call, body: request.postDataJSON() })
+
+    const link = /^\/channels\/whatsapp\/([^/]+)\/links(?:\/([^/]+))?$/.exec(path)
+    const group = /^\/channels\/whatsapp\/([^/]+)\/groups\/([^/]+)$/.exec(path)
+    const code = { id: "walink_1", qr_code: "2@fake-qr-code", expires_in_seconds: 1800 }
+
+    if (call === "GET /channels/whatsapp") return json({ data: channels })
+    if (link && request.method() === "POST" && !link[2]) return json(code)
+    if (link && request.method() === "GET") return json(code)
+    if (link && request.method() === "POST") {
+      await scan
+      const linked: WhatsAppChannel = {
+        name: link[1]!,
+        bot: "coordinator",
+        number: "+15550100000",
+        mode: "owner",
+        owner: "+15550100001",
+        enabled: false,
+        web_link: false,
+        connected: false,
+        people: [],
+        groups: [
+          {
+            chat_id: "120363000000000001@g.us",
+            name: "Support desk",
+            enabled: false,
+            always: false,
+            created_at: now,
+          },
+        ],
+        created_at: now,
+        updated_at: now,
+      }
+      channels = [linked]
+
+      return json(linked)
+    }
+
+    if (group && request.method() === "PUT") {
+      const set = request.postDataJSON() as Partial<WhatsAppChannelGroup>
+      let stored: WhatsAppChannelGroup | undefined
+      channels = channels.map((c) => ({
+        ...c,
+        groups: c.groups.map((g) => (g.chat_id === group[2] ? (stored = { ...g, ...set }) : g)),
+      }))
+
+      return stored ? json(stored) : json({ code: "not_found", message: "no such group" }, 404)
+    }
+
+    return json({ code: "not_found", message: "not found" }, 404)
+  })
+
+  return { calls, scan: () => scanned() }
+}
+
+// Scenario (issue #2153): the owner links a WhatsApp number of the bot's own. He names the channel, gives his own
+// number, and is shown a QR code to scan with the bot's phone; once it is scanned, the channel is listed, off, its
+// group off and set to answer only a mention or a reply. He switches the group on, then sets it to answer every
+// message. "Always answer" cannot be set while the group is off.
+test("the owner links the bot's WhatsApp number and switches its group on", async ({ page }) => {
+  await fakeServer(page, [main])
+  const wa = await fakeWhatsApp(page)
+  await page.goto("/settings/channels")
+
+  const empty = page.getByTestId("whatsapp-channel-empty")
+  await expect(empty).toContainText("Not linked")
+  await empty.getByRole("button", { name: "Link a number" }).click()
+
+  const dialog = page.getByRole("dialog", { name: "Link a WhatsApp number" })
+  await dialog.getByLabel("Name").fill("main")
+  await dialog.getByLabel("Your own WhatsApp number").fill("+1 555 010 0001")
+  await dialog.getByRole("button", { name: "Show the code" }).click()
+  await expect(dialog.getByRole("alert")).toContainText("A channel has this name already")
+
+  await dialog.getByLabel("Name").fill("support")
+  await dialog.getByRole("button", { name: "Show the code" }).click()
+  await expect(
+    dialog.getByRole("img", { name: "QR code to link the bot's WhatsApp number" }),
+  ).toBeVisible()
+  await expect(dialog).toContainText("Linked devices › Link a device")
+  await shot(page, "channels-whatsapp-code")
+
+  wa.scan()
+  await expect(dialog).toBeHidden()
+
+  const card = page.getByLabel("Channel support", { exact: true })
+  await expect(card).toContainText("WhatsApp · support")
+  await expect(card).toContainText("+15550100000")
+  await expect(card).toContainText("Off")
+
+  const desk = card.getByLabel("Group Support desk")
+  await expect(desk.getByRole("switch", { name: "Answers here" })).not.toBeChecked()
+  await expect(desk.getByRole("switch", { name: "Always answer" })).toBeDisabled()
+
+  await desk.getByRole("switch", { name: "Answers here" }).click()
+  await expect(desk.getByRole("switch", { name: "Answers here" })).toBeChecked()
+  await expect(desk).toContainText("A mention or a reply")
+
+  await desk.getByRole("switch", { name: "Always answer" }).click()
+  await expect(desk.getByRole("switch", { name: "Always answer" })).toBeChecked()
+  await expect(desk).toContainText("Every message")
+  expect(await fits(page)).toBe(true)
+  // The toasts saying so cover the page's foot, on a phone the row, and stay while the pointer rests on them:
+  // the pointer goes to the section's heading, and the picture is taken once they are gone.
+  await page.getByRole("heading", { name: "WhatsApp" }).click()
+  await expect(page.locator('[data-slot="toast"]')).toHaveCount(0, { timeout: 15_000 })
+  await shot(page, "channels-whatsapp-group")
+
+  expect(wa.calls).toEqual([
+    {
+      call: "POST /channels/whatsapp/support/links",
+      body: { owner: "+1 555 010 0001", bot: "coordinator" },
+    },
+    { call: "POST /channels/whatsapp/support/links/walink_1", body: null },
+    {
+      call: "PUT /channels/whatsapp/support/groups/120363000000000001@g.us",
+      body: { enabled: true },
+    },
+    {
+      call: "PUT /channels/whatsapp/support/groups/120363000000000001@g.us",
+      body: { always: true },
+    },
   ])
 })

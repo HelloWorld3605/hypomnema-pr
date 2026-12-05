@@ -36,6 +36,12 @@ type Capabilities struct {
 	// notices and the label of a message name (MemoryOS,
 	// ChannelProvider.platform).
 	Platform string
+	// Organization says an account belongs to one organization, which every
+	// message names, as a Lark app does (MemoryOS, ChannelFeatures): a
+	// direct message from outside it is refused. A service without one
+	// (WhatsApp, issue #2153) leaves who may talk to the Channel's mode, as
+	// OpenClaw's WhatsApp dmPolicy does (docs/channels/whatsapp.md:268-290).
+	Organization bool
 }
 
 // Conn is what a Channel does at its service as its account, once open.
@@ -148,8 +154,13 @@ type Message struct {
 	// account (MemoryOS, ChannelFeatures).
 	SenderOrg string
 	Org       string
-	// ReplyTo is the message this one replies to, when it is a reply.
-	ReplyTo string
+	// ReplyTo is the message this one replies to, when it is a reply;
+	// ReplyToSender who sent that one, when the service says (WhatsApp's
+	// quoted participant). A reply to the account is a mention of it (issue
+	// #2153; OpenClaw docs/channels/whatsapp.md:316, Hermes
+	// whatsapp_common.py:224-226).
+	ReplyTo       string
+	ReplyToSender string
 	// Mentions are the people and accounts the message mentions; Text holds
 	// each as its Key.
 	Mentions []Mention

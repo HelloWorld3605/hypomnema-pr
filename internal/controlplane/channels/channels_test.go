@@ -19,6 +19,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
+	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
@@ -755,6 +756,10 @@ type world struct {
 	runAll  func()
 	stop    context.CancelFunc
 	svc     *larkchannel.Service
+	// phone is the bot's own WhatsApp number of the WhatsApp Channel, behind whatsmeow's client, and waSvc the
+	// WhatsApp Channels' settings (issue #2153).
+	phone *phone
+	waSvc *wachannel.Service
 }
 
 func newWorld(t *testing.T) *world {
@@ -776,6 +781,7 @@ func newWorld(t *testing.T) *world {
 		larkMaps: newLark(mapsOwner, mapsLinh),
 		pi:       &pi{watchers: map[string][]chan coordinator.Frame{}, working: map[string]bool{}},
 		hearing:  &hearing{},
+		phone:    newPhone(),
 	}
 	w.orch = orchestration.New(db, w.clock, platform.NewID)
 	w.asks = &asking{Service: w.orch, Store: w.orch.Channels(), questions: map[string]orchestration.Question{}}
@@ -797,7 +803,7 @@ type kind struct {
 func (kind) Kind() channels.Kind { return channelstore.KindLark }
 
 func (kind) Capabilities() channels.Capabilities {
-	return channels.Capabilities{MaxText: 8000, Platform: "Lark"}
+	return channels.Capabilities{MaxText: 8000, Platform: "Lark", Organization: true}
 }
 
 func (k kind) Open(_ context.Context, c channelstore.Channel, secret string) (channels.Conn, error) {
@@ -822,7 +828,7 @@ func (w *world) start() {
 		return l
 	}
 
-	registry, err := channels.NewRegistry(kind{open: connect})
+	registry, err := channels.NewRegistry(kind{open: connect}, wachannel.New(w.phone))
 	require.NoError(w.t, err)
 
 	w.channels = channels.New(w.asks, w.pi, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
@@ -832,6 +838,7 @@ func (w *world) start() {
 	started := w.channels
 	w.runAll, w.stop = func() { _ = started.Run(ctx) }, stop
 	w.svc = larkchannel.NewService(channels.NewService(w.asks, w.vault, w.channels))
+	w.waSvc = wachannel.NewService(channels.NewService(w.asks, w.vault, w.channels), w.phone, w.clock, platform.NewID)
 }
 
 // setUp is the owner setting the Channel main up and switching it on, and
@@ -1843,7 +1850,8 @@ func (w *world) quiet(notices, chats int) {
 // says nothing there, even to the owner. Once the owner switches it on, a
 // message that mentions the bot is a message of the group's one chat with
 // the coordinator, opened with the sender's name; a message that does not
-// mention it, or mentions everyone, is left alone and not recorded. The
+// mention it, or mentions everyone, gets no answer and is kept as context for
+// the next question (issue #2153; OpenClaw's pending group history). The
 // answer quotes the question in the group, with no link to the web client.
 // The group's chat is a group's, so the Bot's memory stays out of it.
 func TestTheBotAnswersInAGroupTheOwnerSwitchedOn(t *testing.T) {
@@ -1873,8 +1881,11 @@ func TestTheBotAnswersInAGroupTheOwnerSwitchedOn(t *testing.T) {
 		channels.Mention{Key: "@_user_10", PersonID: linhID, Name: "Linh"}))
 	chat := w.chatOf(team)
 	require.Eventually(t, func() bool { return len(w.texts(chat)) == 1 }, eventual, tick)
-	assert.Equal(t, []string{"owner: [Đạt admin]: what did @Linh ship?"}, w.texts(chat),
-		"the bot's mention is taken out, another's is named, and the name is a plain label")
+	assert.Equal(t, []string{"owner: [Chat messages since your last reply - for context]\n" +
+		"[Đạt admin]: lunch at noon\n[Đạt admin]: @all hello everyone\n\n" +
+		"[Current message - respond to this]\n[Đạt admin]: what did @Linh ship?"}, w.texts(chat),
+		"the bot's mention is taken out, another's is named, the name is a plain label, and what the group said "+
+			"before comes first as context")
 
 	group, err := w.orch.Channels().IsChannelGroupChat(t.Context(), chat)
 	require.NoError(t, err)

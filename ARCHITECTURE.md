@@ -13,9 +13,10 @@ runs them (`internal/node`); each box names its package.
 flowchart TB
     OW["Owner: web client, hypomnema CLI"]
     LK["Lark app"]
+    WA["the bot's own WhatsApp number"]
     subgraph CP["cmd/hypomnema serve: the control plane, on zm"]
         CAPI["client API, web client<br/>clientapi, webui"]
-        CH["Lark Channels<br/>channels, channels/lark"]
+        CH["Channels: Lark apps, WhatsApp numbers<br/>channels, channels/lark, channels/whatsapp"]
         ORC["Runs, Tasks, Dispatches, chats, scheduler<br/>orchestration"]
         CO["coordinator: one pi per chat<br/>coordinator"]
         AAPI["agent API<br/>agentapi"]
@@ -33,6 +34,7 @@ flowchart TB
 
     OW -- "/api/v1" --> CAPI
     LK <-- "persistent connection (Lark SDK)" --> CH
+    WA <-- "linked device (whatsmeow)" --> CH
     CAPI --> ORC
     CH --> ORC
     ORC --> DB
@@ -4327,16 +4329,19 @@ flowchart LR
       deleted account is `logged_out`; `AUTH_KEY_DUPLICATED` is `replaced`, and these end the session. A frozen
       account is shown as `banned` with its end date and appeal link while it keeps reading. Any other end is
       `disconnected`, connected again with gotd's backoff.
-  - Lark Channels (`internal/controlplane/channels` and `channels/lark`, issues
+  - Channels (`internal/controlplane/channels`, `channels/lark` and `channels/whatsapp`, issues
     [#136](https://github.com/kl3inIT/hypomnema/issues/136),
-    [#169](https://github.com/kl3inIT/hypomnema/issues/169) and
-    [#404](https://github.com/kl3inIT/hypomnema/issues/404)): a Channel is a door to one Bot, a Lark app and who
-    may talk through it. A person's direct message to the app at Lark becomes a message of a chat with the
+    [#169](https://github.com/kl3inIT/hypomnema/issues/169),
+    [#404](https://github.com/kl3inIT/hypomnema/issues/404) and
+    [#2153](https://github.com/kl3inIT/hypomnema/issues/2153)): a Channel is a door to one Bot, an account at a
+    messaging service (a Lark app, or a WhatsApp number of the bot's own: "WhatsApp Channels" below) and who
+    may talk through it. What follows is said of a Lark Channel; what every kind shares (the runtime, groups,
+    labels) is said of both. A person's direct message to the app at Lark becomes a message of a chat with the
     Channel's Bot, and what the Bot says there goes back to Lark. There may be several Channels, and several may
     talk to one Bot (OpenClaw's `bindings[]`: one channel account routed to one agent). What Lark calls a bot is
     a Channel's app.
-    - A Channel is a row of `channels`: its name (as a Bot's, at most 50 characters), its kind (`kind`, only
-      `lark`), its app's id, the name of the vault secret with the app's secret, the Bot it talks to, its mode,
+    - A Channel is a row of `channels`: its name (as a Bot's, at most 50 characters), its kind (`kind`, `lark` or
+      `whatsapp`), its app's id, the name of the vault secret with the app's secret, the Bot it talks to, its mode,
       the owner's id (`owner_id`, his `open_id`), whether it is on and whether its replies link to the web
       (`web_link`, migration 00063). One app is one Channel: an app that another Channel has is refused (Hermes
       refuses two profiles on one app); `(kind, app_id)` is unique, and so is `app_id` alone, kept from
@@ -4362,13 +4367,16 @@ flowchart LR
       (`Kind`, `Capabilities`, `Open(ctx, channel, secret)`), whose `Open` gives a `Conn`: `Listen` with
       `Events`, `Self`, `Groups`, `Notice`, `SendFile`, `OpenReply` (a `Reply` that is updated and closed),
       `SendQuestion` and `ReplaceQuestion` (a `QuestionRef`), `Mark` (which returns what takes it off),
-      `PersonByEmail` and `NameOf`. `Capabilities` are `MaxText`, the most characters one message shows, and
-      `Platform`, the service's name the notices and labels say. The kinds are a `Registry` made at start
+      `PersonByEmail` and `NameOf`. `Capabilities` are `MaxText`, the most characters one message shows,
+      `Platform`, the service's name the notices and labels say, and `Organization`, whether the service has
+      one whose members alone may write a direct message (Lark's; WhatsApp has none, so there the mode alone
+      decides). The kinds are a `Registry` made at start
       (`NewRegistry`), which refuses a kind given twice; a Channel whose kind is not registered does not connect
-      and says why. `channels/lark` is the one kind, `LarkChannel` (`MaxText` 8,000, `Platform` "Lark"), with
+      and says why. `channels/lark` is the kind `LarkChannel` (`MaxText` 8,000, `Platform` "Lark"), with
       the SDK, the card JSON and its colors, CardKit's sequence, the emoji, the mention tags, the file types,
       the `open_id` and the vault name `lark-channel-<name>`; its `Service` adds what setting up a Lark app needs
-      to the shared one. depguard keeps Lark's SDK in `channels/lark`.
+      to the shared one. depguard keeps Lark's SDK in `channels/lark`. `channels/whatsapp` is the
+      kind `WhatsAppChannel` ("WhatsApp Channels" below).
     - It talks to Lark through Lark's Go SDK (`github.com/larksuite/oapi-sdk-go/v3`): events come over a
       persistent connection the control plane opens, one per Channel, so nothing public is opened for it. Only
       Lark international is served.
@@ -4447,10 +4455,20 @@ flowchart LR
       read; a list Lark does not give whole changes nothing. A group is off until the owner switches it on, and
       the Channels page reads them again every half minute. In a group that is on, a message is served only when
       it mentions the bot (`@all` is not a mention; the bot's `open_id` is read once from
-      `GET /open-apis/bot/v3/info`) and its sender passes the Channel's mode: the owner, the people he added, or
-      every member of the group, of the organization or not; the organization check is for direct messages
-      only. Anything else, commands included, is dropped without a word and not written into a chat; only its id
-      is kept, as every message's is. A group mentioning the
+      `GET /open-apis/bot/v3/info`) or replies to the bot's own message (`Message.ReplyToSender`, which a kind
+      gives when its service says who wrote the message replied to: WhatsApp's; OpenClaw
+      `docs/channels/whatsapp.md:316,322`, Hermes `whatsapp_common.py:224-226`; issue #2153), or, in a group
+      the owner set to answer every message (`channel_groups.always`, the migration `channel_group_always`;
+      OpenClaw's `/activation always`, `docs/channels/groups.md:671-676`), any message; and its sender passes
+      the Channel's mode: the owner, the people he added, or every member of the group, of the organization or
+      not; the organization check is for direct messages only. Another message whose sender passes the mode is
+      kept as context, in memory, the group's last 50 (`channels/history.go`, OpenClaw's pending group history,
+      `docs/channels/whatsapp.md:407-414`, `extensions/whatsapp/src/auto-reply/monitor.ts:112-117`): the next
+      message served there opens with them, one a line with its label, after `[Chat messages since your last
+      reply - for context]`, and goes on after `[Current message - respond to this]`; once that turn is taken
+      they are forgotten, and a restart forgets them all, as OpenClaw's map. Anything else, commands without a
+      mention included, is dropped without a word and not written into a chat; only its id is kept, as every
+      message's is. A group mentioning the
       bot before any listing is put on the roster, off. The bot's mention is taken out of the text and another
       person's is written as `@name`.
     - A group has one chat with the Bot, marked `chats.channel_group`, which stays on a chat the group no longer
@@ -4462,7 +4480,8 @@ flowchart LR
       names the sender the same way. pi starts for a group's chat with `--group`: `hypomnema bots prompt --group`
       gives the persona without the Bot's memory (OpenClaw leaves `MEMORY.md` out of a group's prompt) and says,
       in MemoryOS's words, that only that opening label is added by Hypomnema. In what the sender wrote, an
-      imitation of either label (a bracket that opens "Lark message from" in any case, bracket form, look-alike
+      imitation of either label or of the context's markers (a bracket that opens "Lark message from", "Chat
+      messages since" or "Current message" in any case, bracket form, look-alike
       letters or invisible characters, or that opens a line and closes before a colon) has its bracket turned
       into `(` (`channels/labels.go`, OpenMausBot's `escapeNotes`; issue #374). Every Bot's prompt, a group's
       too, has a section *Who is speaking* after the persona (`clientcli/bots.go`, `whoSpeaks`): only that label
@@ -4497,7 +4516,8 @@ flowchart LR
       says whether it is connected and why not. It does what `channels lark ...` does. Its "Group chats" list
       (after MemoryOS's channel page) shows each group with when it was last asked and a switch, which
       `PUT /channels/lark/{channel}/groups/{group}` saves; `GET /channels/lark...` gives the groups with each
-      Channel. The terminal has no command for groups.
+      Channel. The terminal has no command for Lark's groups. A WhatsApp section follows ("WhatsApp Channels"
+      below).
     - What a person sees while the Bot works: their message carries the emoji `Typing` until the reply is
       there, and `CrossMark` when the model's call failed; the card answers that message (Lark shows it
       quoted), shows the tool that is running before and under the text, as the Bot's tool display shows it (`⚡ name`,
@@ -4541,6 +4561,51 @@ flowchart LR
     - Not built: an option that also takes text; a person's reaction as an answer; images and voice received,
       and images sent as images; a group menu; refusing
       a group with members of another organization; a conversation per sender in a group.
+    - WhatsApp Channels ([#2153](https://github.com/kl3inIT/hypomnema/issues/2153), step 1;
+      `channels/whatsapp`, after OpenClaw's WhatsApp channel and Hermes' `whatsapp_common.py`): a Channel of the
+      kind `whatsapp` is a WhatsApp number of the bot's own, on a phone of its own, linked to the control plane
+      as one of its devices by a QR code, as the owner links his own number under Integrations; the bot answers
+      from it as itself. It is never the owner's number: that one is the Integration `whatsapp`, whose session is
+      in `whatsapp.db` and which a Channel neither opens nor changes. A Channel's session is in whatsmeow's tables
+      of a file of the Channels' own, `whatsapp-channels.db` beside the control plane's database
+      (`messaging/whatsapp.Sessions`, which refuses to open `whatsapp.db`); the row's `app_id` is the device's
+      id, it has no vault secret, and `owner_id` is the owner's number (`<digits>@s.whatsapp.net`), by which his
+      messages are known.
+      - `WhatsAppChannel`'s `Capabilities` are `MaxText` 4,000 (OpenClaw's `textChunkLimit`,
+        `whatsapp.md:434`), `Platform` "WhatsApp" and no organization. A person is known by their number; one a
+        group names by a LID is known by the number beside it (whatsmeow's `SenderAlt`) or that the device has
+        learned, and the bot by its number or its LID, so that a mention of it or a reply to it in a group that
+        hides numbers is one (OpenClaw `on-message.ts:436-439`). A sender is labelled by the name the device knows
+        (whatsmeow keeps the push name messages carry), else by their number. Texts, images, documents, videos,
+        audio files and voice notes (heard first, as Lark's) are read; the account's own messages, status
+        updates, channels' posts, reactions and stickers are not (Hermes `whatsapp_common.py:258-260`).
+      - What WhatsApp cannot do takes the references' way: a reply is sent once, when it ends, as Hermes sends
+        where nothing is edited (`gateway/platforms/base.py:2602-2608`); its Markdown is written in WhatsApp's
+        marks (Hermes' `format_message`, `whatsapp_common.py:281-300`); it quotes the question while the
+        connection still has it (`whatsapp.md:476`); a question is an ordinary message with its choices
+        numbered, answered in words (`whatsapp.md:242-246`), and its end a new message quoting it; the working
+        mark is the reaction 👀 (`messages.ackReaction`, `whatsapp.md:505-509`) and a failure ❌; an image is
+        sent as an image and any other file as a document (`whatsapp.md:440-447`); nobody is found by email. The
+        connection keeps its last 1,000 messages to quote, mark and download (no reference names a number).
+      - Direct messages follow the Channel's mode, `owner` for a new one; groups are off until the owner
+        switches one on (OpenClaw's `groupPolicy` allowlist, `whatsapp.md:302`), and in one that is on the bot
+        answers a mention or a reply to it, or every message when set so, with the group's context first, as
+        above. A group's chat runs without the Bot's memory, as a Lark group's (`chats.channel_group`).
+      - `channels whatsapp link <channel> --owner NUMBER [--bot BOT] [--mode MODE]`
+        (`POST /channels/whatsapp/{channel}/links`, then `GET` and `POST .../links/{link}`) links a number: the
+        terminal draws the QR code in half blocks (OpenClaw's `renderQrTerminal`, `src/media/qr-terminal.ts`)
+        and draws the next while WhatsApp changes it, and the Channel is kept once the phone scanned one; a link
+        follows for 30 minutes, as a sign-in. Linking a Channel again replaces its device, which is logged out,
+        and the new one is used from the control plane's next start. `channels whatsapp set` changes the Bot,
+        the owner's number, the mode, on and off and the web link; `allow|disallow <channel> <number>` keep its
+        allowlist; `group <channel> <group> --on|--off --always|--mention` switches a group and when it answers
+        (`PUT /channels/whatsapp/{channel}/groups/{group}`); `list`, `show` and `rm` (which logs the number out)
+        as Lark's. All are the owner's. The Channels page has a WhatsApp section of cards as Lark's
+        (`whatsapp-channels.tsx`), its group rows with "Answers here" and "Always answer", and a dialog that
+        links a number with the QR code.
+      - The Lark Channels' API and page list only Lark's (`channels.Service.Of(kind)`), and the WhatsApp ones only
+        WhatsApp's; a name is one Channel's across kinds.
+      - Not yet (steps 2 to 4 of #2153): a persona, the business's own data, a hand-off to a person.
   - The token reaches a worker with its offer: the node API asks for it by host and repository as it sends the offer, and
     orchestration never holds it. The node gives it to that Dispatch only, as environment: git sends it to that
     host alone (an `http.https://<host>/.extraheader` through `GIT_CONFIG_COUNT`), `gh` reads `GH_TOKEN` (or
@@ -10136,9 +10201,10 @@ internal/controlplane/clientcli  the commands that call the client API, and the 
 internal/controlplane/integration  the Integrations whose credential the control plane mints: Google (OAuth), Lark (an app), Superset (an account at an address), AWS (roles), WhatsApp (a linked device), remote MCP servers (mcp)
 internal/controlplane/mcpclient  the client of remote MCP servers on the MCP Go SDK: discover or initialize, calls, MRTR results, timeouts, status, safedial's guard
 internal/controlplane/messaging  a messaging account the owner linked as himself: the Service that links and opens one, the Account that is its live session
-internal/controlplane/messaging/whatsapp  WhatsApp on whatsmeow: linking by QR, the sessions in whatsapp.db, their states, the mirror of every chat
+internal/controlplane/messaging/whatsapp  WhatsApp on whatsmeow: linking by QR, the owner's sessions in whatsapp.db, their states, the mirror of every chat; the WhatsApp Channels' sessions in whatsapp-channels.db
 internal/controlplane/channels  the Channels' runtime every kind shares: the registry of kinds, connecting and retrying, who may talk, groups and mentions, /new and /stop, the reply relay, questions, files, the owner's settings
 internal/controlplane/channels/lark  LarkChannel: Lark's SDK and persistent connection, its events, CardKit cards, emoji marks, mention tags, file types, the app's and a person's ids at Lark
+internal/controlplane/channels/whatsapp  WhatsAppChannel: a WhatsApp number of the bot's own on whatsmeow, its messages, sends, reactions and numbers, and linking it by QR
 internal/controlplane/modelgateway  the model gateway: the OpenAI-compatible API, the model table, the adapters, usage per key
 internal/controlplane/modelgateway/claude  the Claude subscription's formats at the gateway
 internal/controlplane/modelgateway/prices  the price book and what models.dev says of a model (its window, output, inputs, effort); its generator in gen/

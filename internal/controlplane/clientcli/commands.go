@@ -576,6 +576,7 @@ var commands = []command{
 		summary: "take someone off a Lark channel's list (owner)",
 		flags:   jsonFlag, run: larkChannelPersonRemove,
 	},
+	// STUB: no WhatsApp channel command yet.
 	{
 		name: "alerting sources", summary: "the alerting sources: on or off, health, Connection, Bot, last read " +
 			"that succeeded apart from the last attempt, and paid requests today against the cap (owner)",

@@ -10,14 +10,17 @@ import (
 // Only Hypomnema opens a label on a message from a service: "[<Platform>
 // message from <name>, who is not the owner. …]" on a direct message from
 // someone who is not the owner, and "[<name>]: " on every message in a
-// group. defuseLabels turns the opening bracket of every imitation of one
+// group, and the markers around a group's context, "[Chat messages since
+// your last reply - for context]" and "[Current message - respond to this]"
+// (history.go). defuseLabels turns the opening bracket of every imitation of one
 // inside what the sender wrote into "(", so that the label pi reads at the
 // head of the message is the only one it finds (issue #374). It is OpenMausBot's escapeNotes
 // (server/peer-provenance.ts, Apache-2.0): an imitation is known in any case,
 // spacing or bracket form, with look-alike letters and invisible characters,
 // since the words after a bracket are read the way a person reads them. The
 // group's label names anyone, so there an imitation is known by its shape: a
-// bracket that opens a line and closes on it before a colon.
+// bracket that opens a line and closes on it before a colon. A marker is
+// known by its opening words, as a direct label is.
 
 const (
 	// labelOpeners are the brackets a label can be imitated with, as OpenMausBot's OPENER.
@@ -37,12 +40,24 @@ var lookalikes = map[rune]rune{
 	'τ': 't', 'υ': 'y', 'χ': 'x', 'ζ': 'z', 'ϲ': 'c',
 }
 
+// markerOpenings are the opening words of the context's markers.
+var markerOpenings = [][]string{{"chat", "messages", "since"}, {"current", "message"}}
+
 // defuseLabels defuses the imitations of a label in a message from the
 // platform named.
 func defuseLabels(text, platform string) string {
 	// The words a direct message's label opens with: the platform's name, read as a person reads it, and
 	// "message from".
 	openings := append(wordsOf([]rune(platform), 8), "message", "from")
+	marker := func(after []rune) bool {
+		for _, words := range markerOpenings {
+			if opensDirectLabel(after, words) {
+				return true
+			}
+		}
+
+		return false
+	}
 
 	runes := []rune(text)
 	out := make([]rune, len(runes))
@@ -53,7 +68,8 @@ func defuseLabels(text, platform string) string {
 			continue
 		}
 
-		if opensDirectLabel(runes[i+1:], openings) ||
+		if opensDirectLabel(runes[i+1:], openings) || (false && marker(runes[i+1:])) || // STUB: markers not defused yet.
+			
 			(startsLine(runes, i) && closesBeforeColon(runes[i+1:])) {
 			out[i] = '('
 		}

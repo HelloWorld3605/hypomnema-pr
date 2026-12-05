@@ -10,6 +10,7 @@ package whatsapp
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -52,9 +53,30 @@ type Service struct {
 // Open opens the sessions' database at path, making it when it does not exist, and brings whatsmeow's tables to
 // its version.
 func Open(ctx context.Context, path string, logger *slog.Logger) (*Service, error) {
+	db, container, err := openSessions(ctx, path, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	kept, err := openMirror(ctx, db)
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+
+	return &Service{
+		closeDB: db.Close, container: container, mirror: kept, log: logger,
+		mediaDir: filepath.Join(filepath.Dir(path), "whatsapp-media"),
+		connect:  func(ctx context.Context, c *whatsmeow.Client) error { return c.ConnectContext(ctx) },
+	}, nil
+}
+
+// openSessions opens whatsmeow's sessions' tables in the SQLite file at path, making it when it does not exist and
+// bringing the tables to whatsmeow's version: the owner's whatsapp.db (Open), or a Channel's file of its own
+// (OpenSessions, issue #2153).
+func openSessions(ctx context.Context, path string, logger *slog.Logger) (*sql.DB, *sqlstore.Container, error) {
 	db, err := sqlite.Open(ctx, sqlite.Config{Path: path})
 	if err != nil {
-		return nil, fmt.Errorf("whatsapp: %w", err)
+		return nil, nil, fmt.Errorf("whatsapp: %w", err)
 	}
 
 	db.SetMaxOpenConns(maxConns)
@@ -63,12 +85,7 @@ func Open(ctx context.Context, path string, logger *slog.Logger) (*Service, erro
 	// whatsmeow names SQLite "sqlite3" whatever the driver; the probe of #615 ran it on modernc.org/sqlite.
 	container := sqlstore.NewWithDB(db, "sqlite3", waLogger{logger.With(slog.String("module", "whatsmeow/store"))})
 	if err := container.Upgrade(ctx); err != nil {
-		return nil, errors.Join(fmt.Errorf("whatsapp: preparing the sessions' tables: %w", err), db.Close())
-	}
-
-	kept, err := openMirror(ctx, db)
-	if err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, nil, errors.Join(fmt.Errorf("whatsapp: preparing the sessions' tables: %w", err), db.Close())
 	}
 
 	// The device's name is whatsmeow's package-wide setting, written once: two Opens at a time, as tests do, would
@@ -81,11 +98,7 @@ func Open(ctx context.Context, path string, logger *slog.Logger) (*Service, erro
 		signallog.Setup(&quiet)
 	})
 
-	return &Service{
-		closeDB: db.Close, container: container, mirror: kept, log: logger,
-		mediaDir: filepath.Join(filepath.Dir(path), "whatsapp-media"),
-		connect:  func(ctx context.Context, c *whatsmeow.Client) error { return c.ConnectContext(ctx) },
-	}, nil
+	return db, container, nil
 }
 
 // signalLogger is libsignal's log in the control plane's: its debug and info lines are left out.
@@ -164,40 +177,56 @@ func (s *Service) Link(ctx context.Context) (<-chan messaging.LinkStep, error) {
 
 // linkStep turns one item of whatsmeow's QR channel into a step, and says whether it is the last.
 func (s *Service) linkStep(acc *account, item whatsmeow.QRChannelItem) (messaging.LinkStep, bool) {
+	code, expires, paired, err := pairStep(acc.client, item)
+
 	switch {
-	case item.Event == whatsmeow.QRChannelEventCode:
-		return messaging.LinkStep{Code: item.Code, Expires: time.Now().Add(item.Timeout)}, false
-	case item == whatsmeow.QRChannelSuccess:
-		// The device's JID is set once the phone paired it (whatsmeow's handlePairSuccess).
-		if acc.client.Store.ID == nil {
-			acc.client.Disconnect()
-
-			return messaging.LinkStep{Err: errors.New("whatsapp: the phone paired a device that has no id")}, true
-		}
-
+	case code != "":
+		return messaging.LinkStep{Code: code, Expires: expires}, false
+	case paired:
 		acc.setState(messaging.State{Status: messaging.StatusConnected})
 
 		return messaging.LinkStep{Account: acc}, true
 	}
 
-	acc.client.Disconnect()
+	return messaging.LinkStep{Err: err}, true
+}
+
+// pairStep reads one item of whatsmeow's QR channel: a code to show until it expires, the phone having paired the
+// device, or the error that ended the pairing, after which the client is disconnected. The owner's link (linkStep)
+// and a Channel's (Sessions.Link) read it the same way.
+func pairStep(client *whatsmeow.Client, item whatsmeow.QRChannelItem) (string, time.Time, bool, error) {
+	switch {
+	case item.Event == whatsmeow.QRChannelEventCode:
+		return item.Code, time.Now().Add(item.Timeout), false, nil
+	case item == whatsmeow.QRChannelSuccess:
+		// The device's JID is set once the phone paired it (whatsmeow's handlePairSuccess).
+		if client.Store.ID == nil {
+			client.Disconnect()
+
+			return "", time.Time{}, false, errors.New("whatsapp: the phone paired a device that has no id")
+		}
+
+		return "", time.Time{}, true, nil
+	}
+
+	client.Disconnect()
 
 	switch item {
 	case whatsmeow.QRChannelTimeout:
-		return messaging.LinkStep{Err: errors.New("whatsapp: no code was scanned in time; link again")}, true
+		return "", time.Time{}, false, errors.New("whatsapp: no code was scanned in time; link again")
 	case whatsmeow.QRChannelClientOutdated:
-		return messaging.LinkStep{Err: errors.New("whatsapp: WhatsApp refuses this client's version; " +
-			"whatsmeow must be updated")}, true
+		return "", time.Time{}, false, errors.New("whatsapp: WhatsApp refuses this client's version; " +
+			"whatsmeow must be updated")
 	case whatsmeow.QRChannelScannedWithoutMultidevice:
-		return messaging.LinkStep{Err: errors.New("whatsapp: the phone scanned without multi-device; " +
-			"update WhatsApp on the phone")}, true
+		return "", time.Time{}, false, errors.New("whatsapp: the phone scanned without multi-device; " +
+			"update WhatsApp on the phone")
 	}
 
 	if item.Error != nil {
-		return messaging.LinkStep{Err: fmt.Errorf("whatsapp: the link failed: %w", item.Error)}, true
+		return "", time.Time{}, false, fmt.Errorf("whatsapp: the link failed: %w", item.Error)
 	}
 
-	return messaging.LinkStep{Err: fmt.Errorf("whatsapp: the link ended: %s", item.Event)}, true
+	return "", time.Time{}, false, fmt.Errorf("whatsapp: the link ended: %s", item.Event)
 }
 
 // Open opens a device linked before and connects it. One whatsmeow forgot, because WhatsApp logged it out,

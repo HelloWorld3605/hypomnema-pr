@@ -49,6 +49,8 @@ type SettingsStore interface {
 	ChannelGroups(ctx context.Context, channel string) ([]channelstore.ChannelGroup, error)
 	SetChannelGroup(ctx context.Context, channel, chatID string, enabled bool,
 	) (channelstore.ChannelGroup, error)
+	SetChannelGroupAlways(ctx context.Context, channel, chatID string, always bool,
+	) (channelstore.ChannelGroup, error)
 	GetBot(ctx context.Context, id string) (orchestration.Bot, error)
 }
 
@@ -57,6 +59,30 @@ type Service struct {
 	store    SettingsStore
 	vault    *vault.Service
 	channels *Channels
+	// kind, when set, is the one kind of Channel this Service reaches (Of).
+	kind Kind
+}
+
+// Of returns the settings of the Channels of one kind: a Channel of another
+// kind is not found through it, and its name cannot be taken by this kind
+// (issue #2153: the Lark API never reads or changes a WhatsApp Channel).
+func (s *Service) Of(kind Kind) *Service {
+	scoped := *s
+	scoped.kind = kind
+
+	return &scoped
+}
+
+// channel reads a Channel of the Service's kind; ErrNotFound for one of
+// another kind.
+func (s *Service) channel(ctx context.Context, name string) (channelstore.Channel, error) {
+	ch, err := s.store.Channel(ctx, name)
+	if err == nil && s.kind != "" && ch.Kind != s.kind {
+		return channelstore.Channel{}, fmt.Errorf("%w: no %s channel is named %q", orchestration.ErrNotFound, s.kind,
+			name)
+	}
+
+	return ch, err
 }
 
 // NewService returns the settings of the Channels; channels runs them, and
@@ -76,6 +102,10 @@ func (s *Service) List(ctx context.Context) ([]Status, error) {
 	out := make([]Status, 0, len(channels))
 
 	for _, ch := range channels {
+		if s.kind != "" && ch.Kind != s.kind {
+			continue
+		}
+
 		st, err := s.status(ctx, ch)
 		if err != nil {
 			return nil, err
@@ -90,7 +120,7 @@ func (s *Service) List(ctx context.Context) ([]Status, error) {
 // Status returns a Channel, its people and whether it is connected;
 // ErrNotFound when no Channel has that name.
 func (s *Service) Status(ctx context.Context, name string) (Status, error) {
-	ch, err := s.store.Channel(ctx, name)
+	ch, err := s.channel(ctx, name)
 	if err != nil {
 		return Status{}, err
 	}
@@ -117,18 +147,37 @@ func (s *Service) status(ctx context.Context, ch channelstore.Channel) (Status, 
 // groupPolicy allowlist).
 func (s *Service) SetGroup(ctx context.Context, channel, chatID string, enabled bool,
 ) (channelstore.ChannelGroup, error) {
-	if _, err := s.store.Channel(ctx, channel); err != nil {
+	if _, err := s.channel(ctx, channel); err != nil {
 		return channelstore.ChannelGroup{}, err
 	}
 
 	return s.store.SetChannelGroup(ctx, channel, strings.TrimSpace(chatID), enabled)
 }
 
-// Load returns the Channel of a name, and whether there is none yet.
+// SetGroupAlways sets whether the Channel's account answers every message in
+// a group, or only one that mentions it or replies to it, the default
+// (issue #2153; OpenClaw's /activation always and mention,
+// docs/channels/groups.md:671-676; Hermes' free_response_chats).
+func (s *Service) SetGroupAlways(ctx context.Context, channel, chatID string, always bool,
+) (channelstore.ChannelGroup, error) {
+	if _, err := s.channel(ctx, channel); err != nil {
+		return channelstore.ChannelGroup{}, err
+	}
+
+	return s.store.SetChannelGroupAlways(ctx, channel, strings.TrimSpace(chatID), always)
+}
+
+// Load returns the Channel of a name, and whether there is none yet. A name
+// a Channel of another kind has is refused.
 func (s *Service) Load(ctx context.Context, name string) (channelstore.Channel, bool, error) {
 	ch, err := s.store.Channel(ctx, name)
 	if errors.Is(err, orchestration.ErrNotFound) {
 		return channelstore.Channel{}, true, nil
+	}
+
+	if err == nil && s.kind != "" && ch.Kind != s.kind {
+		return channelstore.Channel{}, false, fmt.Errorf("%w: %s is the name of a %s channel", orchestration.ErrConflict,
+			name, ch.Kind)
 	}
 
 	return ch, false, err
@@ -256,7 +305,7 @@ func (s *Service) keep(ctx context.Context, ch channelstore.Channel, secret stri
 // Open returns a Channel and a connection to its service, which is not
 // listened to.
 func (s *Service) Open(ctx context.Context, name string) (channelstore.Channel, Conn, error) {
-	ch, err := s.store.Channel(ctx, name)
+	ch, err := s.channel(ctx, name)
 	if err != nil {
 		return channelstore.Channel{}, nil, err
 	}
@@ -286,12 +335,20 @@ func (s *Service) AddPerson(ctx context.Context, channel string, conn Conn, pers
 // RemovePerson takes someone off a Channel's list by their id at the
 // service.
 func (s *Service) RemovePerson(ctx context.Context, channel, personID string) error {
+	if _, err := s.channel(ctx, channel); err != nil {
+		return err
+	}
+
 	return s.store.RemoveChannelPerson(ctx, channel, personID)
 }
 
 // RemovePersonByEmail takes someone off a Channel's list by the email they
 // were added with.
 func (s *Service) RemovePersonByEmail(ctx context.Context, channel, email string) error {
+	if _, err := s.channel(ctx, channel); err != nil {
+		return err
+	}
+
 	people, err := s.store.ChannelPeople(ctx, channel)
 	if err != nil {
 		return err
@@ -317,13 +374,17 @@ func (s *Service) RemovePersonByEmail(ctx context.Context, channel, email string
 // Remove forgets a Channel and its account's secret. A connection that is
 // open stays until the control plane starts again, and takes no message.
 func (s *Service) Remove(ctx context.Context, name string) error {
-	ch, err := s.store.Channel(ctx, name)
+	ch, err := s.channel(ctx, name)
 	if err != nil {
 		return err
 	}
 
 	if err := s.store.RemoveChannel(ctx, name); err != nil {
 		return err
+	}
+
+	if ch.Secret == "" {
+		return nil
 	}
 
 	if err := s.vault.Delete(ctx, ch.Secret); err != nil && !errors.Is(err, vault.ErrNotFound) {
