@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 
+import { PanelErrorBoundary } from "@/components/panel-error-boundary"
 import { Spinner } from "@/components/ui/spinner"
 
 import { fitZoom, sanitizeDocxInPlace, scrubDocxCss } from "./preview-kind"
@@ -20,6 +21,14 @@ section.docx{margin:0 auto 24px;background:white;box-shadow:0 4px 6px -1px rgb(0
 //     phone or the panel beside the chat. Neither MemoryOS nor Onyx does: both keep the page's width and scroll
 //     sideways. This is our own.
 export function DocxView({ blob }: { blob: Blob }) {
+  return (
+    <PanelErrorBoundary name="Document viewer">
+      <DocxViewInner blob={blob} />
+    </PanelErrorBoundary>
+  )
+}
+
+function DocxViewInner({ blob }: { blob: Blob }) {
   const scroller = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<"rendering" | "done" | "failed">("rendering")

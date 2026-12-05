@@ -939,7 +939,7 @@ test("failed Tasks stay visible in red without inflating Team's needs-you badge"
     await shot(page, "team-failed-needs-you-drawer-dark")
   }
 
-  const teamLink = page.getByRole("navigation", { name: "Places" }).getByRole("link", {
+  const teamLink = page.getByRole("navigation", { name: "More" }).getByRole("link", {
     name: /^Team/,
   })
   await expect(teamLink.getByLabel("1 need you")).toHaveText("1")

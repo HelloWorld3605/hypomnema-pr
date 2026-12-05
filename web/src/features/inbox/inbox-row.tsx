@@ -113,6 +113,9 @@ export function InboxRow({
   onOpen,
   onAction,
   onPriority,
+  tabIndex,
+  onFocus,
+  onKeyDown,
 }: {
   row: Row
   chats: KeptChats
@@ -125,6 +128,9 @@ export function InboxRow({
   onOpen: () => void
   onAction: (action: Action, until?: number) => void
   onPriority?: (priority: number) => void
+  tabIndex?: number
+  onFocus?: () => void
+  onKeyDown?: (event: React.KeyboardEvent<HTMLButtonElement>) => void
 }) {
   const origin = useOrigin(row, chats)
   const title = titleOf(row)
@@ -154,12 +160,17 @@ export function InboxRow({
             value={todo.priority}
             disabled={!onPriority || isClosed(todo)}
             title={todo.priority_reason || undefined}
+            tabIndex={tabIndex}
             onChange={(priority) => onPriority?.(priority)}
           />
         )}
       </span>
       <button
         type="button"
+        data-inbox-row-trigger=""
+        tabIndex={tabIndex}
+        onFocus={onFocus}
+        onKeyDown={onKeyDown}
         onClick={onOpen}
         aria-label={title}
         className="flex min-w-0 flex-1 items-start gap-3 rounded-lg py-2 ps-1.5 pe-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
@@ -205,7 +216,7 @@ export function InboxRow({
               </span>
             )}
             {due && (
-              <span className={cn("shrink-0", dueTones[due.tone])}>
+              <span className={cn("shrink-0 tabular-nums", dueTones[due.tone])}>
                 {due.tone === "late" ? `Late · ${due.text}` : due.text}
               </span>
             )}

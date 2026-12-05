@@ -14,20 +14,22 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
-// POST /v1/responses (issue #107): for a client that speaks OpenAI's
-// Responses format, which the Codex CLI does and nothing else. The request is
-// passed to the Codex backend under an account logged in on the control
-// plane, and the backend's event stream goes back as it comes. It follows
-// 9router-go: the body's preparation (package codex, PassThrough), no header
-// of the client's passed on but its session (internal/proxy/grokcli.go
-// ForwardCodex), the stream copied and not re-framed (proxy/sse_copy.go), the
-// usage read from the event that ends an answer
-// (translator/responses_usage.go), a refusal passed on with its status and
-// body (handlers/chat/responses.go).
+// POST /v1/responses (issue #107): for clients that speak OpenAI's Responses
+// format (Codex CLI, OpenCode Go, pi, and openai_compatible providers with
+// api_type: responses). Codex subscription requests are passed to the Codex
+// backend under an account logged in on the control plane, and the backend's
+// event stream goes back as it comes. It follows 9router-go: the body's
+// preparation (package codex, PassThrough), no header of the client's passed
+// on but its session (internal/proxy/grokcli.go ForwardCodex), the stream
+// copied and not re-framed (proxy/sse_copy.go), the usage read from the event
+// that ends an answer (translator/responses_usage.go), a refusal passed on
+// with its status and body (handlers/chat/responses.go).
 //
-// A model served on chat (an OpenCode chat model, an OpenAI-compatible
-// provider) is asked through its chat adapter in chat's format and its answer
-// turned back into Responses events (package responseschat, issue #1144), as
+// Native Responses targets (Codex subscriptions and openai_compatible
+// providers with api_type: responses) are passed through; a model served on
+// chat (an OpenCode chat model, a chat-mode openai_compatible provider) is
+// asked through its chat adapter in chat's format and its answer turned back
+// into Responses events (package responseschat, issue #1144), as
 // CLIProxyAPI's openai→openai-responses translator and LiteLLM's bridge do.
 //
 // Left out, with where a reference has it: a Claude or Antigravity

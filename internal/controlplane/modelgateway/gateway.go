@@ -1,17 +1,13 @@
-// Package modelgateway is the control plane's model gateway (issue #20): an
-// OpenAI-compatible API over a model table the owner declares, for the
-// coordinator, workers that are not a vendor's CLI and the owner's own tools.
-// It is the only reader and writer of the gateway_* tables.
+// Package modelgateway is the control plane's model gateway (issue #20): it
+// serves model requests (chat completions, Messages, Responses, images, audio,
+// search and decisions) for the coordinator, workers (including vendor CLIs)
+// and the owner's own tools, and is the only reader and writer of the
+// gateway_* tables.
 //
 // The model table follows LiteLLM's model_list and new-api's abilities: a
 // public name with its targets (a provider and the model's name there) in the
-// order tried; a name that is not declared is refused. Keys follow Bifrost's
-// virtual keys: stored as a hash, each with the models it may use. Vendor CLIs
-// (Claude Code, Codex) do not come through here; they talk to their vendor.
-//
-// It serves chat (POST /v1/chat/completions) from OpenAI-compatible providers
-// and records what it served; subscriptions and other capabilities are later
-// steps of the issue.
+// order tried, plus direct <provider>/<model> routing. Keys follow Bifrost's
+// virtual keys: stored as a hash, each with the models it may use.
 package modelgateway
 
 import (

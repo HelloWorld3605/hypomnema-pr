@@ -69,25 +69,88 @@ test("a sidebar hidden last time opens hidden", async () => {
   expect(screen.queryByRole("button", { name: "Hide sidebar" })).not.toBeInTheDocument()
 })
 
-// Scenario (issue #1093): the Inbox is the place under New chat, with the server's count of what waits on the owner
-// there: its to-dos, the pending Approvals and the workers' open questions.
-test("the Inbox place shows the server's count of what needs the owner", async () => {
+// Scenario (issue #1093, #2165): Inbox sits at the top of the sidebar with its Needs you count and a subtle working
+// dot while any Bot works; New chat is a compact "+" link in the header, and secondary places live in the collapsible
+// More group above Settings & Sign out.
+test("the sidebar puts Inbox first, compact New chat in header, and secondary places in More", async () => {
   vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
     const url = new URL(input instanceof Request ? input.url : String(input), "http://h")
     const body = url.pathname.endsWith("/inbox/needs-you")
       ? { count: 4 }
-      : url.pathname.endsWith("/tasks")
-        ? { after: 0, data: [], runs: [] }
-        : { data: [] }
+      : url.pathname.endsWith("/chats")
+        ? {
+            data: [
+              {
+                id: "cht_1",
+                bot: "coordinator",
+                title: "Build release",
+                last_line: "Running checks",
+                working: true,
+                updated_at: "2026-12-05T10:00:00Z",
+              },
+            ],
+          }
+        : url.pathname.endsWith("/bots")
+          ? {
+              data: [
+                { id: "coordinator", name: "coordinator", main_chat: "cht_1" },
+                { id: "writer", name: "writer" },
+              ],
+            }
+          : url.pathname.endsWith("/tasks")
+            ? {
+                after: 0,
+                data: [
+                  {
+                    id: "tsk_1",
+                    run_id: "run_1",
+                    title: "Approve deploy",
+                    status: "blocked",
+                    updated_at: "2026-12-05T10:00:00Z",
+                  },
+                ],
+                runs: [{ id: "run_1", status: "open", title: "Deploy" }],
+              }
+            : { data: [] }
     return new Response(JSON.stringify(body), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     })
   })
   open()
+  const user = userEvent.setup()
 
+  // Compact "+" New chat link lives in the sidebar header, not inside Places.
+  expect(await screen.findByRole("link", { name: "New chat" })).toBeInTheDocument()
+
+  // Inbox is the sole top-level entry in Places, showing its count and working dot.
   const places = await screen.findByRole("navigation", { name: "Places" })
-  const links = Array.from(places.querySelectorAll("a"), (a) => a.textContent)
-  expect(links.slice(0, 2)).toEqual(["New chat", expect.stringMatching(/^Inbox/)])
+  const placeLinks = Array.from(places.querySelectorAll("a"), (a) => a.textContent)
+  expect(placeLinks).toEqual([expect.stringMatching(/^Inbox/)])
   expect(await screen.findByLabelText("4 need you")).toBeInTheDocument()
+  expect(await screen.findByTestId("inbox-working-dot")).toBeInTheDocument()
+
+  // Bot Roster sits immediately below Inbox with 36px working-ring avatar and live line-2 status.
+  const botsNav = await screen.findByRole("navigation", { name: "Bots" })
+  expect(botsNav).toHaveTextContent("Working…")
+  expect(botsNav).toHaveTextContent("No chat yet")
+  expect(await screen.findByTestId("working-ring")).toBeInTheDocument()
+
+  // Secondary operational places are tucked into More, which surfaces Team's waiting badge while collapsed.
+  const moreToggle = screen.getByRole("button", { name: /More/ })
+  expect(moreToggle).toHaveAttribute("aria-expanded", "false")
+  expect(moreToggle).toHaveTextContent("1")
+  expect(screen.queryByRole("link", { name: "Studio" })).not.toBeInTheDocument()
+
+  await user.click(moreToggle)
+  expect(moreToggle).toHaveAttribute("aria-expanded", "true")
+  const moreNav = screen.getByRole("navigation", { name: "More" })
+  const moreLinks = Array.from(moreNav.querySelectorAll("a"), (a) => a.textContent)
+  expect(moreLinks).toEqual([
+    expect.stringMatching(/^Team/),
+    "Routines",
+    "Meetings",
+    "Studio",
+    "Bots",
+  ])
 })

@@ -89,9 +89,9 @@ type chatCall struct {
 // chatAdapter serves a chat request from one kind of provider and answers in
 // OpenAI's chat format, whatever the provider speaks: the status and the body
 // of what it returns are what the client gets, a stream as OpenAI's chunks.
-// One exists per provider kind. A kind that is data only (openai_compatible)
-// passes both ways through; a built-in kind translates and handles what is
-// specific to its vendor.
+// One exists per provider kind. Declared kinds (openai_compatible,
+// anthropic_compatible) carry their own base URL and key; built-in kinds
+// translate and handle what is specific to their vendor.
 type chatAdapter interface {
 	// declared says the provider names a base URL and a key of its own.
 	declared() bool

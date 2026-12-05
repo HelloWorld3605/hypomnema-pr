@@ -1,15 +1,17 @@
-import { Link, useParams } from "@tanstack/react-router"
-import type { MouseEvent } from "react"
+import { Link, useParams, useRouterState } from "@tanstack/react-router"
+import { type MouseEvent, useState } from "react"
 import {
   BotMessageSquare,
+  ChevronDown,
+  ChevronRight,
   Clapperboard,
   Inbox,
   LayoutGrid,
   LogOut,
   Mic,
+  Plus,
   Repeat2,
   Settings,
-  SquarePen,
   UsersRound,
 } from "lucide-react"
 
@@ -29,15 +31,15 @@ import { useBench, useGridOffered } from "@/features/workbench/use-grid"
 import { cn } from "@/lib/utils"
 
 import { BotList } from "./bot-list"
+import { useChats } from "./chats"
 
-// The app's frame, as t3code's (MIT, Copyright (c) 2026 T3 Tools Inc., https://github.com/pingdotgg/t3code;
-// components/ui/sidebar.tsx, sidebar/SidebarThreadRow.tsx): a full-height sidebar with the places (a new chat, the
-// Inbox with what waits for the owner (issue #1093), the Team with what waits for him there, the Routines, the Meetings (issue #721), the Studio of takes and videos (issue
-// #818, after Cap's My Caps in its navbar, Navbar/Items.tsx; layout only), then the Bots; in the order they are used,
-// as OpenClaw's navigation, issue #371; the agents and the machines are in Settings since issue #857, as OpenClaw's
-// agents and devices, ui/src/app-navigation.ts) and the Bots with
-// their chats (bot-list.tsx), and a quiet 52px header over each page. On a phone the sidebar hides and the header's
-// ≡ opens the same content as a drawer from the left (AppDrawer, issue #604).
+// The app's frame: a full-height teammate-first sidebar with a compact "+" New chat button in the header (Rakazo
+// sidebar-header.tsx:127-142), a prominent Inbox row at the very top with its Needs you count and a working dot
+// while any Bot works (OpenMausBot SidebarInboxRow.tsx:40-51, Sidebar.tsx:1320), the Bots immediately below
+// (bot-list.tsx), and secondary operational places (Team, Routines, Meetings, Studio, Bots) tucked into a
+// collapsible More group above Settings and Sign out (Paperclip CoordinatorSidebar.tsx:40-51,218-231; Rakazo
+// sidebar-footer.tsx:130-260). On a phone the sidebar hides and the header's ≡ opens the same content as a drawer
+// from the left (AppDrawer, issue #604).
 
 // LiveUpdates keeps every page current from the event stream, from the Tasks' cursor.
 export function LiveUpdates() {
@@ -49,6 +51,8 @@ export function LiveUpdates() {
 
 const placeClass =
   "flex h-8 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-foreground"
+
+const morePrefixes = ["/team", "/routines", "/meetings", "/studio", "/bots"] as const
 
 // NeedsYouCount is a place's count of what waits on the owner.
 function NeedsYouCount({ count }: { count: number | undefined }) {
@@ -65,62 +69,115 @@ function NeedsYouCount({ count }: { count: number | undefined }) {
 }
 
 function Places() {
-  const { cards } = useWork()
-  const waiting = needsYou(cards)
   // The Inbox's count is the server's (GET /inbox/needs-you, issue #1093): its to-dos, Approvals and questions.
   const inbox = useInboxCount()
+  const chats = useChats()
+  const anyWorking = Boolean(chats.data?.some((c) => c.working))
 
   return (
     <nav aria-label="Places" className="flex flex-col gap-px">
-      <Link to="/" activeOptions={{ exact: true }} className={placeClass}>
-        <SquarePen className="size-4" />
-        New chat
-      </Link>
       <Link
         to="/inbox"
-        className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}
+        className="group/inbox flex min-h-11 items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-semibold text-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring [&.active]:bg-sidebar-row-active"
       >
-        <Inbox className="size-4" />
-        Inbox
+        <span className="relative grid size-8 shrink-0 place-items-center rounded-full bg-sidebar-row-hover text-muted-foreground group-[.active]/inbox:bg-foreground/12 group-[.active]/inbox:text-foreground">
+          <Inbox className="size-4" aria-hidden />
+          {anyWorking && (
+            <span
+              data-testid="inbox-working-dot"
+              aria-hidden
+              className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-sidebar bg-running"
+            />
+          )}
+        </span>
+        <span className="min-w-0 flex-1 truncate">Inbox</span>
         <NeedsYouCount count={inbox.data} />
       </Link>
-      <Link
-        to="/team"
-        className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}
-      >
-        <UsersRound className="size-4" />
-        Team
-        <NeedsYouCount count={waiting} />
-      </Link>
-      <Link
-        to="/routines"
-        className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}
-      >
-        <Repeat2 className="size-4" />
-        Routines
-      </Link>
-      <Link
-        to="/meetings"
-        className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}
-      >
-        <Mic className="size-4" />
-        Meetings
-      </Link>
-      <Link
-        to="/studio"
-        className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}
-      >
-        <Clapperboard className="size-4" />
-        Studio
-      </Link>
-      <Link
-        to="/bots"
-        className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}
-      >
-        <BotMessageSquare className="size-4" />
-        Bots
-      </Link>
     </nav>
+  )
+}
+
+function MorePlaces() {
+  const { cards } = useWork()
+  const waiting = needsYou(cards)
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const inMore = morePrefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`))
+  const [userOpen, setUserOpen] = useState<boolean | null>(null)
+  const open = userOpen ?? inMore
+
+  return (
+    <div className="flex flex-col gap-px">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="sidebar-more-links"
+        onClick={() => setUserOpen(!open)}
+        className={cn(placeClass, "w-full")}
+      >
+        {open ? (
+          <ChevronDown className="size-4 shrink-0" aria-hidden />
+        ) : (
+          <ChevronRight className="size-4 shrink-0" aria-hidden />
+        )}
+        <span>More</span>
+        {!open && <NeedsYouCount count={waiting} />}
+      </button>
+      {open && (
+        <nav id="sidebar-more-links" aria-label="More" className="flex flex-col gap-px ps-2">
+          <Link
+            to="/team"
+            className={cn(
+              placeClass,
+              "[&.active]:bg-sidebar-row-active [&.active]:text-foreground",
+            )}
+          >
+            <UsersRound className="size-4" />
+            Team
+            <NeedsYouCount count={waiting} />
+          </Link>
+          <Link
+            to="/routines"
+            className={cn(
+              placeClass,
+              "[&.active]:bg-sidebar-row-active [&.active]:text-foreground",
+            )}
+          >
+            <Repeat2 className="size-4" />
+            Routines
+          </Link>
+          <Link
+            to="/meetings"
+            className={cn(
+              placeClass,
+              "[&.active]:bg-sidebar-row-active [&.active]:text-foreground",
+            )}
+          >
+            <Mic className="size-4" />
+            Meetings
+          </Link>
+          <Link
+            to="/studio"
+            className={cn(
+              placeClass,
+              "[&.active]:bg-sidebar-row-active [&.active]:text-foreground",
+            )}
+          >
+            <Clapperboard className="size-4" />
+            Studio
+          </Link>
+          <Link
+            to="/bots"
+            className={cn(
+              placeClass,
+              "[&.active]:bg-sidebar-row-active [&.active]:text-foreground",
+            )}
+          >
+            <BotMessageSquare className="size-4" />
+            Bots
+          </Link>
+        </nav>
+      )}
+    </div>
   )
 }
 
@@ -187,11 +244,18 @@ function SidebarContents({ currentChat, toggle }: { currentChat?: string; toggle
           <HypomnemaIcon className="size-6 shrink-0" />
           <HypomnemaWordmark className="h-[17.5px] w-auto" />
         </Link>
-        {toggle && (
-          <div className="-mr-1.5">
-            <SidebarTrigger aria-label="Hide sidebar" title="Hide sidebar (Ctrl+B)" />
-          </div>
-        )}
+        <div className="-mr-1.5 flex items-center gap-0.5">
+          <Link
+            to="/"
+            activeOptions={{ exact: true }}
+            aria-label="New chat"
+            title="New chat"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Plus className="size-4" aria-hidden />
+          </Link>
+          {toggle && <SidebarTrigger aria-label="Hide sidebar" title="Hide sidebar (Ctrl+B)" />}
+        </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 px-2">
         <Places />
@@ -201,6 +265,8 @@ function SidebarContents({ currentChat, toggle }: { currentChat?: string; toggle
         <BotList current={currentChat} />
       </div>
       <div className="flex flex-col gap-px p-2">
+        <MorePlaces />
+        <div className="my-1 border-t border-sidebar-border/60" />
         <SettingsLink />
         <SignOut />
       </div>

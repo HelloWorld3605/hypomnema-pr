@@ -97,7 +97,29 @@ const writeRules =
 	// issue") close the issue on merge; Linear's magic words split closing from "Refs"-style linking the same way.
 	"- A pull request that completes its issue says `Closes #n`. A pull request that does part of an issue, such " +
 	"as one of several or a step of a plan, says `Refs #n`; the one that completes the last part says " +
-	"`Closes #n`. The Task's spec says which; when it does not, use `Refs #n`.\n"
+	"`Closes #n`. The Task's spec says which; when it does not, use `Refs #n`.\n" +
+	// From: OpenHands SDK static.py:203,212-213; Codex gpt-5.2-codex_prompt.md:10.
+	"- Keep comments minimal: explain only non-obvious invariants, constraints, external quirks or why, never " +
+	"restate code or narrate edit history. Update or remove comments and existing docs your change invalidates, " +
+	"and do not commit unrequested summary or explanation doc files.\n" +
+	// From: Coder AGENTS.md:3,91; OpenHands SDK static.py:214,228; OpenClaw AGENTS.md:41,101,110; t3code AGENTS.md:112.
+	"- Keep diffs minimal and focused. Stage only intended files; never commit scratch files, build outputs or " +
+	"secrets.\n" +
+	// From: Orca AGENTS.md:3; Coder AGENTS.md:45; OpenClaw AGENTS.md:50,80-82.
+	"- Never bypass hooks or checks (`--no-verify`, suppression casts, `nolint` or `@ts-ignore` to hide real " +
+	"errors), and never hand-edit generated files: regenerate them.\n" +
+	// From: t3code AGENTS.md:50,73; Hermes AGENTS.md:120.
+	"- On shared nodes, never kill processes by pattern (`pkill -f`, `pgrep | kill`) — only kill PIDs you " +
+	"spawned — and never detach background daemons (`nohup`, `setsid`, `tmux`, `systemd-run`) unless asked.\n" +
+	// From: OpenClaw AGENTS.md:48,89,92; OpenHands SDK static.py:255-256; Orca AGENTS.md:13; Hermes AGENTS.md:144-145.
+	"- Test real behavior, not mocks of the unit under test; never weaken assertions or mask a failing test to " +
+	"make it green.\n" +
+	// From: Hermes AGENTS.md:50-51,113; OpenClaw AGENTS.md:61,63; Orca AGENTS.md:34.
+	"- Check intent (`git log -p -S`) before changing or restoring existing code, and complete cutovers cleanly " +
+	"by migrating callers and removing superseded paths.\n" +
+	// From: OpenClaw AGENTS.md:24,50; Hermes AGENTS.md:3-4; OpenHands SDK static.py:230.
+	"- Read scoped `AGENTS.md` files in touched subdirectories, use non-interactive git (`git --no-pager` or " +
+	"`GIT_PAGER=cat`), and stop blind retries after two identical failures without new evidence.\n"
 
 const rules =
 // Issue #672: Orca's worker "needs no progress updates unless the task asks"

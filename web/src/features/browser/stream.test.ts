@@ -173,8 +173,8 @@ describe("the strip of tabs", () => {
 
   it("says whose a tab is", () => {
     expect(whose(tab({ id: "owner", kind: "owner" })).mark).toBe("you")
-    expect(whose(tab({ kind: "coordinator" })).mark).toBe("pi")
-    expect(whose(tab({ task_id: "tsk_1" })).line).toContain("tsk_1")
+    expect(whose(tab({ kind: "coordinator" })).mark).toBe("Bot")
+    expect(whose(tab({ task_id: "tsk_1" })).line).toBe("A worker's tab.")
   })
 
   it("calls a Bot's tab its Bot's", () => {

@@ -532,7 +532,7 @@ test("wake-ups are cards that name their Task and open it", async ({ page }) => 
   ).toBeVisible()
   await expect(
     log.getByRole("note", {
-      name: "Task Deploy the control plane to zm failed: 3 failed attempts; the last: worker_error",
+      name: "Task Deploy the control plane to zm failed: 3 failed attempts; the last: worker error",
     }),
   ).toBeVisible()
   await expect(
@@ -588,13 +588,13 @@ test("a wake-up's Run of another chat opens that chat", async ({ page }) => {
   await write(page, state(false) + wake(1, "run_7") + wake(2, "run_8"))
 
   const log = page.getByRole("log")
-  await log.getByRole("button", { name: "Show Run run_8" }).click()
-  await log.getByRole("button", { name: "Open Run run_8" }).click()
+  await log.getByRole("button", { name: "Show Run A background run" }).nth(1).click()
+  await log.getByRole("button", { name: "Open Run A background run" }).click()
   await expect(page).toHaveURL(/[?&]task=tsk_8/)
   await page.keyboard.press("Escape")
 
-  await log.getByRole("button", { name: "Show Run run_7" }).click()
-  await log.getByRole("link", { name: "Open Run run_7 in its chat" }).click()
+  await log.getByRole("button", { name: "Show Run A background run" }).first().click()
+  await log.getByRole("link", { name: "Open Run A background run in its chat" }).click()
   await expect(page).toHaveURL(/\/chats\/cht_9$/)
 })
 
@@ -2286,7 +2286,8 @@ test("chat background respects display preferences and follows changes to System
   expect.soft(darkPalette.actual).toEqual(darkPalette.mixed)
   expect.soft(lightPalette.actual).toEqual(lightPalette.mixed)
   expect.soft(light.opacity).toBeGreaterThan(0.1)
-  expect.soft(dark.opacity).toBeGreaterThanOrEqual(0.216172)
+  // Lifted dark canvas (#0a0a0a) yields 0.184175 at WCAG 4.5:1 worst-case contrast.
+  expect.soft(dark.opacity).toBeGreaterThanOrEqual(0.184)
   for (const measured of [dark, light]) {
     expect(measured.opacity).toBeLessThanOrEqual(0.32)
     expect(measured.minimum).toBeGreaterThanOrEqual(4.5)

@@ -38,7 +38,7 @@ type Maintenance struct {
 	ConversationMaxBytes  int64
 	// Now overrides time.Now in cleanup passes when set (for deterministic tests).
 	Now func() time.Time
-	// TrimCaches frees room on the worktree volume and reports whether it is still below its floor.
+	// TrimCaches frees room on the worktree volume and reports whether it is still below its byte or inode floor.
 	TrimCaches func(ctx context.Context, whileIdle func(func())) (blocked bool)
 	// CacheAges measures the build caches by age, for the record of a pass that left the node blocked or of a
 	// dry run (issue #1472, section 6).

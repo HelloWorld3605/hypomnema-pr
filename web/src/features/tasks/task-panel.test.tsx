@@ -5,8 +5,9 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router"
-import { render, screen, within } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useState } from "react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import type {
@@ -278,4 +279,73 @@ test("a stopping running Task hides the live composer", async () => {
 
   expect(await screen.findByText("Stopping · 4s")).toBeVisible()
   expect(screen.queryByRole("textbox", { name: "Message the worker" })).toBeNull()
+})
+
+test("humanizes snake_case failure classes and evidence kinds in the Result section", async () => {
+  show(
+    task({
+      status: "failed",
+      result: "3 failed attempts; the last: worker_error",
+      latest_dispatch: {
+        ...activeDispatch,
+        status: "failed",
+        result: {
+          summary: "3 failed attempts; the last: worker_error",
+          evidence: [{ kind: "pull_request", ref: "kl3inIT/hypomnema#700" }],
+        },
+      },
+    }),
+  )
+
+  expect(await screen.findByText("3 failed attempts; the last: worker error")).toBeVisible()
+  expect(screen.getByText(/Pull request:/)).toBeVisible()
+  expect(screen.queryByText(/worker_error/)).toBeNull()
+  expect(screen.queryByText(/pull_request:/)).toBeNull()
+})
+
+test("TaskPanel returns focus to its opener on Escape, uses Skeleton while loading, and enlarges Close on pointer-coarse", async () => {
+  const user = userEvent.setup()
+  const t = task({ latest_dispatch: activeDispatch })
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const request = input as Request
+    const path = new URL(request.url).pathname.replace("/api/v1", "")
+
+    return json(path === "/tasks" ? { data: [t], runs: [run], after: 0 } : { data: [] })
+  })
+
+  function Host() {
+    const [openId, setOpenId] = useState<string | undefined>(undefined)
+
+    return (
+      <>
+        <button type="button" onClick={() => setOpenId(t.id)}>
+          Open task
+        </button>
+        <TaskPanel taskId={openId} onClose={() => setOpenId(undefined)} />
+      </>
+    )
+  }
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const rootRoute = createRootRoute({ component: Host })
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+
+  const opener = await screen.findByRole("button", { name: "Open task" })
+  opener.focus()
+  await user.click(opener)
+
+  const closeBtn = await screen.findByRole("button", { name: "Close" })
+  expect(closeBtn.className).toContain("pointer-coarse:size-10")
+
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+  expect(document.activeElement).toBe(opener)
 })

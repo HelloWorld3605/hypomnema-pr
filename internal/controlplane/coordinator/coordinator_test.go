@@ -1445,7 +1445,7 @@ func TestAStoppedTurnEndsInAStoppedRow(t *testing.T) {
 			}
 
 			want = append(want, "system/stopped: Stopped", "owner/: fail now",
-				"system/failed: pi's model call failed: overloaded")
+				"system/failed: Model call failed: overloaded")
 			assert.Equal(t, want, got)
 		})
 	}
