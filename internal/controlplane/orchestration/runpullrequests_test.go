@@ -3,8 +3,10 @@ package orchestration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,14 +22,25 @@ import (
 const fixPR = "https://github.com/kl3inIT/hypomnema/pull/1802"
 
 // fakeHost is a GitHub that knows the pull requests of the Run's repository by number: a read of one answers its
-// state; a lookup of a branch finds branchPR while it is open. cannot answers every read with ErrCannotFollow.
+// state; a lookup of a branch finds branchPR while it is open. cannot answers every read with ErrCannotFollow, and
+// err, when set, every read of a pull request by its number with it.
 type fakeHost struct {
 	states   map[int]githost.RequestState
 	branchPR int
 	cannot   bool
+	err      error
 	// exact counts the reads of a pull request by its number, not by a branch.
 	exact int
 }
+
+// The answers of a host as githost.ReadRequest gives them: a pull request or a repository that is gone, and errors
+// that say nothing of the pull request.
+var (
+	errGone        = fmt.Errorf("github.com answered HTTP 404 about a pull request: %w", githost.ErrRequestGone)
+	errBadGateway  = errors.New("github.com answered HTTP 502 about a pull request")
+	errRateLimited = errors.New("github.com answered HTTP 429 about a pull request")
+	errTimedOut    = fmt.Errorf("asking github.com for a pull request: %w", context.DeadlineExceeded)
+)
 
 func (h *fakeHost) read(_ context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
 	if h.cannot {
@@ -39,9 +52,13 @@ func (h *fakeHost) read(_ context.Context, f FollowedRequest) (githost.Request, 
 	if f.Hint != nil {
 		h.exact++
 
+		if h.err != nil {
+			return githost.Request{}, githost.RequestState{}, h.err
+		}
+
 		st, ok := h.states[f.Hint.Number]
 		if !ok {
-			return githost.Request{}, githost.RequestState{}, fmt.Errorf("github.com answered HTTP 404 about a pull request")
+			return githost.Request{}, githost.RequestState{}, errGone
 		}
 
 		return githost.Request{Repo: repo, Number: f.Hint.Number}, st, nil
@@ -58,6 +75,13 @@ func (h *fakeHost) read(_ context.Context, f FollowedRequest) (githost.Request, 
 func (h *fakeHost) follow(t *testing.T, w *world) {
 	t.Helper()
 	require.NoError(t, w.s.FollowPullRequests(t.Context(), h.read, true))
+}
+
+// failingFollow is the minute's pass while the host fails: what the pass says of the failed reads only goes to the
+// log.
+func (h *fakeHost) failingFollow(t *testing.T, w *world) {
+	t.Helper()
+	_ = w.s.FollowPullRequests(t.Context(), h.read, true)
 }
 
 // fixRound is a Run whose Task found pull request 1802 on its first Dispatch, failed a required check, and was sent
@@ -224,36 +248,58 @@ func TestARunWhoseTaskIsStillAtWorkDoesNotFinishWhenItsPullRequestMerged(t *test
 func TestAPullRequestTheControlPlaneCannotReadStopsHoldingTheRunAfterItsTries(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
-	p := newPRRun(t, w)
-	h := &fakeHost{
-		states:   map[int]githost.RequestState{1802: {Status: githost.RequestOpen, Head: "b5abccde5aee"}},
-		branchPR: 1802,
+	for _, c := range []struct {
+		name   string
+		cannot bool
+		err    error
+	}{
+		{name: "no token", cannot: true},
+		{name: "gone", err: errGone},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			p := newPRRun(t, w)
+			h := &fakeHost{
+				states:   map[int]githost.RequestState{1802: {Status: githost.RequestOpen, Head: "b5abccde5aee"}},
+				branchPR: 1802,
+			}
+			h.follow(t, w)
+			p.deliver(t)
+
+			// The repository's token is removed, or the repository deleted.
+			h.cannot, h.err = c.cannot, c.err
+			w.advance(lookupReadAgain)
+
+			pass := func() {
+				if c.err != nil {
+					h.failingFollow(t, w)
+				} else {
+					h.follow(t, w)
+				}
+
+				p.deliver(t)
+			}
+
+			for try := 1; try < lookupUnreadableAfter; try++ {
+				pass()
+				w.advance(lookupRetryAfter)
+				assert.Empty(t, w.sweep(t), "try %d: it may still be read", try)
+			}
+
+			assert.Empty(t, finishedPayload(t, w))
+
+			pass()
+			w.advance(autoFinishAfter)
+			assert.Equal(t, []string{w.run.ID}, w.sweep(t), "unreadable after its tries, it no longer holds the Run")
+			assert.Equal(t, []any{fixPR}, finishedPayload(t, w)["unreadable_pull_requests"], "the finish names it")
+			wakes := undeliveredWakes(t, w, p.chat)
+			require.NotEmpty(t, wakes)
+			assert.Contains(t, wakes[len(wakes)-1], "could not read its pull requests "+fixPR,
+				"and tells the coordinator")
+		})
 	}
-	h.follow(t, w)
-	p.deliver(t)
-
-	// The repository's token is removed: the followed pass says once that it cannot follow it.
-	h.cannot = true
-	w.advance(lookupReadAgain)
-
-	for try := 1; try < lookupUnreadableAfter; try++ {
-		h.follow(t, w)
-		p.deliver(t)
-		w.advance(lookupRetryAfter)
-		assert.Empty(t, w.sweep(t), "try %d: it may still be read", try)
-	}
-
-	assert.Empty(t, finishedPayload(t, w))
-
-	h.follow(t, w)
-	p.deliver(t)
-	w.advance(autoFinishAfter)
-	assert.Equal(t, []string{w.run.ID}, w.sweep(t), "unreadable after its tries, it no longer holds the Run")
-	assert.Equal(t, []any{fixPR}, finishedPayload(t, w)["unreadable_pull_requests"], "the finish names it")
-	wakes := undeliveredWakes(t, w, p.chat)
-	require.NotEmpty(t, wakes)
-	assert.Contains(t, wakes[len(wakes)-1], "could not read its pull requests "+fixPR, "and tells the coordinator")
 }
 
 func TestAReadThatSucceedsAgainStartsTheTriesOver(t *testing.T) {
@@ -411,4 +457,185 @@ func (w *world) reviewStall(t *testing.T) *ReviewStall {
 	require.NoError(t, err)
 
 	return r.ReviewStall
+}
+
+// Review round 1 of PR #2103.
+
+// earlierDispatchPR is a Run whose Task found pull request 1802 on its first Dispatch only: its fix round's branch
+// has none, and 1802 is open.
+func earlierDispatchPR(t *testing.T, w *world) (prRun, *fakeHost) {
+	t.Helper()
+
+	p, h := fixRound(t, w)
+	h.states[1802] = githost.RequestState{Status: githost.RequestOpen, Head: "0c0ffee1"}
+	h.branchPR = 0
+	endRound(t, w, p.task)
+
+	return p, h
+}
+
+func TestAHostErrorThatSaysNothingOfThePullRequestNeverMarksItUnreadable(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name string
+		err  error
+	}{
+		{"bad gateway", errBadGateway}, {"rate limited", errRateLimited}, {"timed out", errTimedOut},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			p, h := earlierDispatchPR(t, w)
+			h.err = c.err
+
+			for range 2 * lookupUnreadableAfter {
+				h.failingFollow(t, w)
+				p.deliver(t)
+				w.advance(lookupRetryAfter)
+			}
+
+			assert.Empty(t, w.sweep(t), "its pull request is open: the host only failed to answer")
+			assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+
+			h.err = nil
+			h.states[1802] = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
+			h.follow(t, w)
+			p.deliver(t)
+			w.advance(autoFinishAfter)
+			assert.Equal(t, []string{w.run.ID}, w.sweep(t))
+			assert.Empty(t, finishedPayload(t, w)["unreadable_pull_requests"])
+		})
+	}
+}
+
+func TestAReadThatSucceedsInAnyPartOfAPassStartsTheTriesOver(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	h := &fakeHost{
+		states:   map[int]githost.RequestState{1802: {Status: githost.RequestOpen, Head: "b5abccde5aee"}},
+		branchPR: 1802,
+	}
+	h.follow(t, w)
+	p.deliver(t)
+
+	// Each failed read is followed a minute later by one that succeeds, in the followed pass, while the pull
+	// request is not due in the pass that counts the tries.
+	for range 2 * lookupUnreadableAfter {
+		w.advance(lookupRetryAfter - time.Minute)
+		h.err = errGone
+		h.failingFollow(t, w)
+		w.advance(time.Minute)
+		h.err = nil
+		h.follow(t, w)
+		p.deliver(t)
+	}
+
+	w.advance(autoFinishAfter)
+	assert.Empty(t, w.sweep(t), "its pull request is open and was read")
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+}
+
+func TestAPassReadsAPullRequestOnceEvenWhenTheReadFails(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	h := &fakeHost{
+		states:   map[int]githost.RequestState{1802: {Status: githost.RequestOpen, Head: "b5abccde5aee"}},
+		branchPR: 1802,
+	}
+	h.follow(t, w)
+	p.deliver(t)
+
+	w.advance(lookupReadAgain)
+	h.err = errBadGateway
+	before := h.exact
+	h.failingFollow(t, w)
+	assert.Equal(t, before+1, h.exact, "the followed pass read it; the pass does not read it again")
+}
+
+func TestAReopeningWhileAnEarlierDispatchsPullRequestIsReadKeepsTheRunOpen(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p, h := earlierDispatchPR(t, w)
+	ctx := t.Context()
+
+	req := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1802}
+	closed := githost.RequestState{Status: githost.RequestClosed, Head: "0c0ffee1"}
+	raced := false
+
+	// While the pass reads 1802, the App says it closed, then reopened; the read answers the stale closed.
+	staleClosed := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		if f.Hint == nil || raced {
+			return h.read(ctx, f)
+		}
+
+		raced = true
+		_, err := w.s.SettleClosedPullRequest(ctx, req, closed)
+		require.NoError(t, err)
+		_, err = w.s.ReopenPullRequest(ctx, req)
+		require.NoError(t, err)
+
+		return req, closed, nil
+	}
+
+	require.NoError(t, w.s.FollowPullRequests(ctx, staleClosed, true))
+	require.True(t, raced)
+	p.deliver(t)
+
+	for range 3 {
+		w.advance(lookupRetryAfter)
+		h.follow(t, w)
+		p.deliver(t)
+	}
+
+	w.advance(autoFinishAfter)
+	assert.Empty(t, w.sweep(t), "it is open again")
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+}
+
+func TestAClosedPullRequestReadForAnotherRunsReviewSettlesTheRunThatFoundIt(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p, h := earlierDispatchPR(t, w)
+	ctx := t.Context()
+	found := w.run
+
+	// Another Run reviewed 1802 three times, incorrect each time: it waits for the owner, and each pass reads 1802
+	// for it before the pass that settles the Run that found it.
+	chat, err := w.s.CreateChat(ctx, "", "Review 1802")
+	require.NoError(t, err)
+	w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Review", CreatedBy: "pi", ChatID: chat.ID})
+	require.NoError(t, err)
+
+	for round := 1; round <= maxReviewRounds; round++ {
+		review := w.tasks(NewTask{
+			Ref: fmt.Sprintf("review-%d", round), Profile: "reviewer",
+			Spec: "Review pull request: " + fixPR + "\n\nReview the change.",
+		})[0]
+		finishReview(w, review.ID, fmt.Sprintf("Verdict: incorrect\nHead: %08x%032x\n\nFindings:\n- [P1] wrong.",
+			round, round), []Evidence{{Kind: "pull_request", Ref: fixPR}})
+	}
+
+	require.NotNil(t, w.reviewStall(t))
+	require.True(t, w.reviewStall(t).WaitingForOwner)
+	w.run = found
+
+	h.states[1802] = githost.RequestState{Status: githost.RequestClosed, Head: "0c0ffee1"}
+
+	for range 4 {
+		w.advance(lookupReadAgain)
+		h.follow(t, w)
+		p.deliver(t)
+	}
+
+	w.advance(autoFinishAfter)
+	assert.Equal(t, "closed", lastPullRequestState(t, w))
+	assert.Contains(t, w.sweep(t), found.ID)
 }

@@ -74,6 +74,11 @@ type RequestState struct {
 // ErrNoRequest says a branch has no open pull request (yet).
 var ErrNoRequest = errors.New("the branch has no open pull request")
 
+// ErrRequestGone says the host answered that the pull request, or its repository, does not exist (or is not
+// visible to the token): HTTP 404 or 410, or GitHub's GraphQL error of type NOT_FOUND. An error without it, such as
+// a 5xx, a 429 or a timeout, says nothing of the pull request.
+var ErrRequestGone = errors.New("the pull request or its repository is gone")
+
 // FindRequest finds and reads the pull request of branch in repo, as Coder's gitsync refreshes a chat's: a known
 // request, the hint, is read first and kept unless its head branch is another one; else, or then, the branch's
 // open pull request is resolved at the host and read (coderd/x/gitsync/gitsync.go:282-343). It returns
