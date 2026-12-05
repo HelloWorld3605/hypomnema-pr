@@ -2262,9 +2262,28 @@ func (e ProfileOwnUnavailableReason) Valid() bool {
 	}
 }
 
+// Defines values for ProviderApiType.
+const (
+	ProviderApiTypeChat      ProviderApiType = "chat"
+	ProviderApiTypeResponses ProviderApiType = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ProviderApiType enum.
+func (e ProviderApiType) Valid() bool {
+	switch e {
+	case ProviderApiTypeChat:
+		return true
+	case ProviderApiTypeResponses:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProviderKind.
 const (
 	ProviderKindAnthropic               ProviderKind = "anthropic"
+	ProviderKindAnthropicCompatible     ProviderKind = "anthropic_compatible"
 	ProviderKindAntigravitySubscription ProviderKind = "antigravity_subscription"
 	ProviderKindClaudeSubscription      ProviderKind = "claude_subscription"
 	ProviderKindCodexSubscription       ProviderKind = "codex_subscription"
@@ -2280,6 +2299,8 @@ const (
 func (e ProviderKind) Valid() bool {
 	switch e {
 	case ProviderKindAnthropic:
+		return true
+	case ProviderKindAnthropicCompatible:
 		return true
 	case ProviderKindAntigravitySubscription:
 		return true
@@ -3522,6 +3543,42 @@ func (e TranscriptItemKind) Valid() bool {
 	case TranscriptItemKindToolCall:
 		return true
 	case TranscriptItemKindToolResult:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ValidateProviderRequestApiType.
+const (
+	ValidateProviderRequestApiTypeChat      ValidateProviderRequestApiType = "chat"
+	ValidateProviderRequestApiTypeResponses ValidateProviderRequestApiType = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ValidateProviderRequestApiType enum.
+func (e ValidateProviderRequestApiType) Valid() bool {
+	switch e {
+	case ValidateProviderRequestApiTypeChat:
+		return true
+	case ValidateProviderRequestApiTypeResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ValidateProviderRequestKind.
+const (
+	ValidateProviderRequestKindAnthropicCompatible ValidateProviderRequestKind = "anthropic_compatible"
+	ValidateProviderRequestKindOpenaiCompatible    ValidateProviderRequestKind = "openai_compatible"
+)
+
+// Valid indicates whether the value is a known member of the ValidateProviderRequestKind enum.
+func (e ValidateProviderRequestKind) Valid() bool {
+	switch e {
+	case ValidateProviderRequestKindAnthropicCompatible:
+		return true
+	case ValidateProviderRequestKindOpenaiCompatible:
 		return true
 	default:
 		return false
@@ -5735,6 +5792,11 @@ type DeviceSessionState string
 type Disconnected struct {
 	// Revoked Whether the service ended the tokens. When false, remove the access in the account's settings.
 	Revoked bool `json:"revoked"`
+}
+
+// DiscoverModelsResult defines model for DiscoverModelsResult.
+type DiscoverModelsResult struct {
+	Models []string `json:"models"`
 }
 
 // Dispatch defines model for Dispatch.
@@ -8599,7 +8661,13 @@ type ProfileOwnUnavailableReason string
 type Provider struct {
 	// ApiKeyRef Where the API key is kept, by name; never the key.
 	ApiKeyRef *string `json:"api_key_ref,omitempty"`
-	BaseUrl   *string `json:"base_url,omitempty"`
+
+	// ApiType Wire protocol for openai_compatible providers (defaults to chat).
+	ApiType *ProviderApiType `json:"api_type,omitempty"`
+	BaseUrl *string          `json:"base_url,omitempty"`
+
+	// CustomHeaders Outbound custom HTTP headers for compatible providers (gateway-owned headers are blocked).
+	CustomHeaders *map[string]string `json:"custom_headers,omitempty"`
 
 	// HiddenModels The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
 	HiddenModels []string     `json:"hidden_models"`
@@ -8609,6 +8677,9 @@ type Provider struct {
 	Source       string       `json:"source"`
 	UpdatedAt    time.Time    `json:"updated_at"`
 }
+
+// ProviderApiType Wire protocol for openai_compatible providers (defaults to chat).
+type ProviderApiType string
 
 // ProviderKind defines model for Provider.Kind.
 type ProviderKind string
@@ -10505,6 +10576,36 @@ type TranscriptWord struct {
 	Word    string  `json:"word"`
 }
 
+// ValidateProviderRequest defines model for ValidateProviderRequest.
+type ValidateProviderRequest struct {
+	// ApiKey Optional inline API key used only for this test connection probe (never stored).
+	ApiKey *string `json:"api_key,omitempty"`
+
+	// ApiKeyRef Optional Vault or environment key reference (e.g. vault:name) used when api_key is omitted.
+	ApiKeyRef     *string                         `json:"api_key_ref,omitempty"`
+	ApiType       *ValidateProviderRequestApiType `json:"api_type,omitempty"`
+	BaseUrl       string                          `json:"base_url"`
+	CustomHeaders *map[string]string              `json:"custom_headers,omitempty"`
+	Kind          ValidateProviderRequestKind     `json:"kind"`
+
+	// TestModel Optional model ID for minimal inference verification.
+	TestModel *string `json:"test_model,omitempty"`
+}
+
+// ValidateProviderRequestApiType defines model for ValidateProviderRequest.ApiType.
+type ValidateProviderRequestApiType string
+
+// ValidateProviderRequestKind defines model for ValidateProviderRequest.Kind.
+type ValidateProviderRequestKind string
+
+// ValidateProviderResult defines model for ValidateProviderResult.
+type ValidateProviderResult struct {
+	Error       *string `json:"error,omitempty"`
+	Method      *string `json:"method,omitempty"`
+	ModelsCount *int    `json:"models_count,omitempty"`
+	Valid       bool    `json:"valid"`
+}
+
 // Video A video made of one take (issue
 type Video struct {
 	// Approved The approved revision; absent when none is.
@@ -12398,6 +12499,9 @@ type ChangeProfileMemoryJSONRequestBody = MemoryChange
 
 // SetProfileMemoryJSONRequestBody defines body for SetProfileMemory for application/json ContentType.
 type SetProfileMemoryJSONRequestBody = MemoryText
+
+// ValidateProviderJSONRequestBody defines body for ValidateProvider for application/json ContentType.
+type ValidateProviderJSONRequestBody = ValidateProviderRequest
 
 // ApplyProviderJSONRequestBody defines body for ApplyProvider for application/json ContentType.
 type ApplyProviderJSONRequestBody = Source
@@ -15687,6 +15791,20 @@ type ClientInterface interface {
 	// Corresponds with GET /providers (the `ListProviders` operationId).
 	ListProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ValidateProviderWithBody Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProviderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProvider(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DeleteProvider Remove a provider and its models; only the owner
 	//
 	// A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -15707,6 +15825,11 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	//
+	// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+	DiscoverProviderModels(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	//
@@ -23344,6 +23467,40 @@ func (c *Client) ListProviders(ctx context.Context, reqEditors ...RequestEditorF
 	return c.Client.Do(req)
 }
 
+// ValidateProviderWithBody Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *Client) ValidateProviderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewValidateProviderRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *Client) ValidateProvider(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewValidateProviderRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DeleteProvider Remove a provider and its models; only the owner
 //
 // A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -23385,6 +23542,21 @@ func (c *Client) ApplyProviderWithBody(ctx context.Context, name Name, contentTy
 // Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 func (c *Client) ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewApplyProviderRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+//
+// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+func (c *Client) DiscoverProviderModels(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDiscoverProviderModelsRequest(c.Server, name)
 	if err != nil {
 		return nil, err
 	}
@@ -38039,6 +38211,46 @@ func NewListProvidersRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewValidateProviderRequest calls the generic ValidateProvider builder with application/json body
+func NewValidateProviderRequest(server string, body ValidateProviderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewValidateProviderRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewValidateProviderRequestWithBody constructs an http.Request for the ValidateProvider method, with any body, and a specified content type
+func NewValidateProviderRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/validate")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteProviderRequest constructs an http.Request for the DeleteProvider method
 func NewDeleteProviderRequest(server string, name Name) (*http.Request, error) {
 	var err error
@@ -38116,6 +38328,40 @@ func NewApplyProviderRequestWithBody(server string, name Name, contentType strin
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDiscoverProviderModelsRequest constructs an http.Request for the DiscoverProviderModels method
+func NewDiscoverProviderModelsRequest(server string, name Name) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/discover-models", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -45523,6 +45769,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /providers (the `ListProviders` operationId).
 	ListProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListProvidersResponse, error)
 
+	// ValidateProviderWithBodyWithResponse Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProviderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error)
+
+	// ValidateProviderWithResponse Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProviderWithResponse(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error)
+
 	// DeleteProviderWithResponse Remove a provider and its models; only the owner
 	//
 	// A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -45545,6 +45805,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProviderWithResponse(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ApplyProviderResponse, error)
+
+	// DiscoverProviderModelsWithResponse Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+	DiscoverProviderModelsWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*DiscoverProviderModelsResponse, error)
 
 	// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
 	//
@@ -59262,6 +59529,54 @@ func (r ListProvidersResponse) ContentType() string {
 	return ""
 }
 
+type ValidateProviderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ValidateProviderResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ValidateProviderResponse) GetJSON200() *ValidateProviderResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ValidateProviderResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ValidateProviderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ValidateProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ValidateProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ValidateProviderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type DeleteProviderResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -59345,6 +59660,54 @@ func (r ApplyProviderResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ApplyProviderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DiscoverProviderModelsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DiscoverModelsResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DiscoverProviderModelsResponse) GetJSON200() *DiscoverModelsResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DiscoverProviderModelsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DiscoverProviderModelsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DiscoverProviderModelsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DiscoverProviderModelsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DiscoverProviderModelsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -69295,6 +69658,32 @@ func (c *ClientWithResponses) ListProvidersWithResponse(ctx context.Context, req
 	return ParseListProvidersResponse(rsp)
 }
 
+// ValidateProviderWithBodyWithResponse Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *ClientWithResponses) ValidateProviderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error) {
+	rsp, err := c.ValidateProviderWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseValidateProviderResponse(rsp)
+}
+
+// ValidateProviderWithResponse Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *ClientWithResponses) ValidateProviderWithResponse(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error) {
+	rsp, err := c.ValidateProvider(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseValidateProviderResponse(rsp)
+}
+
 // DeleteProviderWithResponse Remove a provider and its models; only the owner
 //
 // A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -69334,6 +69723,19 @@ func (c *ClientWithResponses) ApplyProviderWithResponse(ctx context.Context, nam
 		return nil, err
 	}
 	return ParseApplyProviderResponse(rsp)
+}
+
+// DiscoverProviderModelsWithResponse Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+func (c *ClientWithResponses) DiscoverProviderModelsWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*DiscoverProviderModelsResponse, error) {
+	rsp, err := c.DiscoverProviderModels(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDiscoverProviderModelsResponse(rsp)
 }
 
 // ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
@@ -79805,6 +80207,39 @@ func ParseListProvidersResponse(rsp *http.Response) (*ListProvidersResponse, err
 	return response, nil
 }
 
+// ParseValidateProviderResponse parses an HTTP response from a ValidateProviderWithResponse call
+func ParseValidateProviderResponse(rsp *http.Response) (*ValidateProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ValidateProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ValidateProviderResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDeleteProviderResponse parses an HTTP response from a DeleteProviderWithResponse call
 func ParseDeleteProviderResponse(rsp *http.Response) (*DeleteProviderResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -79850,6 +80285,39 @@ func ParseApplyProviderResponse(rsp *http.Response) (*ApplyProviderResponse, err
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDiscoverProviderModelsResponse parses an HTTP response from a DiscoverProviderModelsWithResponse call
+func ParseDiscoverProviderModelsResponse(rsp *http.Response) (*DiscoverProviderModelsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DiscoverProviderModelsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DiscoverModelsResult
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -83719,12 +84187,18 @@ type ServerInterface interface {
 	// ListProviders The sources of models, with the models each offers
 	// (GET /providers)
 	ListProviders(w http.ResponseWriter, r *http.Request)
+	// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+	// (POST /providers/validate)
+	ValidateProvider(w http.ResponseWriter, r *http.Request)
 	// DeleteProvider Remove a provider and its models; only the owner
 	// (DELETE /providers/{name})
 	DeleteProvider(w http.ResponseWriter, r *http.Request, name Name)
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(w http.ResponseWriter, r *http.Request, name Name)
+	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	// (POST /providers/{name}/discover-models)
+	DiscoverProviderModels(w http.ResponseWriter, r *http.Request, name Name)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
@@ -92344,6 +92818,20 @@ func (siw *ServerInterfaceWrapper) ListProviders(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ValidateProvider operation middleware
+func (siw *ServerInterfaceWrapper) ValidateProvider(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ValidateProvider(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteProvider operation middleware
 func (siw *ServerInterfaceWrapper) DeleteProvider(w http.ResponseWriter, r *http.Request) {
 
@@ -92387,6 +92875,32 @@ func (siw *ServerInterfaceWrapper) ApplyProvider(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ApplyProvider(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DiscoverProviderModels operation middleware
+func (siw *ServerInterfaceWrapper) DiscoverProviderModels(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DiscoverProviderModels(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -95737,8 +96251,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/owner-memory", wrapper.ChangeOwnerMemory)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/owner-memory", wrapper.SetOwnerMemory)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/providers", wrapper.ListProviders)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/providers/validate", wrapper.ValidateProvider)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}", wrapper.DeleteProvider)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}", wrapper.ApplyProvider)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/providers/{name}/discover-models", wrapper.DiscoverProviderModels)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.ShowProviderModel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.HideProviderModel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/models", wrapper.ListModels)
@@ -106459,6 +106975,45 @@ func (response ListProvidersdefaultJSONResponse) VisitListProvidersResponse(w ht
 	return err
 }
 
+type ValidateProviderRequestObject struct {
+	Body *ValidateProviderJSONRequestBody
+}
+
+type ValidateProviderResponseObject interface {
+	VisitValidateProviderResponse(w http.ResponseWriter) error
+}
+
+type ValidateProvider200JSONResponse ValidateProviderResult
+
+func (response ValidateProvider200JSONResponse) VisitValidateProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ValidateProviderdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ValidateProviderdefaultJSONResponse) VisitValidateProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteProviderRequestObject struct {
 	Name Name `json:"name"`
 }
@@ -106521,6 +107076,45 @@ type ApplyProviderdefaultJSONResponse struct {
 }
 
 func (response ApplyProviderdefaultJSONResponse) VisitApplyProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscoverProviderModelsRequestObject struct {
+	Name Name `json:"name"`
+}
+
+type DiscoverProviderModelsResponseObject interface {
+	VisitDiscoverProviderModelsResponse(w http.ResponseWriter) error
+}
+
+type DiscoverProviderModels200JSONResponse DiscoverModelsResult
+
+func (response DiscoverProviderModels200JSONResponse) VisitDiscoverProviderModelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscoverProviderModelsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response DiscoverProviderModelsdefaultJSONResponse) VisitDiscoverProviderModelsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -111116,12 +111710,18 @@ type StrictServerInterface interface {
 	// ListProviders The sources of models, with the models each offers
 	// (GET /providers)
 	ListProviders(ctx context.Context, request ListProvidersRequestObject) (ListProvidersResponseObject, error)
+	// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+	// (POST /providers/validate)
+	ValidateProvider(ctx context.Context, request ValidateProviderRequestObject) (ValidateProviderResponseObject, error)
 	// DeleteProvider Remove a provider and its models; only the owner
 	// (DELETE /providers/{name})
 	DeleteProvider(ctx context.Context, request DeleteProviderRequestObject) (DeleteProviderResponseObject, error)
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(ctx context.Context, request ApplyProviderRequestObject) (ApplyProviderResponseObject, error)
+	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	// (POST /providers/{name}/discover-models)
+	DiscoverProviderModels(ctx context.Context, request DiscoverProviderModelsRequestObject) (DiscoverProviderModelsResponseObject, error)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(ctx context.Context, request ShowProviderModelRequestObject) (ShowProviderModelResponseObject, error)
@@ -119223,6 +119823,37 @@ func (sh *strictHandler) ListProviders(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ValidateProvider operation middleware
+func (sh *strictHandler) ValidateProvider(w http.ResponseWriter, r *http.Request) {
+	var request ValidateProviderRequestObject
+
+	var body ValidateProviderJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ValidateProvider(ctx, request.(ValidateProviderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ValidateProvider")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ValidateProviderResponseObject); ok {
+		if err := validResponse.VisitValidateProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DeleteProvider operation middleware
 func (sh *strictHandler) DeleteProvider(w http.ResponseWriter, r *http.Request, name Name) {
 	var request DeleteProviderRequestObject
@@ -119275,6 +119906,32 @@ func (sh *strictHandler) ApplyProvider(w http.ResponseWriter, r *http.Request, n
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ApplyProviderResponseObject); ok {
 		if err := validResponse.VisitApplyProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DiscoverProviderModels operation middleware
+func (sh *strictHandler) DiscoverProviderModels(w http.ResponseWriter, r *http.Request, name Name) {
+	var request DiscoverProviderModelsRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DiscoverProviderModels(ctx, request.(DiscoverProviderModelsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DiscoverProviderModels")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DiscoverProviderModelsResponseObject); ok {
+		if err := validResponse.VisitDiscoverProviderModelsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

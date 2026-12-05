@@ -30,6 +30,7 @@ import { formatAccountLabel } from "@/lib/privacy"
 import { said } from "@/lib/said"
 import { cn } from "@/lib/utils"
 
+import { AddProviderDialog } from "./edit-api-provider"
 import {
   apiProviderState,
   apiProvidersOf,
@@ -120,20 +121,37 @@ export function ModelsScreen() {
             </SettingsSection>
           )}
 
-          {apis.length > 0 && (
-            <SettingsSection
-              id="api-providers"
-              icon={Plug}
-              title="API providers"
-              note="Providers reached with a key from the Vault."
-            >
+          <SettingsSection
+            id="api-providers"
+            icon={Plug}
+            title="API providers"
+            note="OpenAI-compatible and Anthropic-compatible providers reached with a key from the Vault."
+            actions={<AddProviderDialog />}
+          >
+            {apis.length === 0 ? (
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Plug />
+                  </EmptyMedia>
+                  <EmptyTitle>No API providers yet</EmptyTitle>
+                  <EmptyDescription>
+                    Add an OpenAI-compatible or Anthropic-compatible provider to serve its models
+                    through the gateway.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <AddProviderDialog />
+                </EmptyContent>
+              </Empty>
+            ) : (
               <ProviderGrid>
                 {apis.map((provider) => (
                   <ApiProviderCard key={provider.name} provider={provider} gateway={gateway} />
                 ))}
               </ProviderGrid>
-            </SettingsSection>
-          )}
+            )}
+          </SettingsSection>
 
           <EgressPool />
         </>

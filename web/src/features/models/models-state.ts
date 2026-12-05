@@ -53,7 +53,10 @@ export function subscriptionsOf(providers: Provider[], accounts: Account[]): Sub
 // apiProvidersOf are the providers reached with a key: no account signs in to them.
 export function apiProvidersOf(providers: Provider[]): Provider[] {
   return providers.filter(
-    (provider) => provider.kind === "anthropic" || provider.kind === "openai_compatible",
+    (provider) =>
+      provider.kind === "anthropic" ||
+      provider.kind === "openai_compatible" ||
+      provider.kind === "anthropic_compatible",
   )
 }
 
