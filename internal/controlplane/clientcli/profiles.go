@@ -189,8 +189,12 @@ func profilesRouting(ctx context.Context, e *env, fs *flag.FlagSet) error {
 						if entry.DisplayName != nil {
 							name = *entry.DisplayName
 						}
-						e.printf("%s/%s\t#%d\t%s\t%s/%s\t%s\n", role.Role, chain.Kind, i+1,
-							entry.Runtime, entry.Provider, name, entry.State)
+						effort := val(entry.Effort)
+						if effort == "" {
+							effort = "-"
+						}
+						e.printf("%s/%s\t#%d\t%s\t%s/%s\t%s\t%s\n", role.Role, chain.Kind, i+1,
+							entry.Runtime, entry.Provider, name, effort, entry.State)
 					}
 				}
 			}

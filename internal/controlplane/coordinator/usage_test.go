@@ -128,7 +128,7 @@ func TestACompactionWaitsForItsTurnAndMayFail(t *testing.T) {
 	idle(t, sup, chat.ID)
 
 	require.NoError(t, sup.Compact(ctx, chat.ID))
-	waitFor(t, svc, chat.ID, orchestration.ChatSystem, "pi's compaction failed: Nothing to compact (session too small)")
+	waitFor(t, svc, chat.ID, orchestration.ChatSystem, "Context compaction failed: Nothing to compact (session too small)")
 	idle(t, sup, chat.ID)
 
 	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "still here")

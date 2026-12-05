@@ -389,6 +389,56 @@ func (q *Queries) ListSettledPullRequestDispatches(ctx context.Context, url stri
 	return items, nil
 }
 
+const listUnlookedReportDispatches = `-- name: ListUnlookedReportDispatches :many
+SELECT d.id AS dispatch_id, d.result, r.repo_host, r.repo
+FROM dispatches d
+JOIN tasks t ON t.id = d.task_id
+JOIN runs r ON r.id = t.run_id
+LEFT JOIN pull_request_lookups l ON l.dispatch_id = d.id
+WHERE r.status = 'open'
+  AND coalesce(r.repo, '') <> '' AND coalesce(r.repo_host, '') <> ''
+  AND d.result IS NOT NULL
+  AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-'
+  AND (l.dispatch_id IS NULL OR l.url = '')
+`
+
+type ListUnlookedReportDispatchesRow struct {
+	DispatchID string
+	Result     sql.NullString
+	RepoHost   sql.NullString
+	Repo       sql.NullString
+}
+
+// Non-reviewer Dispatches of open Runs with a repository whose report may name a pull request that has no
+// pull_request_lookups URL yet (issue #2128).
+func (q *Queries) ListUnlookedReportDispatches(ctx context.Context) ([]ListUnlookedReportDispatchesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnlookedReportDispatches)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnlookedReportDispatchesRow{}
+	for rows.Next() {
+		var i ListUnlookedReportDispatchesRow
+		if err := rows.Scan(
+			&i.DispatchID,
+			&i.Result,
+			&i.RepoHost,
+			&i.Repo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnsettledPullRequestLookups = `-- name: ListUnsettledPullRequestLookups :many
 SELECT l.dispatch_id, l.url, d.task_id, d.created_at AS dispatch_created_at, t.run_id, r.repo_host, r.repo
 FROM pull_request_lookups l

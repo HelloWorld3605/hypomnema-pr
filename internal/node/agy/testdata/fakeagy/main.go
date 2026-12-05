@@ -743,6 +743,29 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 		}
 
 		end(id, "end_turn")
+	case "worker-not-found-then-finish":
+		if n == 1 {
+			write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+				`"tool_call","toolCallId":"t1","title":"Read file: main.go","kind":"read","status":"completed"}}}`, sid)
+			chunk(sid, "agent_message_chunk", "\u26a0 NOT_FOUND (code 404): Requested entity was not found.")
+			end(id, "end_turn")
+
+			return
+		}
+
+		chunk(sid, "agent_message_chunk", "Recovered and finished.")
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "finished after not-found continue"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
+		end(id, "end_turn")
+	case "worker-not-found-always":
+		chunk(sid, "agent_message_chunk", "\u26a0 NOT_FOUND (code 404): Requested entity was not found.")
+		end(id, "end_turn")
+	case "worker-not-found-other":
+		chunk(sid, "agent_message_chunk", "\u26a0 NOT_FOUND (code 404): Different detail.")
+		end(id, "end_turn")
 	case "worker-background-command":
 		// agy 1.5.10+ keeps session/prompt open while a non-daemon run_command runs in the background
 		// (Orca antigravity-dialect.ts:253-254, acp-antigravity-background-tasks.test.ts:44-140).

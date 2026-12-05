@@ -60,11 +60,11 @@ type antigravitySubscription struct{}
 func (antigravitySubscription) declared() bool { return false }
 
 // antigravityState is what the gateway remembers of Antigravity accounts
-// while it runs: the models that wait. It is in memory, as in every
-// reference: a restart forgets it and the backend says it again. It keeps no
-// count of requests in flight: an account takes any number at once, and a 429
-// rests its model and moves the request to the next account (owner,
-// 2026-12-05, issue #1959).
+// while it runs: the quota groups (gemini, 3p, all) that wait. It is in
+// memory, as in every reference: a restart forgets it and the backend says it
+// again. It keeps no count of requests in flight: an account takes any number
+// at once, and a 429 rests its quota group and moves the request to the next
+// account (owner, 2026-12-05, issue #1959; #2127).
 type antigravityState struct {
 	identity *cloudcode.Identity
 
@@ -146,7 +146,6 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 	model := call.upstream.Model
 	now := s.svc.clock.Now()
 
-	// An account near the end of its quota for this model is used after the others.
 	nearQuota := func(token AccountToken) bool { return s.accountState.nearQuota(token.AccountID, model, now) }
 	modelReset := func(account string) Rest { return s.antigravity.modelReset(account, model, s.svc.clock.Now()) }
 

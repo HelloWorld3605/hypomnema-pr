@@ -33,6 +33,7 @@ import { ApprovalRow } from "./approval-row"
 import { failed, type ChatItem, type Step } from "./chat-state"
 import Markdown from "./markdown"
 import { mediaOf } from "./media"
+import { humanizeSystemNotice } from "./notice"
 import { MessageFiles } from "./message-files"
 import { ReplyFiles } from "./reply-files"
 import { hasDetail, outputPreview, toolDuration, toolInput, toolPhrase } from "./tool-row"
@@ -140,7 +141,7 @@ function Meta({
       <button
         type="button"
         aria-label="Copy"
-        className="inline-flex size-6 items-center justify-center rounded-md hover:bg-accent hover:text-foreground"
+        className="inline-flex size-6 items-center justify-center rounded-md hover:bg-accent hover:text-foreground pointer-coarse:size-9"
         onClick={() => {
           // A browser may refuse the clipboard (no permission, no focus); the button then stays as it is.
           void navigator.clipboard
@@ -215,7 +216,7 @@ function Reply({
 function Notice({ message }: { message: ChatMessage }) {
   const danger = failed(message)
   const wake = message.kind === "wake"
-  const [label, detail] = splitNotice(message.display_text || message.text)
+  const [label, detail] = splitNotice(message.display_text || humanizeSystemNotice(message.text))
   const Icon = danger ? CircleAlert : Info
 
   return (
@@ -318,7 +319,11 @@ function Activity({ steps: all, live }: { steps: Step[]; live: boolean }) {
           aria-expanded={expanded}
           onClick={() => setOpen((o) => !o)}
           icon={<ListChecks className="size-4 stroke-2 text-icon-muted" />}
-          label={summary(tools.length, steps.length - tools.length)}
+          label={
+            <span className="tabular-nums">
+              {summary(tools.length, steps.length - tools.length)}
+            </span>
+          }
           trailing={
             <span className="flex shrink-0 items-center gap-1">
               {erred && (
@@ -357,7 +362,7 @@ function Chevron({ open }: { open: boolean }) {
     <span className="flex size-4 shrink-0 items-center justify-center">
       <ChevronRight
         className={cn(
-          "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",
+          "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200 motion-reduce:transition-none",
           open && "rotate-90",
         )}
       />

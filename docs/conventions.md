@@ -378,6 +378,24 @@ How the references keep a UI consistent is in
 - No maintained skill exists for sqlc, goose, oapi-codegen, `coder/websocket` or the MCP Go SDK; when one is needed, a
   short project skill is written from that project's own documentation.
 
+## Comments and internal docs
+
+Agents can read the code; anything duplicated in prose or comments will drift
+(*From: `t3code/AGENTS.md:101-106,153`, `openclaw` `agent-instructions.md:47-50`, `orca/AGENTS.md:36-39`,
+`coder/AGENTS.md:90-92`*).
+
+- **Default to no comment.** Write a 1–4 line comment only for a non-obvious *why*, invariant, external quirk,
+  constraint the code cannot show, or `From:` reference citation. Never narrate what the code does, add section
+  dividers, or record edit/PR history.
+- **Exported Go doc comments** stay concise and substantive: state the contract, not implementation history or future
+  TODO steps (`coder/AGENTS.md:90-92`). Update or delete any comment your change invalidates in the same change.
+- **Most code changes need no internal doc edit.** `ARCHITECTURE.md` holds the high-level system map and ownership
+  boundaries; `docs/internals/*.md` hold durable cross-cutting invariants and traps that cannot be discovered from a
+  single file.
+- **Never append PR summaries or catalogs.** Do not enumerate fields, endpoints, constants, timeouts, or migration
+  numbers in `ARCHITECTURE.md` or `docs/internals/*.md` (`t3code/AGENTS.md:104`). When a documented invariant changes,
+  rewrite or remove the affected line in place.
+
 ## Agent tools
 
 - A capability an agent uses is one tool definition in the control plane, served to every agent kind by

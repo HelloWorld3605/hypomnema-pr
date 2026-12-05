@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react"
 
+import { PanelErrorBoundary } from "@/components/panel-error-boundary"
 import { Spinner } from "@/components/ui/spinner"
 
 import type { PreviewKind } from "./preview-kind"
@@ -46,17 +47,19 @@ export function TextView({
           Only the first 1 MB of the file is shown.
         </CutNote>
       )}
-      <Suspense
-        fallback={
-          <output className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Spinner /> Opening…
-          </output>
-        }
-      >
-        <div className="flex min-h-0 flex-1 flex-col">
-          <CodeView kind="file" path={filename} content={shown} />
-        </div>
-      </Suspense>
+      <PanelErrorBoundary name="Code editor" resetKey={filename}>
+        <Suspense
+          fallback={
+            <output className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+              <Spinner /> Opening…
+            </output>
+          }
+        >
+          <div className="flex min-h-0 flex-1 flex-col">
+            <CodeView kind="file" path={filename} content={shown} />
+          </div>
+        </Suspense>
+      </PanelErrorBoundary>
     </div>
   )
 }

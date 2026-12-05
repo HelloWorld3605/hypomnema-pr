@@ -184,7 +184,7 @@ test("deleting the open main chat goes to its Bot's new chat", async ({ page }) 
   expect(deleted).toEqual(["cht_1"])
   // A phone's drawer stays open over the new chat.
   if (!(await page.getByRole("dialog", { name: "Sidebar" }).isVisible())) await openMenu(page)
-  await expect(bots(page).getByRole("link", { name: /coordinator/ })).toContainText(
-    "Fix the header layout",
-  )
+  const coordinatorRow = bots(page).getByRole("link", { name: /coordinator/ })
+  await expect(coordinatorRow).toHaveAttribute("href", "/chats/cht_2")
+  await expect(coordinatorRow).toContainText("Working…")
 })

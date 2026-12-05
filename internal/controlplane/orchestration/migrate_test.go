@@ -40,16 +40,40 @@ func migrationVersion(t *testing.T, suffix string) int64 {
 }
 
 // chain makes the databases the migration tests start from, each at a version before the migration it tests, so
-// that the migrations before it run about once in the package's tests and not once in each (issue #1152).
-var chain = sqlitetest.NewChain(func(ctx context.Context, db *sql.DB, version int64) error {
+// that the migrations before it run about once in the package's tests and not once in each (issue #1152, #2145).
+var chain = sqlitetest.NewStepChain(func(db *sql.DB) (sqlitetest.StepFunc, error) {
 	p, err := provider(db)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	_, err = p.UpTo(ctx, version)
+	sources := p.ListSources()
 
-	return err
+	cur, err := p.GetDBVersion(context.Background())
+	if err != nil {
+		return nil, err
+	}
+
+	idx := 0
+	for idx < len(sources) && sources[idx].Version <= cur {
+		idx++
+	}
+
+	return func(ctx context.Context, target int64) (int64, bool, error) {
+		if idx >= len(sources) || sources[idx].Version > target {
+			return cur, false, nil
+		}
+
+		res, err := p.UpByOne(ctx)
+		if err != nil {
+			return 0, false, err
+		}
+
+		cur = res.Source.Version
+		idx++
+
+		return cur, true, nil
+	}, nil
 })
 
 // databaseAt opens a database of the test's own, migrated up to version as goose's UpTo leaves one, and gives the
@@ -57,7 +81,7 @@ var chain = sqlitetest.NewChain(func(ctx context.Context, db *sql.DB, version in
 func databaseAt(t *testing.T, version int64) (*sql.DB, *goose.Provider) {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: chain.At(t, version)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: chain.At(t, version)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

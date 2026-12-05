@@ -3,7 +3,6 @@ package orchestration
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,20 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 func openMigrated(t *testing.T) *sql.DB {
 	t.Helper()
 
-	ctx := t.Context()
-	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "plan", "test.db")})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, Migrate(ctx, db))
-
-	return db
+	return openMigratedTB(t)
 }
 
 // queryPlan returns the details of EXPLAIN QUERY PLAN for a query and its arguments, one line a step.

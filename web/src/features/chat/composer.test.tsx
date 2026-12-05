@@ -239,3 +239,29 @@ test("a page that hides as a send is refused saves the draft with its file", asy
     bot: "coordinator",
   })
 })
+
+test("Stop/Send swap keeps focus in the composer instead of dropping to body", async () => {
+  const user = userEvent.setup()
+  const onSend = vi.fn<(text: string, files: unknown[]) => Promise<void>>(async () => {})
+  const onStop = vi.fn<() => void>()
+  const { rerender } = render(
+    <Composer onSend={onSend} onStop={onStop} working={true} botName="coordinator" />,
+  )
+
+  const box = screen.getByRole("textbox", { name: "Message" })
+  const stopButton = screen.getByRole("button", { name: "Stop" })
+  stopButton.focus()
+  expect(document.activeElement).toBe(stopButton)
+
+  // Agent finishes while Stop holds focus: focus returns to the composer box, not document.body.
+  rerender(<Composer onSend={onSend} onStop={onStop} working={false} botName="coordinator" />)
+  expect(document.activeElement).toBe(box)
+
+  // Clicking Send returns focus to the composer box rather than dropping when Send disables.
+  await user.type(box, "hello")
+  const sendButton = screen.getByRole("button", { name: "Send" })
+  sendButton.focus()
+  await user.click(sendButton)
+  expect(onSend).toHaveBeenCalledWith("hello", [])
+  expect(document.activeElement).toBe(box)
+})

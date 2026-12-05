@@ -47,6 +47,7 @@ const (
 
 // lookupRead is what one read of a pull request answered in a pass.
 type lookupRead struct {
+	req githost.Request
 	st  githost.RequestState
 	err error
 }
@@ -56,16 +57,21 @@ type lookupRead struct {
 var errReadBefore = errors.New("read before in this pass")
 
 // rememberReads wraps read so that what it answers about a pull request is kept in reads, by its URL without case:
-// the pass then reads one pull request once, whichever of its parts asks, even when the read failed. A branch that
-// has no open pull request says nothing of the one read first (FindRequest's hint). A read of the exact pull request
-// (a hint and no branch, as the review stall's and the ended Tasks' parts ask) whose earlier read in the pass failed
-// answers that failure again, marked errReadBefore, without asking the host. One whose earlier read succeeded is
-// read again: its part guards what it settles with what the store said right before its own read (issue #1843).
+// the pass then reads one pull request once, whichever of its parts asks, whether the read succeeded or failed
+// (issues #2101, #2128). A branch that has no open pull request says nothing of the one read first (FindRequest's
+// hint). A read of the exact pull request (a hint and no branch, as the review stall's and the ended Tasks' parts
+// ask) answers what an earlier read in the pass already got without asking the host again; a failed earlier read is
+// marked errReadBefore. Each part that settles from a cached read guards it with what the store said before the pass
+// read anything (issue #1843).
 func rememberReads(read ReadPullRequest, reads map[string]lookupRead) ReadPullRequest {
 	return func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
 		if f.Hint != nil && f.Branch == "" {
-			if got, ok := reads[strings.ToLower(requestURL(f.Kind, *f.Hint))]; ok && got.err != nil {
-				return githost.Request{}, githost.RequestState{}, fmt.Errorf("%w: %w", errReadBefore, got.err)
+			if got, ok := reads[strings.ToLower(requestURL(f.Kind, *f.Hint))]; ok {
+				if got.err != nil {
+					return githost.Request{}, githost.RequestState{}, fmt.Errorf("%w: %w", errReadBefore, got.err)
+				}
+
+				return got.req, got.st, nil
 			}
 		}
 
@@ -73,7 +79,7 @@ func rememberReads(read ReadPullRequest, reads map[string]lookupRead) ReadPullRe
 
 		switch {
 		case err == nil:
-			reads[strings.ToLower(requestURL(f.Kind, r))] = lookupRead{st: st}
+			reads[strings.ToLower(requestURL(f.Kind, r))] = lookupRead{req: r, st: st}
 		case f.Hint != nil && ctx.Err() == nil && !errors.Is(err, githost.ErrNoRequest):
 			reads[strings.ToLower(requestURL(f.Kind, *f.Hint))] = lookupRead{err: err}
 		}
@@ -140,6 +146,87 @@ func lookupGroups(rows []store.ListUnsettledPullRequestLookupsRow, limit int) []
 	}
 
 	return groups
+}
+
+// seedReportPullRequests records pull_request_lookups rows for non-reviewer Dispatches of open Runs whose report
+// evidence names a pull request of the Run's repository but that have no lookup URL yet and are not currently in
+// follow (issue #2128). That brings report-only pull requests — such as an unfollowed repository without a token, or
+// a failed/canceled Task — into the minute's read pass so they are read, settled when merged or closed, or marked
+// unreadable after lookupUnreadableAfter tries instead of holding their Run forever.
+func (s *Service) seedReportPullRequests(ctx context.Context, now int64, follow []FollowedRequest) error {
+	rows, err := s.read().ListUnlookedReportDispatches(ctx)
+	if err != nil {
+		return fmt.Errorf("listing report-only pull requests of open runs: %w", err)
+	}
+
+	if len(rows) == 0 {
+		return nil
+	}
+
+	following := make(map[string]bool, len(follow))
+	for _, f := range follow {
+		following[f.DispatchID] = true
+	}
+
+	kindOf := registeredKind(ctx, s.read())
+
+	type seeded struct {
+		dispatchID string
+		url        string
+	}
+
+	var toSeed []seeded
+
+	for _, row := range rows {
+		if following[row.DispatchID] {
+			continue
+		}
+
+		result, ok := dispatchResult(store.Dispatch{Result: row.Result})
+		if !ok {
+			continue
+		}
+
+		kind, known := kindOf(row.RepoHost.String)
+		if !known {
+			continue
+		}
+
+		repo := githost.Repo{Host: row.RepoHost.String, Path: row.Repo.String}
+
+		hint := evidenceHint(result, repo, kindOf)
+		if hint == nil {
+			continue
+		}
+
+		u := requestURL(kind, *hint)
+		if u == "" {
+			continue
+		}
+
+		toSeed = append(toSeed, seeded{dispatchID: row.DispatchID, url: u})
+	}
+
+	if len(toSeed) == 0 {
+		return nil
+	}
+
+	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		for _, item := range toSeed {
+			if err := q.NotePullRequestLookup(ctx, store.NotePullRequestLookupParams{
+				DispatchID: item.dispatchID, Url: item.url, Now: now,
+			}); err != nil {
+				return fmt.Errorf("recording report-only pull request %s for dispatch %s: %w",
+					item.url, item.dispatchID, err)
+			}
+		}
+
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // runPullRequestsDue lists, before the pass reads anything, up to lookupReadsPerPass of the pull requests found for

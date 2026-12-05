@@ -43,28 +43,32 @@ func TestACooledAccountKeepsWhyItRestsBesideTheProvidersWords(t *testing.T) {
 func TestTheCooldownCodeMigrationNamesTheCooldownsBeforeIt(t *testing.T) {
 	t.Parallel()
 
-	s, db, clock := newTestService(t)
 	ctx := t.Context()
-
-	node, err := s.AddAccount(ctx, "claude", "node")
-	require.NoError(t, err)
-	gateway, err := s.AddAccount(ctx, OpenCodeGoRuntime, "go")
-	require.NoError(t, err)
-
-	p, err := provider(db)
-	require.NoError(t, err)
-
+	own := migrationVersion(t, "_account_cooldown_code.sql")
 	before := migrationBefore(t, "_account_cooldown_code.sql")
-	_, err = p.DownTo(ctx, before)
+	db, p := databaseAt(t, before)
+
+	clock := &fakeClock{now: t0}
+	s := New(db, clock, func(prefix string) string { return prefix + "_1" })
+
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO accounts (id, runtime, label, status, position, secret_ref, created_at, updated_at)
+		VALUES ('acc_node', 'claude', 'node', 'active', 1, 'vault:node', 1, 1),
+		       ('acc_go', ?, 'go', 'active', 1, 'vault:go', 1, 1)`, OpenCodeGoRuntime)
 	require.NoError(t, err)
 
 	until := clock.Now().Add(time.Hour).UnixMilli()
-	for id, reason := range map[string]string{node.ID: "rate_limited", gateway.ID: "OpenCode Go refused the key"} {
+	for id, reason := range map[string]string{"acc_node": "rate_limited", "acc_go": "OpenCode Go refused the key"} {
 		_, err = db.ExecContext(ctx,
 			"INSERT INTO account_cooldowns (runtime, account_ref, until, reason) "+
 				"SELECT runtime, id, ?, ? FROM accounts WHERE id = ?", until, reason, id)
 		require.NoError(t, err)
 	}
+
+	_, err = p.UpTo(ctx, own)
+	require.NoError(t, err)
+	_, err = p.DownTo(ctx, before)
+	require.NoError(t, err, "the migration goes down")
 
 	require.NoError(t, Migrate(ctx, db))
 
@@ -76,10 +80,7 @@ func TestTheCooldownCodeMigrationNamesTheCooldownsBeforeIt(t *testing.T) {
 		codes[a.ID] = a.CoolingCode
 	}
 
-	assert.Equal(t, map[string]string{node.ID: "rate_limit", gateway.ID: "unknown"}, codes)
-
-	_, err = p.DownTo(ctx, before)
-	require.NoError(t, err, "the migration goes down")
+	assert.Equal(t, map[string]string{"acc_node": "rate_limit", "acc_go": "unknown"}, codes)
 }
 
 // migrationBefore returns the version of the migration before the one whose file name ends with suffix, which `make

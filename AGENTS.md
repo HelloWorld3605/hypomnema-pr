@@ -2,13 +2,29 @@
 
 ## Where to look
 
-- What exists today: [ARCHITECTURE.md](ARCHITECTURE.md). Facts only, updated in the change that makes them true.
+- System map (what exists today): [ARCHITECTURE.md](ARCHITECTURE.md). Facts only; keep it concise and update only when boundaries or layout change.
+- Domain invariants and traps: `docs/internals/*.md` (routed below).
 - Goal and target architecture: [docs/vision.md](docs/vision.md). Intent, not fact.
 - One meaning per term: [docs/glossary.md](docs/glossary.md).
 - Engineering rules: [docs/conventions.md](docs/conventions.md).
 - What was studied, with sources: [docs/research/](docs/research/README.md). Reference clones live in `.tmp/` (git-ignored).
 - Why a decision was made: [docs/decisions/](docs/decisions/README.md).
 - Work and progress: GitHub issues and milestones on `kl3inIT/hypomnema`. There is no roadmap file.
+
+### Internal docs by area
+
+Read the matching doc before changing code in that area (`t3code/AGENTS.md:124-145`).
+
+| Area | Read first |
+|---|---|
+| System boundaries, binaries & layout | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Orchestration, SQLite stores, fencing, events, scheduler | [orchestration.md](docs/internals/orchestration.md) |
+| Control plane wiring, auth, vault, service proxy, browser egress | [controlplane.md](docs/internals/controlplane.md) |
+| Model gateway, virtual keys, subscription adapters, cooling | [model-gateway.md](docs/internals/model-gateway.md) |
+| Node daemon, shim, cgroup v2 memory ceiling, disk & worktree policy | [node-and-disk.md](docs/internals/node-and-disk.md) |
+| Coordinator (`pi`), Channels, linked messaging, Inbox, Routines, media | [messaging-and-bots.md](docs/internals/messaging-and-bots.md) |
+| Web client, OpenAPI codegen, shadcn/lint rules, Orca plugin | [web-client.md](docs/internals/web-client.md) |
+| CI gates, Race shards & checks | [ci.md](docs/ci.md) |
 
 ## Talking to the owner
 

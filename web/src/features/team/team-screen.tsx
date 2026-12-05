@@ -5,7 +5,15 @@ import { useMemo, useState, type ReactNode } from "react"
 import type { Chat } from "@/api/generated/types.gen"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import { Skeleton } from "@/components/ui/skeleton"
 import { RuntimeMark } from "@/components/icons/runtime-mark"
 import { usePending } from "@/features/approvals/use-approvals"
 import { useBots } from "@/features/bots/use-bots"
@@ -117,7 +125,35 @@ export function TeamScreen({
           </Button>
         </div>
       ) : bots.isPending ? (
-        <div className="m-3 flex-1 animate-pulse rounded-xl bg-muted sm:m-5" aria-label="Loading" />
+        <output
+          aria-label="Loading"
+          className="m-3 grid flex-1 auto-rows-min grid-cols-1 gap-4 sm:m-5 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          <span className="sr-only">Loading team</span>
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
+              <div className="flex items-center gap-3">
+                <div className="flex size-9 shrink-0 overflow-hidden rounded-full">
+                  <Skeleton style={{ flex: 1 }} />
+                </div>
+                <div className="flex flex-1 flex-col gap-1.5">
+                  <div className="flex h-4 w-28">
+                    <Skeleton style={{ flex: 1 }} />
+                  </div>
+                  <div className="flex h-3 w-20">
+                    <Skeleton style={{ flex: 1 }} />
+                  </div>
+                </div>
+              </div>
+              <div className="flex h-3.5 w-full">
+                <Skeleton style={{ flex: 1 }} />
+              </div>
+              <div className="flex h-3.5 w-4/5">
+                <Skeleton style={{ flex: 1 }} />
+              </div>
+            </div>
+          ))}
+        </output>
       ) : list.length === 0 ? (
         <Empty>
           <EmptyHeader>
@@ -130,6 +166,9 @@ export function TeamScreen({
               the Bots page.
             </EmptyDescription>
           </EmptyHeader>
+          <EmptyContent>
+            <Button onClick={() => void navigate({ to: "/bots/new" })}>New Bot</Button>
+          </EmptyContent>
         </Empty>
       ) : (
         <>
@@ -182,11 +221,13 @@ function FailedTasks({
     >
       <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <ChevronRight
-          className="size-4 text-muted-foreground transition-transform group-open:rotate-90"
+          className="size-4 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
           aria-hidden
         />
         Failed
-        <Badge variant="destructive">{failed.length}</Badge>
+        <Badge variant="destructive">
+          <span className="tabular-nums">{failed.length}</span>
+        </Badge>
       </summary>
       <ul aria-label="Failed Tasks" className="mt-1.5 max-h-44 overflow-y-auto">
         {failed.map((f) => (
@@ -248,10 +289,10 @@ function Handoffs({
     <details className="group shrink-0 border-t px-3 py-2.5 sm:px-5">
       <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <ChevronRight
-          className="size-4 text-muted-foreground transition-transform group-open:rotate-90"
+          className="size-4 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
           aria-hidden
         />
-        Who hands work to whom · {count}
+        Who hands work to whom · <span className="tabular-nums">{count}</span>
       </summary>
       <ul aria-label="Who hands work to whom" className="mt-1.5 max-h-56 overflow-y-auto">
         {shownQuestions.map((q) => (

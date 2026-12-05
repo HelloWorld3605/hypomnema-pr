@@ -106,7 +106,10 @@ test("≡ opens the sidebar as a drawer, and picking a chat closes it", async ({
 
   await menu(page).click()
   await expect(drawer(page)).toBeVisible()
+  await expect(drawer(page).getByRole("link", { name: "Inbox" })).toBeVisible()
+  await drawer(page).getByRole("button", { name: /^More/ }).click()
   await expect(drawer(page).getByRole("link", { name: "Team" })).toBeVisible()
+  await drawer(page).getByRole("button", { name: /^More/ }).click()
   await expect(drawer(page).getByRole("link", { name: "Settings" })).toBeVisible()
   await expect(drawer(page).getByRole("button", { name: "Sign out" })).toBeVisible()
   await shot(page, "drawer-open")

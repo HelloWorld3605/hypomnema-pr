@@ -3,7 +3,6 @@ package orchestration
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 // queryRecorder keeps the last query the store ran and its arguments.
@@ -41,13 +38,10 @@ func TestAnsweredGatewayModelsDoNotScanTheUsage(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "plan", "test.db")})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, Migrate(ctx, db))
+	db := openMigrated(t)
 
 	recorder := &queryRecorder{DB: db}
-	_, err = store.New(recorder).ListAnsweredGatewayModels(ctx, 1)
+	_, err := store.New(recorder).ListAnsweredGatewayModels(ctx, 1)
 	require.NoError(t, err)
 
 	rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+recorder.query, recorder.args...)

@@ -137,8 +137,10 @@ reviewer:
 	impl := roles[0].Chains
 	require.Len(t, impl, 3)
 	assert.Equal(t, openapi.TaskKind("broad"), impl[0].Kind)
-	assert.Equal(t, "high", impl[0].Effort)
 	require.Len(t, impl[0].Entries, 3)
+	// Each entry carries its own effort (issue #2155): the implementer's default, medium, on Claude and Codex; none on
+	// an agy model whose name states no level, since agy takes no effort flag.
+	assert.Equal(t, []string{"medium", "medium", ""}, entryEfforts(impl[0].Entries))
 
 	// Entry 1: claude-subscription -> ready
 	assert.Equal(t, "claude", impl[0].Entries[0].Runtime)
@@ -158,7 +160,7 @@ reviewer:
 
 	// Narrow: qoder/cmodel carries vendor display_name "Cantus" and needs_sign_in; opencode-free is ready without accounts.
 	assert.Equal(t, openapi.TaskKind("narrow"), impl[1].Kind)
-	assert.Equal(t, "medium", impl[1].Effort)
+	assert.Equal(t, []string{"medium", "medium"}, entryEfforts(impl[1].Entries))
 	require.Len(t, impl[1].Entries, 2)
 	assert.Equal(t, "Cantus", val(impl[1].Entries[0].DisplayName))
 	assert.Equal(t, openapi.RoleRoutingEntryNeedsSignIn, impl[1].Entries[0].State)
@@ -167,18 +169,38 @@ reviewer:
 	// Quick: opencode-go -> disabled; claude-sonnet -> ready.
 	// opencode-go/deepseek-v4.1-flash carries its full catalog display name even when Go accounts are disabled.
 	assert.Equal(t, openapi.TaskKind("quick"), impl[2].Kind)
-	assert.Equal(t, "low", impl[2].Effort)
+	assert.Equal(t, []string{"low", "low"}, entryEfforts(impl[2].Entries))
 	require.Len(t, impl[2].Entries, 2)
 	assert.Equal(t, "DeepSeek V4.1 Flash 1017", val(impl[2].Entries[0].DisplayName))
 	assert.Equal(t, openapi.RoleRoutingEntryDisabled, impl[2].Entries[0].State)
 	assert.Equal(t, openapi.RoleRoutingEntryReady, impl[2].Entries[1].State)
 
-	// Anchor aliases (*custom_broad, *custom_quick, *rev) resolved identically for architect, explorer, reviewer.
-	assert.Equal(t, impl[0].Entries, roles[1].Chains[0].Entries)
+	// Anchor aliases (*custom_broad, *custom_quick, *rev) resolved identically for architect, explorer, reviewer, each
+	// entry with its role's default effort: the architect's and reviewer's xhigh, the explorer's low.
+	assert.Equal(t, entryModels(impl[0].Entries), entryModels(roles[1].Chains[0].Entries))
+	assert.Equal(t, []string{"xhigh", "xhigh", ""}, entryEfforts(roles[1].Chains[0].Entries))
 	assert.Equal(t, impl[2].Entries, roles[2].Chains[0].Entries)
 	require.Len(t, roles[3].Chains[0].Entries, 2)
 	assert.Equal(t, "gpt-6.2-sol", roles[3].Chains[0].Entries[0].Model)
 	assert.Equal(t, "claude-opus-5-5", roles[3].Chains[0].Entries[1].Model)
+	assert.Equal(t, []string{"xhigh", "xhigh"}, entryEfforts(roles[3].Chains[0].Entries))
+	assert.Equal(t, []string{"low", "low"}, entryEfforts(roles[3].Chains[2].Entries), "every role's quick is low")
+}
+
+func entryEfforts(entries []openapi.RoleRoutingEntry) []string {
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		out[i] = val(e.Effort)
+	}
+	return out
+}
+
+func entryModels(entries []openapi.RoleRoutingEntry) []string {
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		out[i] = e.Runtime + "/" + e.Provider + "/" + e.Model
+	}
+	return out
 }
 
 // Scenario (issue #2021, PR #2028 review round 3 P1): on a fresh DB before any routing-apply save,

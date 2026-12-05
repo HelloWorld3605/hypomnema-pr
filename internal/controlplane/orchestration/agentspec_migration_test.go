@@ -103,6 +103,19 @@ func TestTheMigrationTurnsBackupProfilesIntoTheirModels(t *testing.T) {
 	assert.Equal(t, "codex-subscription/gpt-6.1-sol", got["pfv_mixed"],
 		"the role, the default model, the missing name, the repeat and its own model are dropped")
 
+	// Verify rollback directly from own -> own-1 (1 down migration) before upgrading to latest for Go API checks.
+	_, err = p.DownTo(ctx, own-1)
+	require.NoError(t, err)
+
+	got = fallbacks()
+	assert.Equal(t, "codex-worker", got["pfv_im3"])
+	assert.Equal(t, "implementer-codex", got["pfv_im6"])
+	assert.Equal(t, "explorer,plain,codex-worker,missing,codex-reviewer,implementer-codex", got["pfv_mixed"])
+	var botInstructions, botFallbacks string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT persona FROM bots WHERE id = 'bot_maps'`).
+		Scan(&botInstructions))
+	assert.Equal(t, "You answer about maps.", botInstructions)
+
 	// The service's code runs on the schema of today's migrations, as the control plane does after its upgrade.
 	_, err = p.Up(ctx)
 	require.NoError(t, err)
@@ -119,7 +132,7 @@ func TestTheMigrationTurnsBackupProfilesIntoTheirModels(t *testing.T) {
 	assert.False(t, created)
 	assert.Equal(t, "pfv_mixed", same.VersionID)
 
-	var instructions, botInstructions, botFallbacks string
+	var instructions string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT instructions FROM profile_versions WHERE id = 'pfv_im4'`).
 		Scan(&instructions))
 	assert.Equal(t, "Work carefully.", instructions)
@@ -128,17 +141,6 @@ func TestTheMigrationTurnsBackupProfilesIntoTheirModels(t *testing.T) {
 	assert.Equal(t, "You answer about maps.", botInstructions)
 	assert.Equal(t, "claude-subscription/claude-sonnet-5-5,opencode-go/deepseek-v4.1-flash", botFallbacks,
 		"a Bot's fallbacks are unchanged")
-
-	_, err = p.DownTo(ctx, own-1)
-	require.NoError(t, err)
-
-	got = fallbacks()
-	assert.Equal(t, "codex-worker", got["pfv_im3"])
-	assert.Equal(t, "implementer-codex", got["pfv_im6"])
-	assert.Equal(t, "explorer,plain,codex-worker,missing,codex-reviewer,implementer-codex", got["pfv_mixed"])
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT persona FROM bots WHERE id = 'bot_maps'`).
-		Scan(&botInstructions))
-	assert.Equal(t, "You answer about maps.", botInstructions)
 }
 
 // legacyProfiles writes profiles as they were before the migration: their versions' instruction under its old name

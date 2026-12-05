@@ -281,7 +281,7 @@ func TestCheckSchemaNeedsMigrate(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "hypomnema.db")})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "hypomnema.db")})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

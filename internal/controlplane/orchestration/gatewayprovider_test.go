@@ -16,7 +16,7 @@ func beforeGatewayKind(t *testing.T, withModelGateway bool) *sql.DB {
 	t.Helper()
 
 	ctx := t.Context()
-	db, _ := databaseAt(t, 72)
+	db, p := databaseAt(t, 72)
 	var err error
 
 	stmts := []string{
@@ -40,7 +40,8 @@ func beforeGatewayKind(t *testing.T, withModelGateway bool) *sql.DB {
 		require.NoError(t, err, stmt)
 	}
 
-	require.NoError(t, Migrate(ctx, db))
+	_, err = p.UpTo(ctx, 73)
+	require.NoError(t, err)
 
 	return db
 }

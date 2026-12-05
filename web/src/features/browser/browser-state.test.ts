@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { BrowserTab } from "@/api/generated/types.gen"
 
-import { chatBotTab, elsewhereLine, freshTabs, heldLine, stripTabs } from "./browser-state"
+import { chatBotTab, elsewhereLine, freshTabs, heldLine, stripTabs, whose } from "./browser-state"
 
 const tab = (id: string, more: Partial<BrowserTab> = {}): BrowserTab => ({
   id,
@@ -115,5 +115,17 @@ describe("elsewhereLine", () => {
   it("says nothing of the tab itself or when nothing else is held", () => {
     expect(elsewhereLine([owner, { ...bot, held: true }], "b-c1")).toBeNull()
     expect(elsewhereLine([owner, bot], "b-c1")).toBeNull()
+  })
+})
+
+describe("whose", () => {
+  it("never leaks internal runtime names or raw task IDs", () => {
+    const fallbackCoordinator = whose(tab("b-0", { kind: "coordinator" }))
+    expect(fallbackCoordinator).toEqual({ mark: "Bot", line: "The bot's tab." })
+    expect(fallbackCoordinator.mark).not.toBe("pi")
+
+    const workerWithTask = whose(tab("w-1", { kind: "worker", task_id: "tsk_abc123" }))
+    expect(workerWithTask).toEqual({ mark: "worker", line: "A worker's tab." })
+    expect(workerWithTask.line).not.toContain("tsk_")
   })
 })

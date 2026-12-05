@@ -45,9 +45,26 @@ const DeferredStatusNudgePrompt = nudgePrompt
 // 2 nudges).
 const MaxDeferredStatusNudges = 2
 
+// NotFoundWarning is agy's exact warning line for a transient mid-turn NOT_FOUND (code 404) failure
+// (Orca ANTIGRAVITY_NOT_FOUND_WARNING, chat-worker-not-found-continue.ts:17-18).
+const NotFoundWarning = "\u26a0 NOT_FOUND (code 404): Requested entity was not found."
+
+// NotFoundContinuePrompt is the single-shot continuation prompt sent on the same session after NotFoundWarning
+// (Orca NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE, native-chat-usage-limit-cut.ts:14-15).
+const NotFoundContinuePrompt = "Continue where you left off. Retry with the same models you were using, " +
+	"including for subagents."
+
+// MaxNotFoundContinues caps automatic continuation on NotFoundWarning at one retry per turn so it never loops
+// (Orca chat-worker-not-found-continue.ts:123-138).
+const MaxNotFoundContinues = 1
+
 // IsDeferredStatus reports whether a finished turn's text is only one of agy's "checking … in the background" status
 // lines, reusing the gateway's matcher (isDeferredStatus in turn.go).
 func IsDeferredStatus(text string) bool { return isDeferredStatus(text) }
+
+// IsNotFoundNotice reports whether text is exactly agy's transient NOT_FOUND (code 404) warning line
+// (Orca isAntigravityNotFoundTurn, chat-worker-not-found-continue.ts:38-51).
+func IsNotFoundNotice(text string) bool { return strings.TrimSpace(text) == NotFoundWarning }
 
 // CheckWorkerVersion runs `bin --version` once offline and refuses a binary older than WorkerMinimumVersion or one
 // whose version does not parse, reusing the gateway's version parser (parseVersion, versionAtLeast; fail-closed as
@@ -220,4 +237,34 @@ func IsSessionLostNotice(text string) bool {
 // ordinary assistant prose.
 func IsContextOverflowNotice(text string) bool {
 	return IsProviderFailureNotice(text) && contextwindow.Exceeded(text)
+}
+
+// noticeLeads are the trimmed starts of agy's structured notices (provider failure notices, non-"⚠" vendor notices,
+// and missing-plan-model notices). A streaming line whose trimmed prefix cannot match any lead is ordinary prose and
+// does not need to be buffered across chunks (issue #2141).
+var noticeLeads = []string{
+	"⚠ ",
+	rebuildFailureNoticePrefix,
+	"failed to construct executor: plan model not specified",
+	"Agent execution error:",
+	"Agent connection was lost and could not be re-established:",
+	rejectedKeyNotice,
+	"Usage Limit Reached",
+}
+
+// IsNoticePrefix reports whether text (after trimming leading horizontal whitespace) could still become one of agy's
+// structured notices as more chunks arrive on the same line (issue #2141).
+func IsNoticePrefix(text string) bool {
+	s := strings.TrimLeft(text, " \t\r")
+	if s == "" {
+		return true
+	}
+
+	for _, lead := range noticeLeads {
+		if strings.HasPrefix(lead, s) || strings.HasPrefix(s, lead) {
+			return true
+		}
+	}
+
+	return false
 }
