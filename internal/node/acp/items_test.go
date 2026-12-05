@@ -430,3 +430,41 @@ func TestAnAgyBackgroundCommandBecomesItems(t *testing.T) {
 		{Kind: nodeproto.ItemToolResult, CallID: "call_fail", Text: "FAIL_MARKER", Failed: true},
 	}, got[4])
 }
+
+// Scenario (issue #2085): Grok sends a Bash call's rawOutput.output as an array of the output's bytes, with the text
+// in the update's content (Orca src/main/acp/fixtures/s7-subagent-foreground.jsonl:19 at 6b1feccf). The update is
+// still read: its content is the result's text, as Orca's outputText reads content first
+// (src/main/acp/timeline/acp-tool-timeline.ts:28-34), and its exit_code still says whether the call failed. A call
+// whose array carries a non-zero exit_code and no content is a failed result with no text.
+func TestAStructuredRawOutputKeepsTheUpdatesContent(t *testing.T) {
+	t.Parallel()
+
+	got, _ := feed(NewDecoder(),
+		upd(t, "tool_call", map[string]any{
+			"toolCallId": "call-2", "title": "run_terminal_command",
+			"rawInput": map[string]any{"command": "wc -l notes.txt", "description": "Count lines in notes.txt"},
+		}),
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"subagent-1","update":{"sessionUpdate":`+
+			`"tool_call_update","toolCallId":"call-2","status":"completed","content":[{"type":"content","content":`+
+			`{"type":"text","text":"       4 notes.txt\n"}}],"rawOutput":{"type":"Bash","output":[32,32,32,32,32,`+
+			`32,32,52,32,110,111,116,101,115,46,116,120,116,10],"output_for_prompt":"exit: 0\n       4 notes.txt\n",`+
+			`"exit_code":0,"command":"wc -l notes.txt","truncated":false,"signal":null,"timed_out":false,`+
+			`"description":"Count lines in notes.txt","current_dir":"/workspace/project",`+
+			`"output_file":"/workspace/file-1","total_bytes":19}}}}`,
+		upd(t, "tool_call", map[string]any{
+			"toolCallId": "call-3", "title": "run_terminal_command",
+			"rawInput": map[string]any{"command": "false"},
+		}),
+		upd(t, "tool_call_update", map[string]any{
+			"toolCallId": "call-3", "status": "completed",
+			"rawOutput": map[string]any{"type": "Bash", "output": []any{}, "exit_code": 1},
+		}),
+	)
+
+	assert.Equal(t, []nodeproto.Item{
+		{Kind: nodeproto.ItemToolResult, CallID: "call-2", Text: "       4 notes.txt\n"},
+	}, got[1])
+	assert.Equal(t, []nodeproto.Item{
+		{Kind: nodeproto.ItemToolResult, CallID: "call-3", Failed: true},
+	}, got[3])
+}
