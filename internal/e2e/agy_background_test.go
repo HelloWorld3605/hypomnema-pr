@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -189,14 +190,43 @@ func newAgyE2EWorld(t *testing.T, mode string, env ...string) *agyE2EWorld {
 		}
 		stopped = true
 		cancel()
-		assert.NoError(t, <-done)
+
+		if err := <-done; err != nil {
+			t.Errorf("the node ended with: %v", err)
+		}
+
+		stopWorkers(t, home)
 		assert.NoError(t, state.Close())
 	}
-	t.Cleanup(stop)
+	t.Cleanup(stop) // Registered after the home's removal, so it runs before it.
 
 	require.Eventually(t, func() bool { return api.Online(n.ID) }, 10*time.Second, 20*time.Millisecond)
 
 	return &agyE2EWorld{t: t, svc: svc, clock: clock, log: logPath, home: home, stop: stop}
+}
+
+// stopWorkers stops the worker of each Dispatch under the node's home. A daemon that ends leaves its workers running
+// for the next one to adopt; a test has no next daemon, so a worker it did not see to its end (one still waiting on
+// its gate when the test stopped) is stopped through its shim, which kills it and records its exit, before the home
+// is removed (issue #2085; shim.Stop, as internal/node/claude/background_integration_test.go:131 ends its worker).
+func stopWorkers(t *testing.T, home string) {
+	t.Helper()
+
+	entries, err := os.ReadDir(filepath.Join(home, "run"))
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+
+	require.NoError(t, err)
+
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+
+		dir := filepath.Join(home, "run", e.Name())
+		assert.NoError(t, shim.Stop(context.WithoutCancel(t.Context()), dir, "the test ended"), "stopping %s", dir)
+	}
 }
 
 func (w *agyE2EWorld) startTask() (orchestration.Task, string) {
@@ -330,9 +360,9 @@ func TestAnAgyBackgroundCommandSurvivesStallWindowWithoutNudgeOrEscalation(t *te
 // Scenario (issue #2085): a test that stops before it releases the backgrounded command still ends its worker. The
 // world's cleanup stops the shim and the fake agy it runs before it removes the node's home, so neither outlives the
 // subtest.
+//
+// Not parallel: the subtest must end, and its cleanup run, before the test looks for the processes.
 func TestAnAgyWorldEndsItsWorkerWhenTheTestStopsBeforeTheGate(t *testing.T) {
-	t.Parallel()
-
 	pidFile := filepath.Join(t.TempDir(), "agy.pid")
 
 	var shimPID int
@@ -354,7 +384,7 @@ func TestAnAgyWorldEndsItsWorkerWhenTheTestStopsBeforeTheGate(t *testing.T) {
 		shimPID = pid
 	})
 
-	raw, err := os.ReadFile(pidFile)
+	raw, err := os.ReadFile(pidFile) //nolint:gosec // the test's own temporary file
 	require.NoError(t, err)
 	agyPID, err := strconv.Atoi(string(raw))
 	require.NoError(t, err)
