@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -21,6 +22,9 @@ import (
 // may call its server's tools; each call is made here, by the control plane, as the chat's Bot, and decided as the
 // Bot's pi's own call is: the owner's allow, ask or never for the tool, his card for the server's questions, the
 // Bot's Connections and the server's include and exclude lists (CallMCPApp). The page never holds a credential.
+
+// mcpAppReadTimeout bounds the asynchronous resources/read of an MCP App page after the tool answered pi (issue #1994).
+const mcpAppReadTimeout = 10 * time.Second
 
 // keepMCPApp keeps the app of a tool a Bot's pi called in its chat. What refuses it (another type of resource, a
 // page too large, none at the address) is logged, with the origins the page declared, as the spec asks hosts to
@@ -104,9 +108,11 @@ func (s *Server) CallMCPApp(ctx context.Context, app orchestration.MCPApp, name 
 
 	// The page names a tool by its server's own name: one of another server's has its label before a __, which no
 	// tool of this server is listed as.
-	tool, ok, err := s.mcpToolOf(ctx, a, app.Label, func(t integration.MCPTool) bool {
+	wanted := func(t integration.MCPTool) bool {
 		return t.Tool == name && t.ForApp()
-	})
+	}
+
+	tool, ok, err := s.mcpToolOf(ctx, a, app.Label, wanted)
 	if err != nil {
 		return nil, "", err
 	}
@@ -126,7 +132,7 @@ func (s *Server) CallMCPApp(ctx context.Context, app orchestration.MCPApp, name 
 
 	canonical, _ := json.Marshal(object) //nolint:errchkjson // a decoded JSON object always encodes
 
-	res, failure, err := s.runMCP(ctx, a, nil, app.Label, tool, canonical)
+	res, failure, err := s.runMCP(ctx, a, nil, app.Label, tool, wanted, canonical)
 	if err != nil || failure != "" {
 		return nil, s.mask.String(failure), err
 	}

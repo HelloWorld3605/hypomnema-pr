@@ -3931,14 +3931,14 @@ flowchart LR
       `text/html;profile=mcp-app` (`mcpclient/apps.go`). A tool whose `_meta.ui.resourceUri` (or the older
       `_meta["ui/resourceUri"]`) is a `ui://` address has an app; a tool whose `visibility` leaves out `model` is not
       listed to agents, and one that leaves out `app` is not callable from its page. When a Bot's pi (not a worker)
-      calls such a tool, the control plane answers the agent as for any tool and, after, reads the page with
-      `resources/read` from the same server with the same credential: exactly one content of that type, at most
-      2 MiB, UTF-8, the server's headers hidden in it, its `_meta.ui` (CSP origins, `prefersBorder`) from the
-      content or else the resource listing. Another type, a larger page or none at the address is logged
+      calls such a tool, the control plane answers the agent as for any tool and, asynchronously after (10 s timeout),
+      reads the page with `resources/read` from the same server with the same credential: exactly one content of that
+      type, at most 2 MiB, UTF-8, the server's headers hidden in it, its `_meta.ui` (CSP origins, `prefersBorder`) from
+      the content or else the resource listing. Another type, a larger page or none at the address is logged
       (`agentapi.mcp_app_refused`) and changes nothing of the tool's result. A page shown is kept with the call's
-      arguments and result (at most 6 MiB in all) in `mcp_apps`, its HTML once by SHA-256 in `mcp_app_pages`, and a
-      system message of kind `mcp_app` in the chat (`orchestration.KeepMCPApp`); it lives as long as the chat and
-      is deleted with it. The web chat shows it under pi's work (`web/src/features/mcp-apps`): `GET
+      arguments and result (at most 6 MiB per app, 32 apps and 64 MiB per chat) in `mcp_apps`, its HTML once by SHA-256
+      in `mcp_app_pages`, and a system message of kind `mcp_app` in the chat (`orchestration.KeepMCPApp`); it lives as
+      long as the chat and is deleted with it. The web chat shows it under pi's work (`web/src/features/mcp-apps`): `GET
       /chats/{id}/mcp-apps/{app}` gives the app and a token address `/api/v1/mcp-app-frames/<token>` (an hour after
       its last use, as an artifact's frame), which serves the HTML with a header policy `sandbox allow-scripts
       allow-forms`, `default-src 'none'`, inline script and style, the declared https/wss origins only, never
@@ -3950,8 +3950,8 @@ flowchart LR
       in a new tab without referrer) and `tools/call`. A page's tool call goes to `POST
       /chats/{id}/mcp-apps/{app}/tools/call` and is made by the control plane as the chat's Bot
       (`agentapi.CallMCPApp`): only a tool of the app's own server that the Bot is still given, that the server's
-      include and exclude lists let through and whose visibility includes `app`, decided by the owner's allow, ask
-      or never on the same approval card, and logged as `agentapi.mcp_call`. Not built: `ui/message`,
+      include and exclude lists let through and whose visibility includes `app` (re-checked after any approval wait),
+      decided by the owner's allow, ask or never on the same approval card, and logged as `agentapi.mcp_call`. Not built: `ui/message`,
       `ui/update-model-context`, resource reads from the page, display modes other than inline, permissions
       (camera, microphone), and a rate limit on a page's calls.
     - Not done in the code (#1772, step 9): connecting Context7 on zm and allowing its tools, which the owner does
@@ -4975,8 +4975,12 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   a ban takes the account out of use for 24 hours, a refused token is refreshed once and the turn sent again, then the
   account rests for a new sign-in; a refusal and an unknown model rest nothing. A failure before the first event is a
   status the gateway fails over on, never a 200. A node without agy is left out for 10 minutes; with no node the answer
-  is a 503 and nothing rests. agy reports no token usage: the request is recorded without token counts or a cost, not with the gateway's estimate. Text
-  only: images are not sent. On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
+  is a 503 and nothing rests. agy reports no token usage: the request is recorded without token counts or a cost, not with the gateway's estimate. When
+  agy declares `agentCapabilities.promptCapabilities.image` (verified offline on agy 1.5.24), user and tool-result
+  inline base64 images up to `agenttool.MaxInlineImage` (5 MiB) are sent as ACP `image` prompt blocks in transcript
+  order (with tool-result images kept on their own tool result through `/v1/messages` and framed with omp's
+  `<tool_result>` reference); otherwise, or for oversized or unsupported images, a short text marker is sent instead,
+  and text-only chats stay unchanged (issue #2056). On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
   on a node (never `--disable-slash-commands`), its groups' 5-hour and weekly buckets read as the direct summary's.
   The control plane still logs accounts in, refreshes them and reads their model lists through Cloud Code. `agy` is one
   of the fleet's agent CLIs (below); `hypomnema gateway antigravity-mode` and the Antigravity card's "Served by" set
