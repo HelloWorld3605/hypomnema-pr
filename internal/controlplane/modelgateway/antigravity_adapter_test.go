@@ -205,10 +205,11 @@ func TestAChatIsServedFromTheAntigravitySubscription(t *testing.T) {
 	assert.Contains(t, body, `"object":"chat.completion"`)
 }
 
-// Scenario: the account's quota for one model is used up. The client gets a
-// 429 with the wait Google named; until then that model is not sent to the
-// backend again, while another model of the same account still is. With a
-// second target the model is served from it.
+// Scenario: the account's quota for one model's group is used up. The client
+// gets a 429 with the wait Google named; until then that model and siblings in
+// the same quota group (gemini) are not sent to the backend again, while a
+// model in the other quota group (3p, Claude/GPT) of the same account still is.
+// With a second target the model is served from it.
 func TestAModelWhoseQuotaIsUsedUpWaitsAndTheOthersDoNot(t *testing.T) {
 	t.Parallel()
 
@@ -219,7 +220,7 @@ func TestAModelWhoseQuotaIsUsedUpWaitsAndTheOthersDoNot(t *testing.T) {
 	var got *seen
 
 	backend, requests := cloudCode(t, func(w http.ResponseWriter, r *http.Request) {
-		if _, body := got.last(t); containsModel(body, "gemini-3.1-pro-high") {
+		if _, body := got.last(t); containsModel(body, "claude-sonnet-5-5-high") {
 			stream(geminiEvents...)(w, r)
 
 			return
@@ -229,6 +230,9 @@ func TestAModelWhoseQuotaIsUsedUpWaitsAndTheOthersDoNot(t *testing.T) {
 	})
 	got = requests
 	g := newAntigravityGateway(t, backend, &googleAccount{})
+	_, err := g.svc.ApplyModel(t.Context(),
+		"name: sonnet\ntargets: [{provider: antigravity-subscription, model: claude-sonnet-5-5-high}]\n")
+	require.NoError(t, err)
 
 	status, headers, body := g.call(t, g.key, askFlash+`}`)
 	assert.Equal(t, http.StatusTooManyRequests, status)
@@ -240,7 +244,14 @@ func TestAModelWhoseQuotaIsUsedUpWaitsAndTheOthersDoNot(t *testing.T) {
 	assert.NotEmpty(t, headers.Get("Retry-After"))
 	assert.Equal(t, 1, got.calls(), "a model that waits is not sent to the backend")
 
-	status, _, body = g.call(t, g.key, `{"model":"pro","messages":[{"role":"user","content":"hi"}]}`)
+	// Sibling in the same gemini quota group also waits without hitting upstream.
+	status, headers, _ = g.call(t, g.key, `{"model":"pro","messages":[{"role":"user","content":"hi"}]}`)
+	assert.Equal(t, http.StatusTooManyRequests, status)
+	assert.NotEmpty(t, headers.Get("Retry-After"))
+	assert.Equal(t, 1, got.calls(), "a sibling in the same gemini quota group also waits")
+
+	// Model in the 3p quota group is unaffected and served by the same account.
+	status, _, body = g.call(t, g.key, `{"model":"sonnet","messages":[{"role":"user","content":"hi"}]}`)
 	assert.Equal(t, http.StatusOK, status, body)
 
 	second, _ := provider(t, plain(http.StatusOK, answer))

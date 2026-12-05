@@ -183,8 +183,11 @@ func (s *Server) DecisionModels(ctx context.Context) ([]DecisionModel, error) {
 			m.Rest = s.freeRests.of(target.upstream, now)
 		case s.accounts != nil:
 			var modelReset func(string) Rest
-			if m.Free {
+			switch {
+			case m.Free:
 				modelReset = func(account string) Rest { return s.accountState.modelRest(account, name, now) }
+			case target.p.runtime == antigravityRuntime:
+				modelReset = func(account string) Rest { return s.antigravity.modelReset(account, target.upstream, now) }
 			}
 
 			if m.Rest, err = s.accounts.FirstFree(ctx, target.p.runtime, modelReset); err != nil {
