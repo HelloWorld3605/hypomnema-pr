@@ -47,6 +47,15 @@ func resolveWorkerErrorFallback(ctx context.Context, q *store.Queries, task stor
 		last.GateQuestionID.Valid {
 		return resolved{}, false, false, nil
 	}
+	// A Dispatch that already started a tool call cannot move to another model: replaying the Task on a fallback
+	// model could repeat those tool side-effects (From: OpenClaw f8d65cf0a, src/agents/cli-runner/execute.ts:631-637).
+	hasTools, err := q.DispatchHasToolCalls(ctx, last.ID)
+	if err != nil {
+		return resolved{}, false, false, fmt.Errorf("checking tool calls of dispatch %s: %w", last.ID, err)
+	}
+	if hasTools != 0 {
+		return resolved{}, false, false, nil
+	}
 	used, err := workerErrorFallbacksUsed(ctx, q, last)
 	if err != nil {
 		return resolved{}, false, false, err

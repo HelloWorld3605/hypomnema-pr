@@ -581,19 +581,61 @@ func (d chatDelta) reasoning() string {
 
 // ChatUsage is a chat answer's usage.
 type ChatUsage struct {
-	PromptTokens     int64 `json:"prompt_tokens"`
-	CompletionTokens int64 `json:"completion_tokens"`
-	PromptDetails    *struct {
-		CachedTokens int64 `json:"cached_tokens"`
-		// CacheCreationTokenDetails is the one-hour part of the cache write (issue #448).
-		CacheCreationTokenDetails *struct {
-			Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens"`
-		} `json:"cache_creation_token_details"`
-	} `json:"prompt_tokens_details"`
-	CompletionDetails *struct {
-		ReasoningTokens int64 `json:"reasoning_tokens"`
-	} `json:"completion_tokens_details"`
-	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	PromptTokens             int64                  `json:"prompt_tokens"`
+	CompletionTokens         int64                  `json:"completion_tokens"`
+	PromptDetails            *chatPromptDetails     `json:"prompt_tokens_details"`
+	CompletionDetails        *chatCompletionDetails `json:"completion_tokens_details"`
+	CacheCreationInputTokens int64                  `json:"cache_creation_input_tokens"`
+}
+
+type chatPromptDetails struct {
+	CachedTokens int64 `json:"cached_tokens"`
+	// CacheCreationTokenDetails is the one-hour part of the cache write (issue #448).
+	CacheCreationTokenDetails *chatCacheCreationDetails `json:"cache_creation_token_details"`
+}
+
+type chatCacheCreationDetails struct {
+	Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens"`
+}
+
+type chatCompletionDetails struct {
+	ReasoningTokens int64 `json:"reasoning_tokens"`
+}
+
+// merge keeps the largest count seen per field so interim or zero frames never
+// clobber the real counts (Bifrost core/providers/openai/openai.go; issue #2142).
+func (u *ChatUsage) merge(next *ChatUsage) {
+	u.PromptTokens = max(u.PromptTokens, next.PromptTokens)
+	u.CompletionTokens = max(u.CompletionTokens, next.CompletionTokens)
+	u.CacheCreationInputTokens = max(u.CacheCreationInputTokens, next.CacheCreationInputTokens)
+
+	if cached := next.Cached(); cached > u.Cached() {
+		if u.PromptDetails == nil {
+			u.PromptDetails = &chatPromptDetails{}
+		}
+
+		u.PromptDetails.CachedTokens = cached
+	}
+
+	if write1h := next.CacheWrite1h(); write1h > u.CacheWrite1h() {
+		if u.PromptDetails == nil {
+			u.PromptDetails = &chatPromptDetails{}
+		}
+
+		if u.PromptDetails.CacheCreationTokenDetails == nil {
+			u.PromptDetails.CacheCreationTokenDetails = &chatCacheCreationDetails{}
+		}
+
+		u.PromptDetails.CacheCreationTokenDetails.Ephemeral1hInputTokens = write1h
+	}
+
+	if reasoning := next.Reasoning(); reasoning > u.Reasoning() {
+		if u.CompletionDetails == nil {
+			u.CompletionDetails = &chatCompletionDetails{}
+		}
+
+		u.CompletionDetails.ReasoningTokens = reasoning
+	}
 }
 
 // Cached is the part of the prompt read from a cache.
@@ -772,6 +814,10 @@ func (s *FromChatStream) Usage() *ChatUsage { return s.usage }
 // Ended says the stream sent its message_stop.
 func (s *FromChatStream) Ended() bool { return s.ended }
 
+// Finished says a choice carried a finish_reason, even when the provider closes
+// the stream without [DONE].
+func (s *FromChatStream) Finished() bool { return s.finish != "" }
+
 // Chunk turns one chunk's data into the events it stands for, as SSE frames.
 func (s *FromChatStream) Chunk(data []byte) []byte {
 	data = bytes.TrimSpace(data)
@@ -791,16 +837,17 @@ func (s *FromChatStream) Chunk(data []byte) []byte {
 	var out []item
 
 	if chunk.Usage != nil {
-		s.usage = chunk.Usage
+		if s.usage == nil {
+			s.usage = &ChatUsage{}
+		}
+
+		s.usage.merge(chunk.Usage)
 	}
 
 	if len(chunk.Choices) == 0 {
-		// A usage frame after the finish closes the message with the counts.
-		if s.finish != "" && s.started {
-			out = append(out, s.terminal()...)
-		}
-
-		return frames(out)
+		// Usage frames after finish are merged until [DONE] or Close ends the
+		// stream (CLIProxyAPI#4053; issue #2142).
+		return nil
 	}
 
 	if !s.started {
@@ -854,12 +901,9 @@ func (s *FromChatStream) Chunk(data []byte) []byte {
 		s.finish = *choice.FinishReason
 		out = append(out, s.closeBlock()...)
 		out = append(out, s.closeCalls()...)
-
-		// The usage frame comes after the finish when the provider sends one;
-		// the message is closed then, or at the end of the stream.
-		if s.usage != nil {
-			out = append(out, s.terminal()...)
-		}
+		// message_delta and message_stop wait for [DONE] or Close so a trailing
+		// usage frame after finish is still counted (responseschat/stream.go;
+		// CLIProxyAPI#4053; issue #2142).
 	}
 
 	return frames(out)

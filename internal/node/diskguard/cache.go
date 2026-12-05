@@ -122,10 +122,11 @@ func (c Caches) worktreeVolume() string {
 	return path
 }
 
-// Trim frees room on the worktree volume when it is below its trim threshold, from the caches it manages only: Go's
-// build caches and golangci-lint's, oldest entry first, the entries unused for goCacheAge; then the pnpm store's
-// unreferenced packages while the node is idle; then, only when the volume is still below its trim threshold, the
-// same caches again down to youngCacheAge, until it reaches the target (issue #1017). It reports whether the volume is still below its floor after all of it.
+// Trim frees room on the worktree volume when free bytes are below the trim threshold or free inodes are below
+// floor_inodes, from the caches it manages only: Go's and golangci-lint's build caches (entries unused for
+// goCacheAge, oldest first); then the pnpm store's unreferenced packages while idle; then, if still below the
+// byte threshold or inode floor, the build caches down to youngCacheAge; then regenerableSharedCaches if still
+// needed (issues #1017, #2082, #2119). It reports whether the volume still cannot take work after all of it.
 func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool) {
 	if ctx.Err() != nil {
 		return false

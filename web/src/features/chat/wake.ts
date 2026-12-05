@@ -1,6 +1,6 @@
 import type { ChatWake, TaskDetail } from "@/api/generated/types.gen"
 import { pullRequest, stopping, type PullRequestInfo } from "@/features/work/work-state"
-import { firstLine } from "@/lib/text"
+import { firstLine, humanizeFailureText } from "@/lib/text"
 
 // What a wake-up card says (issue #303), from the event the wake-up reports, which never changes, as t3code's
 // TimelineSystemDivider and Orca's task rows show what happened at that moment. The status is always in words; the
@@ -75,6 +75,8 @@ const escalations: Record<string, string> = {
   fallback: "runs on a fallback agent",
   repeated_failure: "keeps failing for the same reason",
   pull_request: "has news of its pull request",
+  merged_ci: "has CI news after merge",
+  review: "needs help starting review",
 }
 
 // The ends a wake-up reports that a Task may come back from, as t3code's notification outcomes.
@@ -100,8 +102,12 @@ function resultLine(task: TaskDetail): string | undefined {
 export function wakeLine(wake: ChatWake, names: WakeNames = noNames, at?: string): WakeLine {
   const taskId = wake.task_id ?? ""
   const task = taskId ? names.task(taskId) : undefined
+  const taskBefore = task?.title ? "Task" : ""
   const taskLink: WakeLink | undefined = taskId
-    ? { kind: "task", id: taskId, label: task?.title || taskId }
+    ? { kind: "task", id: taskId, label: task?.title || "A task" }
+    : undefined
+  const taskAction: WakeLink | undefined = taskId
+    ? { kind: "task", id: taskId, label: task?.title || "a task" }
     : undefined
 
   const line = (
@@ -129,37 +135,44 @@ export function wakeLine(wake: ChatWake, names: WakeNames = noNames, at?: string
 
   // A Task that runs again since says how it stands now.
   if (wake.event === "task.status" && outcomes.has(wake.status ?? "") && now && at) {
-    if (resumedSince(now, at)) return nowLine(now, taskLink, line)
+    if (resumedSince(now, at)) return nowLine(now, taskBefore, taskLink, line)
   }
 
   switch (wake.event) {
     case "task.status":
       switch (wake.status) {
         case "succeeded":
-          return withPr(line("done", "done", "Task", taskLink, "done", now && resultLine(now)), now)
-        case "failed":
+          return withPr(
+            line("done", "done", taskBefore, taskLink, "done", now && resultLine(now)),
+            now,
+          )
+        case "failed": {
+          const reason = wake.reason || (now && resultLine(now))
+
           return withPr(
             line(
               "failed",
               "failed",
-              "Task",
+              taskBefore,
               taskLink,
               "failed",
-              wake.reason || (now && resultLine(now)),
+              reason ? humanizeFailureText(reason) : undefined,
             ),
             now,
           )
+        }
         case "blocked":
           return line(
             "needs-you",
             "blocked",
-            "Task",
+            taskBefore,
             taskLink,
             "blocked",
-            blocked[wake.reason ?? ""] ?? wake.reason,
+            blocked[wake.reason ?? ""] ??
+              (wake.reason ? humanizeFailureText(wake.reason) : undefined),
           )
         default:
-          return line("quiet", "canceled", "Task", taskLink, wake.status ?? "changed")
+          return line("quiet", "canceled", taskBefore, taskLink, wake.status ?? "changed")
       }
     case "question.opened": {
       const asked = wake.question_id ? names.question(wake.question_id) : undefined
@@ -174,28 +187,30 @@ export function wakeLine(wake: ChatWake, names: WakeNames = noNames, at?: string
           "",
           asked ? firstLine(asked) : undefined,
         ),
-        action: taskLink,
+        action: taskAction,
       }
     }
     case "escalation":
       return line(
         "needs-you",
         "escalation",
-        "Task",
+        taskBefore,
         taskLink,
         escalations[wake.escalation ?? ""] ?? "needs a look",
-        wake.reason,
+        wake.reason ? humanizeFailureText(wake.reason) : undefined,
       )
     case "run.finished":
     case "run.canceled": {
       const runId = wake.run_id ?? ""
+      const runTitle = runId ? firstLine(names.run(runId) ?? "", 80) : ""
+      const runBefore = runTitle ? "Run" : ""
       const link: WakeLink | undefined = runId
-        ? { kind: "run", id: runId, label: firstLine(names.run(runId) ?? "", 80) || runId }
+        ? { kind: "run", id: runId, label: runTitle || "A background run" }
         : undefined
 
       return wake.event === "run.finished"
-        ? line("done", "done", "Run", link, "finished")
-        : line("quiet", "canceled", "Run", link, "canceled")
+        ? line("done", "done", runBefore, link, "finished")
+        : line("quiet", "canceled", runBefore, link, "canceled")
     }
   }
 }
@@ -218,27 +233,45 @@ function withPr(line: WakeLine, task: TaskDetail | undefined): WakeLine {
 
 // nowLine says how a Task that runs again stands now: running with its newest activity and a clock, stopping,
 // queued, or ended again with its new result.
-function nowLine(task: TaskDetail, link: WakeLink | undefined, line: Line): WakeLine {
+function nowLine(
+  task: TaskDetail,
+  before: string,
+  link: WakeLink | undefined,
+  line: Line,
+): WakeLine {
   const activity = task.latest_dispatch?.activity?.replace(/\s+/gu, " ").trim()
 
-  if (stopping(task)) return line("quiet", "canceled", "Task", link, "stopping")
+  if (stopping(task)) return line("quiet", "canceled", before, link, "stopping")
 
   switch (task.status) {
     case "running":
       return {
-        ...line("running", "working", "Task", link, "running", activity),
+        ...line("running", "working", before, link, "running", activity),
         since: task.latest_dispatch?.started_at,
       }
     case "pending":
     case "ready":
-      return line("quiet", "queued", "Task", link, "queued again")
+      return line("quiet", "queued", before, link, "queued again")
     case "succeeded":
-      return withPr(line("done", "done", "Task", link, "done", resultLine(task)), task)
-    case "failed":
-      return withPr(line("failed", "failed", "Task", link, "failed", resultLine(task)), task)
+      return withPr(line("done", "done", before, link, "done", resultLine(task)), task)
+    case "failed": {
+      const detail = resultLine(task)
+
+      return withPr(
+        line(
+          "failed",
+          "failed",
+          before,
+          link,
+          "failed",
+          detail ? humanizeFailureText(detail) : undefined,
+        ),
+        task,
+      )
+    }
     case "blocked":
-      return line("needs-you", "blocked", "Task", link, "blocked")
+      return line("needs-you", "blocked", before, link, "blocked")
     case "canceled":
-      return line("quiet", "canceled", "Task", link, "canceled")
+      return line("quiet", "canceled", before, link, "canceled")
   }
 }

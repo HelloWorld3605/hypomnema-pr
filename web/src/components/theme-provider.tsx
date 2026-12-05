@@ -64,12 +64,22 @@ function isEditableTarget(target: EventTarget | null) {
     return true
   }
 
-  const editableParent = target.closest("input, textarea, select, [contenteditable='true']")
+  const editableParent = target.closest(
+    "input, textarea, select, [contenteditable='true'], [role='dialog'], [role='menu'], [role='alertdialog']",
+  )
   if (editableParent) {
     return true
   }
 
   return false
+}
+
+function hasOpenOverlay() {
+  return (
+    document.querySelector(
+      "[role='dialog']:not([hidden]):not([aria-hidden='true']), [role='menu']:not([hidden]):not([aria-hidden='true']), [role='alertdialog']:not([hidden]):not([aria-hidden='true'])",
+    ) !== null
+  )
 }
 
 export function ThemeProvider({
@@ -133,15 +143,15 @@ export function ThemeProvider({
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat) {
+      if (event.defaultPrevented || event.repeat) {
         return
       }
 
-      if (event.metaKey || event.ctrlKey || event.altKey) {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
         return
       }
 
-      if (isEditableTarget(event.target)) {
+      if (isEditableTarget(event.target) || hasOpenOverlay()) {
         return
       }
 

@@ -20,40 +20,64 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 type State = { items: TranscriptItem[]; earlier: boolean; loaded: boolean }
 
-// useTranscript reads a Dispatch's transcript from its end and follows it: the newest page first, then each item
-// as the node sends it, by waiting on GET /dispatches/{id}/items as the CLI waits on a chat. It follows a settled
-// Dispatch too: the last items arrive after the worker ended. Remount (key) for another Dispatch.
-export function useTranscript(dispatchId: string) {
+// useTranscript reads a Dispatch's transcript from its end and follows it while live: the newest page first, then
+// each item as the node sends it, by waiting on GET /dispatches/{id}/items as the CLI waits on a chat. Settled
+// Dispatches read once and stop instead of long-polling indefinitely. Remount (key) for another Dispatch.
+export function useTranscript(dispatchId: string, live = true) {
   const [state, setState] = useState<State>({ items: [], earlier: false, loaded: false })
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const first = useRef<number | undefined>(undefined)
+  const afterRef = useRef<number | undefined>(undefined)
+  const dispatchRef = useRef(dispatchId)
 
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     const path = { dispatch_id: dispatchId }
-    let after: number | undefined
+    if (dispatchRef.current !== dispatchId) {
+      dispatchRef.current = dispatchId
+      afterRef.current = undefined
+      first.current = undefined
+    }
 
     async function follow() {
       while (!signal.aborted) {
         try {
-          if (after === undefined) {
+          if (afterRef.current === undefined) {
             const { data } = await listDispatchItems({
               path,
               query: { before: newest, limit: page },
               signal,
             })
             if (signal.aborted) return
-            after = data.data.at(-1)?.seq ?? 0
+            afterRef.current = data.data.at(-1)?.seq ?? 0
             first.current = data.data[0]?.seq
             setState({ items: data.data, earlier: data.has_more, loaded: true })
+            if (!live) return
             continue
+          }
+
+          if (!live) {
+            // One non-waiting catch-up read when a live Dispatch settles, then stop.
+            const { data } = await listDispatchItems({
+              path,
+              query: { after: afterRef.current, limit: page },
+              signal,
+            })
+            if (signal.aborted) return
+            const last = data.data.at(-1)
+            if (last) {
+              afterRef.current = last.seq
+              first.current ??= data.data[0]?.seq
+              setState((s) => ({ ...s, items: [...s.items, ...data.data] }))
+            }
+            return
           }
 
           const asked = Date.now()
           const { data } = await listDispatchItems({
             path,
-            query: { after, wait, limit: page },
+            query: { after: afterRef.current, wait, limit: page },
             signal,
           })
           if (signal.aborted) return
@@ -63,11 +87,12 @@ export function useTranscript(dispatchId: string) {
             continue
           }
 
-          after = last.seq
+          afterRef.current = last.seq
           first.current ??= data.data[0]?.seq
           setState((s) => ({ ...s, items: [...s.items, ...data.data] }))
         } catch {
           if (signal.aborted) return
+          if (!live) return
           await pause(retryAfter)
         }
       }
@@ -76,7 +101,7 @@ export function useTranscript(dispatchId: string) {
     void follow()
 
     return () => controller.abort()
-  }, [dispatchId])
+  }, [dispatchId, live])
 
   // loadEarlier brings the page before the oldest item shown.
   const loadEarlier = useCallback(async () => {

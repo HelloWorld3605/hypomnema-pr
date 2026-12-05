@@ -219,11 +219,14 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.signsIn = s.SignsIn
 		t.resuming = s.Resuming
 		t.replyNotice = s.ReplyNotice
+		t.noticeLine = s.NoticeLine
+		t.noticeLineDead = s.NoticeLineDead
 		t.fault = s.Fault
 		t.steeringSupported = s.SteeringSupported
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
-		t.nudges, t.turnWorked = s.Nudges, s.TurnWorked
+		t.nudges, t.notFoundContinues, t.turnWorked = s.Nudges, s.NotFoundContinues, s.TurnWorked
+		t.interrupted = s.Interrupted
 		t.promptID, t.promptIdle, t.lateAskBy, t.turnID = s.PromptID, s.PromptIdle, s.LateAskBy, s.TurnID
 		t.cancelBy = s.CancelBy
 		t.executeCalls = maps.Clone(s.ExecuteCalls)
@@ -254,6 +257,8 @@ type saved struct {
 	SignsIn            bool                `json:"signs_in,omitempty"`
 	Resuming           bool                `json:"resuming,omitempty"`
 	ReplyNotice        string              `json:"reply_notice,omitempty"`
+	NoticeLine         string              `json:"notice_line,omitempty"`
+	NoticeLineDead     bool                `json:"notice_line_dead,omitempty"`
 	Fault              *nodeproto.AgyError `json:"fault,omitempty"`
 	SteeringSupported  bool                `json:"steering_supported,omitempty"`
 	StartupStep        string              `json:"startup_step,omitempty"`
@@ -261,6 +266,8 @@ type saved struct {
 	StartupFailure     string              `json:"startup_failure,omitempty"`
 	PendingPermissions []pendingPermission `json:"pending_permissions,omitempty"`
 	Nudges             int                 `json:"nudges,omitempty"`
+	NotFoundContinues  int                 `json:"not_found_continues,omitempty"`
+	Interrupted        bool                `json:"interrupted,omitempty"`
 	TurnWorked         bool                `json:"turn_worked,omitempty"`
 	PromptID           int                 `json:"prompt_id,omitempty"`
 	PromptIdle         bool                `json:"prompt_idle,omitempty"`
@@ -374,10 +381,15 @@ type turn struct {
 	// answer among it.
 	done              bool
 	failure, answered string
-	// replyNotice holds the trailing agy structured failure notice chunk when the last non-whitespace chunk
-	// matched agy.IsSessionFailureNotice; cleared by any subsequent non-notice text, tool_call, or nudge so
-	// earlier prose or quoted examples in Markdown never latch (issue #2023, gap 7).
-	replyNotice string
+	// replyNotice holds the trailing agy structured failure notice when the last non-whitespace notice chunk or
+	// trailing line matched agy.IsSessionFailureNotice; cleared by any subsequent non-notice text, tool_call, or
+	// nudge so earlier prose or quoted examples in Markdown never latch (issues #2023, #2048, #2141).
+	// noticeLine buffers the current line across chunks while its trimmed prefix can still match a notice lead
+	// (agy.IsNoticePrefix); noticeLineDead marks that the current line has already diverged into ordinary prose
+	// or exceeded maxAgyNoticeLineBytes so prose is never buffered.
+	replyNotice    string
+	noticeLine     string
+	noticeLineDead bool
 	// usage is what the Dispatch consumed, the sum of its turns: each session/prompt's usage as agy reports it at
 	// the prompt's end (issue #2118; omp step-writer.ts:92-108); turns counts them, and promptAt is when the latest
 	// session/prompt was sent.
@@ -399,11 +411,13 @@ type turn struct {
 	// #2057; agy 1.5.10+ keeps session/prompt open while a backgrounded run_command runs, Orca
 	// antigravity-dialect.ts:253-254, acp-tool-timeline.ts:245-246): keyed by toolCallId, true once in_progress,
 	// false while pending approval.
-	nudges     int
-	turnWorked bool
-	promptID   int
-	promptIdle bool
-	lateAskBy  time.Time
+	nudges            int
+	notFoundContinues int
+	interrupted       bool
+	turnWorked        bool
+	promptID          int
+	promptIdle        bool
+	lateAskBy         time.Time
 	// lateAskDeadline overrides agyLateAskDeadline in tests.
 	lateAskDeadline time.Duration
 	// turnID names a native agy turn in the late ask markers it writes; adopted says a restarted daemon adopted the
@@ -514,6 +528,7 @@ func (t *turn) nextPromptIDLocked() int {
 func (t *turn) Interrupt() []byte {
 	t.mu.Lock()
 	session := t.session
+	t.interrupted = true
 	t.mu.Unlock()
 
 	//nolint:errchkjson // A map of strings.
@@ -630,9 +645,11 @@ func (t *turn) State() []byte {
 		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
 		Turns: t.turns, PromptAt: t.promptAt,
 		Refused: t.answered, SignsIn: t.signsIn, Resuming: t.resuming || t.resume != "",
-		ReplyNotice: t.replyNotice, Fault: t.fault, SteeringSupported: t.steeringSupported,
+		ReplyNotice: t.replyNotice, NoticeLine: t.noticeLine, NoticeLineDead: t.noticeLineDead,
+		Fault: t.fault, SteeringSupported: t.steeringSupported,
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
-		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
+		PendingPermissions: t.pendingPermissions, Nudges: t.nudges,
+		NotFoundContinues: t.notFoundContinues, Interrupted: t.interrupted, TurnWorked: t.turnWorked,
 		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy, CancelBy: t.cancelBy,
 		ExecuteCalls: maps.Clone(t.executeCalls), TurnID: t.turnID,
 	})
@@ -823,7 +840,7 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	// turn failures see them, acp-timeline-translator.ts:194-197,237).
 	t.text.Reset()
 	t.fault = nil
-	t.replyNotice = ""
+	t.resetNoticeStateLocked()
 	t.turnWorked = false
 	t.promptID = idPrompt
 	t.promptIdle = false
@@ -898,6 +915,43 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	t.mu.Lock()
+	// Auto-continue once on agy's transient mid-turn "⚠ NOT_FOUND (code 404): Requested entity was not found."
+	// notice (From: Orca 97b8a7b3318, chat-worker-not-found-continue.ts:38-100): exact notice match only,
+	// respecting context cancel and user stop, capped at agy.MaxNotFoundContinues (1) so it never loops.
+	if t.signsIn && ended.StopReason == "end_turn" && ctx.Err() == nil && !t.interrupted && t.failure == "" &&
+		!finished && (t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed) && len(t.executeCalls) == 0 &&
+		t.notFoundContinues < agy.MaxNotFoundContinues && t.session != "" {
+		notice := t.replyNotice
+		if notice == "" {
+			notice = strings.TrimSpace(t.text.String() + finalText)
+		}
+		if agy.IsNotFoundNotice(notice) {
+			t.notFoundContinues++
+			attempt := t.notFoundContinues
+			reqID := t.nextPromptIDLocked()
+			session := t.session
+			t.promptIdle = false
+			t.text.Reset()
+			t.fault = nil
+			t.replyNotice = ""
+			t.turnWorked = false
+			t.executeCalls = nil
+			t.mu.Unlock()
+
+			if w != nil {
+				w.Logger().InfoContext(ctx, "agy returned NOT_FOUND (code 404); auto-continuing once on the same session",
+					slog.String("event", "node.agy_not_found_continue"), slog.String("dispatch_id", w.ID()),
+					slog.String("session", session), slog.Int("attempt", attempt))
+				w.Report(ctx, w.Send(ctx, request(reqID, "session/prompt", map[string]any{
+					"sessionId": session,
+					"prompt":    []any{map[string]any{"type": "text", "text": agy.NotFoundContinuePrompt}},
+				})))
+			}
+
+			return
+		}
+	}
+
 	if t.signsIn && ended.StopReason == "end_turn" && t.failure == "" && t.fault == nil && !finished && !t.turnWorked &&
 		len(t.executeCalls) == 0 {
 		whole := strings.TrimSpace(t.text.String() + finalText)
@@ -909,7 +963,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 				session := t.session
 				t.promptIdle = false
 				t.text.Reset()
-				t.replyNotice = ""
+				t.resetNoticeStateLocked()
 				t.turnWorked = false
 				t.executeCalls = nil
 				t.mu.Unlock()
@@ -930,6 +984,10 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	if finalText != "" && strings.TrimSpace(t.text.String()) == "" {
+		if t.signsIn && t.replyNotice == "" && t.fault == nil {
+			t.observeAgyChunkLocked(finalText)
+		}
+
 		t.text.WriteString(finalText)
 	}
 
@@ -949,7 +1007,9 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 		bridge.WithdrawOpen(bridge.Dir(w.Dir()))
 	}
 
-	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
+	if w != nil {
+		w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
+	}
 }
 
 // addTurn adds an ended session/prompt's usage as the Dispatch's next turn, and to its sum, and returns the turn.
@@ -1124,34 +1184,14 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 	switch u.Update.Kind {
 	case "agent_message_chunk":
 		chunk := u.Update.Content.Text
-		if t.signsIn {
-			if strings.TrimSpace(chunk) != "" {
-				if agy.IsSessionFailureNotice(chunk) {
-					t.replyNotice = strings.TrimSpace(chunk)
-				} else {
-					t.replyNotice = ""
-				}
-			}
-
-			if fault := agy.ChunkFailure(chunk); fault != nil {
-				// The first account fault of a turn stands over a later vendor fault line, but a quota wins over
-				// any other in either order, with its reset (issue #2047; Orca's mergeAcpTurnFailureEvidence keeps
-				// usageLimited and usageLimit once seen in a turn, acp-turn-failure-evidence.ts:61-64, and its agy
-				// dialect never marks a notice signed out, antigravity-dialect.ts:286-291). Between two quota
-				// notices the first stands, as before.
-				if t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed ||
-					(fault.Kind == nodeproto.AgyErrQuota && t.fault.Kind != nodeproto.AgyErrQuota) {
-					t.fault = fault
-				}
-
-				break
-			}
+		if t.signsIn && t.observeAgyChunkLocked(chunk) {
+			break
 		}
 
 		t.text.WriteString(chunk)
 	case "tool_call":
 		t.text.Reset() // What was said before a tool was called is not the last word.
-		t.replyNotice = ""
+		t.resetNoticeStateLocked()
 		t.fault = nil
 		t.turnWorked = true
 		if t.signsIn {
@@ -1168,6 +1208,126 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 		}
 	}
 	t.mu.Unlock()
+}
+
+// maxAgyNoticeLineBytes bounds the per-line buffer used to reassemble an agy notice split across chunks (issue #2141).
+// It stays well above long executor errors (>2 KiB) while preventing unbounded buffering on long lines starting with
+// a notice lead.
+const maxAgyNoticeLineBytes = 64 << 10
+
+func (t *turn) resetNoticeStateLocked() {
+	t.replyNotice = ""
+	t.noticeLine = ""
+	t.noticeLineDead = false
+}
+
+func (t *turn) recordFaultLocked(fault *nodeproto.AgyError) {
+	if fault == nil {
+		return
+	}
+
+	// The first account fault of a turn stands over a later vendor fault line, but a quota wins over any other in
+	// either order, with its reset (issue #2047; Orca's mergeAcpTurnFailureEvidence keeps usageLimited and
+	// usageLimit once seen in a turn, acp-turn-failure-evidence.ts:61-64, and its agy dialect never marks a notice
+	// signed out, antigravity-dialect.ts:286-291). Between two quota notices the first stands, except when more
+	// chunks arrive on the same notice line extending its message (e.g. adding "Resets in 1h.").
+	sameLine := t.fault != nil && t.fault.Kind == fault.Kind && strings.HasPrefix(fault.Message, t.fault.Message)
+	if t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed || sameLine ||
+		(fault.Kind == nodeproto.AgyErrQuota && t.fault.Kind != nodeproto.AgyErrQuota) {
+		t.fault = fault
+	}
+}
+
+// observeAgyChunkLocked classifies an agy agent_message_chunk for both per-chunk faults and trailing session notices,
+// reassembling notices split across arbitrary chunk boundaries on the same line while still clearing the trailing
+// notice when later non-notice text arrives (issues #2023, #2048, #2141). Returns true when the whole chunk was a
+// fault notice that should not be appended to t.text.
+func (t *turn) observeAgyChunkLocked(chunk string) bool {
+	if agy.IsSessionFailureNotice(chunk) {
+		t.replyNotice = strings.TrimSpace(chunk)
+		t.noticeLine = ""
+		t.noticeLineDead = false
+		if idx := strings.LastIndexByte(chunk, '\n'); idx >= 0 {
+			if rest := chunk[idx+1:]; rest != "" {
+				t.appendNoticeFragmentLocked(rest)
+			}
+		} else {
+			t.appendNoticeFragmentLocked(chunk)
+		}
+	} else {
+		t.scanAgyNoticeLinesLocked(chunk)
+	}
+
+	if fault := agy.ChunkFailure(chunk); fault != nil {
+		t.recordFaultLocked(fault)
+
+		return true
+	}
+
+	return false
+}
+
+func (t *turn) scanAgyNoticeLinesLocked(chunk string) {
+	rest := chunk
+	for {
+		nl := strings.IndexByte(rest, '\n')
+		if nl < 0 {
+			if rest != "" {
+				t.appendNoticeFragmentLocked(rest)
+				t.classifyNoticeLineLocked(rest)
+			}
+
+			return
+		}
+
+		if part := rest[:nl]; part != "" {
+			t.appendNoticeFragmentLocked(part)
+			t.classifyNoticeLineLocked(part)
+		}
+
+		// End of line: reset the per-line accumulator for the next line. Leave t.replyNotice intact so a
+		// trailing newline after a notice does not clear it; any non-whitespace prose on a later line will.
+		t.noticeLine = ""
+		t.noticeLineDead = false
+		rest = rest[nl+1:]
+	}
+}
+
+func (t *turn) appendNoticeFragmentLocked(part string) {
+	if t.noticeLineDead {
+		return
+	}
+
+	if len(t.noticeLine)+len(part) > maxAgyNoticeLineBytes {
+		t.noticeLine = ""
+		t.noticeLineDead = true
+
+		return
+	}
+
+	t.noticeLine += part
+	if !agy.IsNoticePrefix(t.noticeLine) {
+		t.noticeLine = ""
+		t.noticeLineDead = true
+	}
+}
+
+func (t *turn) classifyNoticeLineLocked(part string) {
+	if strings.TrimSpace(part) == "" {
+		return
+	}
+
+	if !t.noticeLineDead && agy.IsSessionFailureNotice(t.noticeLine) {
+		t.replyNotice = strings.TrimSpace(t.noticeLine)
+	} else {
+		t.replyNotice = ""
+	}
+
+	if !t.noticeLineDead {
+		if fault := agy.ChunkFailure(t.noticeLine); fault != nil {
+			t.recordFaultLocked(fault)
+		}
+	}
 }
 
 func (t *turn) trackExecuteCallLocked(

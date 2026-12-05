@@ -4,7 +4,8 @@
 //	hypomnema-node install --url URL [--home DIR] [--worktree-root DIR] [--no-start] [--device android]
 //	                        install on this machine: copy the binary into the home, ask for the node
 //	                        token (or read HYPOMNEMA_NODE_TOKEN), write the configuration, say hello,
-//	                        and start a systemd user unit (run by the install script)
+//	                        and start a systemd user unit on Linux or a launchd LaunchAgent on macOS
+//	                        (run by the install script)
 //	hypomnema-node init --url URL --token-file FILE [--home DIR] [--worktree-root DIR]
 //	                        write the configuration (the token is read from FILE)
 //	hypomnema-node check [--home DIR]
@@ -12,7 +13,7 @@
 //	hypomnema-node run [--home DIR]
 //	                        run the daemon until SIGINT or SIGTERM
 //	hypomnema-node service [--home DIR]
-//	                        print a systemd user unit for the daemon
+//	                        print a systemd user unit (Linux) or launchd LaunchAgent plist (macOS)
 //	hypomnema-node shim --dir DIR
 //	                        run one worker (started by the daemon)
 //	hypomnema-node mcp --dir DIR
@@ -40,6 +41,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 
 	"github.com/kl3inIT/hypomnema/internal/node"
@@ -52,6 +54,8 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
+
+var hostGOOS = runtime.GOOS
 
 var errUsage = errors.New("usage: hypomnema-node install --url URL [--home DIR] [--worktree-root DIR] " +
 	"[--no-start] [--device android] | init --url URL --token-file FILE [--home DIR] " +
@@ -159,7 +163,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 				return err
 			}
 
-			_, err = fmt.Fprint(stdout, node.Unit(exe, dir))
+			out, err := node.Service(hostGOOS, exe, dir)
+			if err != nil {
+				return err
+			}
+
+			_, err = fmt.Fprint(stdout, out)
 
 			return err
 		}

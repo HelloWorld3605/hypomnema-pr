@@ -416,9 +416,10 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	}
 	go serveCleanup(ctx, cleanupSocket(socketHome), d, kill, logger)
 
-	// The node updates itself only where ending is a restart: under systemd, which sets INVOCATION_ID.
+	// The node updates itself only where ending is a restart: under systemd
+	// (INVOCATION_ID) on Linux or launchd (XPC_SERVICE_NAME) on macOS.
 	updater := Updater{Exe: exe, Version: platform.Version}
-	if cfg.DisableAutoUpdate || !updater.CanUpdate() || os.Getenv("INVOCATION_ID") == "" {
+	if !shouldAutoUpdate(cfg, updater, os.Getenv) {
 		return d.Run(ctx)
 	}
 

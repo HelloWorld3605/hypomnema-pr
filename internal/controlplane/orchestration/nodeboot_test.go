@@ -185,17 +185,19 @@ func TestTheBootIDChangesNoDispatchAnswer(t *testing.T) {
 func TestANodeFromBeforeTheBootIDMigrationFindsNoRebootAtItsFirstHello(t *testing.T) {
 	t.Parallel()
 
-	w := newWorld(t)
 	ctx := t.Context()
+	db, p := databaseAt(t, migrationVersion(t, "_node_boot_id.sql")-1)
 
-	p, err := provider(w.db)
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO nodes (id, name, status, created_at, updated_at) VALUES ('nod_1', 'worker-a', 'active', 1, 1)`)
 	require.NoError(t, err)
 
-	_, err = p.DownTo(ctx, migrationVersion(t, "_node_boot_id.sql")-1)
-	require.NoError(t, err)
 	_, err = p.Up(ctx)
 	require.NoError(t, err)
-	require.NoError(t, CheckSchema(ctx, w.db))
+	require.NoError(t, CheckSchema(ctx, db))
+
+	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_1" })
+	w := &world{t: t, s: s, db: db, node: Node{ID: "nod_1"}}
 
 	assert.Empty(t, w.savedBootID())
 

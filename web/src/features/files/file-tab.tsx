@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { Copy, Download, Eye, FileCode } from "lucide-react"
 import { lazy, Suspense, useEffect, useState } from "react"
 
+import { PanelErrorBoundary } from "@/components/panel-error-boundary"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -295,30 +296,32 @@ function FileBody({
           message="This is a binary file, which is not shown here. Download it to open it."
         />
       ) : (
-        <Suspense fallback={<Waiting />}>
-          {comparing && data ? (
-            <CodeView kind="diff" path={path} before={data.content} after={text} />
-          ) : markdown && preview ? (
-            <FilePreview chat={chat} workspace={workspace} path={path} text={text} />
-          ) : csv && preview ? (
-            <CsvView
-              csv={text.slice(0, MAX_TEXT_PREVIEW_BYTES)}
-              truncated={data?.truncated || text.length > MAX_TEXT_PREVIEW_BYTES}
-              download={rawURL(chat, workspace, path)}
-              filename={baseName(path)}
-            />
-          ) : (
-            <CodeView
-              kind="file"
-              path={path}
-              content={text}
-              {...(editable && {
-                onChange: typed,
-                onSave: () => void save(edit?.base.sha256),
-              })}
-            />
-          )}
-        </Suspense>
+        <PanelErrorBoundary name="Code editor" resetKey={path}>
+          <Suspense fallback={<Waiting />}>
+            {comparing && data ? (
+              <CodeView kind="diff" path={path} before={data.content} after={text} />
+            ) : markdown && preview ? (
+              <FilePreview chat={chat} workspace={workspace} path={path} text={text} />
+            ) : csv && preview ? (
+              <CsvView
+                csv={text.slice(0, MAX_TEXT_PREVIEW_BYTES)}
+                truncated={data?.truncated || text.length > MAX_TEXT_PREVIEW_BYTES}
+                download={rawURL(chat, workspace, path)}
+                filename={baseName(path)}
+              />
+            ) : (
+              <CodeView
+                kind="file"
+                path={path}
+                content={text}
+                {...(editable && {
+                  onChange: typed,
+                  onSave: () => void save(edit?.base.sha256),
+                })}
+              />
+            )}
+          </Suspense>
+        </PanelErrorBoundary>
       )}
     </>
   )
@@ -394,13 +397,15 @@ function DiffBody({ chat, workspace, path }: { chat: string; workspace: string; 
       ) : diff.data.binary ? (
         <Said>This is a binary file: its change is not shown.</Said>
       ) : (
-        <Suspense fallback={<Waiting />}>
-          {one !== undefined ? (
-            <CodeView kind="file" path={path} content={one} />
-          ) : (
-            <CodeView kind="diff" path={path} before={before ?? ""} after={after ?? ""} />
-          )}
-        </Suspense>
+        <PanelErrorBoundary name="Code editor" resetKey={path}>
+          <Suspense fallback={<Waiting />}>
+            {one !== undefined ? (
+              <CodeView kind="file" path={path} content={one} />
+            ) : (
+              <CodeView kind="diff" path={path} before={before ?? ""} after={after ?? ""} />
+            )}
+          </Suspense>
+        </PanelErrorBoundary>
       )}
     </>
   )
