@@ -33,7 +33,7 @@ describe("a wake-up's line", () => {
     )
     expect(failed).toMatchObject({
       tone: "failed",
-      text: "Task Add the /health handler failed: 3 failed attempts; the last: worker_error",
+      text: "Task Add the /health handler failed: 3 failed attempts; the last: worker error",
     })
 
     const asks = wakeLine(
@@ -54,17 +54,20 @@ describe("a wake-up's line", () => {
     })
   })
 
-  // Scenario: the work is not loaded (an old Run's, or the board still reading). The line names the ids and
-  // still says what happened.
-  test("falls back to the ids, and words for the reasons", () => {
+  // Scenario: the work is not loaded (an old Run's, or the board still reading). The line uses human fallbacks
+  // instead of leaking raw internal IDs, and humanizes escalation and failure classes.
+  test("falls back to human labels instead of raw ids, and humanizes failure and escalation reasons", () => {
     expect(
       wakeLine({ event: "task.status", task_id: "tsk_9", status: "blocked", reason: "gate" }).text,
-    ).toBe("Task tsk_9 blocked: it waits for you")
+    ).toBe("A task blocked: it waits for you")
     expect(
-      wakeLine({ event: "question.opened", task_id: "tsk_9", question_id: "qst_9" }).text,
-    ).toBe("A worker asks a question")
+      wakeLine({ event: "question.opened", task_id: "tsk_9", question_id: "qst_9" }),
+    ).toMatchObject({
+      text: "A worker asks a question",
+      action: { kind: "task", id: "tsk_9", label: "a task" },
+    })
     expect(wakeLine({ event: "escalation", task_id: "tsk_9", escalation: "stalled" }).text).toBe(
-      "Task tsk_9 stalled",
+      "A task stalled",
     )
     expect(
       wakeLine({
@@ -73,9 +76,26 @@ describe("a wake-up's line", () => {
         escalation: "pull_request",
         reason: "merged",
       }).text,
-    ).toBe("Task tsk_9 has news of its pull request: merged")
+    ).toBe("A task has news of its pull request: merged")
+    expect(wakeLine({ event: "escalation", task_id: "tsk_9", escalation: "merged_ci" }).text).toBe(
+      "A task has CI news after merge",
+    )
+    expect(wakeLine({ event: "escalation", task_id: "tsk_9", escalation: "review" }).text).toBe(
+      "A task needs help starting review",
+    )
+    expect(
+      wakeLine({
+        event: "task.status",
+        task_id: "tsk_9",
+        status: "failed",
+        reason: "start_failed after rate_limited and policy_refusal",
+      }).text,
+    ).toBe("A task failed: failed to start after rate limited and policy refusal")
     expect(wakeLine({ event: "run.canceled", run_id: "run_9", status: "canceled" }).text).toBe(
-      "Run run_9 canceled",
+      "A background run canceled",
+    )
+    expect(wakeLine({ event: "run.finished", run_id: "run_9", status: "finished" }).text).toBe(
+      "A background run finished",
     )
   })
 })

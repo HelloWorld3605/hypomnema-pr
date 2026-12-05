@@ -17,6 +17,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useNow } from "@/hooks/use-now"
 import { errorText, problemOf } from "@/lib/server-error"
+import { humanizeFailureText, humanizeKind } from "@/lib/text"
 import { elapsed, since, span } from "@/lib/time"
 
 import { RuntimeMark } from "@/components/icons/runtime-mark"
@@ -245,11 +246,11 @@ function PanelBody({
               {(dispatch?.result || task.result) && (
                 <Section title="Result">
                   <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/88">
-                    {dispatch?.result?.summary || task.result}
+                    {humanizeFailureText(dispatch?.result?.summary || task.result || "")}
                   </p>
                   {dispatch?.result?.evidence.map((e) => (
                     <p key={e.kind + e.ref} className="mt-1 truncate text-xs text-muted-foreground">
-                      {e.kind}:{" "}
+                      {humanizeKind(e.kind)}:{" "}
                       {evidenceLink(e.kind, e.ref) ? (
                         <a
                           href={evidenceLink(e.kind, e.ref)}

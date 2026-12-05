@@ -30,7 +30,7 @@ export function whose(
     case "owner":
       return { mark: "you", line: "Your own tab. Sign in here: every agent shares the sign-in." }
     case "coordinator": {
-      if (!tab.bot_id) return { mark: "pi", line: "The coordinator's tab." }
+      if (!tab.bot_id) return { mark: "Bot", line: "The bot's tab." }
       const bot = botName(tab.bot_id)
 
       return { mark: bot, line: `${bot}'s tab, in this chat.` }
@@ -38,7 +38,7 @@ export function whose(
     case "worker":
       return {
         mark: "worker",
-        line: tab.task_id ? `A worker's tab, for task ${tab.task_id}.` : "A worker's tab.",
+        line: "A worker's tab.",
       }
     default:
       return { mark: "token", line: "A tab opened with the owner's token." }

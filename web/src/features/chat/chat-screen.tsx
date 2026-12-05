@@ -112,7 +112,7 @@ function NewChat({ initialBot }: { initialBot?: string }) {
               controls={<ChatModelControls bot={bot} choice={model} onChange={setModel} />}
             />
             <p className="max-w-(--chat-content-max-width) text-center text-sm text-muted-foreground">
-              pi plans the work, gives it to workers on your machines, and reports back here.
+              Your bot plans the work, gives it to workers on your machines, and reports back here.
             </p>
           </div>
         </AttachDrop>
