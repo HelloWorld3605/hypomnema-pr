@@ -397,14 +397,38 @@ async function fakeServer(
 
     const put = /^\/bots\/([^/]+)\/routines\/([^/]+)$/.exec(path)
     if (put && request.method() === "PUT") {
+      const body = request.postDataJSON() as {
+        kind?: "prompt" | "script"
+        prompt?: string
+        script?: string
+        script_text?: string
+        every_minutes?: number
+        cron?: string
+        timezone?: string
+        triggers?: Routine["triggers"]
+      }
+      const eventOnly = !body.every_minutes && !body.cron
       const made: Routine = {
         ...brief,
         id: `rtn_${put[2]}`,
         name: put[2]!,
+        kind: body.kind ?? brief.kind,
+        prompt: body.prompt,
+        script: body.script,
+        script_text: body.script_text,
+        every_minutes: body.every_minutes,
+        cron: body.cron,
+        timezone: body.timezone,
+        triggers: body.triggers,
+        schedule: eventOnly ? "on events" : brief.schedule,
+        sentence: eventOnly ? `On events, coordinator works on a prompt.` : brief.sentence,
+        next_run_at: eventOnly ? undefined : minutes(60),
         state: "on",
+        paused_reason: undefined,
         failures: 0,
+        last_run: undefined,
       }
-      routines = [...routines, made]
+      routines = [...routines.filter((r) => r.id !== made.id), made]
 
       return json(made)
     }
@@ -457,7 +481,7 @@ async function fakeServer(
                     output: "Sales this week: 1,284 orders, 12% more than last week.",
                   }),
                 ]
-              : []
+              : (opts.runs ?? []).filter((r) => r.routine_id === found.id)
         const offset = Number(url.searchParams.get("offset") ?? 0)
         const limit = Number(url.searchParams.get("limit") ?? 200)
 
@@ -824,4 +848,83 @@ test("a chat shows the Routine the Bot set up and its run, and the setup is undo
   expect(calls).toContainEqual({ call: "POST /routines/rtn_week/undo", body: null })
   await expect(setup).toHaveCount(0)
   if (!phone(page)) await shot(page, "chat-cards-undone")
+})
+
+// Scenario: creating an event-only Routine and viewing an event-triggered run badge (issue #1983).
+test("creating an event-only Routine and viewing an event-triggered run badge", async ({
+  page,
+}) => {
+  const existingEventRoutine: Routine = {
+    ...brief,
+    id: "rtn_pr_events",
+    name: "pr-triage",
+    cron: undefined,
+    timezone: undefined,
+    every_minutes: undefined,
+    next_run_at: undefined,
+    schedule: "on events",
+    sentence: "On events, coordinator works on a prompt: triage newly opened pull requests.",
+    state: "on",
+    paused_reason: undefined,
+    failures: 0,
+    triggers: [
+      {
+        id: "trg_pr",
+        source: "github",
+        kind: "pr_opened",
+        in: ["kl3inIT/hypomnema"],
+        label: "triage",
+      },
+    ],
+  }
+  const eventRun = run("rrn_ev_1", {
+    routine_id: "rtn_pr_events",
+    started_by: "event",
+    event_source: "github",
+    event_kind: "pr_opened",
+    event_subject: "kl3inIT/hypomnema#1983",
+    exit_code: undefined,
+    chat_id: "cht_ev_1",
+    output: "Triaged PR #1983 and left review notes.",
+  })
+
+  const calls = await fakeServer(page, [existingEventRoutine], { runs: [eventRun] })
+  await page.goto("/routines?bot=coordinator")
+
+  const list = page.getByRole("list", { name: "Routines" })
+  await expect(list.getByText("GitHub · pr_opened")).toBeVisible()
+  await list.getByRole("button", { name: "pr-triage" }).click()
+
+  const panel = page.getByRole("complementary", { name: "Routine" })
+  await expect(panel.getByTestId("routine-triggers")).toContainText("GitHub · pr_opened")
+  await expect(panel.getByTestId("run-event-badge")).toContainText("Event")
+  await expect(panel.getByTestId("run-event-badge")).toContainText("GitHub · pr_opened")
+  await expect(panel.getByTestId("run-event-badge")).toContainText("kl3inIT/hypomnema#1983")
+  expect(await fits(page)).toBe(true)
+  await shot(page, "routine-event-panel")
+
+  if (phone(page)) {
+    await panel.getByRole("button", { name: "Close" }).click()
+  }
+
+  await page.getByRole("button", { name: "New", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "New Routine" })
+  await dialog.getByLabel("Name").fill("inbox-watch")
+  await dialog.getByRole("button", { name: "Events only" }).click()
+  await dialog.getByRole("button", { name: "Add trigger" }).click()
+  await dialog.getByRole("combobox", { name: "Trigger 1 source" }).click()
+  await page.getByRole("option", { name: "Inbox" }).click()
+  await dialog.getByLabel("Prompt").fill("Triage incoming inbox items.")
+  await shot(page, "routine-event-form")
+
+  await dialog.getByRole("button", { name: "Make it" }).click()
+  await expect(page.getByText("Routine made")).toBeVisible()
+  expect(calls).toContainEqual({
+    call: "PUT /bots/coordinator/routines/inbox-watch",
+    body: expect.objectContaining({
+      kind: "prompt",
+      prompt: "Triage incoming inbox items.",
+      triggers: [{ source: "inbox", kind: "item_created" }],
+    }),
+  })
 })

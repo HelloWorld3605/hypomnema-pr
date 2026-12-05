@@ -158,8 +158,12 @@ type Server struct {
 	// wired none, and then an account shows what orchestration knows of it.
 	accounts Accounts
 	// gatewayKeys manages the gateway's keys; nil when the control plane wired none.
-	gatewayKeys  GatewayKeys
-	gatewayUsage GatewayUsage
+	gatewayKeys GatewayKeys
+	// compatibleProviders probes and discovers models for compatible API providers.
+	compatibleProviders   CompatibleProviders
+	allowPrivateProviders bool
+	gatewayUsage          GatewayUsage
+	gatewayBreakers       GatewayBreakers
 	// tokenAccounts keeps an account from a pasted token; nil when the vault has no key.
 	tokenAccounts TokenAccounts
 	// gatewayModels lists what the model gateway serves; nil when the control plane wired none.
@@ -224,9 +228,11 @@ type GatewayModels interface {
 // (modelgateway.Service).
 type GatewayKeys interface {
 	ListKeys(ctx context.Context) ([]modelgateway.Key, error)
-	AddRoutedKey(ctx context.Context, name string, models []string, endpoints []modelgateway.Endpoint,
-		routing modelgateway.KeyRouting) (modelgateway.Key, string, error)
+	AddOwnerKey(ctx context.Context, name string, models []string, endpoints []modelgateway.Endpoint,
+		routing modelgateway.KeyRouting, policy modelgateway.KeyPolicy) (modelgateway.Key, string, error)
 	UpdateKey(ctx context.Context, id string, change modelgateway.KeyUpdate) (modelgateway.Key, error)
+	RotateKey(ctx context.Context, id string) (modelgateway.Key, string, error)
+	ResetKeyQuota(ctx context.Context, id string) (modelgateway.Key, error)
 	KeyValue(ctx context.Context, id string) (string, error)
 	RevokeKey(ctx context.Context, id string) error
 	// ToolConfig writes the file that points a tool at the gateway with a key (issue #907).
@@ -266,6 +272,28 @@ func (s *Server) WithAccounts(a Accounts) *Server {
 // its models' attributes.
 func (s *Server) WithGatewayModels(m GatewayModels) *Server {
 	s.gatewayModels = m
+
+	return s
+}
+
+// CompatibleProviders tests connectivity and discovers upstream models for compatible API providers.
+type CompatibleProviders interface {
+	ValidateCompatibleProvider(
+		ctx context.Context, req modelgateway.ValidateProviderRequest,
+	) modelgateway.ValidateProviderResult
+	DiscoverCompatibleModels(ctx context.Context, providerName string) ([]string, error)
+}
+
+// WithCompatibleProviders wires compatible-provider validation and model discovery.
+func (s *Server) WithCompatibleProviders(c CompatibleProviders) *Server {
+	s.compatibleProviders = c
+
+	return s
+}
+
+// WithAllowPrivateProviders permits localhost/private/LAN URLs when saving providers (for local/dev or tests).
+func (s *Server) WithAllowPrivateProviders(allow bool) *Server {
+	s.allowPrivateProviders = allow
 
 	return s
 }

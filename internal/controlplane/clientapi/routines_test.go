@@ -3,6 +3,7 @@ package clientapi
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -443,4 +444,136 @@ func TestOnlyTheOwnerSetsWhereARoutineDelivers(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, cleared.StatusCode(), string(cleared.Body))
 	assert.Nil(t, cleared.JSON200.Deliver)
+}
+
+func TestRoutineEventTriggers(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	owner, _ := w.token("owner", bearertoken.Owner)
+
+	prompt := "Review the opened PR."
+	repos := []string{"kl3inIT/hypomnema"}
+	label := "urgent"
+	fromOwner := true
+	debounce := 30
+	triggers := []openapi.RoutineEventTrigger{
+		{
+			Source:          openapi.RoutineEventTriggerSourceGithub,
+			Kind:            routinestore.GitHubEventPROpened,
+			In:              &repos,
+			Label:           &label,
+			FromOwner:       &fromOwner,
+			DebounceSeconds: &debounce,
+		},
+	}
+
+	// Event-only Routine: no schedule fields required when triggers is non-empty.
+	made, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "pr-reviewer", openapi.RoutineSettings{
+		Kind:     openapi.Prompt,
+		Prompt:   &prompt,
+		Triggers: &triggers,
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, made.StatusCode(), string(made.Body))
+	assert.Equal(t, "on events", made.JSON200.Schedule)
+	assert.Nil(t, made.JSON200.EveryMinutes)
+	assert.Nil(t, made.JSON200.Cron)
+	assert.Nil(t, made.JSON200.NextRunAt)
+	require.NotNil(t, made.JSON200.Triggers)
+	require.Len(t, *made.JSON200.Triggers, 1)
+	gotTrigger := (*made.JSON200.Triggers)[0]
+	assert.Equal(t, openapi.RoutineEventTriggerSourceGithub, gotTrigger.Source)
+	assert.Equal(t, routinestore.GitHubEventPROpened, gotTrigger.Kind)
+	assert.Equal(t, repos, *gotTrigger.In)
+	assert.Equal(t, label, *gotTrigger.Label)
+	assert.True(t, *gotTrigger.FromOwner)
+	assert.Equal(t, 30, *gotTrigger.DebounceSeconds)
+	assert.Equal(t, routinestore.DefaultMaxWaitSeconds, *gotTrigger.MaxWaitSeconds)
+
+	// List returns the event-only Routine with its triggers intact.
+	listed, err := owner.ListRoutinesWithResponse(ctx, &openapi.ListRoutinesParams{})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, listed.StatusCode(), string(listed.Body))
+	require.Len(t, listed.JSON200.Data, 1)
+	require.NotNil(t, listed.JSON200.Data[0].Triggers)
+	assert.Len(t, *listed.JSON200.Data[0].Triggers, 1)
+
+	// Hybrid update: add a schedule alongside the trigger (and add an inbox trigger).
+	every := 60
+	hybridTriggers := []openapi.RoutineEventTrigger{
+		{
+			Source: openapi.RoutineEventTriggerSourceGithub,
+			Kind:   routinestore.GitHubEventPROpened,
+			In:     &repos,
+		},
+		{
+			Source: openapi.RoutineEventTriggerSourceInbox,
+			Kind:   routinestore.InboxEventItemCreated,
+		},
+	}
+	updated, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "pr-reviewer", openapi.RoutineSettings{
+		Kind:         openapi.Prompt,
+		Prompt:       &prompt,
+		EveryMinutes: &every,
+		Triggers:     &hybridTriggers,
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, updated.StatusCode(), string(updated.Body))
+	assert.Equal(t, "every hour", updated.JSON200.Schedule)
+	assert.NotNil(t, updated.JSON200.NextRunAt)
+	require.NotNil(t, updated.JSON200.Triggers)
+	assert.Len(t, *updated.JSON200.Triggers, 2)
+
+	// Trigger an event run and verify RoutineRun exposes started_by=event and event metadata.
+	started, err := w.svc.TriggerRoutineEvent(ctx, routinestore.IncomingEvent{
+		Source:     routinestore.EventSourceGitHub,
+		Kind:       routinestore.GitHubEventPROpened,
+		Key:        "gh:pr:42:opened",
+		Subject:    "kl3inIT/hypomnema#42",
+		OccurredAt: made.JSON200.CreatedAt.Add(time.Second),
+		Actor:      "octocat",
+		ActorID:    "101",
+		Place:      "kl3inIT/hypomnema",
+		Text:       "Add event triggers",
+	})
+	require.NoError(t, err)
+	require.Len(t, started, 1)
+
+	runs, err := owner.ListRoutineRunsWithResponse(ctx, made.JSON200.Id, &openapi.ListRoutineRunsParams{})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, runs.StatusCode(), string(runs.Body))
+	require.Len(t, runs.JSON200.Data, 1)
+	run := runs.JSON200.Data[0]
+	assert.Equal(t, openapi.RoutineRunStartedByEvent, run.StartedBy)
+	require.NotNil(t, run.EventSource)
+	assert.Equal(t, routinestore.EventSourceGitHub, *run.EventSource)
+	require.NotNil(t, run.EventKind)
+	assert.Equal(t, routinestore.GitHubEventPROpened, *run.EventKind)
+	require.NotNil(t, run.EventSubject)
+	assert.Equal(t, "kl3inIT/hypomnema#42", *run.EventSubject)
+
+	// Validation errors map cleanly to 400 invalid_request.
+	badKind := []openapi.RoutineEventTrigger{{Source: openapi.RoutineEventTriggerSourceGithub, Kind: "not_a_kind"}}
+	respBadKind, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "bad-kind",
+		openapi.RoutineSettings{Kind: openapi.Prompt, Prompt: &prompt, Triggers: &badKind})
+	require.NoError(t, err)
+	assert.Equal(t, openapi.InvalidRequest,
+		errorCode(t, respBadKind.Body, respBadKind.StatusCode(), http.StatusBadRequest))
+
+	badFromOwner := []openapi.RoutineEventTrigger{{
+		Source: openapi.RoutineEventTriggerSourceGithub, Kind: routinestore.GitHubEventComment, FromOwner: &fromOwner,
+	}}
+	respBadOwner, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "bad-owner",
+		openapi.RoutineSettings{Kind: openapi.Prompt, Prompt: &prompt, Triggers: &badFromOwner})
+	require.NoError(t, err)
+	assert.Equal(t, openapi.InvalidRequest,
+		errorCode(t, respBadOwner.Body, respBadOwner.StatusCode(), http.StatusBadRequest))
+
+	badNone, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "bad-none",
+		openapi.RoutineSettings{Kind: openapi.Prompt, Prompt: &prompt})
+	require.NoError(t, err)
+	assert.Equal(t, openapi.InvalidRequest,
+		errorCode(t, badNone.Body, badNone.StatusCode(), http.StatusBadRequest))
 }

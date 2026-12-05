@@ -59,6 +59,84 @@ func toRoutineRun(r routinestore.RoutineRun) openapi.RoutineRun {
 		out.Deliveries = &deliveries
 	}
 
+	if r.Event != nil {
+		out.EventSource = opt(r.Event.Source)
+		out.EventKind = opt(r.Event.Kind)
+		out.EventSubject = opt(r.Event.Subject)
+	}
+
+	return out
+}
+
+func toRoutineEventTriggers(ts []routinestore.EventTrigger) *[]openapi.RoutineEventTrigger {
+	if len(ts) == 0 {
+		return nil
+	}
+
+	out := make([]openapi.RoutineEventTrigger, len(ts))
+
+	for i, t := range ts {
+		item := openapi.RoutineEventTrigger{
+			Id:              opt(t.ID),
+			Source:          openapi.RoutineEventTriggerSource(t.Source),
+			Kind:            t.Kind,
+			Subject:         opt(t.Subject),
+			Label:           opt(t.Label),
+			TextContains:    opt(t.TextContains),
+			DebounceSeconds: ptr(t.DebounceSeconds),
+			MaxWaitSeconds:  ptr(t.MaxWaitSeconds),
+		}
+
+		if len(t.In) > 0 {
+			in := append([]string(nil), t.In...)
+			item.In = &in
+		}
+
+		if len(t.From) > 0 {
+			from := append([]string(nil), t.From...)
+			item.From = &from
+		}
+
+		if len(t.ExceptFrom) > 0 {
+			exceptFrom := append([]string(nil), t.ExceptFrom...)
+			item.ExceptFrom = &exceptFrom
+		}
+
+		if t.FromOwner {
+			v := true
+			item.FromOwner = &v
+		}
+
+		out[i] = item
+	}
+
+	return &out
+}
+
+func fromRoutineEventTriggers(raw *[]openapi.RoutineEventTrigger) []routinestore.EventTrigger {
+	if raw == nil || len(*raw) == 0 {
+		return nil
+	}
+
+	out := make([]routinestore.EventTrigger, len(*raw))
+
+	for i, t := range *raw {
+		out[i] = routinestore.EventTrigger{
+			ID:              val(t.Id),
+			Source:          string(t.Source),
+			Kind:            t.Kind,
+			In:              val(t.In),
+			Subject:         val(t.Subject),
+			Label:           val(t.Label),
+			TextContains:    val(t.TextContains),
+			From:            val(t.From),
+			ExceptFrom:      val(t.ExceptFrom),
+			FromOwner:       val(t.FromOwner),
+			DebounceSeconds: val(t.DebounceSeconds),
+			MaxWaitSeconds:  val(t.MaxWaitSeconds),
+		}
+	}
+
 	return out
 }
 
@@ -92,7 +170,8 @@ func (s *Server) routine(ctx context.Context, r routinestore.Routine) (openapi.R
 		Access: openapi.RoutineAccess(r.Access),
 		Script: opt(r.Script), ScriptText: opt(r.ScriptText), BuiltinCheck: opt(r.BuiltinCheck),
 		EveryMinutes: ptr(r.EveryMinutes), Cron: opt(r.Cron),
-		Timezone: opt(r.Timezone), Schedule: routinestore.ScheduleWords(r),
+		Timezone: opt(r.Timezone), Triggers: toRoutineEventTriggers(r.Triggers),
+		Schedule:       routinestore.ScheduleWords(r),
 		Sentence:       routinestore.RoutineSentence(r, bot.Name),
 		TimeoutSeconds: int(r.Timeout.Seconds()), State: openapi.RoutineState(r.State),
 		PausedReason: opt(r.PausedReason), Summary: opt(r.Summary), ChatId: opt(r.ChatID), Announce: r.Announce,
@@ -217,7 +296,8 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 		Prompt: val(b.Prompt), Access: string(val(b.Access)),
 		Script: val(b.Script), ScriptText: val(b.ScriptText), BuiltinCheck: val(b.BuiltinCheck),
 		EveryMinutes: val(b.EveryMinutes), Cron: val(b.Cron),
-		Timezone: val(b.Timezone), TimeoutSeconds: val(b.TimeoutSeconds), Summary: val(b.Summary),
+		Timezone: val(b.Timezone), Triggers: fromRoutineEventTriggers(b.Triggers),
+		TimeoutSeconds: val(b.TimeoutSeconds), Summary: val(b.Summary),
 		ChatID: chat,
 		// A run's result goes to the chat the Routine was made in unless the owner chose none.
 		Announce: b.Announce == nil || *b.Announce,

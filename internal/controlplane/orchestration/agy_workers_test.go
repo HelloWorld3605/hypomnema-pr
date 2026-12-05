@@ -41,22 +41,22 @@ func newAgyWorld(t *testing.T, accounts int) (*world, []Account) {
 
 // Scenario: agy Tasks under an Antigravity subscription (issue #1956). Each runs under one of the control plane's
 // Antigravity accounts, which no gateway stands in for: the Dispatch names the model as Google does, and the
-// Conversation the account. An account runs one agy worker at a time, on any node, and the gateway reads it as busy
-// meanwhile: a third Task waits, as for a cooling account, until a worker ends, then takes the account it freed.
+// Conversation the account. An account runs at most 3 agy workers at once, on any node (owner, 2026-12-05; #2067),
+// and the gateway reads it as busy meanwhile: a fourth Task waits, as for a cooling account, until a worker ends,
+// then takes the account it freed.
 func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 	t.Parallel()
 
-	w, accounts := newAgyWorld(t, 2)
+	w, accounts := newAgyWorld(t, 1)
 	made := w.tasks(
 		NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
 		NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
 		NewTask{Ref: "c", Profile: "agy-worker", Spec: "c"},
+		NewTask{Ref: "d", Profile: "agy-worker", Spec: "d"},
 	)
 
 	created := w.schedule().Created
-	require.Len(t, created, 2, "two accounts, two workers")
-
-	under := map[string]string{}
+	require.Len(t, created, 3, "one account, three workers")
 
 	for _, id := range created {
 		d := w.dispatchOf(id)
@@ -64,22 +64,18 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 
 		conv := w.conversation(d.ConversationID)
 		assert.Equal(t, "agy", conv.Runtime)
-		under[conv.AccountRef] = w.task(d.TaskID).Spec
+		assert.Equal(t, accounts[0].ID, conv.AccountRef)
 	}
-
-	assert.Len(t, under, 2, "one worker an account")
-	assert.Contains(t, under, accounts[0].ID)
-	assert.Contains(t, under, accounts[1].ID)
 
 	held, err := w.s.AgyWorkerAccounts(t.Context())
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{accounts[0].ID, accounts[1].ID}, held, "the gateway counts both busy")
+	assert.Equal(t, []string{accounts[0].ID}, held, "the gateway counts the account busy, once")
 
 	profile, err := w.s.Profiles().GetProfile(t.Context(), "agy-worker")
 	require.NoError(t, err)
 	require.NotNil(t, profile.Availability)
-	assert.Equal(t, ReasonAccountsCooling, profile.Availability.Reason, "both accounts run a worker")
-	assert.Nil(t, profile.Availability.At, "they free when their workers end, at no known time")
+	assert.Equal(t, ReasonAccountsCooling, profile.Availability.Reason, "the account runs its 3 workers")
+	assert.Nil(t, profile.Availability.At, "it frees when a worker ends, at no known time")
 
 	var waiting []string
 
@@ -89,10 +85,9 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []string{ReasonAccountsCooling}, waiting, "the third waits for an account, which frees by itself")
+	assert.Equal(t, []string{"gemini-4-neon-high: 3 of 3 busy on each account"}, waiting,
+		"the fourth waits for a slot, which frees by itself, and says its entry is full (issue #2067)")
 
-	first := w.dispatchOf(created[0])
-	freed := w.conversation(first.ConversationID).AccountRef
 	require.NoError(t, w.finish(w.begin(created[0]), success("done")))
 
 	next := w.schedule().Created
@@ -100,11 +95,7 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 
 	d := w.dispatchOf(next[0])
 	assert.Empty(t, w.task(d.TaskID).WaitingReason)
-	assert.Equal(t, freed, w.conversation(d.ConversationID).AccountRef)
-
-	held, err = w.s.AgyWorkerAccounts(t.Context())
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{accounts[0].ID, accounts[1].ID}, held)
+	assert.Equal(t, accounts[0].ID, w.conversation(d.ConversationID).AccountRef)
 }
 
 // Scenario: an agy worker ends rate_limited with the cooling code agy's words gave (issue #1956). Its account, the
@@ -206,24 +197,19 @@ func TestAnAgyProfileNamesAnAntigravitySubscription(t *testing.T) {
 	assert.Equal(t, "antigravity", accounts)
 }
 
-// Scenario (issue #2027): an agy Task waiting while an account is busy running another native worker keeps
-// waiting_reason "accounts_cooling" (not a usage limit), whereas once every agy account rests on usage_limit
-// the waiting Task reports "usage_limit".
+// Scenario (issue #2027): an agy Task waiting while another account is busy running native workers does not report
+// "usage_limit", whereas once every agy account rests on usage_limit the waiting Task reports "usage_limit".
 func TestAgyWaitingReasonDistinguishesUsageLimitFromBusyAccounts(t *testing.T) {
 	t.Parallel()
 
 	w, _ := newAgyWorld(t, 2)
-	made := w.tasks(
-		NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
-		NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
-		NewTask{Ref: "c", Profile: "agy-worker", Spec: "c"},
-	)
+	first := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"})[0]
 
 	created := w.schedule().Created
-	require.Len(t, created, 2)
+	require.Len(t, created, 1)
 
-	// One account hits usage_limit while the second is still busy running its native worker: the third Task waits
-	// on an account that will free on its own, not on a usage limit.
+	// First account hits usage_limit; then agyWorkersPerAccount workers fill the second account and an extra Task
+	// waits for a free slot on that busy account (not on a usage limit).
 	resets := t0.Add(3 * time.Hour)
 	require.NoError(t, w.finish(w.begin(created[0]), Outcome{
 		Class:    FailureRateLimited,
@@ -231,59 +217,76 @@ func TestAgyWaitingReasonDistinguishesUsageLimitFromBusyAccounts(t *testing.T) {
 		Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
 	}))
 
-	w.schedule()
-	assert.Equal(t, ReasonAccountsCooling, w.task(made[2].ID).WaitingReason,
+	batch := make([]NewTask, agyWorkersPerAccount+1)
+	for i := range batch {
+		batch[i] = NewTask{Ref: string(rune('b' + i)), Profile: "agy-worker", Spec: string(rune('b' + i))}
+	}
+	more := w.tasks(batch...)
+
+	busyCreated := w.schedule().Created
+	require.Len(t, busyCreated, agyWorkersPerAccount)
+
+	var waiter Task
+	for _, task := range more {
+		if w.task(task.ID).Status == TaskReady {
+			waiter = w.task(task.ID)
+		}
+	}
+	require.NotEmpty(t, waiter.ID)
+	assert.NotEqual(t, ReasonUsageLimit, waiter.WaitingReason,
 		"one busy account still frees on its own")
+	assert.Equal(t, "gemini-4-neon-high: 3 of 3 busy on 1 account, 1 cooling", waiter.WaitingReason)
 
 	// Once the second account also rests on usage_limit, every agy account is out of quota.
-	require.NoError(t, w.finish(w.begin(created[1]), Outcome{
+	require.NoError(t, w.finish(w.begin(busyCreated[0]), Outcome{
 		Class:    FailureRateLimited,
 		ResetsAt: &resets,
 		Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
 	}))
 
 	w.schedule()
-	assert.Equal(t, ReasonUsageLimit, w.task(made[2].ID).WaitingReason,
+	assert.Equal(t, ReasonUsageLimit, w.task(waiter.ID).WaitingReason,
 		"all accounts resting on usage_limit reports usage_limit")
-	assert.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason,
-		"held Task whose runtime rests on usage_limit also reports usage_limit")
+	assert.Equal(t, ReasonUsageLimit, w.task(first.ID).WaitingReason,
+		"held Task whose account rests on usage_limit also reports usage_limit")
 }
 
 // Scenario (issue #2027, review round 2): two native agy workers run on two accounts. Worker A hits an ordinary
 // rate limit (1-minute retry on its own account) while worker B hits a 3-hour usage limit on the other account.
-// A must not be marked usage_limit (nor should a fresh Task C when A's account recovers in 1 minute), while B
-// reports usage_limit because its own account is out of quota for 3 hours.
+// A must not be marked usage_limit (nor should a fresh Task C when A's account recovers from its rate_limit),
+// while B reports usage_limit because its own account is out of quota.
 func TestReviewHeldTaskWithOrdinaryThrottleIgnoresUnrelatedQuota(t *testing.T) {
 	t.Parallel()
 
 	w, _ := newAgyWorld(t, 2)
-	made := w.tasks(
-		NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
-		NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
-		NewTask{Ref: "c", Profile: "agy-worker", Spec: "c"},
-	)
 
-	created := w.schedule().Created
-	require.Len(t, created, 2)
+	// Worker A runs on account 0 and hits an ordinary rate limit (1-minute RateLimitCooldown).
+	taskA := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"})[0]
+	createdA := w.schedule().Created
+	require.Len(t, createdA, 1)
+	require.NoError(t, w.finish(w.begin(createdA[0]), Outcome{Class: FailureRateLimited}))
 
-	// Worker A: ordinary rate limit with 1-minute retry (default RateLimitCooldown).
-	require.NoError(t, w.finish(w.begin(created[0]), Outcome{Class: FailureRateLimited}))
-
-	// Worker B: out of quota for 3 hours.
+	// Worker B is placed on account 1 (account 0 is cooling) and hits a 3-hour usage limit.
+	taskB := w.tasks(NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"})[0]
+	createdB := w.schedule().Created
+	require.Len(t, createdB, 1)
 	resets := t0.Add(3 * time.Hour)
-	require.NoError(t, w.finish(w.begin(created[1]), Outcome{
+	require.NoError(t, w.finish(w.begin(createdB[0]), Outcome{
 		Class:    FailureRateLimited,
 		ResetsAt: &resets,
 		Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
 	}))
 
+	// Fresh Task C waits while account 0 is on ordinary rate_limit and account 1 is on usage_limit.
+	taskC := w.tasks(NewTask{Ref: "c", Profile: "agy-worker", Spec: "c"})[0]
+
 	w.schedule()
-	assert.Empty(t, w.task(made[0].ID).WaitingReason,
+	assert.Empty(t, w.task(taskA.ID).WaitingReason,
 		"worker A is held on a 1-minute ordinary throttle on its own account, not usage_limit")
-	assert.Equal(t, ReasonUsageLimit, w.task(made[1].ID).WaitingReason,
+	assert.Equal(t, ReasonUsageLimit, w.task(taskB.ID).WaitingReason,
 		"worker B is held on a 3-hour usage limit on its own account")
-	assert.Equal(t, ReasonAccountsCooling, w.task(made[2].ID).WaitingReason,
-		"fresh task C will run once account A's 1-minute retry ends, not usage_limit")
+	assert.Equal(t, ReasonAccountsCooling, w.task(taskC.ID).WaitingReason,
+		"fresh task C will run once account A's ordinary throttle ends, not usage_limit")
 }
 
 // Scenario (issue #2027, review round 2 P2): a native agy Task hits a 3-hour usage limit and is held on its own
@@ -319,10 +322,7 @@ func TestReviewGenuineQuotaUntilReset(t *testing.T) {
 		t.Parallel()
 
 		w, _ := newAgyWorld(t, 1)
-		made := w.tasks(
-			NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
-			NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
-		)
+		taskA := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"})[0]
 
 		created := w.schedule().Created
 		require.Len(t, created, 1)
@@ -334,17 +334,19 @@ func TestReviewGenuineQuotaUntilReset(t *testing.T) {
 			Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
 		}))
 
+		taskB := w.tasks(NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"})[0]
+
 		require.Empty(t, w.schedule().Created)
-		require.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason)
-		require.Equal(t, ReasonUsageLimit, w.task(made[1].ID).WaitingReason)
+		require.Equal(t, ReasonUsageLimit, w.task(taskA.ID).WaitingReason)
+		require.Equal(t, ReasonUsageLimit, w.task(taskB.ID).WaitingReason)
 
 		w.advance(3*time.Hour - 45*time.Second)
 		require.NoError(t, w.s.NodeHeartbeat(t.Context(), mustNode(t, w, "node_agy")))
 
 		require.Empty(t, w.schedule().Created, "quota is still active with 45s remaining")
-		assert.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason,
+		assert.Equal(t, ReasonUsageLimit, w.task(taskA.ID).WaitingReason,
 			"held Task keeps usage_limit in the last 45s of a 3h quota")
-		assert.Equal(t, ReasonUsageLimit, w.task(made[1].ID).WaitingReason,
+		assert.Equal(t, ReasonUsageLimit, w.task(taskB.ID).WaitingReason,
 			"fresh Task keeps usage_limit in the last 45s of a 3h quota")
 	})
 
@@ -352,10 +354,7 @@ func TestReviewGenuineQuotaUntilReset(t *testing.T) {
 		t.Parallel()
 
 		w, _ := newAgyWorld(t, 1)
-		made := w.tasks(
-			NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
-			NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
-		)
+		taskA := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"})[0]
 
 		created := w.schedule().Created
 		require.Len(t, created, 1)
@@ -367,10 +366,100 @@ func TestReviewGenuineQuotaUntilReset(t *testing.T) {
 			Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
 		}))
 
+		taskB := w.tasks(NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"})[0]
+
 		require.Empty(t, w.schedule().Created, "45s quota is active")
-		assert.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason,
+		assert.Equal(t, ReasonUsageLimit, w.task(taskA.ID).WaitingReason,
 			"held Task reports usage_limit for a genuine 45s quota")
-		assert.Equal(t, ReasonUsageLimit, w.task(made[1].ID).WaitingReason,
+		assert.Equal(t, ReasonUsageLimit, w.task(taskB.ID).WaitingReason,
 			"fresh Task reports usage_limit for a genuine 45s quota")
+	})
+}
+
+// Scenario (issue #2023, gap 7): a resumed agy worker that reports ResumeFailed (lost or poisoned session) closes
+// its Conversation without tripping the breaker, and the next scheduled Dispatch opens a fresh Conversation in the
+// same worktree with no CLISessionRef, Handoff set, and the follow-up still attached. One that reports
+// ContextOverflow closes its Conversation with CloseContextOverflow and opens a fresh Conversation.
+func TestAnAgyWorkerReplacesLostOrContextFullSessionsOnNextTurn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("resume failed", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts := newAgyWorld(t, 1)
+		task := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "implement feature"})[0]
+
+		first := w.schedule().Created
+		require.Len(t, first, 1)
+		d1 := w.dispatchOf(first[0])
+		require.NoError(t, w.finish(w.begin(first[0]), success("initial work")))
+
+		// Queue a follow-up so the next Dispatch resumes d1's Conversation and session.
+		_, err := w.s.FollowUpTask(t.Context(), task.ID, AddressCoordinator, "fix edge case")
+		require.NoError(t, err)
+
+		second := w.schedule().Created
+		require.Len(t, second, 1)
+		d2 := w.dispatchOf(second[0])
+		assert.Equal(t, d1.ConversationID, d2.ConversationID)
+
+		c2 := w.accept(d2)
+		require.NoError(t, w.s.ReportStarted(t.Context(), w.again(c2), "pid:43@2", "sess_1"))
+		require.NoError(t, w.finish(c2, Outcome{
+			Class:        FailureWorkerError,
+			ResumeFailed: true,
+			Result:       Result{Summary: "stopped without finish: agy: Session not found", Exit: Exit{Kind: "exit"}},
+		}))
+
+		assert.Equal(t, ConversationClosed, w.conversation(d1.ConversationID).Status)
+		assert.Equal(t, TaskReady, w.task(task.ID).Status)
+		assert.Zero(t, w.task(task.ID).FailureCount)
+
+		third := w.schedule().Created
+		require.Len(t, third, 1)
+		d3 := w.dispatchOf(third[0])
+		assert.NotEqual(t, d1.ConversationID, d3.ConversationID)
+		assert.True(t, d3.Handoff)
+		assert.NotEmpty(t, d3.FollowUpID)
+		assert.Equal(t, w.conversation(d1.ConversationID).Worktree, w.conversation(d3.ConversationID).Worktree)
+		assert.Equal(t, accounts[0].ID, w.conversation(d3.ConversationID).AccountRef)
+
+		acc, err := w.s.AcceptDispatch(t.Context(), w.call(d3, 0))
+		require.NoError(t, err)
+		assert.Empty(t, acc.CLISessionRef, "replacement Conversation starts a fresh session, not a resume")
+		assert.Equal(t, "fix edge case", acc.FollowUp)
+	})
+
+	t.Run("context overflow", func(t *testing.T) {
+		t.Parallel()
+
+		w, _ := newAgyWorld(t, 1)
+		task := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "implement feature"})[0]
+
+		first := w.schedule().Created
+		require.Len(t, first, 1)
+		d1 := w.dispatchOf(first[0])
+		require.NoError(t, w.finish(w.begin(first[0]), Outcome{
+			Class:           FailureWorkerError,
+			ContextOverflow: true,
+			Result:          Result{Summary: "stopped without finish: input token count exceeds the maximum"},
+		}))
+
+		closed := w.conversation(d1.ConversationID)
+		assert.Equal(t, ConversationClosed, closed.Status)
+		assert.Equal(t, CloseContextOverflow, closed.CloseReason)
+		assert.Equal(t, 1, w.task(task.ID).FailureCount, "context overflow still counts toward the breaker")
+
+		w.advance(BackoffBase)
+		w.alive(Node{ID: d1.NodeID})
+
+		second := w.schedule().Created
+		require.Len(t, second, 1)
+		d2 := w.dispatchOf(second[0])
+		assert.NotEqual(t, d1.ConversationID, d2.ConversationID)
+
+		acc, err := w.s.AcceptDispatch(t.Context(), w.call(d2, 0))
+		require.NoError(t, err)
+		assert.Empty(t, acc.CLISessionRef, "next turn after context overflow opens a fresh session")
 	})
 }

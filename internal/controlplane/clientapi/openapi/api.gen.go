@@ -1077,6 +1077,24 @@ func (e GatewayAntigravityModeChoiceMode) Valid() bool {
 	}
 }
 
+// Defines values for GatewayBreakerState.
+const (
+	GatewayBreakerStateHalfOpen GatewayBreakerState = "half_open"
+	GatewayBreakerStateOpen     GatewayBreakerState = "open"
+)
+
+// Valid indicates whether the value is a known member of the GatewayBreakerState enum.
+func (e GatewayBreakerState) Valid() bool {
+	switch e {
+	case GatewayBreakerStateHalfOpen:
+		return true
+	case GatewayBreakerStateOpen:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GatewayEgressProviderAntigravityMode.
 const (
 	GatewayEgressProviderAntigravityModeAgy    GatewayEgressProviderAntigravityMode = "agy"
@@ -1307,16 +1325,16 @@ func (e GatewayTool) Valid() bool {
 
 // Defines values for GitHostKind.
 const (
-	Github GitHostKind = "github"
-	Gitlab GitHostKind = "gitlab"
+	GitHostKindGithub GitHostKind = "github"
+	GitHostKindGitlab GitHostKind = "gitlab"
 )
 
 // Valid indicates whether the value is a known member of the GitHostKind enum.
 func (e GitHostKind) Valid() bool {
 	switch e {
-	case Github:
+	case GitHostKindGithub:
 		return true
-	case Gitlab:
+	case GitHostKindGitlab:
 		return true
 	default:
 		return false
@@ -2262,9 +2280,28 @@ func (e ProfileOwnUnavailableReason) Valid() bool {
 	}
 }
 
+// Defines values for ProviderApiType.
+const (
+	ProviderApiTypeChat      ProviderApiType = "chat"
+	ProviderApiTypeResponses ProviderApiType = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ProviderApiType enum.
+func (e ProviderApiType) Valid() bool {
+	switch e {
+	case ProviderApiTypeChat:
+		return true
+	case ProviderApiTypeResponses:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProviderKind.
 const (
 	ProviderKindAnthropic               ProviderKind = "anthropic"
+	ProviderKindAnthropicCompatible     ProviderKind = "anthropic_compatible"
 	ProviderKindAntigravitySubscription ProviderKind = "antigravity_subscription"
 	ProviderKindClaudeSubscription      ProviderKind = "claude_subscription"
 	ProviderKindCodexSubscription       ProviderKind = "codex_subscription"
@@ -2280,6 +2317,8 @@ const (
 func (e ProviderKind) Valid() bool {
 	switch e {
 	case ProviderKindAnthropic:
+		return true
+	case ProviderKindAnthropicCompatible:
 		return true
 	case ProviderKindAntigravitySubscription:
 		return true
@@ -2550,6 +2589,24 @@ func (e RoutineDeliveryDelivery) Valid() bool {
 	}
 }
 
+// Defines values for RoutineEventTriggerSource.
+const (
+	RoutineEventTriggerSourceGithub RoutineEventTriggerSource = "github"
+	RoutineEventTriggerSourceInbox  RoutineEventTriggerSource = "inbox"
+)
+
+// Valid indicates whether the value is a known member of the RoutineEventTriggerSource enum.
+func (e RoutineEventTriggerSource) Valid() bool {
+	switch e {
+	case RoutineEventTriggerSourceGithub:
+		return true
+	case RoutineEventTriggerSourceInbox:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoutineKind.
 const (
 	Prompt RoutineKind = "prompt"
@@ -2594,16 +2651,19 @@ func (e RoutineRunDelivery) Valid() bool {
 
 // Defines values for RoutineRunStartedBy.
 const (
-	Manual   RoutineRunStartedBy = "manual"
-	Schedule RoutineRunStartedBy = "schedule"
+	RoutineRunStartedByEvent    RoutineRunStartedBy = "event"
+	RoutineRunStartedByManual   RoutineRunStartedBy = "manual"
+	RoutineRunStartedBySchedule RoutineRunStartedBy = "schedule"
 )
 
 // Valid indicates whether the value is a known member of the RoutineRunStartedBy enum.
 func (e RoutineRunStartedBy) Valid() bool {
 	switch e {
-	case Manual:
+	case RoutineRunStartedByEvent:
 		return true
-	case Schedule:
+	case RoutineRunStartedByManual:
+		return true
+	case RoutineRunStartedBySchedule:
 		return true
 	default:
 		return false
@@ -3528,6 +3588,42 @@ func (e TranscriptItemKind) Valid() bool {
 	}
 }
 
+// Defines values for ValidateProviderRequestApiType.
+const (
+	ValidateProviderRequestApiTypeChat      ValidateProviderRequestApiType = "chat"
+	ValidateProviderRequestApiTypeResponses ValidateProviderRequestApiType = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ValidateProviderRequestApiType enum.
+func (e ValidateProviderRequestApiType) Valid() bool {
+	switch e {
+	case ValidateProviderRequestApiTypeChat:
+		return true
+	case ValidateProviderRequestApiTypeResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ValidateProviderRequestKind.
+const (
+	ValidateProviderRequestKindAnthropicCompatible ValidateProviderRequestKind = "anthropic_compatible"
+	ValidateProviderRequestKindOpenaiCompatible    ValidateProviderRequestKind = "openai_compatible"
+)
+
+// Valid indicates whether the value is a known member of the ValidateProviderRequestKind enum.
+func (e ValidateProviderRequestKind) Valid() bool {
+	switch e {
+	case ValidateProviderRequestKindAnthropicCompatible:
+		return true
+	case ValidateProviderRequestKindOpenaiCompatible:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for VideoAspect.
 const (
 	AspectAppStore  VideoAspect = "886x1920"
@@ -3966,6 +4062,30 @@ func (e ListGatewayRequestsParamsPeriod) Valid() bool {
 	case ListGatewayRequestsParamsPeriodN30d:
 		return true
 	case ListGatewayRequestsParamsPeriodN7d:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListGatewayRequestsParamsStatus.
+const (
+	ListGatewayRequestsParamsStatusAll     ListGatewayRequestsParamsStatus = "all"
+	ListGatewayRequestsParamsStatusFailed  ListGatewayRequestsParamsStatus = "failed"
+	ListGatewayRequestsParamsStatusOk      ListGatewayRequestsParamsStatus = "ok"
+	ListGatewayRequestsParamsStatusRetried ListGatewayRequestsParamsStatus = "retried"
+)
+
+// Valid indicates whether the value is a known member of the ListGatewayRequestsParamsStatus enum.
+func (e ListGatewayRequestsParamsStatus) Valid() bool {
+	switch e {
+	case ListGatewayRequestsParamsStatusAll:
+		return true
+	case ListGatewayRequestsParamsStatusFailed:
+		return true
+	case ListGatewayRequestsParamsStatusOk:
+		return true
+	case ListGatewayRequestsParamsStatusRetried:
 		return true
 	default:
 		return false
@@ -5737,6 +5857,11 @@ type Disconnected struct {
 	Revoked bool `json:"revoked"`
 }
 
+// DiscoverModelsResult defines model for DiscoverModelsResult.
+type DiscoverModelsResult struct {
+	Models []string `json:"models"`
+}
+
 // Dispatch defines model for Dispatch.
 type Dispatch struct {
 	// Activity One line about the newest thing the worker said or did.
@@ -5848,6 +5973,39 @@ type GatewayAntigravityModeChoice struct {
 // GatewayAntigravityModeChoiceMode defines model for GatewayAntigravityModeChoice.Mode.
 type GatewayAntigravityModeChoiceMode string
 
+// GatewayBreaker defines model for GatewayBreaker.
+type GatewayBreaker struct {
+	CooldownUntil     *time.Time          `json:"cooldown_until,omitempty"`
+	Cycles            int                 `json:"cycles"`
+	Failures          int                 `json:"failures"`
+	LastError         *string             `json:"last_error,omitempty"`
+	LastFailureAt     *time.Time          `json:"last_failure_at,omitempty"`
+	Model             string              `json:"model"`
+	Provider          string              `json:"provider"`
+	RetryAfterSeconds int                 `json:"retry_after_seconds"`
+	State             GatewayBreakerState `json:"state"`
+}
+
+// GatewayBreakerState defines model for GatewayBreaker.State.
+type GatewayBreakerState string
+
+// GatewayBreakerList defines model for GatewayBreakerList.
+type GatewayBreakerList struct {
+	Data []GatewayBreaker `json:"data"`
+}
+
+// GatewayBreakerResetRequest defines model for GatewayBreakerResetRequest.
+type GatewayBreakerResetRequest struct {
+	Model    *string `json:"model,omitempty"`
+	Provider *string `json:"provider,omitempty"`
+}
+
+// GatewayBreakerResetResult defines model for GatewayBreakerResetResult.
+type GatewayBreakerResetResult struct {
+	Data       []GatewayBreaker `json:"data"`
+	ResetCount int              `json:"reset_count"`
+}
+
 // GatewayEgress defines model for GatewayEgress.
 type GatewayEgress struct {
 	// Nodes Every node that still exists.
@@ -5931,7 +6089,10 @@ type GatewayKey struct {
 
 	// Endpoints What it may use besides chat (issue
 	Endpoints []GatewayEndpoint `json:"endpoints"`
-	Id        string            `json:"id"`
+
+	// ExpiresAt When the key stops authenticating; absent when it never expires.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Id        string     `json:"id"`
 
 	// LastUsedAt When the gateway last served a request with it; absent when never.
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
@@ -5946,8 +6107,20 @@ type GatewayKey struct {
 	// Prefix The key's start, to tell keys apart; empty for a key made before it was kept.
 	Prefix string `json:"prefix"`
 
+	// QuotaResetAt When the key's token quota watermark was last reset; absent when never reset.
+	QuotaResetAt *time.Time `json:"quota_reset_at,omitempty"`
+
+	// RpmLimit Maximum requests per minute; absent when unlimited.
+	RpmLimit *int `json:"rpm_limit,omitempty"`
+
 	// SearchOrder Its own web search order (issue #1277): these are asked first, the others after in the order of Settings. Empty for the order of Settings.
 	SearchOrder []WebSearchProvider `json:"search_order"`
+
+	// TokenQuota Maximum total tokens since creation or last quota reset; absent when unlimited.
+	TokenQuota *int `json:"token_quota,omitempty"`
+
+	// TpmLimit Maximum tokens per minute; absent when unlimited.
+	TpmLimit *int `json:"tpm_limit,omitempty"`
 }
 
 // GatewayKeyAccount defines model for GatewayKeyAccount.
@@ -5974,14 +6147,26 @@ type GatewayKeyUpdate struct {
 	// Endpoints The new list of kinds besides chat; empty means none, omitted means unchanged, and ["*"] means every kind, including kinds added later. The wildcard cannot be combined with named kinds.
 	Endpoints *[]GatewayEndpointSelection `json:"endpoints,omitempty"`
 
+	// ExpiresAt RFC3339 date-time when the key expires; empty string clears expiration, omitted leaves it unchanged.
+	ExpiresAt *string `json:"expires_at,omitempty"`
+
 	// Models The new list of model names; empty means every model, omitted means unchanged.
 	Models *[]string `json:"models,omitempty"`
 
 	// Name The new name; when omitted the name is unchanged.
 	Name *string `json:"name,omitempty"`
 
+	// RpmLimit Maximum requests per minute; 0 clears the limit, omitted leaves it unchanged.
+	RpmLimit *int `json:"rpm_limit,omitempty"`
+
 	// SearchOrder Its own web search order (issue #1277); empty means the order of Settings again, omitted means unchanged.
 	SearchOrder *[]WebSearchProvider `json:"search_order,omitempty"`
+
+	// TokenQuota Maximum total tokens; 0 clears the quota, omitted leaves it unchanged.
+	TokenQuota *int `json:"token_quota,omitempty"`
+
+	// TpmLimit Maximum tokens per minute; 0 clears the limit, omitted leaves it unchanged.
+	TpmLimit *int `json:"tpm_limit,omitempty"`
 }
 
 // GatewayKeyValue defines model for GatewayKeyValue.
@@ -8014,14 +8199,26 @@ type NewGatewayKey struct {
 	// Endpoints What it may use besides chat; every kind when left out, none when empty. A key that may use every kind should leave it out, so a kind added later is given too.
 	Endpoints *[]GatewayEndpoint `json:"endpoints,omitempty"`
 
+	// ExpiresAt When the key expires; never expires when omitted.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
 	// Models The model names it may use; every model when left out or empty.
 	Models *[]string `json:"models,omitempty"`
 
 	// Name What the owner calls the client that uses it, such as opencode-laptop.
 	Name string `json:"name"`
 
+	// RpmLimit Maximum requests per minute; unlimited when omitted.
+	RpmLimit *int `json:"rpm_limit,omitempty"`
+
 	// SearchOrder Its own web search order (issue #1277): these are asked first, the others after in the order of Settings; the order of Settings when left out or empty. A provider switched off stays off.
 	SearchOrder *[]WebSearchProvider `json:"search_order,omitempty"`
+
+	// TokenQuota Maximum total tokens; unlimited when omitted.
+	TokenQuota *int `json:"token_quota,omitempty"`
+
+	// TpmLimit Maximum tokens per minute; unlimited when omitted.
+	TpmLimit *int `json:"tpm_limit,omitempty"`
 }
 
 // NewGitHost defines model for NewGitHost.
@@ -8601,7 +8798,13 @@ type ProfileOwnUnavailableReason string
 type Provider struct {
 	// ApiKeyRef Where the API key is kept, by name; never the key.
 	ApiKeyRef *string `json:"api_key_ref,omitempty"`
-	BaseUrl   *string `json:"base_url,omitempty"`
+
+	// ApiType Wire protocol for openai_compatible providers (defaults to chat).
+	ApiType *ProviderApiType `json:"api_type,omitempty"`
+	BaseUrl *string          `json:"base_url,omitempty"`
+
+	// CustomHeaders Outbound custom HTTP headers for compatible providers (gateway-owned headers are blocked).
+	CustomHeaders *map[string]string `json:"custom_headers,omitempty"`
 
 	// HiddenModels The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
 	HiddenModels []string     `json:"hidden_models"`
@@ -8611,6 +8814,9 @@ type Provider struct {
 	Source       string       `json:"source"`
 	UpdatedAt    time.Time    `json:"updated_at"`
 }
+
+// ProviderApiType Wire protocol for openai_compatible providers (defaults to chat).
+type ProviderApiType string
 
 // ProviderKind defines model for Provider.Kind.
 type ProviderKind string
@@ -8886,7 +9092,7 @@ type Routine struct {
 	// Prompt What a prompt Routine gives its Bot.
 	Prompt *string `json:"prompt,omitempty"`
 
-	// Schedule The schedule in words: every hour.
+	// Schedule The schedule in words: every hour, or on events.
 	Schedule string `json:"schedule"`
 
 	// Script The file a script Routine runs, or a prompt Routine runs first as a check, under the Bot's routines directory.
@@ -8908,9 +9114,12 @@ type Routine struct {
 	Summary *string `json:"summary,omitempty"`
 
 	// TimeoutSeconds A script's limit; 3600 for a prompt Routine without one.
-	TimeoutSeconds int       `json:"timeout_seconds"`
-	Timezone       *string   `json:"timezone,omitempty"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	TimeoutSeconds int     `json:"timeout_seconds"`
+	Timezone       *string `json:"timezone,omitempty"`
+
+	// Triggers Declarative event triggers that start the Routine outside or instead of a schedule (issue
+	Triggers  *[]RoutineEventTrigger `json:"triggers,omitempty"`
+	UpdatedAt time.Time              `json:"updated_at"`
 }
 
 // RoutineAccess Full is the default. Read lets a prompt-only Routine read the owner's accounts without acting.
@@ -8952,6 +9161,46 @@ type RoutineDelivery struct {
 // RoutineDeliveryDelivery How the output went there.
 type RoutineDeliveryDelivery string
 
+// RoutineEventTrigger One declarative event rule on a Routine (issue
+type RoutineEventTrigger struct {
+	// DebounceSeconds Optional debounce window in seconds for coalescing rapid events.
+	DebounceSeconds *int `json:"debounce_seconds,omitempty"`
+
+	// ExceptFrom Optional actor deny-list.
+	ExceptFrom *[]string `json:"except_from,omitempty"`
+
+	// From Optional actor allow-list.
+	From *[]string `json:"from,omitempty"`
+
+	// FromOwner Opt into matching the owner's own events (allowed only on github.pr_opened).
+	FromOwner *bool   `json:"from_owner,omitempty"`
+	Id        *string `json:"id,omitempty"`
+
+	// In Optional repository or source filter list.
+	In *[]string `json:"in,omitempty"`
+
+	// Kind Event kind for the source (github: pr_opened, pr_pushed, pr_merged, pr_closed, ci_failed, ci_passed, issue_opened, issue_labeled, comment, review_submitted; inbox: item_created).
+	Kind string `json:"kind"`
+
+	// Label Optional label filter (github events only).
+	Label *string `json:"label,omitempty"`
+
+	// MaxWaitSeconds Optional maximum coalescing wait in seconds (requires debounce_seconds > 0).
+	MaxWaitSeconds *int `json:"max_wait_seconds,omitempty"`
+
+	// Source Event producer source.
+	Source RoutineEventTriggerSource `json:"source"`
+
+	// Subject Optional subject filter (e.g. owner/repo#N).
+	Subject *string `json:"subject,omitempty"`
+
+	// TextContains Optional case-insensitive substring filter.
+	TextContains *string `json:"text_contains,omitempty"`
+}
+
+// RoutineEventTriggerSource Event producer source.
+type RoutineEventTriggerSource string
+
 // RoutineGrant An action of a Connection that passes in the Routine's runs without asking.
 type RoutineGrant struct {
 	Action      string    `json:"action"`
@@ -8988,6 +9237,15 @@ type RoutineRun struct {
 	EndedAt  *time.Time          `json:"ended_at,omitempty"`
 	Error    string              `json:"error"`
 
+	// EventKind Kind of the event that started this run (e.g. pr_opened).
+	EventKind *string `json:"event_kind,omitempty"`
+
+	// EventSource Source of the event that started this run (e.g. github, inbox).
+	EventSource *string `json:"event_source,omitempty"`
+
+	// EventSubject Subject of the event that started this run (e.g. owner/repo#42).
+	EventSubject *string `json:"event_subject,omitempty"`
+
 	// ExitCode A script's exit code.
 	ExitCode *int   `json:"exit_code,omitempty"`
 	Id       string `json:"id"`
@@ -8997,7 +9255,7 @@ type RoutineRun struct {
 	RoutineId string    `json:"routine_id"`
 	StartedAt time.Time `json:"started_at"`
 
-	// StartedBy By the schedule or by hand.
+	// StartedBy By the schedule, by hand, or by an event trigger.
 	StartedBy RoutineRunStartedBy `json:"started_by"`
 
 	// State waiting is waiting for the owner's answer to an Approval; canceled is ended by his no, or by the Routine's removal.
@@ -9007,7 +9265,7 @@ type RoutineRun struct {
 // RoutineRunDelivery How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its answer was lost: it may be in the chat), empty when the output had nothing to send.
 type RoutineRunDelivery string
 
-// RoutineRunStartedBy By the schedule or by hand.
+// RoutineRunStartedBy By the schedule, by hand, or by an event trigger.
 type RoutineRunStartedBy string
 
 // RoutineRunState waiting is waiting for the owner's answer to an Approval; canceled is ended by his no, or by the Routine's removal.
@@ -9087,6 +9345,9 @@ type RoutineSettings struct {
 
 	// Timezone An IANA time zone, such as Asia/Ho_Chi_Minh.
 	Timezone *string `json:"timezone,omitempty"`
+
+	// Triggers Declarative event triggers that start the Routine (issue #1983). When non-empty, every_minutes and cron may be omitted for an event-only Routine, or supplied for a hybrid schedule + event Routine.
+	Triggers *[]RoutineEventTrigger `json:"triggers,omitempty"`
 }
 
 // RoutineState on: it runs by its schedule. paused: it does not, by the owner or after repeated failures.
@@ -10507,6 +10768,36 @@ type TranscriptWord struct {
 	Word    string  `json:"word"`
 }
 
+// ValidateProviderRequest defines model for ValidateProviderRequest.
+type ValidateProviderRequest struct {
+	// ApiKey Optional inline API key used only for this test connection probe (never stored).
+	ApiKey *string `json:"api_key,omitempty"`
+
+	// ApiKeyRef Optional Vault or environment key reference (e.g. vault:name) used when api_key is omitted.
+	ApiKeyRef     *string                         `json:"api_key_ref,omitempty"`
+	ApiType       *ValidateProviderRequestApiType `json:"api_type,omitempty"`
+	BaseUrl       string                          `json:"base_url"`
+	CustomHeaders *map[string]string              `json:"custom_headers,omitempty"`
+	Kind          ValidateProviderRequestKind     `json:"kind"`
+
+	// TestModel Optional model ID for minimal inference verification.
+	TestModel *string `json:"test_model,omitempty"`
+}
+
+// ValidateProviderRequestApiType defines model for ValidateProviderRequest.ApiType.
+type ValidateProviderRequestApiType string
+
+// ValidateProviderRequestKind defines model for ValidateProviderRequest.Kind.
+type ValidateProviderRequestKind string
+
+// ValidateProviderResult defines model for ValidateProviderResult.
+type ValidateProviderResult struct {
+	Error       *string `json:"error,omitempty"`
+	Method      *string `json:"method,omitempty"`
+	ModelsCount *int    `json:"models_count,omitempty"`
+	Valid       bool    `json:"valid"`
+}
+
 // Video A video made of one take (issue
 type Video struct {
 	// Approved The approved revision; absent when none is.
@@ -11610,12 +11901,33 @@ type ListGatewayRequestsParams struct {
 
 	// Failed Only the requests that failed.
 	Failed *bool `form:"failed,omitempty" json:"failed,omitempty"`
-	Offset *int  `form:"offset,omitempty" json:"offset,omitempty"`
-	Limit  *int  `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Status Filter requests by status category (all, ok, failed, or retried).
+	Status *ListGatewayRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Provider Only requests served by this provider.
+	Provider *string `form:"provider,omitempty" json:"provider,omitempty"`
+
+	// Model Only requests for this requested model name.
+	Model *string `form:"model,omitempty" json:"model,omitempty"`
+
+	// KeyId Only requests made with this gateway key ID.
+	KeyId *string `form:"key_id,omitempty" json:"key_id,omitempty"`
+
+	// AccountId Only requests served by this subscription account ID.
+	AccountId *string `form:"account_id,omitempty" json:"account_id,omitempty"`
+
+	// Search Case-insensitive substring filter across model, provider, key name, error, moved-on reason, and request ID.
+	Search *string `form:"search,omitempty" json:"search,omitempty"`
+	Offset *int    `form:"offset,omitempty" json:"offset,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListGatewayRequestsParamsPeriod defines parameters for ListGatewayRequests.
 type ListGatewayRequestsParamsPeriod string
+
+// ListGatewayRequestsParamsStatus defines parameters for ListGatewayRequests.
+type ListGatewayRequestsParamsStatus string
 
 // ListTodosParams defines parameters for ListTodos.
 type ListTodosParams struct {
@@ -12185,6 +12497,9 @@ type SetAudioModelJSONRequestBody = AudioModelChoice
 // SetAudioVoiceJSONRequestBody defines body for SetAudioVoice for application/json ContentType.
 type SetAudioVoiceJSONRequestBody = AudioVoice
 
+// ResetGatewayBreakersJSONRequestBody defines body for ResetGatewayBreakers for application/json ContentType.
+type ResetGatewayBreakersJSONRequestBody = GatewayBreakerResetRequest
+
 // SetDecisionOrderJSONRequestBody defines body for SetDecisionOrder for application/json ContentType.
 type SetDecisionOrderJSONRequestBody = DecisionOrder
 
@@ -12400,6 +12715,9 @@ type ChangeProfileMemoryJSONRequestBody = MemoryChange
 
 // SetProfileMemoryJSONRequestBody defines body for SetProfileMemory for application/json ContentType.
 type SetProfileMemoryJSONRequestBody = MemoryText
+
+// ValidateProviderJSONRequestBody defines body for ValidateProvider for application/json ContentType.
+type ValidateProviderJSONRequestBody = ValidateProviderRequest
 
 // ApplyProviderJSONRequestBody defines body for ApplyProvider for application/json ContentType.
 type ApplyProviderJSONRequestBody = Source
@@ -13985,6 +14303,25 @@ type ClientInterface interface {
 	// Corresponds with GET /gateway/audio/voices (the `ListAudioVoices` operationId).
 	ListAudioVoices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	//
+	// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+	ListGatewayBreakers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetGatewayBreakersWithBody Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakers(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	//
 	// The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
@@ -14183,6 +14520,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /gateway/keys/{key_id}/connect/{tool} (the `GetGatewayToolConfig` operationId).
 	GetGatewayToolConfig(ctx context.Context, keyId string, tool GatewayTool, params *GetGatewayToolConfigParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+	ResetGatewayKeyQuota(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+	//
+	// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+	RotateGatewayKey(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	//
@@ -15689,6 +16038,20 @@ type ClientInterface interface {
 	// Corresponds with GET /providers (the `ListProviders` operationId).
 	ListProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ValidateProviderWithBody Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProviderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProvider(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DeleteProvider Remove a provider and its models; only the owner
 	//
 	// A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -15709,6 +16072,11 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	//
+	// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+	DiscoverProviderModels(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	//
@@ -19402,6 +19770,55 @@ func (c *Client) ListAudioVoices(ctx context.Context, reqEditors ...RequestEdito
 	return c.Client.Do(req)
 }
 
+// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+//
+// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+func (c *Client) ListGatewayBreakers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListGatewayBreakersRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetGatewayBreakersWithBody Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *Client) ResetGatewayBreakersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetGatewayBreakersRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *Client) ResetGatewayBreakers(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetGatewayBreakersRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 //
 // The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
@@ -19861,6 +20278,38 @@ func (c *Client) UpdateGatewayKey(ctx context.Context, keyId string, body Update
 // Corresponds with GET /gateway/keys/{key_id}/connect/{tool} (the `GetGatewayToolConfig` operationId).
 func (c *Client) GetGatewayToolConfig(ctx context.Context, keyId string, tool GatewayTool, params *GetGatewayToolConfigParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetGatewayToolConfigRequest(c.Server, keyId, tool, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+//
+// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+func (c *Client) ResetGatewayKeyQuota(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetGatewayKeyQuotaRequest(c.Server, keyId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+//
+// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+//
+// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+func (c *Client) RotateGatewayKey(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRotateGatewayKeyRequest(c.Server, keyId)
 	if err != nil {
 		return nil, err
 	}
@@ -23346,6 +23795,40 @@ func (c *Client) ListProviders(ctx context.Context, reqEditors ...RequestEditorF
 	return c.Client.Do(req)
 }
 
+// ValidateProviderWithBody Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *Client) ValidateProviderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewValidateProviderRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *Client) ValidateProvider(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewValidateProviderRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DeleteProvider Remove a provider and its models; only the owner
 //
 // A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -23387,6 +23870,21 @@ func (c *Client) ApplyProviderWithBody(ctx context.Context, name Name, contentTy
 // Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 func (c *Client) ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewApplyProviderRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+//
+// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+func (c *Client) DiscoverProviderModels(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDiscoverProviderModelsRequest(c.Server, name)
 	if err != nil {
 		return nil, err
 	}
@@ -30960,6 +31458,73 @@ func NewListAudioVoicesRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListGatewayBreakersRequest constructs an http.Request for the ListGatewayBreakers method
+func NewListGatewayBreakersRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/breakers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewResetGatewayBreakersRequest calls the generic ResetGatewayBreakers builder with application/json body
+func NewResetGatewayBreakersRequest(server string, body ResetGatewayBreakersJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewResetGatewayBreakersRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewResetGatewayBreakersRequestWithBody constructs an http.Request for the ResetGatewayBreakers method, with any body, and a specified content type
+func NewResetGatewayBreakersRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/breakers/reset")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetDecisionsRequest constructs an http.Request for the GetDecisions method
 func NewGetDecisionsRequest(server string) (*http.Request, error) {
 	var err error
@@ -31647,6 +32212,74 @@ func NewGetGatewayToolConfigRequest(server string, keyId string, tool GatewayToo
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewResetGatewayKeyQuotaRequest constructs an http.Request for the ResetGatewayKeyQuota method
+func NewResetGatewayKeyQuotaRequest(server string, keyId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "key_id", keyId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/keys/%s/reset-quota", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRotateGatewayKeyRequest constructs an http.Request for the RotateGatewayKey method
+func NewRotateGatewayKeyRequest(server string, keyId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "key_id", keyId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/keys/%s/rotate", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -32530,6 +33163,78 @@ func NewListGatewayRequestsRequest(server string, params *ListGatewayRequestsPar
 		if params.Failed != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "failed", *params.Failed, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Provider != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "provider", *params.Provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Model != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "model", *params.Model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.KeyId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "key_id", *params.KeyId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.AccountId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "account_id", *params.AccountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Search != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "search", *params.Search, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -38041,6 +38746,46 @@ func NewListProvidersRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewValidateProviderRequest calls the generic ValidateProvider builder with application/json body
+func NewValidateProviderRequest(server string, body ValidateProviderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewValidateProviderRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewValidateProviderRequestWithBody constructs an http.Request for the ValidateProvider method, with any body, and a specified content type
+func NewValidateProviderRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/validate")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteProviderRequest constructs an http.Request for the DeleteProvider method
 func NewDeleteProviderRequest(server string, name Name) (*http.Request, error) {
 	var err error
@@ -38118,6 +38863,40 @@ func NewApplyProviderRequestWithBody(server string, name Name, contentType strin
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDiscoverProviderModelsRequest constructs an http.Request for the DiscoverProviderModels method
+func NewDiscoverProviderModelsRequest(server string, name Name) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/discover-models", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -43663,6 +44442,27 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/audio/voices (the `ListAudioVoices` operationId).
 	ListAudioVoicesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAudioVoicesResponse, error)
 
+	// ListGatewayBreakersWithResponse Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+	ListGatewayBreakersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListGatewayBreakersResponse, error)
+
+	// ResetGatewayBreakersWithBodyWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakersWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error)
+
+	// ResetGatewayBreakersWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakersWithResponse(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error)
+
 	// GetDecisionsWithResponse The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	//
 	// The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
@@ -43875,6 +44675,22 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /gateway/keys/{key_id}/connect/{tool} (the `GetGatewayToolConfig` operationId).
 	GetGatewayToolConfigWithResponse(ctx context.Context, keyId string, tool GatewayTool, params *GetGatewayToolConfigParams, reqEditors ...RequestEditorFn) (*GetGatewayToolConfigResponse, error)
+
+	// ResetGatewayKeyQuotaWithResponse Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+	ResetGatewayKeyQuotaWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*ResetGatewayKeyQuotaResponse, error)
+
+	// RotateGatewayKeyWithResponse Rotate an owner-made key in place and return its new value once; only the owner
+	//
+	// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+	RotateGatewayKeyWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*RotateGatewayKeyResponse, error)
 
 	// GetGatewayKeyValueWithResponse Read the stored value of an owner-made key; only the owner
 	//
@@ -45525,6 +46341,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /providers (the `ListProviders` operationId).
 	ListProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListProvidersResponse, error)
 
+	// ValidateProviderWithBodyWithResponse Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProviderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error)
+
+	// ValidateProviderWithResponse Test connectivity and credentials for a compatible provider; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+	ValidateProviderWithResponse(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error)
+
 	// DeleteProviderWithResponse Remove a provider and its models; only the owner
 	//
 	// A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -45547,6 +46377,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProviderWithResponse(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ApplyProviderResponse, error)
+
+	// DiscoverProviderModelsWithResponse Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+	DiscoverProviderModelsWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*DiscoverProviderModelsResponse, error)
 
 	// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
 	//
@@ -52053,6 +52890,102 @@ func (r ListAudioVoicesResponse) ContentType() string {
 	return ""
 }
 
+type ListGatewayBreakersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayBreakerList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListGatewayBreakersResponse) GetJSON200() *GatewayBreakerList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListGatewayBreakersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListGatewayBreakersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListGatewayBreakersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListGatewayBreakersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListGatewayBreakersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetGatewayBreakersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayBreakerResetResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResetGatewayBreakersResponse) GetJSON200() *GatewayBreakerResetResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ResetGatewayBreakersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetGatewayBreakersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetGatewayBreakersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetGatewayBreakersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetGatewayBreakersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetDecisionsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -52821,6 +53754,109 @@ func (r GetGatewayToolConfigResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetGatewayToolConfigResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetGatewayKeyQuotaResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayKey
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResetGatewayKeyQuotaResponse) GetJSON200() *GatewayKey {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ResetGatewayKeyQuotaResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetGatewayKeyQuotaResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetGatewayKeyQuotaResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetGatewayKeyQuotaResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetGatewayKeyQuotaResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// RotateGatewayKeyResponse200Headers the declared response headers of an HTTP 200 response for RotateGatewayKey
+type RotateGatewayKeyResponse200Headers struct {
+	CacheControl *string
+}
+
+type RotateGatewayKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CreatedGatewayKey
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *RotateGatewayKeyResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RotateGatewayKeyResponse) GetJSON200() *CreatedGatewayKey {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RotateGatewayKeyResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RotateGatewayKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RotateGatewayKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RotateGatewayKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RotateGatewayKeyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -59264,6 +60300,54 @@ func (r ListProvidersResponse) ContentType() string {
 	return ""
 }
 
+type ValidateProviderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ValidateProviderResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ValidateProviderResponse) GetJSON200() *ValidateProviderResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ValidateProviderResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ValidateProviderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ValidateProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ValidateProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ValidateProviderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type DeleteProviderResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -59347,6 +60431,54 @@ func (r ApplyProviderResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ApplyProviderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DiscoverProviderModelsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DiscoverModelsResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DiscoverProviderModelsResponse) GetJSON200() *DiscoverModelsResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DiscoverProviderModelsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DiscoverProviderModelsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DiscoverProviderModelsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DiscoverProviderModelsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DiscoverProviderModelsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -66091,6 +67223,45 @@ func (c *ClientWithResponses) ListAudioVoicesWithResponse(ctx context.Context, r
 	return ParseListAudioVoicesResponse(rsp)
 }
 
+// ListGatewayBreakersWithResponse Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+func (c *ClientWithResponses) ListGatewayBreakersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListGatewayBreakersResponse, error) {
+	rsp, err := c.ListGatewayBreakers(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListGatewayBreakersResponse(rsp)
+}
+
+// ResetGatewayBreakersWithBodyWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *ClientWithResponses) ResetGatewayBreakersWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error) {
+	rsp, err := c.ResetGatewayBreakersWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetGatewayBreakersResponse(rsp)
+}
+
+// ResetGatewayBreakersWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *ClientWithResponses) ResetGatewayBreakersWithResponse(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error) {
+	rsp, err := c.ResetGatewayBreakers(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetGatewayBreakersResponse(rsp)
+}
+
 // GetDecisionsWithResponse The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 //
 // The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
@@ -66464,6 +67635,34 @@ func (c *ClientWithResponses) GetGatewayToolConfigWithResponse(ctx context.Conte
 		return nil, err
 	}
 	return ParseGetGatewayToolConfigResponse(rsp)
+}
+
+// ResetGatewayKeyQuotaWithResponse Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/keys/{key_id}/reset-quota (the `ResetGatewayKeyQuota` operationId).
+func (c *ClientWithResponses) ResetGatewayKeyQuotaWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*ResetGatewayKeyQuotaResponse, error) {
+	rsp, err := c.ResetGatewayKeyQuota(ctx, keyId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetGatewayKeyQuotaResponse(rsp)
+}
+
+// RotateGatewayKeyWithResponse Rotate an owner-made key in place and return its new value once; only the owner
+//
+// Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage history. The previous secret stops working immediately.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/keys/{key_id}/rotate (the `RotateGatewayKey` operationId).
+func (c *ClientWithResponses) RotateGatewayKeyWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*RotateGatewayKeyResponse, error) {
+	rsp, err := c.RotateGatewayKey(ctx, keyId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRotateGatewayKeyResponse(rsp)
 }
 
 // GetGatewayKeyValueWithResponse Read the stored value of an owner-made key; only the owner
@@ -69297,6 +70496,32 @@ func (c *ClientWithResponses) ListProvidersWithResponse(ctx context.Context, req
 	return ParseListProvidersResponse(rsp)
 }
 
+// ValidateProviderWithBodyWithResponse Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *ClientWithResponses) ValidateProviderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error) {
+	rsp, err := c.ValidateProviderWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseValidateProviderResponse(rsp)
+}
+
+// ValidateProviderWithResponse Test connectivity and credentials for a compatible provider; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /providers/validate (the `ValidateProvider` operationId).
+func (c *ClientWithResponses) ValidateProviderWithResponse(ctx context.Context, body ValidateProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ValidateProviderResponse, error) {
+	rsp, err := c.ValidateProvider(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseValidateProviderResponse(rsp)
+}
+
 // DeleteProviderWithResponse Remove a provider and its models; only the owner
 //
 // A provider that a bot, a chat, a profile version or a gateway model's target still names is kept, with what uses it in the error; the owner removes those first. Deleting a provider removes its models too.
@@ -69336,6 +70561,19 @@ func (c *ClientWithResponses) ApplyProviderWithResponse(ctx context.Context, nam
 		return nil, err
 	}
 	return ParseApplyProviderResponse(rsp)
+}
+
+// DiscoverProviderModelsWithResponse Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
+func (c *ClientWithResponses) DiscoverProviderModelsWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*DiscoverProviderModelsResponse, error) {
+	rsp, err := c.DiscoverProviderModels(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDiscoverProviderModelsResponse(rsp)
 }
 
 // ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
@@ -74834,6 +76072,72 @@ func ParseListAudioVoicesResponse(rsp *http.Response) (*ListAudioVoicesResponse,
 	return response, nil
 }
 
+// ParseListGatewayBreakersResponse parses an HTTP response from a ListGatewayBreakersWithResponse call
+func ParseListGatewayBreakersResponse(rsp *http.Response) (*ListGatewayBreakersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListGatewayBreakersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayBreakerList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetGatewayBreakersResponse parses an HTTP response from a ResetGatewayBreakersWithResponse call
+func ParseResetGatewayBreakersResponse(rsp *http.Response) (*ResetGatewayBreakersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetGatewayBreakersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayBreakerResetResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetDecisionsResponse parses an HTTP response from a GetDecisionsWithResponse call
 func ParseGetDecisionsResponse(rsp *http.Response) (*GetDecisionsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -75349,6 +76653,85 @@ func ParseGetGatewayToolConfigResponse(rsp *http.Response) (*GetGatewayToolConfi
 	switch {
 	case rsp.StatusCode == 200:
 		var headers GetGatewayToolConfigResponse200Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseResetGatewayKeyQuotaResponse parses an HTTP response from a ResetGatewayKeyQuotaWithResponse call
+func ParseResetGatewayKeyQuotaResponse(rsp *http.Response) (*ResetGatewayKeyQuotaResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetGatewayKeyQuotaResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRotateGatewayKeyResponse parses an HTTP response from a RotateGatewayKeyWithResponse call
+func ParseRotateGatewayKeyResponse(rsp *http.Response) (*RotateGatewayKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RotateGatewayKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CreatedGatewayKey
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers RotateGatewayKeyResponse200Headers
 		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
@@ -79807,6 +81190,39 @@ func ParseListProvidersResponse(rsp *http.Response) (*ListProvidersResponse, err
 	return response, nil
 }
 
+// ParseValidateProviderResponse parses an HTTP response from a ValidateProviderWithResponse call
+func ParseValidateProviderResponse(rsp *http.Response) (*ValidateProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ValidateProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ValidateProviderResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDeleteProviderResponse parses an HTTP response from a DeleteProviderWithResponse call
 func ParseDeleteProviderResponse(rsp *http.Response) (*DeleteProviderResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -79852,6 +81268,39 @@ func ParseApplyProviderResponse(rsp *http.Response) (*ApplyProviderResponse, err
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDiscoverProviderModelsResponse parses an HTTP response from a DiscoverProviderModelsWithResponse call
+func ParseDiscoverProviderModelsResponse(rsp *http.Response) (*DiscoverProviderModelsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DiscoverProviderModelsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DiscoverModelsResult
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -83265,6 +84714,12 @@ type ServerInterface interface {
 	// ListAudioVoices The voices of the text-to-speech providers that are on and have a key, by name and id
 	// (GET /gateway/audio/voices)
 	ListAudioVoices(w http.ResponseWriter, r *http.Request)
+	// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	// (GET /gateway/breakers)
+	ListGatewayBreakers(w http.ResponseWriter, r *http.Request)
+	// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	// (POST /gateway/breakers/reset)
+	ResetGatewayBreakers(w http.ResponseWriter, r *http.Request)
 	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	// (GET /gateway/decisions)
 	GetDecisions(w http.ResponseWriter, r *http.Request)
@@ -83316,6 +84771,12 @@ type ServerInterface interface {
 	// GetGatewayToolConfig The file that points a tool at the gateway with an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/connect/{tool})
 	GetGatewayToolConfig(w http.ResponseWriter, r *http.Request, keyId string, tool GatewayTool, params GetGatewayToolConfigParams)
+	// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	// (POST /gateway/keys/{key_id}/reset-quota)
+	ResetGatewayKeyQuota(w http.ResponseWriter, r *http.Request, keyId string)
+	// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+	// (POST /gateway/keys/{key_id}/rotate)
+	RotateGatewayKey(w http.ResponseWriter, r *http.Request, keyId string)
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(w http.ResponseWriter, r *http.Request, keyId string)
@@ -83721,12 +85182,18 @@ type ServerInterface interface {
 	// ListProviders The sources of models, with the models each offers
 	// (GET /providers)
 	ListProviders(w http.ResponseWriter, r *http.Request)
+	// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+	// (POST /providers/validate)
+	ValidateProvider(w http.ResponseWriter, r *http.Request)
 	// DeleteProvider Remove a provider and its models; only the owner
 	// (DELETE /providers/{name})
 	DeleteProvider(w http.ResponseWriter, r *http.Request, name Name)
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(w http.ResponseWriter, r *http.Request, name Name)
+	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	// (POST /providers/{name}/discover-models)
+	DiscoverProviderModels(w http.ResponseWriter, r *http.Request, name Name)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
@@ -87691,6 +89158,34 @@ func (siw *ServerInterfaceWrapper) ListAudioVoices(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListGatewayBreakers operation middleware
+func (siw *ServerInterfaceWrapper) ListGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGatewayBreakers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetGatewayBreakers operation middleware
+func (siw *ServerInterfaceWrapper) ResetGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetGatewayBreakers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetDecisions operation middleware
 func (siw *ServerInterfaceWrapper) GetDecisions(w http.ResponseWriter, r *http.Request) {
 
@@ -88066,6 +89561,58 @@ func (siw *ServerInterfaceWrapper) GetGatewayToolConfig(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetGatewayToolConfig(w, r, keyId, tool, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetGatewayKeyQuota operation middleware
+func (siw *ServerInterfaceWrapper) ResetGatewayKeyQuota(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetGatewayKeyQuota(w, r, keyId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RotateGatewayKey operation middleware
+func (siw *ServerInterfaceWrapper) RotateGatewayKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RotateGatewayKey(w, r, keyId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -88609,6 +90156,84 @@ func (siw *ServerInterfaceWrapper) ListGatewayRequests(w http.ResponseWriter, r 
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "failed"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "failed", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "provider" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "provider", r.URL.Query(), &params.Provider, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provider"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "model" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "model", r.URL.Query(), &params.Model, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "model"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "key_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "key_id", r.URL.Query(), &params.KeyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "key_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "account_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "account_id", r.URL.Query(), &params.AccountId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "account_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
 		}
 		return
 	}
@@ -92346,6 +93971,20 @@ func (siw *ServerInterfaceWrapper) ListProviders(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ValidateProvider operation middleware
+func (siw *ServerInterfaceWrapper) ValidateProvider(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ValidateProvider(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteProvider operation middleware
 func (siw *ServerInterfaceWrapper) DeleteProvider(w http.ResponseWriter, r *http.Request) {
 
@@ -92389,6 +94028,32 @@ func (siw *ServerInterfaceWrapper) ApplyProvider(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ApplyProvider(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DiscoverProviderModels operation middleware
+func (siw *ServerInterfaceWrapper) DiscoverProviderModels(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DiscoverProviderModels(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -95617,9 +97282,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateway/keys/{key_id}", wrapper.RevokeGatewayKey)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/gateway/keys/{key_id}", wrapper.UpdateGatewayKey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys/{key_id}/value", wrapper.GetGatewayKeyValue)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/keys/{key_id}/rotate", wrapper.RotateGatewayKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/keys/{key_id}/reset-quota", wrapper.ResetGatewayKeyQuota)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys/{key_id}/connect/{tool}", wrapper.GetGatewayToolConfig)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage", wrapper.GetGatewayUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/requests", wrapper.ListGatewayRequests)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/breakers", wrapper.ListGatewayBreakers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/breakers/reset", wrapper.ResetGatewayBreakers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/web-search", wrapper.GetWebSearch)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/web-search/providers/{provider}", wrapper.SetWebSearchProvider)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/web-search/providers/{provider}/keys", wrapper.AddWebSearchKey)
@@ -95739,8 +97408,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/owner-memory", wrapper.ChangeOwnerMemory)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/owner-memory", wrapper.SetOwnerMemory)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/providers", wrapper.ListProviders)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/providers/validate", wrapper.ValidateProvider)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}", wrapper.DeleteProvider)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}", wrapper.ApplyProvider)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/providers/{name}/discover-models", wrapper.DiscoverProviderModels)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.ShowProviderModel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.HideProviderModel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/models", wrapper.ListModels)
@@ -100524,6 +102195,83 @@ func (response ListAudioVoicesdefaultJSONResponse) VisitListAudioVoicesResponse(
 	return err
 }
 
+type ListGatewayBreakersRequestObject struct {
+}
+
+type ListGatewayBreakersResponseObject interface {
+	VisitListGatewayBreakersResponse(w http.ResponseWriter) error
+}
+
+type ListGatewayBreakers200JSONResponse GatewayBreakerList
+
+func (response ListGatewayBreakers200JSONResponse) VisitListGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListGatewayBreakersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListGatewayBreakersdefaultJSONResponse) VisitListGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayBreakersRequestObject struct {
+	Body *ResetGatewayBreakersJSONRequestBody
+}
+
+type ResetGatewayBreakersResponseObject interface {
+	VisitResetGatewayBreakersResponse(w http.ResponseWriter) error
+}
+
+type ResetGatewayBreakers200JSONResponse GatewayBreakerResetResult
+
+func (response ResetGatewayBreakers200JSONResponse) VisitResetGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayBreakersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ResetGatewayBreakersdefaultJSONResponse) VisitResetGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetDecisionsRequestObject struct {
 }
 
@@ -101082,6 +102830,94 @@ type GetGatewayToolConfigdefaultJSONResponse struct {
 }
 
 func (response GetGatewayToolConfigdefaultJSONResponse) VisitGetGatewayToolConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayKeyQuotaRequestObject struct {
+	KeyId string `json:"key_id"`
+}
+
+type ResetGatewayKeyQuotaResponseObject interface {
+	VisitResetGatewayKeyQuotaResponse(w http.ResponseWriter) error
+}
+
+type ResetGatewayKeyQuota200JSONResponse GatewayKey
+
+func (response ResetGatewayKeyQuota200JSONResponse) VisitResetGatewayKeyQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayKeyQuotadefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ResetGatewayKeyQuotadefaultJSONResponse) VisitResetGatewayKeyQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateGatewayKeyRequestObject struct {
+	KeyId string `json:"key_id"`
+}
+
+type RotateGatewayKeyResponseObject interface {
+	VisitRotateGatewayKeyResponse(w http.ResponseWriter) error
+}
+
+type RotateGatewayKey200ResponseHeaders struct {
+	CacheControl *string
+}
+
+type RotateGatewayKey200JSONResponse struct {
+	Body    CreatedGatewayKey
+	Headers RotateGatewayKey200ResponseHeaders
+}
+
+func (response RotateGatewayKey200JSONResponse) VisitRotateGatewayKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.CacheControl != nil {
+		w.Header().Set("Cache-Control", fmt.Sprint(*response.Headers.CacheControl))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateGatewayKeydefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RotateGatewayKeydefaultJSONResponse) VisitRotateGatewayKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -106461,6 +108297,45 @@ func (response ListProvidersdefaultJSONResponse) VisitListProvidersResponse(w ht
 	return err
 }
 
+type ValidateProviderRequestObject struct {
+	Body *ValidateProviderJSONRequestBody
+}
+
+type ValidateProviderResponseObject interface {
+	VisitValidateProviderResponse(w http.ResponseWriter) error
+}
+
+type ValidateProvider200JSONResponse ValidateProviderResult
+
+func (response ValidateProvider200JSONResponse) VisitValidateProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ValidateProviderdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ValidateProviderdefaultJSONResponse) VisitValidateProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteProviderRequestObject struct {
 	Name Name `json:"name"`
 }
@@ -106523,6 +108398,45 @@ type ApplyProviderdefaultJSONResponse struct {
 }
 
 func (response ApplyProviderdefaultJSONResponse) VisitApplyProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscoverProviderModelsRequestObject struct {
+	Name Name `json:"name"`
+}
+
+type DiscoverProviderModelsResponseObject interface {
+	VisitDiscoverProviderModelsResponse(w http.ResponseWriter) error
+}
+
+type DiscoverProviderModels200JSONResponse DiscoverModelsResult
+
+func (response DiscoverProviderModels200JSONResponse) VisitDiscoverProviderModelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscoverProviderModelsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response DiscoverProviderModelsdefaultJSONResponse) VisitDiscoverProviderModelsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -110662,6 +112576,12 @@ type StrictServerInterface interface {
 	// ListAudioVoices The voices of the text-to-speech providers that are on and have a key, by name and id
 	// (GET /gateway/audio/voices)
 	ListAudioVoices(ctx context.Context, request ListAudioVoicesRequestObject) (ListAudioVoicesResponseObject, error)
+	// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	// (GET /gateway/breakers)
+	ListGatewayBreakers(ctx context.Context, request ListGatewayBreakersRequestObject) (ListGatewayBreakersResponseObject, error)
+	// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	// (POST /gateway/breakers/reset)
+	ResetGatewayBreakers(ctx context.Context, request ResetGatewayBreakersRequestObject) (ResetGatewayBreakersResponseObject, error)
 	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	// (GET /gateway/decisions)
 	GetDecisions(ctx context.Context, request GetDecisionsRequestObject) (GetDecisionsResponseObject, error)
@@ -110713,6 +112633,12 @@ type StrictServerInterface interface {
 	// GetGatewayToolConfig The file that points a tool at the gateway with an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/connect/{tool})
 	GetGatewayToolConfig(ctx context.Context, request GetGatewayToolConfigRequestObject) (GetGatewayToolConfigResponseObject, error)
+	// ResetGatewayKeyQuota Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+	// (POST /gateway/keys/{key_id}/reset-quota)
+	ResetGatewayKeyQuota(ctx context.Context, request ResetGatewayKeyQuotaRequestObject) (ResetGatewayKeyQuotaResponseObject, error)
+	// RotateGatewayKey Rotate an owner-made key in place and return its new value once; only the owner
+	// (POST /gateway/keys/{key_id}/rotate)
+	RotateGatewayKey(ctx context.Context, request RotateGatewayKeyRequestObject) (RotateGatewayKeyResponseObject, error)
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(ctx context.Context, request GetGatewayKeyValueRequestObject) (GetGatewayKeyValueResponseObject, error)
@@ -111118,12 +113044,18 @@ type StrictServerInterface interface {
 	// ListProviders The sources of models, with the models each offers
 	// (GET /providers)
 	ListProviders(ctx context.Context, request ListProvidersRequestObject) (ListProvidersResponseObject, error)
+	// ValidateProvider Test connectivity and credentials for a compatible provider; only the owner
+	// (POST /providers/validate)
+	ValidateProvider(ctx context.Context, request ValidateProviderRequestObject) (ValidateProviderResponseObject, error)
 	// DeleteProvider Remove a provider and its models; only the owner
 	// (DELETE /providers/{name})
 	DeleteProvider(ctx context.Context, request DeleteProviderRequestObject) (DeleteProviderResponseObject, error)
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(ctx context.Context, request ApplyProviderRequestObject) (ApplyProviderResponseObject, error)
+	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+	// (POST /providers/{name}/discover-models)
+	DiscoverProviderModels(ctx context.Context, request DiscoverProviderModelsRequestObject) (DiscoverProviderModelsResponseObject, error)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(ctx context.Context, request ShowProviderModelRequestObject) (ShowProviderModelResponseObject, error)
@@ -114806,6 +116738,64 @@ func (sh *strictHandler) ListAudioVoices(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+// ListGatewayBreakers operation middleware
+func (sh *strictHandler) ListGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+	var request ListGatewayBreakersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListGatewayBreakers(ctx, request.(ListGatewayBreakersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListGatewayBreakers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListGatewayBreakersResponseObject); ok {
+		if err := validResponse.VisitListGatewayBreakersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetGatewayBreakers operation middleware
+func (sh *strictHandler) ResetGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+	var request ResetGatewayBreakersRequestObject
+
+	var body ResetGatewayBreakersJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResetGatewayBreakers(ctx, request.(ResetGatewayBreakersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetGatewayBreakers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetGatewayBreakersResponseObject); ok {
+		if err := validResponse.VisitResetGatewayBreakersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetDecisions operation middleware
 func (sh *strictHandler) GetDecisions(w http.ResponseWriter, r *http.Request) {
 	var request GetDecisionsRequestObject
@@ -115297,6 +117287,58 @@ func (sh *strictHandler) GetGatewayToolConfig(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetGatewayToolConfigResponseObject); ok {
 		if err := validResponse.VisitGetGatewayToolConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetGatewayKeyQuota operation middleware
+func (sh *strictHandler) ResetGatewayKeyQuota(w http.ResponseWriter, r *http.Request, keyId string) {
+	var request ResetGatewayKeyQuotaRequestObject
+
+	request.KeyId = keyId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResetGatewayKeyQuota(ctx, request.(ResetGatewayKeyQuotaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetGatewayKeyQuota")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetGatewayKeyQuotaResponseObject); ok {
+		if err := validResponse.VisitResetGatewayKeyQuotaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RotateGatewayKey operation middleware
+func (sh *strictHandler) RotateGatewayKey(w http.ResponseWriter, r *http.Request, keyId string) {
+	var request RotateGatewayKeyRequestObject
+
+	request.KeyId = keyId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RotateGatewayKey(ctx, request.(RotateGatewayKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RotateGatewayKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RotateGatewayKeyResponseObject); ok {
+		if err := validResponse.VisitRotateGatewayKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -119225,6 +121267,37 @@ func (sh *strictHandler) ListProviders(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ValidateProvider operation middleware
+func (sh *strictHandler) ValidateProvider(w http.ResponseWriter, r *http.Request) {
+	var request ValidateProviderRequestObject
+
+	var body ValidateProviderJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ValidateProvider(ctx, request.(ValidateProviderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ValidateProvider")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ValidateProviderResponseObject); ok {
+		if err := validResponse.VisitValidateProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DeleteProvider operation middleware
 func (sh *strictHandler) DeleteProvider(w http.ResponseWriter, r *http.Request, name Name) {
 	var request DeleteProviderRequestObject
@@ -119277,6 +121350,32 @@ func (sh *strictHandler) ApplyProvider(w http.ResponseWriter, r *http.Request, n
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ApplyProviderResponseObject); ok {
 		if err := validResponse.VisitApplyProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DiscoverProviderModels operation middleware
+func (sh *strictHandler) DiscoverProviderModels(w http.ResponseWriter, r *http.Request, name Name) {
+	var request DiscoverProviderModelsRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DiscoverProviderModels(ctx, request.(DiscoverProviderModelsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DiscoverProviderModels")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DiscoverProviderModelsResponseObject); ok {
+		if err := validResponse.VisitDiscoverProviderModelsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

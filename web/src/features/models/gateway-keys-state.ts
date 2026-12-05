@@ -208,3 +208,166 @@ export const endpointKinds: {
   // A decision model's answer (issue #1216), OmniRoute's "decisions" category (endpointCategories.ts:82-85).
   { id: "decisions", title: "Asking a decision model", shortLabel: "Decisions", icon: Scale },
 ]
+
+// REVEAL_MS is how long a revealed key stays visible before auto-hiding (learned from 9router-go ApiKeysTable).
+export const REVEAL_MS = 5000
+
+// formatMaskedKey renders a constant-length masked chip (first 6 + 8 bullets + last 4) so toggling reveal never
+// reflows the keys table.
+export function formatMaskedKey(key: Pick<GatewayKey, "masked_value" | "prefix">): string {
+  const masked = key.masked_value
+  if (masked && masked.length >= 10) {
+    return `${masked.slice(0, 6)}••••••••${masked.slice(-4)}`
+  }
+  if (key.prefix) {
+    return `${key.prefix.slice(0, 6)}••••••••`
+  }
+
+  return "••••••••••••••"
+}
+
+// formatCompactTokens formats a token count with human-friendly units (500K, 2M, 1B), as 9router-go's policy modal.
+export function formatCompactTokens(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return ""
+  const units: [number, string][] = [
+    [1_000_000_000, "B"],
+    [1_000_000, "M"],
+    [1_000, "K"],
+  ]
+  for (const [size, suffix] of units) {
+    if (n >= size) {
+      const scaled = n / size
+      const text = Number.isInteger(scaled) ? String(scaled) : scaled.toFixed(1).replace(/\.0$/, "")
+
+      return `${text}${suffix}`
+    }
+  }
+
+  return String(Math.floor(n))
+}
+
+export type Policy = {
+  expiresAt: string
+  rpmLimit: string
+  tpmLimit: string
+  tokenQuota: string
+}
+
+// toDatetimeLocal converts an ISO timestamp to the local YYYY-MM-DDTHH:mm value accepted by <input type="datetime-local">.
+function toDatetimeLocal(iso?: string): string {
+  if (!iso) return ""
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ""
+  const pad = (n: number) => String(n).padStart(2, "0")
+
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+// fromDatetimeLocal converts a datetime-local input value back to an ISO UTC string.
+function fromDatetimeLocal(local: string): string | undefined {
+  const trimmed = local.trim()
+  if (!trimmed) return undefined
+  const d = new Date(trimmed)
+  if (Number.isNaN(d.getTime())) return undefined
+
+  return d.toISOString()
+}
+
+export function policyOf(key?: GatewayKey): Policy {
+  return {
+    expiresAt: toDatetimeLocal(key?.expires_at),
+    rpmLimit: key?.rpm_limit ? String(key.rpm_limit) : "",
+    tpmLimit: key?.tpm_limit ? String(key.tpm_limit) : "",
+    tokenQuota: key?.token_quota ? String(key.token_quota) : "",
+  }
+}
+
+export function policySummary(policy: Policy): string {
+  const parts: string[] = []
+  if (policy.rpmLimit.trim()) parts.push(`${policy.rpmLimit.trim()} RPM`)
+  if (policy.tpmLimit.trim()) {
+    const n = Number(policy.tpmLimit)
+    parts.push(`${n > 0 ? formatCompactTokens(n) : policy.tpmLimit.trim()} TPM`)
+  }
+  if (policy.tokenQuota.trim()) {
+    const n = Number(policy.tokenQuota)
+    parts.push(`${n > 0 ? formatCompactTokens(n) : policy.tokenQuota.trim()} quota`)
+  }
+  if (policy.expiresAt.trim()) parts.push("expires")
+
+  return parts.length ? parts.join(" · ") : "no limits"
+}
+
+function parsePositiveInt(raw: string): number | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const n = Number(trimmed)
+  if (!Number.isInteger(n) || n <= 0) return undefined
+
+  return n
+}
+
+// policyBody builds the create or update payload for a key's policy fields.
+// On create, omitted fields stay unset; on update, only changed fields are sent (0 or "" clears them).
+export function policyBody(
+  policy: Policy,
+  key?: GatewayKey,
+): {
+  expires_at?: string
+  rpm_limit?: number
+  tpm_limit?: number
+  token_quota?: number
+} {
+  const nextExpires = fromDatetimeLocal(policy.expiresAt)
+  const nextRpm = parsePositiveInt(policy.rpmLimit)
+  const nextTpm = parsePositiveInt(policy.tpmLimit)
+  const nextQuota = parsePositiveInt(policy.tokenQuota)
+
+  if (!key) {
+    return {
+      ...(nextExpires !== undefined && { expires_at: nextExpires }),
+      ...(nextRpm !== undefined && { rpm_limit: nextRpm }),
+      ...(nextTpm !== undefined && { tpm_limit: nextTpm }),
+      ...(nextQuota !== undefined && { token_quota: nextQuota }),
+    }
+  }
+
+  const prevExpires = toDatetimeLocal(key.expires_at)
+  const expiresChanged = policy.expiresAt.trim() !== prevExpires
+  const rpmChanged = nextRpm !== key.rpm_limit
+  const tpmChanged = nextTpm !== key.tpm_limit
+  const quotaChanged = nextQuota !== key.token_quota
+
+  return {
+    ...(expiresChanged && { expires_at: nextExpires ?? "" }),
+    ...(rpmChanged && { rpm_limit: nextRpm ?? 0 }),
+    ...(tpmChanged && { tpm_limit: nextTpm ?? 0 }),
+    ...(quotaChanged && { token_quota: nextQuota ?? 0 }),
+  }
+}
+
+export type PolicyBadge = { label: string; expired?: boolean }
+
+const shortExpiryFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
+
+// policyBadges summarizes a key's expiration and limits for the keys table.
+export function policyBadges(key: GatewayKey, now: Date = new Date()): PolicyBadge[] {
+  const badges: PolicyBadge[] = []
+
+  if (key.expires_at) {
+    const exp = new Date(key.expires_at)
+    if (!Number.isNaN(exp.getTime())) {
+      if (exp.getTime() <= now.getTime()) {
+        badges.push({ label: "Expired", expired: true })
+      } else {
+        badges.push({ label: `Expires ${shortExpiryFormat.format(exp)}` })
+      }
+    }
+  }
+
+  if (key.rpm_limit) badges.push({ label: `${key.rpm_limit} RPM` })
+  if (key.tpm_limit) badges.push({ label: `${formatCompactTokens(key.tpm_limit)} TPM` })
+  if (key.token_quota) badges.push({ label: `${formatCompactTokens(key.token_quota)} quota` })
+
+  return badges
+}

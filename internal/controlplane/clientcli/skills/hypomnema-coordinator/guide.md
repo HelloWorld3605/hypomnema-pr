@@ -299,6 +299,14 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   Each write uses the usual GitHub approvals. If it waits for approval, end your turn and rerun
   the same command when woken; it does not repeat a comment it already posted.
 
+## Event-driven Routines
+
+A Routine may run on events instead of (or in addition to) a schedule:
+```text
+hypomnema routines set <name> --on github.pr_opened --in <owner/repo> --prompt-file <file> --json
+```
+Repeatable `--on <source>.<kind>` (GitHub: `pr_opened`, `pr_pushed`, `pr_merged`, `pr_closed`, `ci_failed`, `ci_passed`, `issue_opened`, `issue_labeled`, `comment`, `review_submitted`; Inbox: `item_created`) lets you omit `--every`/`--cron`. Optional filters: `--in`, `--subject`, `--label`, `--text-contains`, `--from`, `--except-from`, `--from-owner` (`github.pr_opened` only), `--debounce`, `--max-wait`. Pass `--on none` to clear triggers.
+
 ## Proof
 
 Act only on proof. Silence or a slow worker does not mean it stopped or failed: the control plane marks a lost

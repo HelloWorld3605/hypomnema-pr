@@ -56,7 +56,7 @@ func execTrustNames(ctx context.Context, cfg Config) ([]string, error) {
 
 	names := serviceproxy.ExecTrustHosts()
 	for _, host := range resp.JSON200.Data {
-		if host.Kind == openapi.Gitlab && !host.Known && len(host.Connections) != 0 &&
+		if host.Kind == openapi.GitHostKindGitlab && !host.Known && len(host.Connections) != 0 &&
 			githost.ValidHost(host.Host) && net.ParseIP(host.Host) == nil {
 			names = append(names, host.Host)
 		}
