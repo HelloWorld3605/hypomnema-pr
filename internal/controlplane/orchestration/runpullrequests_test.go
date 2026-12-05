@@ -796,7 +796,7 @@ func TestAReopeningWhileTheRunWaitsForTheOwnerMakesAReadInFlightStale(t *testing
 		raced = true
 		_, err := w.s.ReopenPullRequest(ctx, req)
 		require.NoError(t, err)
-		ownerGoesOn(t, w)
+		ownerGoesOn(t, w) //nolint:contextcheck // the read is the test's, as its world's calls are
 
 		return req, closed, nil
 	}
