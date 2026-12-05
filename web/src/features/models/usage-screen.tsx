@@ -45,7 +45,11 @@ import { ProviderMark } from "@/components/icons/model-mark"
 import { RequestMark } from "@/components/icons/provider-marks"
 import { ErrorAlert } from "@/components/error-alert"
 import { SettingsPage } from "@/components/settings-page"
+import { usePrivacyMask } from "@/hooks/use-privacy"
 import { modelName } from "@/lib/model-name"
+import { formatAccountLabel } from "@/lib/privacy"
+
+import { PrivacyToggle } from "./privacy-toggle"
 
 import {
   bars,
@@ -104,20 +108,23 @@ export function UsageScreen() {
       title="Usage"
       description="What the model gateway served: requests, tokens, web searches, audio and images, what they would cost at the API, how fast and how reliably each provider answered, and the requests that failed."
       actions={
-        <ToggleGroup
-          aria-label="Period"
-          value={[period]}
-          onValueChange={(next: string[]) => next[0] && setPeriod(next[0] as Period)}
-          variant="choice"
-          size="sm"
-          spacing={1}
-        >
-          {periods.map((p) => (
-            <ToggleGroupItem key={p.value} value={p.value}>
-              {p.label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        <div className="flex flex-wrap items-center gap-2">
+          <PrivacyToggle />
+          <ToggleGroup
+            aria-label="Period"
+            value={[period]}
+            onValueChange={(next: string[]) => next[0] && setPeriod(next[0] as Period)}
+            variant="choice"
+            size="sm"
+            spacing={1}
+          >
+            {periods.map((p) => (
+              <ToggleGroupItem key={p.value} value={p.value}>
+                {p.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
       }
     >
       {usage.isPending && (
@@ -258,6 +265,8 @@ function TokensChart({ usage }: { usage: GatewayUsage }) {
 }
 
 function Breakdown({ usage }: { usage: GatewayUsage }) {
+  const { masked } = usePrivacyMask()
+
   return (
     <Tabs defaultValue="model">
       <TabsList aria-label="Group by">
@@ -298,7 +307,9 @@ function Breakdown({ usage }: { usage: GatewayUsage }) {
           name={(g) => (
             <span className="inline-flex items-center gap-2">
               <ProviderMark kind={runtimeKind(g.runtime)} className="size-4 shrink-0" />
-              <span className="font-medium">{g.name || "A removed account"}</span>
+              <span className="font-medium">
+                {g.name ? formatAccountLabel(g.name, masked) : "A removed account"}
+              </span>
             </span>
           )}
         />
@@ -632,12 +643,17 @@ function Requests({ period }: { period: RequestPeriod }) {
 
 // ServedBy is where a request went: the subscription account, or the provider and its model.
 function ServedBy({ request }: { request: GatewayRequest }) {
+  const { masked } = usePrivacyMask()
   const kind = providerKind(request.provider)
 
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap">
       {kind && <ProviderMark kind={kind} className="size-4 shrink-0" />}
-      <span>{request.account_label ?? request.provider}</span>
+      <span>
+        {request.account_label
+          ? formatAccountLabel(request.account_label, masked)
+          : request.provider}
+      </span>
     </span>
   )
 }
@@ -649,6 +665,7 @@ function RequestSheet({
   request: GatewayRequest | null
   onClose: () => void
 }) {
+  const { masked } = usePrivacyMask()
   const o = request ? outcome(request.outcome) : null
   const noAccount = request?.outcome === "no_account"
 
@@ -697,7 +714,12 @@ function RequestSheet({
                 <Detail label="Asked for" value={request.model} mono />
                 <Detail label="Provider" value={request.provider} />
                 <Detail label="Its model" value={request.upstream_model} mono />
-                {request.account_label && <Detail label="Account" value={request.account_label} />}
+                {request.account_label && (
+                  <Detail
+                    label="Account"
+                    value={formatAccountLabel(request.account_label, masked)}
+                  />
+                )}
                 <Detail label="Key" value={request.key_name} />
                 <Detail
                   label="Status"
@@ -768,6 +790,8 @@ function Detail({ label, value, mono }: { label: string; value: string; mono?: b
 // answered, the time to the first token and of the whole call (p50, with p95 under it), the median tokens a
 // second after the first token, and the cost. A client that left counts neither way.
 function Performance({ usage }: { usage: GatewayUsage }) {
+  const { masked } = usePrivacyMask()
+
   return (
     <section aria-labelledby="usage-performance" className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-col gap-1">
@@ -813,7 +837,11 @@ function Performance({ usage }: { usage: GatewayUsage }) {
             name={(p) => (
               <span className="inline-flex items-center gap-2">
                 <ProviderMark kind={runtimeKind(p.runtime)} className="size-4 shrink-0" />
-                <span className="font-medium">{p.account_label ?? "A removed account"}</span>
+                <span className="font-medium">
+                  {p.account_label
+                    ? formatAccountLabel(p.account_label, masked)
+                    : "A removed account"}
+                </span>
               </span>
             )}
           />
