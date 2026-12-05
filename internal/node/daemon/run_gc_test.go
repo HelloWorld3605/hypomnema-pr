@@ -171,3 +171,43 @@ func TestOfferDeclinesWithReportLowDiskWhenInodesLow(t *testing.T) {
 	require.Len(t, outbox, 1)
 	assert.Equal(t, nodeproto.ReportLowDisk, outbox[0].Kind)
 }
+
+// Scenario: issue #2099. A run directory the GC already freed keeps only its markers ("trimmed" and the journal's
+// sent mark); later passes leave it alone however old it is, so the record does not count it removed again.
+func TestCleanRunDirsSkipsADirectoryAlreadyFreed(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	shimRoot := filepath.Join(root, "run")
+	db, err := statedb.Open(t.Context(), filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-30 * 24 * time.Hour)
+	freed := platform.NewID("dsp")
+	dir := filepath.Join(shimRoot, freed)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	for _, name := range []string{"trimmed", transcriptSentDone} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+		require.NoError(t, os.Chtimes(filepath.Join(dir, name), old, old))
+	}
+	require.NoError(t, os.Chtimes(dir, old, old))
+
+	var called []string
+	d := New(Config{
+		WorktreeRoot: filepath.Join(root, "worktrees"),
+		Maintenance: &Maintenance{
+			NodeHome: root, ShimRoot: shimRoot, Now: func() time.Time { return now },
+			CleanRunDir: func(_ context.Context, id string) error {
+				called = append(called, id)
+				return nil
+			},
+		},
+	}, db, nil, slog.New(slog.DiscardHandler))
+
+	var r CleanupReport
+	d.cleanRunDirs(t.Context(), &r)
+	assert.Empty(t, called)
+	assert.Empty(t, r.Removed)
+}
