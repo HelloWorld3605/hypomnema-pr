@@ -56,6 +56,8 @@
 //	hypomnema gateway usage [--limit N]         the latest requests the gateway served
 //	hypomnema gateway usage --by provider|account [--period 7d]
 //	                                           the text models' speed and reliability
+//	hypomnema gateway router-bench [--n N] [--cheap m1,m2] [--judge M] [--seed S] [--dry-run] [--json]
+//	                                           offline replay benchmark for System One chat routing (#2008)
 //
 // Anywhere, over the client API (after login):
 //

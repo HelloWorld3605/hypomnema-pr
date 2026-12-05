@@ -1,0 +1,696 @@
+package routerbench_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/routerbench"
+)
+
+func syntheticTurns(n int) []routerbench.Turn {
+	turns := make([]routerbench.Turn, n)
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	for i := range n {
+		turns[i] = routerbench.Turn{
+			ChatID:    fmt.Sprintf("cht_synth_%03d", i),
+			UserSeq:   int64(i*2 + 1),
+			ReplySeq:  int64(i*2 + 2),
+			UserText:  fmt.Sprintf("synthetic question %d", i),
+			ReplyText: fmt.Sprintf("recorded strong answer %d", i),
+			Model:     "claude-opus-5-5",
+			CreatedAt: base.Add(time.Duration(i) * time.Minute),
+		}
+	}
+
+	return turns
+}
+
+func writeJSON(w http.ResponseWriter, status int, v map[string]any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(b)
+}
+
+func systemOneResp(choice string, prob, cost float64) map[string]any {
+	other := "hard"
+	if choice == "hard" {
+		other = "easy"
+	}
+
+	return map[string]any{
+		"model": "opencode-free/jev-1.13-free",
+		"answers": map[string]any{
+			"difficulty": map[string]any{
+				"choice": choice,
+				"probabilities": map[string]float64{
+					choice: prob,
+					other:  1 - prob,
+				},
+			},
+		},
+		"usage": map[string]any{
+			"input_tokens":  100,
+			"output_tokens": 5,
+			"cost":          cost,
+		},
+	}
+}
+
+func chatResp(model, content string, cost float64) map[string]any {
+	return map[string]any{
+		"id":    "chatcmpl_fake",
+		"model": model,
+		"choices": []map[string]any{
+			{
+				"index": 0,
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": content,
+				},
+			},
+		},
+		"usage": map[string]any{
+			"prompt_tokens":     50,
+			"completion_tokens": 40,
+			"total_tokens":      90,
+			"cost":              cost,
+		},
+	}
+}
+
+// TestTruncationTo2000Chars verifies that the System One state message is truncated to 2,000 characters
+// (9router-go smart_router.go:28-35, 9router systemoneRouter.js:7-9).
+func TestTruncationTo2000Chars(t *testing.T) {
+	t.Parallel()
+
+	longText := strings.Repeat("á", 2500)
+	var seenMessage string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			var req struct {
+				State struct {
+					Message string `json:"message"`
+				} `json:"state"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			seenMessage = req.State.Message
+			writeJSON(w, http.StatusOK, systemOneResp("hard", 0.9, 0.0))
+		default:
+			t.Errorf("unexpected gateway path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return []routerbench.Turn{
+				{
+					ChatID:    "cht_trunc",
+					UserSeq:   1,
+					ReplySeq:  2,
+					UserText:  "  " + longText + "  ",
+					ReplyText: "recorded reply",
+					Model:     "claude-opus-5-5",
+				},
+			}, nil
+		},
+		GatewayURL: srv.URL,
+		GatewayKey: "gw_fake",
+		N:          1,
+		Seed:       7,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, rep.TurnsEvaluated)
+	assert.Equal(t, routerbench.MaxStateChars, utf8.RuneCountInString(seenMessage))
+	assert.True(t, utf8.ValidString(seenMessage))
+}
+
+// TestDecisionTimeoutAndErrorFallback verifies that a decision timeout or HTTP error counts as a fallback,
+// never crashes, and never re-answers the turn on the cheap model.
+func TestDecisionTimeoutAndErrorFallback(t *testing.T) {
+	t.Parallel()
+
+	var (
+		callNum    atomic.Int32
+		cheapCalls atomic.Int32
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			n := callNum.Add(1)
+			if n == 1 {
+				// Simulate exceeding the decision timeout.
+				select {
+				case <-time.After(200 * time.Millisecond):
+				case <-r.Context().Done():
+					return
+				}
+				writeJSON(w, http.StatusOK, systemOneResp("easy", 0.95, 0.0))
+				return
+			}
+			// Second turn returns HTTP 502 error.
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":{"message":"upstream down"}}`))
+		case "/v1/chat/completions":
+			cheapCalls.Add(1)
+			writeJSON(w, http.StatusOK, chatResp("claude-sonnet-5-5", "unexpected", 0.001))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return syntheticTurns(2), nil
+		},
+		GatewayURL:           srv.URL,
+		GatewayKey:           "gw_fake",
+		N:                    2,
+		DecisionTimeout:      40 * time.Millisecond,
+		MaxConsecutiveErrors: 5,
+		Seed:                 1,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, rep.TurnsEvaluated)
+	assert.Equal(t, 2, rep.DecisionFallbacks)
+	assert.Equal(t, 0, rep.DecisionEasy)
+	assert.Equal(t, 0, rep.DecisionHard)
+	assert.Equal(t, int32(0), cheapCalls.Load(), "fallback turns must not be re-answered")
+}
+
+// TestEasyGoesToCheapAndHardSkipped verifies that easy turns go to the cheap target (with fallback to the second
+// cheap target on error) and hard turns are not re-answered or judged.
+func TestEasyGoesToCheapAndHardSkipped(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu              sync.Mutex
+		chatModelsTried []string
+		decisionIdx     int
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			mu.Lock()
+			idx := decisionIdx
+			decisionIdx++
+			mu.Unlock()
+			if idx == 0 {
+				writeJSON(w, http.StatusOK, systemOneResp("easy", 0.85, 0.0001))
+			} else {
+				writeJSON(w, http.StatusOK, systemOneResp("hard", 0.90, 0.0001))
+			}
+		case "/v1/chat/completions":
+			var req struct {
+				Model string `json:"model"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			mu.Lock()
+			chatModelsTried = append(chatModelsTried, req.Model)
+			mu.Unlock()
+
+			switch req.Model {
+			case "claude-sonnet-5-5":
+				// First cheap target fails -> should fall back to second cheap target.
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case "gemini-4-neon-medium":
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap answer", 0.002))
+			case "gpt-6.1-sol":
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "Comparison.\n[[SAME]]", 0.003))
+			default:
+				t.Errorf("unexpected model %s", req.Model)
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return syntheticTurns(2), nil
+		},
+		GatewayURL:  srv.URL,
+		GatewayKey:  "gw_fake",
+		N:           2,
+		CheapModels: []string{"claude-sonnet-5-5", "gemini-4-neon-medium"},
+		JudgeModel:  "gpt-6.1-sol",
+		Seed:        3,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, rep.DecisionEasy)
+	assert.Equal(t, 1, rep.DecisionHard)
+	assert.Equal(t, 1, rep.CheapAnswered)
+	assert.Equal(t, 1, rep.Judged)
+	assert.Equal(t, 1, rep.VerdictSame)
+	assert.Equal(t, []string{"claude-sonnet-5-5", "gemini-4-neon-medium", "gpt-6.1-sol"}, chatModelsTried)
+	assert.Equal(t, 2, rep.DecisionRequests)
+	assert.Equal(t, 2, rep.CheapRequests)
+	assert.Equal(t, 1, rep.JudgeRequests)
+	assert.Equal(t, 5, rep.TotalRequests)
+	assert.InDelta(t, 0.0052, rep.TotalCostUSD, 1e-6)
+}
+
+// TestJudgeOrderRandomisedAndVerdictMapped verifies that the judge prompt randomizes A/B order across turns
+// and maps verdicts accurately in both normal and swapped orientations (including reverse cases where cheap is better).
+func TestJudgeOrderRandomisedAndVerdictMapped(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu             sync.Mutex
+		sawCheapFirst  int
+		sawRecordFirst int
+	)
+
+	// 12 turns:
+	// turns 0..3: recorded is clearly better than cheap -> clearly_worse
+	// turns 4..7: recorded is slightly better than cheap -> slightly_worse
+	// turns 8..11: cheap is better than recorded -> same (reverse case: cheap is not worse)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.85, 0.0))
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+
+			if req.Model != "gpt-6.1-sol" {
+				// Cheap model echoes the question index so the judge knows which turn it is.
+				q := req.Messages[len(req.Messages)-1].Content
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "CHEAP_REPLY for "+q, 0.001))
+				return
+			}
+
+			// Judge call: inspect where CHEAP_REPLY appears (Assistant A vs Assistant B).
+			prompt := req.Messages[len(req.Messages)-1].Content
+			idxA := strings.Index(prompt, "[The Start of Assistant A's Answer]")
+			idxB := strings.Index(prompt, "[The Start of Assistant B's Answer]")
+			idxCheap := strings.Index(prompt, "CHEAP_REPLY")
+			if !assert.True(t, idxA >= 0 && idxB > idxA && idxCheap > idxA, "judge prompt must contain both answers") {
+				return
+			}
+
+			cheapIsA := idxCheap < idxB
+			mu.Lock()
+			if cheapIsA {
+				sawCheapFirst++
+			} else {
+				sawRecordFirst++
+			}
+			mu.Unlock()
+
+			// Determine turn number from prompt.
+			var turnIdx int
+			for i := range 12 {
+				if strings.Contains(prompt, fmt.Sprintf("recorded strong answer %d\n", i)) {
+					turnIdx = i
+					break
+				}
+			}
+
+			var verdictTag string
+			switch {
+			case turnIdx < 4:
+				// Recorded is clearly better.
+				if cheapIsA {
+					verdictTag = "[[B_CLEARLY_BETTER]]"
+				} else {
+					verdictTag = "[[A_CLEARLY_BETTER]]"
+				}
+			case turnIdx < 8:
+				// Recorded is slightly better.
+				if cheapIsA {
+					verdictTag = "[[B_SLIGHTLY_BETTER]]"
+				} else {
+					verdictTag = "[[A_SLIGHTLY_BETTER]]"
+				}
+			default:
+				// Cheap is clearly better -> mapped to VerdictSame (not worse).
+				if cheapIsA {
+					verdictTag = "[[A_CLEARLY_BETTER]]"
+				} else {
+					verdictTag = "[[B_CLEARLY_BETTER]]"
+				}
+			}
+
+			writeJSON(w, http.StatusOK, chatResp(req.Model, "Short comparison.\n"+verdictTag, 0.001))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return syntheticTurns(12), nil
+		},
+		GatewayURL:  srv.URL,
+		GatewayKey:  "gw_fake",
+		N:           12,
+		CheapModels: []string{"claude-sonnet-5-5"},
+		JudgeModel:  "gpt-6.1-sol",
+		Seed:        42,
+	})
+	require.NoError(t, err)
+	assert.Positive(t, sawCheapFirst, "judge order should place cheap answer first on some turns")
+	assert.Positive(t, sawRecordFirst, "judge order should place recorded answer first on some turns")
+	assert.Equal(t, 4, rep.VerdictClearly)
+	assert.Equal(t, 4, rep.VerdictSlightly)
+	assert.Equal(t, 4, rep.VerdictSame)
+	assert.Equal(t, 12, rep.Judged)
+}
+
+// TestSweepAndSplitDeterministicWithSeed verifies that calibration/held-out split and threshold sweep
+// (0.6 to 0.9) are deterministic for a given seed and evaluate the gate correctly.
+func TestSweepAndSplitDeterministicWithSeed(t *testing.T) {
+	t.Parallel()
+
+	runOnce := func(seed int64) routerbench.Report {
+		t.Helper()
+
+		var turnCounter atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/systemone":
+				idx := int(turnCounter.Add(1) - 1)
+				// Half easy with high conf 0.90 (good), quarter easy with low conf 0.65 (bad), quarter hard.
+				switch {
+				case idx%4 == 0:
+					writeJSON(w, http.StatusOK, systemOneResp("easy", 0.65, 0.0))
+				case idx%4 == 1:
+					writeJSON(w, http.StatusOK, systemOneResp("hard", 0.85, 0.0))
+				default:
+					writeJSON(w, http.StatusOK, systemOneResp("easy", 0.90, 0.0))
+				}
+			case "/v1/chat/completions":
+				var req struct {
+					Model    string `json:"model"`
+					Messages []struct {
+						Content string `json:"content"`
+					} `json:"messages"`
+				}
+				if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+					return
+				}
+				if req.Model != "gpt-6.1-sol" {
+					writeJSON(w, http.StatusOK, chatResp(req.Model, "CHEAP "+req.Messages[0].Content, 0.001))
+					return
+				}
+
+				prompt := req.Messages[len(req.Messages)-1].Content
+				idxB := strings.Index(prompt, "[The Start of Assistant B's Answer]")
+				cheapIsA := strings.Index(prompt, "CHEAP ") < idxB
+
+				// Turns with idx%4 == 0 are clearly worse; others are same.
+				isBad := false
+				for i := 0; i < 20; i += 4 {
+					if strings.Contains(prompt, fmt.Sprintf("recorded strong answer %d\n", i)) {
+						isBad = true
+						break
+					}
+				}
+
+				verdictTag := "[[SAME]]"
+				if isBad {
+					if cheapIsA {
+						verdictTag = "[[B_CLEARLY_BETTER]]"
+					} else {
+						verdictTag = "[[A_CLEARLY_BETTER]]"
+					}
+				}
+				writeJSON(w, http.StatusOK, chatResp(req.Model, verdictTag, 0.001))
+			}
+		}))
+		defer srv.Close()
+
+		rep, err := routerbench.Run(t.Context(), routerbench.Config{
+			Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+				return syntheticTurns(20), nil
+			},
+			GatewayURL:  srv.URL,
+			GatewayKey:  "gw_fake",
+			N:           20,
+			CheapModels: []string{"claude-sonnet-5-5"},
+			JudgeModel:  "gpt-6.1-sol",
+			Seed:        seed,
+		})
+		require.NoError(t, err)
+		return rep
+	}
+
+	r1 := runOnce(99)
+	r2 := runOnce(99)
+
+	assert.Equal(t, 10, r1.CalibrationTurns)
+	assert.Equal(t, 10, r1.HeldOutTurns)
+	assert.Equal(t, r1.CalibrationSweep, r2.CalibrationSweep, "same seed must produce identical calibration sweep")
+	assert.Equal(t, r1.HeldOutSweep, r2.HeldOutSweep, "same seed must produce identical held-out sweep")
+	assert.Len(t, r1.CalibrationSweep, len(routerbench.SweepThresholds))
+	assert.Len(t, r1.HeldOutSweep, len(routerbench.SweepThresholds))
+
+	// At 0.60/0.65, the bad turns (conf 0.65) are routed -> clearly worse > 5%.
+	// At 0.70+, only good turns (conf 0.90) are routed -> clearly worse = 0% -> chosen threshold 0.70, gate passes!
+	assert.InDelta(t, 0.70, r1.Gate.ChosenThreshold, 1e-9)
+	assert.InDelta(t, 0.0, r1.Gate.HeldOutClearlyWorseShare, 1e-9)
+	assert.True(t, r1.Gate.Passed)
+	assert.NotEmpty(t, r1.Gate.ClearlyWorseBarNote)
+}
+
+// TestPrivacyNoChatTextLeaks verifies the hard privacy rule: a distinctive marker in user text,
+// recorded reply, cheap reply, and gateway error body NEVER appears in human stdout, JSON stdout, or logs.
+func TestPrivacyNoChatTextLeaks(t *testing.T) {
+	t.Parallel()
+
+	const marker = "PRIVACY-CANARY-98765-DO-NOT-LEAK"
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			if calls.Add(1) == 2 {
+				// Echo marker in an upstream error body to prove error bodies are never logged or surfaced.
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("error echoing " + marker))
+				return
+			}
+			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.9, 0.0))
+		case "/v1/chat/completions":
+			var req struct {
+				Model string `json:"model"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			if req.Model != "gpt-6.1-sol" {
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap reply with "+marker, 0.001))
+				return
+			}
+			writeJSON(w, http.StatusOK, chatResp(req.Model, "judge reasoning echoing "+marker+"\n[[SAME]]", 0.001))
+		}
+	}))
+	defer srv.Close()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return []routerbench.Turn{
+				{
+					ChatID:    "cht_priv_1",
+					UserSeq:   1,
+					ReplySeq:  2,
+					UserText:  "secret user prompt " + marker,
+					ReplyText: "secret recorded reply " + marker,
+					Model:     "claude-opus-5-5",
+				},
+				{
+					ChatID:    "cht_priv_2",
+					UserSeq:   3,
+					ReplySeq:  4,
+					UserText:  "second secret " + marker,
+					ReplyText: "second reply " + marker,
+					Model:     "claude-opus-5-5",
+				},
+			}, nil
+		},
+		GatewayURL: srv.URL,
+		GatewayKey: "gw_fake",
+		Logger:     logger,
+		N:          2,
+		Seed:       1,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, rep.TurnsEvaluated)
+
+	var humanOut bytes.Buffer
+	require.NoError(t, routerbench.FormatReport(&humanOut, rep))
+
+	jsonBytes, err := json.Marshal(rep)
+	require.NoError(t, err)
+
+	assert.NotContains(t, humanOut.String(), marker, "human report must never contain chat text")
+	assert.NotContains(t, string(jsonBytes), marker, "JSON report must never contain chat text")
+	assert.NotContains(t, logBuf.String(), marker, "logs must never contain chat text")
+}
+
+// TestDryRunMakesZeroModelCalls verifies --dry-run counts turns and estimates requests without calling any model.
+func TestDryRunMakesZeroModelCalls(t *testing.T) {
+	t.Parallel()
+
+	var httpCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return syntheticTurns(5), nil
+		},
+		GatewayURL: srv.URL,
+		GatewayKey: "gw_fake",
+		N:          5,
+		DryRun:     true,
+		Seed:       1,
+	})
+	require.NoError(t, err)
+	assert.True(t, rep.DryRun)
+	assert.Equal(t, 5, rep.TurnsSelected)
+	assert.Equal(t, 0, rep.TurnsEvaluated)
+	assert.Equal(t, 5, rep.EstimatedDecisionCalls)
+	assert.Equal(t, 15, rep.EstimatedMaxGatewayCalls)
+	assert.Equal(t, int32(0), httpCalls.Load(), "dry-run must make zero gateway calls")
+}
+
+// TestSafetyCapAndEarlyStop verifies --n cap enforcement and early stop on repeated gateway errors.
+func TestSafetyCapAndEarlyStop(t *testing.T) {
+	t.Parallel()
+
+	// 1. N above MaxN is rejected.
+	_, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return nil, nil
+		},
+		N: routerbench.MaxN + 1,
+	})
+	require.Error(t, err)
+
+	// 2. Repeated gateway errors trigger early stop and still return partial aggregates.
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return syntheticTurns(10), nil
+		},
+		GatewayURL:           srv.URL,
+		GatewayKey:           "gw_fake",
+		N:                    10,
+		MaxConsecutiveErrors: 3,
+		Seed:                 1,
+	})
+	require.NoError(t, err)
+	assert.True(t, rep.StoppedEarly)
+	assert.NotEmpty(t, rep.StopReason)
+	assert.Equal(t, 3, rep.TurnsEvaluated)
+	assert.Equal(t, 3, rep.DecisionFallbacks)
+	assert.Equal(t, int32(3), calls.Load())
+}
+
+// TestGateFailsWhenClearlyWorseExceedsBar verifies the reverse gate case: when held-out clearly-worse
+// exceeds 5% even at the strictest threshold (0.90), Gate.Passed is false.
+func TestGateFailsWhenClearlyWorseExceedsBar(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.95, 0.0))
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			if req.Model != "gpt-6.1-sol" {
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "CHEAP_BAD", 0.001))
+				return
+			}
+			prompt := req.Messages[len(req.Messages)-1].Content
+			idxB := strings.Index(prompt, "[The Start of Assistant B's Answer]")
+			cheapIsA := strings.Index(prompt, "CHEAP_BAD") < idxB
+			if cheapIsA {
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "[[B_CLEARLY_BETTER]]", 0.001))
+			} else {
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "[[A_CLEARLY_BETTER]]", 0.001))
+			}
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return syntheticTurns(6), nil
+		},
+		GatewayURL:  srv.URL,
+		GatewayKey:  "gw_fake",
+		N:           6,
+		CheapModels: []string{"claude-sonnet-5-5"},
+		JudgeModel:  "gpt-6.1-sol",
+		Seed:        7,
+	})
+	require.NoError(t, err)
+	assert.False(t, rep.Gate.Passed)
+	assert.InDelta(t, 0.90, rep.Gate.ChosenThreshold, 1e-9)
+	assert.Greater(t, rep.Gate.HeldOutClearlyWorseShare, routerbench.DefaultMaxClearlyWorseShare)
+}
