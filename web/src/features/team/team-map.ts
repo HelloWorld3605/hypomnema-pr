@@ -13,7 +13,7 @@ import { firstLine } from "@/lib/text"
 // of its Run runs as, keyed in that order, as Bots and agents are different things here; departments
 // (buildTeamMapSections) and the bot count are left out; the words are English only, with no i18n.
 
-type BotActivity = "waiting-on-you" | "no-signal" | "working" | "idle"
+type BotActivity = "waiting-on-you" | "no-signal" | "failed" | "working" | "idle"
 
 export type TeamBot = {
   // id is the Bot's, which never changes; name is shown (issue #466).
@@ -34,10 +34,12 @@ export type TeamMapStatus = {
   tone: "warning" | "danger" | "running" | "idle"
 }
 
-// teamMapStatus is OpenMausBot's: waiting on the owner beats no signal, which beats working. Idle shows no label.
+// teamMapStatus follows OpenMausBot's order with Orca/t3code's red Failed state ranked after waiting on the owner
+// and before working (Orca agent-list-status.ts:10,21-33; t3code Sidebar.logic.ts:1058-1070,1341-1345).
 export function teamMapStatus(bot: Pick<TeamBot, "activity">): TeamMapStatus {
   if (bot.activity === "waiting-on-you") return { label: "Waiting for you", tone: "warning" }
   if (bot.activity === "no-signal") return { label: "No signal", tone: "danger" }
+  if (bot.activity === "failed") return { label: "Failed", tone: "danger" }
   if (bot.activity === "working") return { label: "Working", tone: "running" }
 
   return { label: "", tone: "idle" }
@@ -82,6 +84,7 @@ export function teamBots({
     const asking = approvals.filter((a) => a.chat_id && ids.has(a.chat_id))
     const work = cards.filter((c) => botOf(c, byId) === bot.id)
     const needs = work.filter((c) => c.column === "you")
+    const failed = work.filter((c) => c.column === "failed")
     const questions = needs.filter((c) => c.question)
     const live = work.filter((c) => liveDispatch(c))
     const working = own.filter((c) => c.working)
@@ -114,6 +117,15 @@ export function teamBots({
         ...base,
         activity: "no-signal",
         reason: "No pi is set up to answer",
+        chat: home,
+      }
+    }
+
+    if (failed.length > 0) {
+      return {
+        ...base,
+        activity: "failed",
+        reason: `${plural(failed.length, "Task", "Tasks")} failed`,
         chat: home,
       }
     }
@@ -230,6 +242,9 @@ export function teamMapSnapshot(cards: Card[], chats: Chat[], now = Date.now()):
   )
 
   for (const card of ordered) {
+    // Open-Run failed Tasks have their own red Failed rows in Handoffs (failedTasks), not "Done" edges.
+    if (card.column === "failed") continue
+
     const sourceBot = botOf(card, byId)
     if (!sourceBot) continue
 
@@ -304,6 +319,37 @@ export function ownerQuestions(cards: Card[]): OwnerQuestion[] {
       chatId: c.run.chat_id,
       taskId: c.task.id,
     }))
+}
+
+// A failed Task of an open Run, shown in its own red Failed row under the map, ranked after what waits on the owner
+// (Orca agent-list-status.ts:10,21-33; t3code Sidebar.logic.ts:1341-1345).
+export type FailedTask = {
+  id: string
+  agent: string
+  runtime: string
+  title: string
+  reason?: string
+  at?: number
+}
+
+// failedTasks lists failed Tasks of open Runs, newest first.
+export function failedTasks(cards: Card[]): FailedTask[] {
+  return cards
+    .filter((c) => c.column === "failed")
+    .map((c) => {
+      const at = Date.parse(c.task.finished_at ?? c.task.updated_at)
+
+      return {
+        id: c.task.id,
+        agent: c.task.profile,
+        runtime: c.runtime,
+        title: firstLine(c.task.spec),
+        reason:
+          firstLine(c.task.latest_dispatch?.result?.summary || c.task.result || "") || undefined,
+        at: Number.isNaN(at) ? undefined : at,
+      }
+    })
+    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
 }
 
 // The list shows at most this many rows, as OpenMausBot's.

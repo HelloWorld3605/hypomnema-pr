@@ -203,6 +203,13 @@ WHERE status = 'running' AND waiting_since IS NULL
   AND progress_at <= CAST(@progress_before AS INTEGER)
 ORDER BY progress_at;
 
+-- name: ListFirstPromptTimedOut :many
+-- A role-routed Dispatch that has made no progress at all since it started, past the first-prompt timeout (issue #1997).
+SELECT id FROM dispatches
+WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> ''
+  AND progress_at = started_at AND started_at <= CAST(@started_before AS INTEGER)
+ORDER BY started_at;
+
 -- name: MarkStalled :many
 UPDATE dispatches SET updated_at = @now, stalled_at = @now
 WHERE status = 'running' AND stalled_at IS NULL AND waiting_since IS NULL
@@ -324,3 +331,12 @@ DELETE FROM account_cooldowns WHERE until <= @now;
 SELECT CAST(count(*) AS INTEGER) AS n FROM dispatch_effects
 WHERE kind = 'git_push' AND phase = 'done' AND ref = CAST(@branch AS TEXT)
   AND payload IS NOT NULL AND lower(CAST(payload AS TEXT)) <> CAST(@sha AS TEXT) AND created_at > @since;
+
+-- name: ListRecentWorkerErrorEntries :many
+-- The chain entries of role-routed Dispatches that ended worker_error since a moment, with the role and kind of their
+-- Task: the entries the other Tasks skip for a while (issue #1997).
+SELECT t.profile, t.kind, d.role_chain, d.chain_entry, CAST(max(d.settled_at) AS INTEGER) AS settled_at
+FROM dispatches d JOIN tasks t ON t.id = d.task_id
+WHERE d.status = 'failed' AND d.failure_class = 'worker_error' AND d.role_chain <> '' AND d.chain_entry IS NOT NULL
+  AND d.settled_at >= @since
+GROUP BY t.profile, t.kind, d.role_chain, d.chain_entry;

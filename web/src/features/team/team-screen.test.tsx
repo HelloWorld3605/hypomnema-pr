@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react"
+import { act, render, screen, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import type { Approval, Bot, Chat, Dispatch, Node } from "@/api/generated/types.gen"
@@ -197,4 +197,51 @@ test("does not re-render TeamScreen every second while leaf elapsed timers tick"
   expect(useBotsMock).toHaveBeenCalledTimes(initialScreenRenders)
   expect(snapshotSpy).toHaveBeenCalledTimes(initialSnapshotCalls + 1)
   expect(edgesSpy).toHaveBeenCalledTimes(initialEdgesCalls + 1)
+})
+
+// Scenario (issue #2027 P1 2): 12 failed Tasks of the same Bot and profile live in their own Failed section
+// and must not crowd out a Queued handoff row in "Who hands work to whom".
+test("keeps Queued handoff rows visible when 12 Tasks have failed", () => {
+  const botsData = [bot("pilot")]
+  const chatsData = [chat("c1", "pilot")]
+  const failedTasks = Array.from({ length: 12 }, (_, i) =>
+    task(`f${i + 1}`, "r1", {
+      status: "failed",
+      profile: "implementer",
+      spec: `Failed task ${i + 1}`,
+      updated_at: `2026-11-13T11:${String(59 - i).padStart(2, "0")}:00Z`,
+    }),
+  )
+  const queuedTask = task("q1", "r1", {
+    status: "ready",
+    profile: "reviewer",
+    spec: "Queued review",
+    updated_at: "2026-11-13T11:59:30Z",
+  })
+  const cards = boardCards(
+    board(
+      [...failedTasks, queuedTask],
+      [run("r1", { bot: "pilot", chat_id: "c1", objective: "Ship fix" })],
+    ),
+  )
+
+  useBotsMock.mockReturnValue({
+    data: botsData,
+    isPending: false,
+    error: null,
+    refetch: vi.fn<() => Promise<void>>(),
+  })
+  useChatsMock.mockReturnValue({ data: chatsData })
+  usePendingMock.mockReturnValue({ data: [] })
+  useMachinesMock.mockReturnValue({ data: [] })
+  useWorkMock.mockReturnValue({ cards })
+
+  render(<TeamScreen onOpenTask={vi.fn<(taskId: string) => void>()} />)
+
+  const handoffs = screen.getByRole("list", { name: "Who hands work to whom" })
+  expect(within(handoffs).getByText("reviewer")).toBeInTheDocument()
+  expect(within(handoffs).getByText("Queued")).toBeInTheDocument()
+
+  const failedList = screen.getByRole("list", { name: "Failed Tasks" })
+  expect(within(failedList).getAllByTestId("team-failed")).toHaveLength(12)
 })

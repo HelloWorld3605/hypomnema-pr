@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router"
 import { ArrowRight, ChevronRight, UsersRound } from "lucide-react"
-import { useMemo, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 
 import type { Chat } from "@/api/generated/types.gen"
 import { Badge } from "@/components/ui/badge"
@@ -21,12 +21,14 @@ import { TeamCanvas } from "./team-canvas"
 import {
   botOf,
   buildTeamMapEdges,
+  failedTasks,
   listRows,
   ownerQuestions,
   teamBots,
   teamLinks,
   teamMachines,
   teamMapSnapshot,
+  type FailedTask,
   type OwnerQuestion,
   type TeamBot,
 } from "./team-map"
@@ -66,6 +68,7 @@ export function TeamScreen({
   const names = useMemo(() => list.map((b) => b.id), [list])
   const links = useMemo(() => teamLinks(work, names), [work, names])
   const questions = useMemo(() => ownerQuestions(cards), [cards])
+  const failed = useMemo(() => failedTasks(cards), [cards])
   const reviews = useMemo(
     () =>
       cards.filter(
@@ -140,6 +143,7 @@ export function TeamScreen({
               onOpenTask={onOpenTask}
             />
           </div>
+          <FailedTasks failed={failed} onOpenTask={onOpenTask} />
           <Handoffs
             names={names}
             cards={cards}
@@ -147,7 +151,7 @@ export function TeamScreen({
             questions={questions}
             reviews={reviews}
             onOpen={openWork}
-            onOpenReview={onOpenTask}
+            onOpenTask={onOpenTask}
           />
         </>
       )}
@@ -157,7 +161,57 @@ export function TeamScreen({
 
 const edgeRefreshMs = 30_000
 
-// Handoffs is OpenMausBot's "Who hands work to whom": the questions to the owner, then a row a Bot and agent pair.
+// FailedTasks shows failed Tasks of open Runs in their own collapsible section, separate from "Who hands work
+// to whom" so failures are visible in red without crowding out Queued/Running handoffs (issue #2027; Orca
+// agent-list-status.ts:21-33; t3code Sidebar.logic.ts:1341-1345).
+function FailedTasks({
+  failed,
+  onOpenTask,
+}: {
+  failed: FailedTask[]
+  onOpenTask: (taskId: string) => void
+}) {
+  const [open, setOpen] = useState(true)
+  if (failed.length === 0) return null
+
+  return (
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="group shrink-0 border-t px-3 py-2.5 sm:px-5"
+    >
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          className="size-4 text-muted-foreground transition-transform group-open:rotate-90"
+          aria-hidden
+        />
+        Failed
+        <Badge variant="destructive">{failed.length}</Badge>
+      </summary>
+      <ul aria-label="Failed Tasks" className="mt-1.5 max-h-44 overflow-y-auto">
+        {failed.map((f) => (
+          <Row
+            key={f.id}
+            testId="team-failed"
+            state={<Badge variant="destructive">Failed</Badge>}
+            onOpen={() => onOpenTask(f.id)}
+            trailing={f.at ? <EdgeSince at={f.at} /> : "–"}
+          >
+            <RuntimeMark runtime={f.runtime} className="size-4.5" />
+            <span className="shrink-0 font-medium">{f.agent}</span>
+            <span className="truncate text-muted-foreground" title={f.reason}>
+              · {f.title}
+              {f.reason ? ` — ${f.reason}` : ""}
+            </span>
+          </Row>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+// Handoffs is OpenMausBot's "Who hands work to whom": what waits on the owner first, then a row per Bot and
+// agent pair, up to twelve rows.
 function Handoffs({
   names,
   cards,
@@ -165,7 +219,7 @@ function Handoffs({
   questions,
   reviews,
   onOpen,
-  onOpenReview,
+  onOpenTask,
 }: {
   names: string[]
   cards: Card[]
@@ -173,7 +227,7 @@ function Handoffs({
   questions: OwnerQuestion[]
   reviews: Card[]
   onOpen: (chatId: string | undefined, taskId: string) => void
-  onOpenReview: (taskId: string) => void
+  onOpenTask: (taskId: string) => void
 }) {
   // Completed handoffs expire after 24 h; a coarse tick keeps the cutoff fresh without re-rendering TeamScreen.
   const snapshotNow = useNow(cards.length > 0, edgeRefreshMs)
@@ -221,7 +275,7 @@ function Handoffs({
           <Row
             key={task.id}
             state={<Badge variant="warning">Waiting for you</Badge>}
-            onOpen={() => onOpenReview(task.id)}
+            onOpen={() => onOpenTask(task.id)}
             trailing="Review findings"
           >
             <RuntimeMark runtime={runtime} className="size-4.5" />
@@ -284,11 +338,13 @@ function EdgeSince({ at }: { at: number }) {
 // Row is a line of the list that opens what it is about; it is its own design, as a row that opens
 // (docs/conventions.md, web client).
 function Row({
+  testId = "team-handoff",
   state,
   trailing,
   onOpen,
   children,
 }: {
+  testId?: string
   state: ReactNode
   trailing: ReactNode
   onOpen: () => void
@@ -298,7 +354,7 @@ function Row({
     <li className="border-t border-border/60 first:border-t-0">
       <button
         type="button"
-        data-testid="team-handoff"
+        data-testid={testId}
         onClick={onOpen}
         className="grid w-full grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-md px-1 py-2 text-left text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring max-sm:grid-cols-[5.5rem_minmax(0,1fr)]"
       >

@@ -22,6 +22,8 @@ func TestToolPresetsApplyExceptionsAndDenyWins(t *testing.T) {
 		{"full is the default", ToolSwitches{}, ToolMemory, true},
 		{"full excludes phone", ToolSwitches{}, devicetool.Screen, false},
 		{"report includes web", ToolSwitches{Preset: PresetReport}, ToolWebSearch, true},
+		{"report includes secret_list", ToolSwitches{Preset: PresetReport}, ToolSecretList, true},
+		{"report includes secret_read", ToolSwitches{Preset: PresetReport}, ToolSecretRead, true},
 		{"report excludes browser", ToolSwitches{Preset: PresetReport}, "agent_browser_open", false},
 		{"an exception adds browser", ToolSwitches{Preset: PresetReport, On: []string{"browser"}},
 			"agent_browser_open", true},

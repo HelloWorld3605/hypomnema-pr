@@ -950,6 +950,11 @@ func runAttachment(dir string) (openapi.RoutineAttachment, bool, error) {
 		return refuse(fmt.Sprintf("the file %s cannot be read: %v", name, err))
 	case !info.Mode().IsRegular():
 		return refuse(fmt.Sprintf("%s in the run's output directory is not a file", name))
+	case info.Size() == 0:
+		size := int64(0)
+		out.Size = &size
+
+		return refuse(fmt.Sprintf("the file %s is empty", name))
 	case info.Size() > routinestore.MaxAttachmentBytes:
 		size := info.Size()
 		out.Size = &size
@@ -968,6 +973,11 @@ func runAttachment(dir string) (openapi.RoutineAttachment, bool, error) {
 	switch {
 	case err != nil:
 		return refuse(fmt.Sprintf("the file %s cannot be read: %v", name, err))
+	case len(data) == 0:
+		size := int64(0)
+		out.Size = &size
+
+		return refuse(fmt.Sprintf("the file %s is empty", name))
 	case len(data) > routinestore.MaxAttachmentBytes:
 		return refuse(fmt.Sprintf("the file %s is larger than %d MiB, the most a run delivers", name,
 			routinestore.MaxAttachmentBytes>>20))

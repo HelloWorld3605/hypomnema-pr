@@ -76,6 +76,10 @@ func (s *Server) standingTools(ctx context.Context, a agent) []string {
 		}
 	}
 
+	if s.readsSecrets(a) {
+		names = append(names, agenttool.SecretTools...)
+	}
+
 	// The Inbox's and the meetings' tools, which a Bot's pi lists in each of its chats (inboxTools, meetingTools): their
 	// lines say how the Bot keeps the owner's Inbox (issue #1206), which no other place of its prompt does.
 	if keepsInbox(a) {

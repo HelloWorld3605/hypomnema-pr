@@ -44,9 +44,10 @@ func (s *Server) keepMCPApp(ctx context.Context, a agent, label string, tool int
 		return
 	}
 
-	// What the chat keeps is masked as what the agent is answered is: the app holds the call's arguments and result
-	// for good, and the owner's web reads them back (issue #1785).
+	// What the chat keeps is masked as what the agent is answered is: the app holds the call's arguments, result and
+	// page HTML for good, and the owner's web reads them back (issues #1785, #2020).
 	arguments, result = s.mask.JSON(arguments), s.mask.JSON(result)
+	html := s.mask.String(page.HTML)
 
 	title := tool.Title
 	if title == "" {
@@ -55,7 +56,7 @@ func (s *Server) keepMCPApp(ctx context.Context, a agent, label string, tool int
 
 	app, err := s.store.KeepMCPApp(ctx, orchestration.NewMCPApp{
 		ChatID: a.chatID, Bot: a.bot, Label: label, Tool: tool.Tool, Title: title, ResourceURI: tool.App,
-		HTML: page.HTML, CSP: csp, PrefersBorder: page.PrefersBorder, ToolInput: arguments, ToolResult: result,
+		HTML: html, CSP: csp, PrefersBorder: page.PrefersBorder, ToolInput: arguments, ToolResult: result,
 	})
 	if err != nil {
 		s.logger.WarnContext(ctx, "an MCP server's app was not kept", slog.String("event", "agentapi.mcp_app_refused"),
@@ -127,10 +128,13 @@ func (s *Server) CallMCPApp(ctx context.Context, app orchestration.MCPApp, name 
 
 	res, failure, err := s.runMCP(ctx, a, nil, app.Label, tool, canonical)
 	if err != nil || failure != "" {
-		return nil, failure, err
+		return nil, s.mask.String(failure), err
 	}
 
 	out, err := json.Marshal(res) //nolint:musttag // the SDK's type, with its own JSON names
+	if err != nil {
+		return nil, "", err
+	}
 
-	return out, "", err
+	return s.mask.JSON(out), "", nil
 }

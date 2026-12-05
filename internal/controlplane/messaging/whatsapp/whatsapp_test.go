@@ -419,6 +419,24 @@ func TestAReplyThatTagsAMemberListsThemBesideTheQuote(t *testing.T) {
 	require.ErrorContains(t, err, "is not a member's id", "a group is not tagged")
 }
 
+// Scenario (issue #2031): a 0-byte file named on an outgoing message with text is refused rather than silently
+// dropped into a text-only message that looks delivered.
+func TestAnEmptyAttachedFileIsRefused(t *testing.T) {
+	t.Parallel()
+
+	acc := linkedAccount(t)
+	ctx := t.Context()
+	group := types.NewJID("120363000000003", types.GroupServer)
+	out := messaging.Outgoing{Chat: group.String(), Text: "Hôm qua: 12 đơn", File: []byte{}, FileName: "empty.csv"}
+
+	msg, err := acc.build(ctx, out, nil)
+	require.ErrorContains(t, err, "the file empty.csv is empty")
+	assert.Nil(t, msg)
+
+	_, err = acc.Send(ctx, out)
+	require.ErrorContains(t, err, "the file empty.csv is empty")
+}
+
 // A file given up by the mirror's first version, which did not ask the phone, waits again for its download once
 // the mirror is upgraded (issue #651); one given up for its size stays given up.
 func TestAFileGivenUpBeforeIsAskedOfThePhone(t *testing.T) {

@@ -98,7 +98,7 @@ flowchart TB
         PI["pi --mode rpc"]
         RO["read-only: prompt.md (instructions, memory),<br/>models.json, settings.json, mcp.json,<br/>the chat's skills folder, AGENTS.md"]
         RW["read-write: the Bot's folder,<br/>the chat's sessions"]
-        MCP["hypomnema mcp: memory, show_artifact, routines,<br/>web_search, web_fetch, generate_image,<br/>audio_transcribe, audio_speak,<br/>muse_ask, muse_chats, muse_messages,<br/>listen_search,<br/>the browser's, the phone's,<br/>superset_* with a Superset account,<br/>whatsapp_*, zalo_* on the owner's turn,<br/>chat_search over its own chats,<br/>label__tool of its remote MCP servers"]
+        MCP["hypomnema mcp: memory, secret_list, secret_read,<br/>show_artifact, routines,<br/>web_search, web_fetch, generate_image,<br/>audio_transcribe, audio_speak,<br/>muse_ask, muse_chats, muse_messages,<br/>listen_search,<br/>the browser's, the phone's,<br/>superset_* with a Superset account,<br/>whatsapp_*, zalo_* on the owner's turn,<br/>chat_search over its own chats,<br/>label__tool of its remote MCP servers"]
     end
     GW["model gateway /v1<br/>the chat's key (hypomnema model-key)"]
 
@@ -511,7 +511,15 @@ sequenceDiagram
   (`internal/shared/policyrefusal`), and the coordinator's wake-up says to tell the owner and not to reopen, replace
   or reword the work. Only the owner's token or session reopens it (`ReopenTask` answers a coordinator 409). The
   Codex CLI prints a typed refusal as the provider's message alone, so a `worker_error` whose Dispatch's gateway keys
-  have a usage row recorded as a refusal settles as `policy_refusal` too (`refusedThroughGateway`). Every
+  have a usage row recorded as a refusal settles as `policy_refusal` too (`refusedThroughGateway`). A Dispatch of a
+  role-routed Task that ends `worker_error` (not a failed resume, not a pinned Task, its entry still in the routing)
+  is not counted: the Task runs again on the next entry of its chain with the same spec, at most three times
+  (`WorkerErrorFallbacks`); the fourth failure fails the Task. The entry that failed is skipped for 60 s by the Tasks of
+  its role and kind (`WorkerErrorEntryCooldown`, `placement.failed`). The new Dispatch's `dispatch.created` event
+  carries `chain_handoff` (from, to, reason `worker_error`) (issue #1997; oh-my-opencode `runtime_fallback`). A
+  Dispatch that resumed from an answered Gate does not fall back (the next entry would lose the answer), and a
+  role-routed Dispatch with no progress at all 300 s after it started (`WorkerErrorFirstProgress`, `Reap`) ends
+  `worker_error`. A Task whose entry failed lately and that no backup entry takes waits instead of starting there. Every
   node call carries a request id and is answered once (receipts).
 - `Reap` applies the timers in `limits.go`: queued Dispatches expire after 5 min, lost leases and unconfirmed stops
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,
@@ -2784,7 +2792,7 @@ flowchart LR
     [--open|--all] [--source <source>] [--json]` (`GET /alerting/findings`) lists the open findings, the oldest first,
     or with `--all` the resolved ones too, the newest first, up to 500: fingerprint, severity, state, title, start
     and end, and the last notice; `--json` adds labels and blocks. No web page shows findings yet.
-- Role routing (issue #661): the `implementer`, `planner`, `explorer` and `reviewer` profiles can omit runtime and
+- Role routing (issue #661): the `implementer`, `architect`, `explorer` and `reviewer` profiles can omit runtime and
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
   keep their entry; cooling accounts can trigger a handoff to a later entry on the same node and worktree.
@@ -4701,9 +4709,10 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
   `SecretMasker`): any non-empty value and each non-empty line of it, trimmed, however short, with their JSON and
   URL forms, overlapping matches as one mask. In a JSON document only string values are masked, never keys, numbers
   or structure. A token set's `scope` is not masked. Where it is masked:
-  - chat messages, text and parts (so a Bot's tool results), and the owner's queued messages (orchestration); a
-    background command's wake-up, its output's start masked as the end of a cut text (`Tail`); an artifact's title
-    and text files, with opaque files and paths containing a read value refused while the masker is active;
+  - chat messages, text and parts (so a Bot's tool results), and the owner's queued messages on both enqueue and
+    dequeue (orchestration); a background command's wake-up, its output's start masked as the end of a cut text
+    (`Tail`); an artifact's title and text files, with opaque files and paths containing a read value refused while
+    the masker is active;
   - a node's reports, in orchestration's write of each and after its receipt's hash was taken from the report as
     sent, so a report sent again gets its receipt whatever was registered meanwhile: transcript items (text and tool
     input strings, a piece of a value before the node's cut note masked with `Head`), questions, results, effects and
@@ -4711,8 +4720,9 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
   - the live frames of a Bot's turn (coordinator): each text and thinking block goes through a `Stream`, which holds
     back what may still become a value, so a value pi writes across two deltas is never sent whole; a tool's output
     is masked before it is cut at 16 KiB;
-  - the memory tool's writes and every tool's answer but `secret_read`'s own (agentapi), and every line of the
-    control plane's log, a list or a struct written as text included.
+  - the memory tool's writes, every tool's answer but `secret_read`'s own, an MCP App's kept arguments, result and
+    page HTML, and an app page's own tool-call results and failures (agentapi), and every line of the control plane's
+    log, including `logger.With` fields and lists or structs written as text.
 - The extension `pi-secret-mask.mts` (`deploy/coordinator`) sends session content to
   `POST /agent/v1/secrets/mask` with Pi's token. It receives only its redacted input. Pi saves the redacted message
   from `message_end`, keeping protocol fields such as role and tool call ID. For the current turn, Pi's
@@ -7648,7 +7658,7 @@ running pi, as its `hypomnema web`, `hypomnema image` and `hypomnema audio` are.
 
 Tool switches (issue #875, [research](docs/research/2026-11-18-tool-presets.md), `internal/shared/agenttool/switches.go`):
 a profile version and a Bot use `preset: full` by default (every family except phone) or `preset: report` (memory,
-artifacts, routines, web and Superset), then `tools` adds and `tools_off` removes; removal wins. A preset or addition
+artifacts, routines, web, Superset and secrets), then `tools` adds and `tools_off` removes; removal wins. A preset or addition
 does not give an agent a tool its kind cannot have or a Connection it cannot use. The migration converts the old
 allowlists to exceptions to `full` so existing access stays the same; unused bootstrap settings start at the default.
 
@@ -8151,7 +8161,7 @@ The owner's commands:
   and "lone subagent lossy handoff", Coder's subagent catalog); a question that changes nothing goes to a profile
   that reads and reports; a Task that needs an earlier one's findings gets that Task's report pasted word for word
   under a heading naming its id (pi's chain passes the previous output whole); more work on a succeeded Task is a
-  follow-up to its worker, not a new Task. The `planner` researches in one session; the `reviewer` checks plans
+  follow-up to its worker, not a new Task. The `architect` researches in one session; the `reviewer` checks plans
   before owner approval and `broad` or `narrow` changes from another vendor. A `quick` change needs green CI only.
   A first PR review receives the pull request and spec, not the report or transcript; an owner's acceptance
   condition goes into the spec word for word, as one line, never restated as a property to hunt, and the spec does
@@ -8681,7 +8691,7 @@ Node (`internal/node`):
   - Reported:
     - the session id from `system/init`, as started;
     - a Dispatch can include a follow-up turn from background work. A successful `result` while Claude reports
-      a background Bash, Agent (`local_agent`, as a planner runs) or workflow (`local_workflow`), or queued turns,
+      a background Bash, Agent (`local_agent`, as an architect runs) or workflow (`local_workflow`), or queued turns,
       does not close stdin; permission replies still go over the same pipe.
       If the background work settles without another result, the node closes stdin after 2 s with no pending
       background work, queued turn, tool call, or active turn, and uses the most recent result. An explicit
@@ -8807,7 +8817,7 @@ Node (`internal/node`):
         opens or comments on without asking; and that a bug fix commits a test failing without the fix before the
         fix, unless the test would be expensive or unclear, as pstack's playbook itself allows (issue #952, after pstack's `babysit.md:8`,
         `autonomous-run.md:9`, `bug-fix.md:11` and `tdd/SKILL.md`);
-      - for a routed `planner`, `explorer` or `reviewer`, which changes no project file, that it may run code to
+      - for a routed `architect`, `explorer` or `reviewer`, which changes no project file, that it may run code to
         check a claim (the tests, a repro script) in a scratch copy of its worktree under its `$TMPDIR`, leaving
         tracked files unchanged, and its "only here" lines name that copy too (issue #952, after orchestrate's
         `verifier.md:23` and pstack's `interrogate/SKILL.md:19`);
@@ -9404,7 +9414,8 @@ Node (`internal/node`):
   (one CSS transform, no library).
   - A Bot's card: its avatar, name and model with its maker's mark, and its status in words, chosen in
     OpenMausBot's order: Waiting for you (a pending Approval in one of its chats, or a Task of one of its Runs in
-    Needs you), No signal (its newest chat has no pi to answer), Working (a chat working, or a Dispatch of its
+    Needs you), Failed (failed Tasks in an open Run, shown in red without incrementing Needs you; issue #2027),
+    No signal (its newest chat has no pi to answer), Working (a chat working, or a Dispatch of its
     Runs live); idle says nothing. A line under the status says why. The card opens the chat the Bot opens to:
     its main chat (issue #471), else its latest chat that is not a Routine's run (issue #923), else
     a new chat with that Bot (`/?bot=`).
@@ -9414,7 +9425,9 @@ Node (`internal/node`):
     every other card fades.
   - A dashed link flows from a Bot to each machine where a Dispatch of one of its Runs (`Run.bot`, or the Bot of
     `Run.chat_id`) is live; it stands still under `prefers-reduced-motion`.
-  - Under the map, "Who hands work to whom", up to twelve rows: the open questions to the owner first, then one
+  - Under the map, a collapsible "Failed" section shows failed Tasks of open Runs in red (separate from handoffs so
+    failures never crowd out Queued/Running rows; issue #2027), followed by "Who hands work to whom", up to twelve
+    rows: the open questions to the owner first, then one
     row a Bot and agent pair, Running (with how long), Queued, or Done within the last 24 hours, with the newest
     Run's objective. A row opens the Run's chat, or the Task when the Run has no chat.
   - Live: the Tasks, Runs and questions by the event stream; the chats every 3 s and the machines every 5 s while
@@ -9422,8 +9435,12 @@ Node (`internal/node`):
 - The work in flight (issue #41 PR 5; [research](docs/research/2026-11-09-board-and-questions-ui.md)): there is no
   page of its own for the Tasks or the Runs; the Board and Run pages were removed (issue #327). The Team page shows
   who works where, and a chat shows its Runs docked above the composer with their Tasks, questions, Finish and
-  Cancel. Every Task falls in Needs you, Working or Done (the last 24 h), after Orca's agent dashboard (MIT): Needs
-  you holds an open question to the owner, a failure in an open Run, a stop for a decision and a missing login.
+  Cancel. Every Task falls in Needs you, Failed, Working or Done (the last 24 h), after Orca's agent dashboard
+  (MIT; issue #2027): Needs you holds an open question to the owner, a review stall waiting for the owner, an
+  owner-only block (other than `dependency_failed`), a usage limit (`waiting_reason: "usage_limit"`, gateway
+  `"no account free for ..."`, or `cooling_code: "usage_limit"`) and an account needing sign-in again; an ordinary
+  failed Task in an open Run goes to Failed (visible in red on the Team page and sent to its coordinator) without
+  incrementing Needs you.
   - A Task opens over the page it came from (the Team page or a chat), as Omnigent opens a session over its canvas
     (`?task=` in the URL; Escape closes it): the question to answer, start again or cancel, the result, the Task
     and the worker's transcript. Its chips name the status, the Run (a link to the Run's chat when it has one),

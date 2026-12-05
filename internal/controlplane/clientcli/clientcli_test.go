@@ -1750,6 +1750,8 @@ func TestDiskWaitUsesPlainLanguage(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "no suitable node has enough measured free disk space",
 		waitingLine(orchestration.ReasonNodesLowDisk, "  "))
+	assert.Equal(t, "every account of its agent reached its usage limit",
+		waitingLine(orchestration.ReasonUsageLimit, "  "))
 }
 
 // A reason with a line for each other entry of the Task's chain (issue #1424) keeps its first line's sentence, and

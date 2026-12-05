@@ -24,8 +24,9 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
-// The test binary plays three parts: the tests, the shim (`shim --dir D`),
-// and a fake agent (FAKE_ACP set) that speaks ACP on its input and output.
+// The test binary plays four parts: the tests, the shim (`shim --dir D`),
+// the MCP tools server (`mcp --dir D`), and a fake agent (FAKE_ACP set) that
+// speaks ACP on its input and output.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 4 && os.Args[1] == "shim" && os.Args[2] == "--dir" {
 		if err := shim.Main(context.Background(), os.Args[3]); err != nil {
