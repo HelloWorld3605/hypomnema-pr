@@ -324,6 +324,15 @@ func (s *Server) antigravityAttempt(
 
 	release := sync.OnceFunc(func() { s.antigravity.leave(accountID) })
 
+	// The breaker was read before the wait; it may have opened while this request queued, so it is read again
+	// now that the place is held (review of PR #1978).
+	if retryAfter, open := s.modelBreakers.blocked(call.upstream.Provider, model); open {
+		release()
+
+		return openAIError(http.StatusServiceUnavailable, typeServer, codeModelCircuitOpen,
+			"the model's circuit breaker is open", retryAfter), nil
+	}
+
 	built, err := antigravity.BuildRequest(call.req.raw, antigravity.Options{
 		Model: model, Project: token.Project, RequestID: "agent-" + cacheKey(s.svc.newID("req")),
 		SystemReplacements: s.svc.antigravityReplacements(ctx),
@@ -346,7 +355,7 @@ func (s *Server) antigravityAttempt(
 	}
 
 	if err != nil {
-		release()
+		slotsAfterOutcome(ctx, release)
 		if errors.Is(err, ErrAccountResting) {
 			// Marked meanwhile by another request (issue #822): the next account serves this one.
 			return antigravityResting(), nil
@@ -360,7 +369,8 @@ func (s *Server) antigravityAttempt(
 		_ = resp.Body.Close()
 
 		// The place is kept until the refusal is recorded, so the request next in line sees the account rest.
-		defer release()
+		// The breaker is told the outcome before the next request takes the place (slotsAfterOutcome).
+		defer slotsAfterOutcome(ctx, release)
 
 		failure := antigravity.ParseFailure(resp.StatusCode, body)
 		if failure.Status == http.StatusTooManyRequests {

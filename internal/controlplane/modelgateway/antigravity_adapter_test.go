@@ -651,6 +651,17 @@ func TestAFullQueueAndAWaitTooLongAreAnsweredApart(t *testing.T) {
 
 	var wg sync.WaitGroup
 
+	// Registered before any wait that can stop the test, so no request outlives the database.
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+
+		wg.Wait()
+	})
+
 	// One runs and eight wait; the tenth is refused at once.
 	wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
 
@@ -664,8 +675,6 @@ func TestAFullQueueAndAWaitTooLongAreAnsweredApart(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, status)
 	assert.Contains(t, body, `"code":"queue_full"`)
 
-	close(release)
-	wg.Wait()
 }
 
 // Scenario (review of PR #1978): a request that waits its whole time for the account's place is answered 429
@@ -698,4 +707,40 @@ func TestAWaitTooLongIsAnsweredQueueTimeout(t *testing.T) {
 
 	close(release)
 	wg.Wait()
+}
+
+// Scenario (review of PR #1978): seven requests share one account; the first five end in the model's 503 "no
+// capacity" and open the model's circuit breaker. The two still waiting for the account's place are refused by the
+// open breaker, not sent to Google.
+func TestQueuedAntigravityHonorsOpenModelBreaker(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	backend, got := cloudCode(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+
+		plain(http.StatusServiceUnavailable, `{"error":{"code":503,"status":"UNAVAILABLE",
+		  "message":"No capacity available for model","details":[{"reason":"MODEL_CAPACITY_EXHAUSTED"}]}}`)(w, r)
+	})
+	g := newAntigravityGateway(t, backend, &googleAccount{})
+
+	var wg sync.WaitGroup
+
+	t.Cleanup(wg.Wait)
+
+	wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
+	require.Eventually(t, func() bool { return g.server.AntigravityHeld("acc_1") }, 10*time.Second, time.Millisecond)
+
+	for range 6 {
+		wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
+	}
+
+	waitForQueued(t, g.server, "acc_1", 6)
+	close(release)
+	wg.Wait()
+
+	assert.Equal(t, 5, got.calls(), "a queued request must see the open breaker before it goes to Google")
 }
