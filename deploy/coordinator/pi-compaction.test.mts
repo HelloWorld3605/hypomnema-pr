@@ -4,14 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { createFauxCore, fauxAssistantMessage, type AssistantMessage } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall, type AssistantMessage } from "@earendil-works/pi-ai";
 import {
   convertToLlm,
   createAgentSession,
   DefaultResourceLoader,
   SessionManager,
   SettingsManager,
+  type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
+
+import { summarize } from "./pi-compaction.mts";
 
 // The extension is loaded by its path, as hypomnema-pi gives it to pi with --extension (pi's loader resolves its
 // imports of pi's packages), into a real pi session whose model is pi-ai's faux provider: each test sees the summary
@@ -20,6 +23,14 @@ const EXTENSION = join(import.meta.dirname, "pi-compaction.mts");
 const PREFIX_START = "[Context compaction: reference only]";
 
 type Request = { system: string; user: string };
+// A response the fake model gives after a wait of its own; it gets the request's options, with its abort signal.
+type Step = (options: { signal?: AbortSignal }) => Promise<string | AssistantMessage>;
+type Options = {
+  // pi's compaction settings; the default keeps automatic compaction off.
+  compaction?: Record<string, unknown>;
+  // The extension, when not loaded from its path as hypomnema-pi does.
+  extension?: ExtensionFactory;
+};
 
 const user = (text: string) => ({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() });
 
@@ -61,14 +72,19 @@ const RECORDED = `## Decisions
 ## Exact identifiers
 - (none)`;
 
-async function chat(t: TestContext, entries: Record<string, unknown>[], responses: (string | AssistantMessage)[]) {
+async function chat(
+  t: TestContext,
+  entries: Record<string, unknown>[],
+  responses: (string | AssistantMessage | Step)[],
+  opts: Options = {},
+) {
   const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "pi-compaction-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
   const core = createFauxCore({ provider: "faux", api: "faux-api", models: [{ id: "m" }] });
   const requests: Request[] = [];
   core.setResponses(
-    responses.map((r) => (context) => {
+    responses.map((r) => async (context, options) => {
       const text = (m: { content: unknown }) =>
         typeof m.content === "string"
           ? m.content
@@ -77,7 +93,8 @@ async function chat(t: TestContext, entries: Record<string, unknown>[], response
         system: context.messages.filter((m) => m.role === "system").map(text).join("\n"),
         user: context.messages.filter((m) => m.role === "user").map(text).join("\n"),
       });
-      return typeof r === "string" ? fauxAssistantMessage(r) : r;
+      const answer = typeof r === "function" ? await r(options ?? {}) : r;
+      return typeof answer === "string" ? fauxAssistantMessage(answer) : answer;
     }),
   );
 
@@ -88,8 +105,9 @@ async function chat(t: TestContext, entries: Record<string, unknown>[], response
     noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
-    additionalExtensionPaths: [EXTENSION],
+    additionalExtensionPaths: opts.extension ? [] : [EXTENSION],
     extensionFactories: [
+      ...(opts.extension ? [opts.extension] : []),
       (pi) =>
         pi.registerProvider("faux", {
           baseUrl: "http://127.0.0.1:9",
@@ -122,7 +140,9 @@ async function chat(t: TestContext, entries: Record<string, unknown>[], response
     resourceLoader: loader,
     sessionManager: manager,
     noTools: "all",
-    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 12 } }),
+    settingsManager: SettingsManager.inMemory({
+      compaction: { enabled: false, keepRecentTokens: 12, ...opts.compaction },
+    }),
   });
   t.after(() => session.dispose());
   await session.setModel(session.modelRuntime.getModel("faux", "m")!);
@@ -234,4 +254,82 @@ test("when no summary can be made, pi's own compaction runs", async (t) => {
   assert.equal(requests.length, 2);
   assert.match(requests[1].user, /Constraints & Preferences/, "the second request is pi's own");
   assert.match(lastSummary(manager), /^## Goal\npi's own summary/);
+});
+
+// A summarizer that stalls (issue #2176 review): pi waits for a threshold compaction before it answers the owner's
+// message, so the extension's request has a deadline, after which pi's own compaction runs at once. The fake model
+// stalls like a real provider would, ending only when the request is aborted.
+test("a summary that takes longer than its deadline is aborted, and pi's own compaction answers in its place", async (t) => {
+  const deadlineMs = 200;
+  const stallMs = 5_000;
+  let aborted = false;
+  const stall: Step = ({ signal }) =>
+    new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(RECORDED), stallMs);
+      signal?.addEventListener("abort", () => {
+        aborted = true;
+        clearTimeout(timer);
+        resolve(fauxAssistantMessage("", { stopReason: "aborted" }));
+      });
+    });
+  const { session, manager, requests } = await chat(
+    t,
+    REPLAY,
+    [stall, "## Goal\npi's own summary", "Started the help page Task."],
+    {
+      // REPLAY is over this threshold (pi's shouldCompact: tokens > contextWindow - reserveTokens), so pi compacts
+      // before it answers, as it does at its default threshold for a long chat.
+      compaction: { enabled: true, reserveTokens: 199_950 },
+      extension: (pi) => pi.on("session_before_compact", (event, ctx) => summarize(event, ctx, deadlineMs)),
+    },
+  );
+
+  const started = performance.now();
+  await session.prompt("Start the help page Task.");
+  const elapsed = performance.now() - started;
+
+  assert.ok(elapsed < stallMs / 2, `the owner's message waited ${Math.round(elapsed)} ms for the summary`);
+  assert.ok(aborted, "the stalled summary request is aborted");
+  // The extension's request, pi's own summary and the answer: no third summary request.
+  assert.equal(requests.length, 3);
+  assert.doesNotMatch(requests[0].user, /Constraints & Preferences/, "the first request is the extension's");
+  assert.match(requests[1].user, /Constraints & Preferences/, "the second request is pi's own");
+  assert.match(lastSummary(manager), /^## Goal\npi's own summary/);
+  const last = manager.buildSessionContext().messages.at(-1) as AssistantMessage;
+  assert.equal(last.role, "assistant");
+  assert.deepEqual(last.content, [{ type: "text", text: "Started the help page Task." }]);
+});
+
+// A split turn (issue #2176 review): when pi cuts inside a turn that started before the previous compaction's kept
+// turns, it has nothing new to summarize but the turn's start, and its fallback copies the previous summary verbatim
+// (compaction.js:696-706). The previous summary is the extension's, so it carried the prefix into pi's.
+test("pi's fallback after a split turn does not carry the previous summary's prefix", async (t) => {
+  const failed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "upstream down" });
+  const { session, manager, requests } = await chat(t, REPLAY, [RECORDED, failed, "## Original Request\nthe banner"]);
+  await session.compact();
+  assert.ok(lastSummary(manager).startsWith(PREFIX_START));
+
+  // The kept turn ("Start the old banner Task now.") goes on with tool calls, so the next cut falls inside it.
+  for (let i = 1; i <= 3; i++) {
+    manager.appendMessage(fauxAssistantMessage(fauxToolCall("bash", { command: `step ${i}` }, { id: `call-${i}` })) as never);
+    manager.appendMessage({
+      role: "toolResult",
+      toolCallId: `call-${i}`,
+      toolName: "bash",
+      content: [{ type: "text", text: `output of step ${i}` }],
+      isError: false,
+      timestamp: Date.now(),
+    } as never);
+  }
+  manager.appendMessage(fauxAssistantMessage("The banner is removed.") as never);
+  await session.compact();
+
+  assert.equal(requests.length, 3, "the extension's request, then pi's turn-prefix request");
+  assert.match(requests[2].user, /## Original Request/, "the third request is pi's turn prefix");
+  const summary = lastSummary(manager);
+  assert.match(summary, /\*\*Turn Context \(split turn\):\*\*/, "pi's fallback wrote a split-turn summary");
+  assert.match(summary, /^## Decisions\n- Login page and README Tasks are merged/, "it starts with the previous summary");
+  const [first] = convertToLlm(manager.buildSessionContext().messages).filter((m) => m.role === "user");
+  const text = (first.content as { type: string; text: string }[]).map((c) => c.text).join("");
+  assert.ok(!text.includes(PREFIX_START), `the fallback context has no prefix: ${text.slice(0, 300)}`);
 });
