@@ -241,7 +241,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 	host := hostOf(run, task)
 
-	held, stale, err := heldByRateLimit(ctx, q, p, task, r)
+	held, stale, heldUsageLimit, err := heldByRateLimit(ctx, q, p, task, r)
 	if err != nil {
 		return err
 	}
@@ -271,11 +271,18 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		}
 		if spec == nil {
 			// Its not_before holds it; why it waits on its entry was said when it was set, and stays the first line.
-			// The other lines are made again each pass, so an entry the chain no longer has is not named.
+			// When unset (or downgrading out of usage_limit), follow the holding Dispatch's own account and cooldown
+			// length rather than the runtime group (issue #2027). The other lines are made again each pass.
 			first, _, _ := strings.Cut(task.WaitingReason.String, "\n")
-			first = or(first, ReasonAccountsCooling)
+			heldReason := ReasonAccountsCooling
+			if heldUsageLimit {
+				heldReason = ReasonUsageLimit
+			}
+			if first == "" || (first == ReasonUsageLimit && !heldUsageLimit) {
+				first = heldReason
+			}
 			shown, err := chainWait(ctx, q, task, first, p.withOwnLine(task, r, true, first, tried, earlier))
-			if err != nil || !task.WaitingReason.Valid && shown == first {
+			if err != nil || (!task.WaitingReason.Valid && shown == first && first != ReasonUsageLimit) {
 				return err
 			}
 			return recordTaskWait(ctx, q, task, shown)
@@ -303,10 +310,16 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			if err != nil {
 				return err
 			}
+			// Its entry's accounts only run as many other workers as they may (issue #2067): it says so, and goes down
+			// its chain once it has waited EntryFullWait (placeRoleBackup), whether or not its hosts are full or low
+			// on memory too (issue #2074): the entry has no room before a host does. Other waits that do not end by
+			// themselves are left as they were.
+			full := spec == nil && !r.gateway && p.full(r.runtime) &&
+				(resolvesByItself(reason) || reason == ReasonNodesLowMemory)
 
 			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
 			// (issue #1336).
-			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount)
+			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount || full)
 			if triedChain {
 				spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, reason, &tried)
 				if err != nil {
@@ -316,7 +329,14 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 			if spec == nil {
 				cooling := p.gatewayCoolingUntil(r) != 0
-				shown := or(reason, ReasonAccountsCooling)
+				if full {
+					// Its own entry frees when one of its workers ends, whatever its chain found.
+					reason = p.fullReason(r)
+				}
+				shown := or(reason, taskCoolingWaitReason(ctx, q, p, task, r))
+				if full {
+					reason = ""
+				}
 				if cooling {
 					shown = ReasonAccountsCooling
 					if wait := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; wait.until > now {
@@ -722,7 +742,20 @@ func recordTaskWait(ctx context.Context, q *store.Queries, task store.Task, show
 // cooling account, or every node that could run it full now. Such a wait is
 // not escalated.
 func resolvesByItself(reason string) bool {
-	return reason == "" || reason == ReasonAccountsCooling || reason == ReasonNodesFull || reason == ReasonNodesLowDisk
+	return reason == "" || reason == ReasonAccountsCooling || reason == ReasonUsageLimit ||
+		reason == ReasonNodesFull || reason == ReasonNodesLowDisk
+}
+
+// waitingSince is when a ready Task began to wait, from what the store keeps, so that a restart of the control plane
+// does not start it again: when it became ready (tasks.updated_at, which neither a pass nor recording why it waits
+// rewrites), or when its not_before ended, if later.
+func waitingSince(task store.Task) int64 {
+	since := task.UpdatedAt
+	if task.NotBefore.Valid {
+		since = max(since, task.NotBefore.Int64)
+	}
+
+	return since
 }
 
 // unplaceable escalates a Task that has waited UnplaceableAfter for a node or
@@ -730,10 +763,7 @@ func resolvesByItself(reason string) bool {
 func (s *Service) unplaceable(ctx context.Context, q *store.Queries, now int64, task store.Task, reason string,
 	out *Scheduled,
 ) error {
-	since := task.UpdatedAt
-	if task.NotBefore.Valid {
-		since = max(since, task.NotBefore.Int64)
-	}
+	since := waitingSince(task)
 
 	if now-since < UnplaceableAfter.Milliseconds() {
 		return nil
@@ -809,22 +839,54 @@ func or(a, b string) string {
 // serve since (placement.freedSince), with no Dispatch of the model asking yet (issue #1424). A back-off after another
 // failure is not one: the Task is not listed while it waits (ListSchedulableTasks).
 func heldByRateLimit(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved,
-) (held, stale bool, err error) {
+) (held, stale, usageLimit bool, err error) {
 	if !task.NotBefore.Valid || task.NotBefore.Int64 <= p.now {
-		return false, false, nil
+		return false, false, false, nil
 	}
 	last, err := q.LastDispatchOfTask(ctx, task.ID)
 	if err != nil {
-		return false, false, fmt.Errorf("reading the last dispatch of task %s: %w", task.ID, err)
+		return false, false, false, fmt.Errorf("reading the last dispatch of task %s: %w", task.ID, err)
 	}
 	if FailureClass(last.FailureClass.String) != FailureRateLimited {
-		return true, false, nil
+		return true, false, false, nil
 	}
 	if r.moved {
-		return true, true, nil // the wait was for the entry the routing moved it from (issue #1446)
+		return true, true, false, nil // the wait was for the entry the routing moved it from (issue #1446)
 	}
 	since := last.SettledAt.Int64
-	return true, r.gateway && p.freedSince(r.accounts, since) && p.mayAsk(r.model, since), nil
+	stale = r.gateway && p.freedSince(r.accounts, since) && p.mayAsk(r.model, since)
+	if !stale && !r.gateway {
+		usageLimit = heldOnUsageLimit(ctx, q, p, last)
+	}
+	return true, stale, usageLimit, nil
+}
+
+// heldOnUsageLimit reports whether the rate-limited Dispatch holding a Task via not_before hit a usage limit on its
+// own account and that account still rests on CoolingUsageLimit (issue #2027, #2040).
+func heldOnUsageLimit(ctx context.Context, q *store.Queries, p *placement, last store.Dispatch) bool {
+	res, ok := dispatchResult(last)
+	if !ok || res.CoolingCode != CoolingUsageLimit {
+		return false
+	}
+	conv, err := q.GetConversation(ctx, last.ConversationID)
+	if err != nil {
+		return false
+	}
+	return p.accountOnUsageLimit(conv.Runtime, conv.AccountRef)
+}
+
+// taskCoolingWaitReason follows a Task's own account when it continues an open Conversation, and the runtime's
+// worker accounts otherwise (issue #2027).
+func taskCoolingWaitReason(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved) string {
+	if !r.gateway && !r.moved {
+		if conv, open, err := openConversation(ctx, q, task.ID); err == nil && open {
+			if p.accountOnUsageLimit(conv.Runtime, conv.AccountRef) {
+				return ReasonUsageLimit
+			}
+			return ReasonAccountsCooling
+		}
+	}
+	return p.coolingWaitReason(r)
 }
 
 // placeEarlierEntry places a Task that waits on an entry of its chain past the first on the first earlier entry that

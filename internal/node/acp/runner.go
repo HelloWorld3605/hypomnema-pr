@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -217,6 +218,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.pendingPermissions = s.PendingPermissions
 		t.nudges, t.turnWorked = s.Nudges, s.TurnWorked
 		t.promptID, t.promptIdle, t.lateAskBy = s.PromptID, s.PromptIdle, s.LateAskBy
+		t.executeCalls = maps.Clone(s.ExecuteCalls)
 		if t.signsIn {
 			t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
 			t.permissionDeadline = cmp.Or(rt.permissionDeadline, agyPermissionDeadline)
@@ -252,6 +254,7 @@ type saved struct {
 	PromptID           int                 `json:"prompt_id,omitempty"`
 	PromptIdle         bool                `json:"prompt_idle,omitempty"`
 	LateAskBy          time.Time           `json:"late_ask_by,omitzero"`
+	ExecuteCalls       map[string]bool     `json:"execute_calls,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -277,6 +280,7 @@ func (rt *ACPRuntime) env(key string) []string {
 	}
 
 	out = append(out, runner.HostEnv()...)
+	out = append(out, runner.SharedCacheEnv(rt.Home)...)
 
 	return append(out, rt.Env...)
 }
@@ -370,7 +374,10 @@ type turn struct {
 	// nudges counts deferred-status nudges already sent on this agy session; turnWorked says the current prompt
 	// attempt invoked a tool or requested permission (issue #2023, gap 9). promptID is the JSON-RPC request id of
 	// the active (or last) session/prompt; promptIdle says the previous prompt ended while waiting for a late ask
-	// answer (issue #2058).
+	// answer (issue #2058). executeCalls tracks in-turn non-daemon execute tool calls on native agy turns (issue
+	// #2057; agy 1.5.10+ keeps session/prompt open while a backgrounded run_command runs, Orca
+	// antigravity-dialect.ts:253-254, acp-tool-timeline.ts:245-246): keyed by toolCallId, true once in_progress,
+	// false while pending approval.
 	nudges     int
 	turnWorked bool
 	promptID   int
@@ -378,6 +385,7 @@ type turn struct {
 	lateAskBy  time.Time
 	// lateAskDeadline overrides agyLateAskDeadline in tests.
 	lateAskDeadline time.Duration
+	executeCalls    map[string]bool
 	nextSteerID     int
 	steerWaiters    map[int]chan steerReply
 }
@@ -387,7 +395,10 @@ type steerReply struct {
 	reason string
 }
 
-var _ runner.TurnSteerer = (*turn)(nil)
+var (
+	_ runner.TurnSteerer          = (*turn)(nil)
+	_ runner.TurnBackgroundWorker = (*turn)(nil)
+)
 
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 	t.mu.Lock()
@@ -591,9 +602,30 @@ func (t *turn) State() []byte {
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
 		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy,
+		ExecuteCalls: maps.Clone(t.executeCalls),
 	})
 
 	return raw
+}
+
+// BackgroundWork reports whether a native agy turn is actively waiting on an in-turn non-daemon execute tool call
+// (issue #2057; agy 1.5.10+ keeps session/prompt open while a backgrounded run_command runs, Orca
+// antigravity-dialect.ts:253-254, acp-tool-timeline.ts:245-246).
+func (t *turn) BackgroundWork() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if !t.signsIn || t.done || t.failure != "" || t.startupStep != "" {
+		return false
+	}
+
+	for _, running := range t.executeCalls {
+		if running {
+			return true
+		}
+	}
+
+	return false
 }
 
 // Poll bounds each step of a native agy worker's ACP handshake (initialize, session/new or session/load,
@@ -639,6 +671,7 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 	reason := fmt.Sprintf("agy startup timed out waiting for %s", t.startupStep)
 	t.failure = reason
 	t.startupFailure = reason
+	t.executeCalls = nil
 	t.clearStartupLocked()
 	t.failSteerWaitersLocked("acp turn ended")
 
@@ -751,6 +784,7 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	t.turnWorked = false
 	t.promptID = idPrompt
 	t.promptIdle = false
+	t.executeCalls = nil
 	t.mu.Unlock()
 
 	w.Started(ctx, session)
@@ -802,7 +836,8 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	t.mu.Lock()
-	if t.signsIn && ended.StopReason == "end_turn" && t.failure == "" && t.fault == nil && !finished && !t.turnWorked {
+	if t.signsIn && ended.StopReason == "end_turn" && t.failure == "" && t.fault == nil && !finished && !t.turnWorked &&
+		len(t.executeCalls) == 0 {
 		whole := strings.TrimSpace(t.text.String() + finalText)
 		if agy.IsDeferredStatus(whole) {
 			if t.nudges < agy.MaxDeferredStatusNudges && t.session != "" {
@@ -814,6 +849,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 				t.text.Reset()
 				t.replyNotice = ""
 				t.turnWorked = false
+				t.executeCalls = nil
 				t.mu.Unlock()
 
 				w.Logger().InfoContext(ctx, "agy returned only a deferred status; nudging on the same session",
@@ -837,6 +873,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 
 	t.done = true
 	t.promptIdle = false
+	t.executeCalls = nil
 	t.clearStartupLocked()
 
 	if ended.StopReason != "end_turn" && t.failure == "" {
@@ -904,6 +941,7 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 	}
 	t.answered = strings.TrimSpace(text)
 	t.promptIdle = false
+	t.executeCalls = nil
 	t.clearStartupLocked()
 	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
@@ -920,6 +958,7 @@ func (t *turn) failResumed(ctx context.Context, w *runner.Worker, text string) {
 	t.session = t.resume
 	t.failure = strings.TrimSpace(text)
 	t.answered = t.failure
+	t.executeCalls = nil
 	t.clearStartupLocked()
 	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
@@ -977,8 +1016,13 @@ func (t *turn) permit(ctx context.Context, w *runner.Worker, m message) {
 func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMessage) {
 	var u struct {
 		Update struct {
-			Kind    string `json:"sessionUpdate"`
-			Content struct {
+			Kind       string          `json:"sessionUpdate"`
+			ToolCallID string          `json:"toolCallId"`
+			Name       string          `json:"name"`
+			ToolKind   string          `json:"kind"`
+			Status     string          `json:"status"`
+			RawInput   json.RawMessage `json:"rawInput"`
+			Content    struct {
 				Text string `json:"text"`
 			} `json:"content"`
 		} `json:"update"`
@@ -1015,10 +1059,87 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 		t.replyNotice = ""
 		t.fault = nil
 		t.turnWorked = true
+		if t.signsIn {
+			t.trackExecuteCallLocked(
+				u.Update.ToolCallID, u.Update.Name, u.Update.ToolKind, u.Update.Status, u.Update.RawInput, true,
+			)
+		}
 	case "tool_call_update":
 		t.turnWorked = true
+		if t.signsIn {
+			t.trackExecuteCallLocked(
+				u.Update.ToolCallID, u.Update.Name, u.Update.ToolKind, u.Update.Status, u.Update.RawInput, false,
+			)
+		}
 	}
 	t.mu.Unlock()
+}
+
+func (t *turn) trackExecuteCallLocked(
+	id, name, toolKind, status string, rawInput json.RawMessage, isNew bool,
+) {
+	if id == "" {
+		return
+	}
+
+	if isDaemonCommand(rawInput) {
+		delete(t.executeCalls, id)
+
+		return
+	}
+
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed", "failed", "cancelled", "canceled": //nolint:misspell // ACP uses cancelled.
+		delete(t.executeCalls, id)
+	case "pending":
+		if _, known := t.executeCalls[id]; !known && isExecuteTool(name, toolKind) {
+			if t.executeCalls == nil {
+				t.executeCalls = map[string]bool{}
+			}
+			t.executeCalls[id] = false
+		}
+	case "in_progress":
+		_, known := t.executeCalls[id]
+		if known || isExecuteTool(name, toolKind) {
+			if t.executeCalls == nil {
+				t.executeCalls = map[string]bool{}
+			}
+			t.executeCalls[id] = true
+		}
+	case "":
+		// A fresh execute tool_call with no status defaults to running; a status-less tool_call_update
+		// keeps the call's prior approval wait (Orca acp-tool-timeline.ts:192-194,251).
+		if isNew && isExecuteTool(name, toolKind) {
+			if t.executeCalls == nil {
+				t.executeCalls = map[string]bool{}
+			}
+			t.executeCalls[id] = true
+		}
+	}
+}
+
+func isExecuteTool(name, kind string) bool {
+	return strings.EqualFold(strings.TrimSpace(kind), "execute") ||
+		strings.EqualFold(strings.TrimSpace(name), "run_command")
+}
+
+// isDaemonCommand reports whether a run_command rawInput marks a daemon (dev server, watcher) that agy 1.5.15+ does
+// not hold session/prompt open for (Orca acp-antigravity-background-tasks.test.ts:330-343).
+func isDaemonCommand(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+
+	var input struct {
+		IsDaemon      bool `json:"IsDaemon"`
+		IsDaemonSnake bool `json:"is_daemon"`
+		IsDaemonCamel bool `json:"isDaemon"`
+	}
+	if json.Unmarshal(raw, &input) != nil {
+		return false
+	}
+
+	return input.IsDaemon || input.IsDaemonSnake || input.IsDaemonCamel
 }
 
 // Outcome is a worker that exited without calling finish: the gateway's key

@@ -1325,16 +1325,16 @@ func (e GatewayTool) Valid() bool {
 
 // Defines values for GitHostKind.
 const (
-	Github GitHostKind = "github"
-	Gitlab GitHostKind = "gitlab"
+	GitHostKindGithub GitHostKind = "github"
+	GitHostKindGitlab GitHostKind = "gitlab"
 )
 
 // Valid indicates whether the value is a known member of the GitHostKind enum.
 func (e GitHostKind) Valid() bool {
 	switch e {
-	case Github:
+	case GitHostKindGithub:
 		return true
-	case Gitlab:
+	case GitHostKindGitlab:
 		return true
 	default:
 		return false
@@ -2589,6 +2589,24 @@ func (e RoutineDeliveryDelivery) Valid() bool {
 	}
 }
 
+// Defines values for RoutineEventTriggerSource.
+const (
+	RoutineEventTriggerSourceGithub RoutineEventTriggerSource = "github"
+	RoutineEventTriggerSourceInbox  RoutineEventTriggerSource = "inbox"
+)
+
+// Valid indicates whether the value is a known member of the RoutineEventTriggerSource enum.
+func (e RoutineEventTriggerSource) Valid() bool {
+	switch e {
+	case RoutineEventTriggerSourceGithub:
+		return true
+	case RoutineEventTriggerSourceInbox:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoutineKind.
 const (
 	Prompt RoutineKind = "prompt"
@@ -2633,16 +2651,19 @@ func (e RoutineRunDelivery) Valid() bool {
 
 // Defines values for RoutineRunStartedBy.
 const (
-	Manual   RoutineRunStartedBy = "manual"
-	Schedule RoutineRunStartedBy = "schedule"
+	RoutineRunStartedByEvent    RoutineRunStartedBy = "event"
+	RoutineRunStartedByManual   RoutineRunStartedBy = "manual"
+	RoutineRunStartedBySchedule RoutineRunStartedBy = "schedule"
 )
 
 // Valid indicates whether the value is a known member of the RoutineRunStartedBy enum.
 func (e RoutineRunStartedBy) Valid() bool {
 	switch e {
-	case Manual:
+	case RoutineRunStartedByEvent:
 		return true
-	case Schedule:
+	case RoutineRunStartedByManual:
+		return true
+	case RoutineRunStartedBySchedule:
 		return true
 	default:
 		return false
@@ -5885,8 +5906,10 @@ type Dispatch struct {
 
 // DispatchResult defines model for DispatchResult.
 type DispatchResult struct {
-	Evidence []Evidence `json:"evidence"`
-	Summary  string     `json:"summary"`
+	// CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
+	CoolingCode *CoolingCode `json:"cooling_code,omitempty"`
+	Evidence    []Evidence   `json:"evidence"`
+	Summary     string       `json:"summary"`
 }
 
 // DispatchStatus defines model for DispatchStatus.
@@ -9069,7 +9092,7 @@ type Routine struct {
 	// Prompt What a prompt Routine gives its Bot.
 	Prompt *string `json:"prompt,omitempty"`
 
-	// Schedule The schedule in words: every hour.
+	// Schedule The schedule in words: every hour, or on events.
 	Schedule string `json:"schedule"`
 
 	// Script The file a script Routine runs, or a prompt Routine runs first as a check, under the Bot's routines directory.
@@ -9091,9 +9114,12 @@ type Routine struct {
 	Summary *string `json:"summary,omitempty"`
 
 	// TimeoutSeconds A script's limit; 3600 for a prompt Routine without one.
-	TimeoutSeconds int       `json:"timeout_seconds"`
-	Timezone       *string   `json:"timezone,omitempty"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	TimeoutSeconds int     `json:"timeout_seconds"`
+	Timezone       *string `json:"timezone,omitempty"`
+
+	// Triggers Declarative event triggers that start the Routine outside or instead of a schedule (issue
+	Triggers  *[]RoutineEventTrigger `json:"triggers,omitempty"`
+	UpdatedAt time.Time              `json:"updated_at"`
 }
 
 // RoutineAccess Full is the default. Read lets a prompt-only Routine read the owner's accounts without acting.
@@ -9135,6 +9161,46 @@ type RoutineDelivery struct {
 // RoutineDeliveryDelivery How the output went there.
 type RoutineDeliveryDelivery string
 
+// RoutineEventTrigger One declarative event rule on a Routine (issue
+type RoutineEventTrigger struct {
+	// DebounceSeconds Optional debounce window in seconds for coalescing rapid events.
+	DebounceSeconds *int `json:"debounce_seconds,omitempty"`
+
+	// ExceptFrom Optional actor deny-list.
+	ExceptFrom *[]string `json:"except_from,omitempty"`
+
+	// From Optional actor allow-list.
+	From *[]string `json:"from,omitempty"`
+
+	// FromOwner Opt into matching the owner's own events (allowed only on github.pr_opened).
+	FromOwner *bool   `json:"from_owner,omitempty"`
+	Id        *string `json:"id,omitempty"`
+
+	// In Optional repository or source filter list.
+	In *[]string `json:"in,omitempty"`
+
+	// Kind Event kind for the source (github: pr_opened, pr_pushed, pr_merged, pr_closed, ci_failed, ci_passed, issue_opened, issue_labeled, comment, review_submitted; inbox: item_created).
+	Kind string `json:"kind"`
+
+	// Label Optional label filter (github events only).
+	Label *string `json:"label,omitempty"`
+
+	// MaxWaitSeconds Optional maximum coalescing wait in seconds (requires debounce_seconds > 0).
+	MaxWaitSeconds *int `json:"max_wait_seconds,omitempty"`
+
+	// Source Event producer source.
+	Source RoutineEventTriggerSource `json:"source"`
+
+	// Subject Optional subject filter (e.g. owner/repo#N).
+	Subject *string `json:"subject,omitempty"`
+
+	// TextContains Optional case-insensitive substring filter.
+	TextContains *string `json:"text_contains,omitempty"`
+}
+
+// RoutineEventTriggerSource Event producer source.
+type RoutineEventTriggerSource string
+
 // RoutineGrant An action of a Connection that passes in the Routine's runs without asking.
 type RoutineGrant struct {
 	Action      string    `json:"action"`
@@ -9171,6 +9237,15 @@ type RoutineRun struct {
 	EndedAt  *time.Time          `json:"ended_at,omitempty"`
 	Error    string              `json:"error"`
 
+	// EventKind Kind of the event that started this run (e.g. pr_opened).
+	EventKind *string `json:"event_kind,omitempty"`
+
+	// EventSource Source of the event that started this run (e.g. github, inbox).
+	EventSource *string `json:"event_source,omitempty"`
+
+	// EventSubject Subject of the event that started this run (e.g. owner/repo#42).
+	EventSubject *string `json:"event_subject,omitempty"`
+
 	// ExitCode A script's exit code.
 	ExitCode *int   `json:"exit_code,omitempty"`
 	Id       string `json:"id"`
@@ -9180,7 +9255,7 @@ type RoutineRun struct {
 	RoutineId string    `json:"routine_id"`
 	StartedAt time.Time `json:"started_at"`
 
-	// StartedBy By the schedule or by hand.
+	// StartedBy By the schedule, by hand, or by an event trigger.
 	StartedBy RoutineRunStartedBy `json:"started_by"`
 
 	// State waiting is waiting for the owner's answer to an Approval; canceled is ended by his no, or by the Routine's removal.
@@ -9190,7 +9265,7 @@ type RoutineRun struct {
 // RoutineRunDelivery How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its answer was lost: it may be in the chat), empty when the output had nothing to send.
 type RoutineRunDelivery string
 
-// RoutineRunStartedBy By the schedule or by hand.
+// RoutineRunStartedBy By the schedule, by hand, or by an event trigger.
 type RoutineRunStartedBy string
 
 // RoutineRunState waiting is waiting for the owner's answer to an Approval; canceled is ended by his no, or by the Routine's removal.
@@ -9270,6 +9345,9 @@ type RoutineSettings struct {
 
 	// Timezone An IANA time zone, such as Asia/Ho_Chi_Minh.
 	Timezone *string `json:"timezone,omitempty"`
+
+	// Triggers Declarative event triggers that start the Routine (issue #1983). When non-empty, every_minutes and cron may be omitted for an event-only Routine, or supplied for a hybrid schedule + event Routine.
+	Triggers *[]RoutineEventTrigger `json:"triggers,omitempty"`
 }
 
 // RoutineState on: it runs by its schedule. paused: it does not, by the owner or after repeated failures.
@@ -10069,7 +10147,7 @@ type Task struct {
 	Status    TaskStatus `json:"status"`
 	UpdatedAt time.Time  `json:"updated_at"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -10168,7 +10246,7 @@ type TaskDetail struct {
 	// Usage What a Task's or a Run's Dispatches used. The model gateway's requests are counted through each Dispatch's keys, and kept on the Dispatch when it settles, so they outlive the requests' 31 days. A Dispatch whose runtime did not go through the gateway adds the tokens its runtime reported, with no cost.
 	Usage *WorkUsage `json:"usage,omitempty"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 

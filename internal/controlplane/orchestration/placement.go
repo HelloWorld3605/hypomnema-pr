@@ -839,6 +839,72 @@ func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 	return "", cooling
 }
 
+// accountOnUsageLimit reports whether one worker account currently rests on CoolingUsageLimit (issue #2027, #2040).
+// Distinguished from a transient throttle by its cooldown code rather than remaining time, so a genuine quota stays
+// counted until its reset passes.
+func (p *placement) accountOnUsageLimit(runtime, accountRef string) bool {
+	if profilestore.GatewayOnly(runtime) || accountRef == "" || accountRef == profilestore.GatewayAccountRef {
+		return false
+	}
+
+	accounts, _ := accountsOf(runtime)
+	key := [2]string{accounts, accountRef}
+	if _, ok := p.cooling[key]; !ok {
+		return false
+	}
+
+	return p.codes[key] == CoolingUsageLimit
+}
+
+// allCoolingOnUsageLimit reports whether every active worker account of runtime currently rests in account_cooldowns
+// on a non-transient account block (usage_limit, auth or billing — none is free, occupied by an active native worker,
+// or resting on an ordinary rate_limit/overloaded/unknown throttle) and at least one rests on CoolingUsageLimit
+// (issue #2027, #2040).
+func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
+	if profilestore.GatewayOnly(runtime) {
+		return false
+	}
+
+	accounts, _ := accountsOf(runtime)
+	found := false
+	usageLimit := false
+
+	for _, a := range p.accounts {
+		if !workerAccount(runtime, a) {
+			continue
+		}
+
+		found = true
+		key := [2]string{accounts, a.ID}
+		if _, ok := p.cooling[key]; !ok {
+			// Free, or merely occupied by an active native worker: frees on its own.
+			return false
+		}
+
+		switch p.codes[key] {
+		case CoolingUsageLimit:
+			usageLimit = true
+		case CoolingAuth, "billing":
+			// Also cannot recover on its own without owner intervention.
+		default:
+			// Ordinary transient throttle (rate_limit, overloaded, unknown): will recover on its own.
+			return false
+		}
+	}
+
+	return found && usageLimit
+}
+
+// coolingWaitReason is ReasonUsageLimit when every active worker account of r's runtime rests on a non-transient
+// account block with at least one on CoolingUsageLimit, else ReasonAccountsCooling (issue #2027, #2040).
+func (p *placement) coolingWaitReason(r resolved) string {
+	if !r.gateway && p.allCoolingOnUsageLimit(r.runtime) {
+		return ReasonUsageLimit
+	}
+
+	return ReasonAccountsCooling
+}
+
 // take counts a new Dispatch of the request on a node and in its Bot's group.
 func (p *placement) take(nodeID, group string, r request) {
 	p.groups[group]++

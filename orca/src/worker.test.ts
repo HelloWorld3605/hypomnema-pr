@@ -30,16 +30,16 @@ function lastState(posts: readonly { event: string; payload?: unknown }[]): Inbo
 // Scenario: the owner is told once of each new item, even after Orca restarts the worker; an item that left is
 // forgotten, so it is told again if it comes back.
 test('notifies each new item once, across a restart', async () => {
-  const failed = task('t1', 'run_1', { status: 'failed' })
+  const blocked = task('t1', 'run_1', { status: 'blocked', blocked_reason: 'gate' })
   const asking = task('t2', 'run_1')
-  const cp = fakeControlPlane(board([failed, asking], [run('run_1')]), [question('q1', asking)])
+  const cp = fakeControlPlane(board([blocked, asking], [run('run_1')]), [question('q1', asking)])
   restore = cp.restore
 
   const first = mockHost(connected)
   const one = await mount(first)
   await until(() => first.callsOf('notifications.show').length === 2, 'two notifications')
   await until(() => Array.isArray(first.data().storage.notified), 'the keys kept')
-  assert.deepEqual(first.data().storage.notified, ['t1:failed', 'q1'])
+  assert.deepEqual(first.data().storage.notified, ['t1:blocked', 'q1'])
   assert.deepEqual(first.callsOf('statusBar.update').at(-1), {
     id: 'waiting',
     text: '2',
@@ -48,9 +48,9 @@ test('notifies each new item once, across a restart', async () => {
   })
   await one.deactivate()
 
-  // Orca starts the worker again: the same items, the question answered meanwhile, a new failure.
-  const later = task('t3', 'run_1', { status: 'failed' })
-  cp.board = board([failed, asking, later], [run('run_1')])
+  // Orca starts the worker again: the same items, the question answered meanwhile, a new block.
+  const later = task('t3', 'run_1', { status: 'blocked', blocked_reason: 'gate' })
+  cp.board = board([blocked, asking, later], [run('run_1')])
   cp.questions = []
   const second = mockHost({
     ...connected,
@@ -59,11 +59,15 @@ test('notifies each new item once, across a restart', async () => {
   const two = await mount(second)
   await until(
     () =>
-      JSON.stringify(second.data().storage.notified) === JSON.stringify(['t1:failed', 't3:failed']),
+      JSON.stringify(second.data().storage.notified) ===
+      JSON.stringify(['t1:blocked', 't3:blocked']),
     'the keys of the items there are now'
   )
   assert.deepEqual(second.callsOf('notifications.show'), [
-    { title: 'A Task failed', body: 'The Task failed\nobjective of run_1 · spec of t3' }
+    {
+      title: 'A Task is blocked',
+      body: 'The Task is blocked: it waits for you\nobjective of run_1 · spec of t3'
+    }
   ])
   assert.deepEqual(one.refusals, [])
   assert.deepEqual(two.refusals, [])
@@ -183,11 +187,14 @@ test('a refresh that fails is tried again', async () => {
   const worker = await mount(host)
   await until(() => lastState(worker.posts)?.status === 'live', 'the stream open')
 
-  cp.board = board([task('t1', 'run_1', { status: 'failed' })], [run('run_1')])
+  cp.board = board(
+    [task('t1', 'run_1', { status: 'blocked', blocked_reason: 'gate' })],
+    [run('run_1')]
+  )
   cp.failBoard = 1
   cp.emit()
 
-  await until(() => lastState(worker.posts)?.items.length === 1, 'the failed Task listed')
+  await until(() => lastState(worker.posts)?.items.length === 1, 'the blocked Task listed')
   assert.equal(lastState(worker.posts)?.status, 'live')
   assert.equal(host.callsOf('notifications.show').length, 1)
   await worker.deactivate()
@@ -199,7 +206,9 @@ test('a refresh that fails is tried again', async () => {
 test('a restart between two notifications repeats none', async () => {
   const cp = fakeControlPlane(
     board(
-      ['t1', 't2', 't3'].map((id) => task(id, 'run_1', { status: 'failed' })),
+      ['t1', 't2', 't3'].map((id) =>
+        task(id, 'run_1', { status: 'blocked', blocked_reason: 'gate' })
+      ),
       [run('run_1')]
     )
   )
@@ -224,7 +233,7 @@ test('a restart between two notifications repeats none', async () => {
       'the second notification shown'
     )
     await until(
-      () => JSON.stringify(first.data().storage.notified) === JSON.stringify(['t1:failed']),
+      () => JSON.stringify(first.data().storage.notified) === JSON.stringify(['t1:blocked']),
       'the first key kept as it was shown'
     )
   } catch (e) {
@@ -236,7 +245,7 @@ test('a restart between two notifications repeats none', async () => {
   const stopping = one.deactivate()
   held.open()
   await stopping
-  assert.deepEqual(first.data().storage.notified, ['t1:failed', 't2:failed'])
+  assert.deepEqual(first.data().storage.notified, ['t1:blocked', 't2:blocked'])
   assert.equal(first.callsOf('notifications.show').length, 2)
 
   const second = mockHost({
@@ -247,11 +256,14 @@ test('a restart between two notifications repeats none', async () => {
   await until(
     () =>
       JSON.stringify(second.data().storage.notified) ===
-      JSON.stringify(['t1:failed', 't2:failed', 't3:failed']),
+      JSON.stringify(['t1:blocked', 't2:blocked', 't3:blocked']),
     'every key kept'
   )
   assert.deepEqual(second.callsOf('notifications.show'), [
-    { title: 'A Task failed', body: 'The Task failed\nobjective of run_1 · spec of t3' }
+    {
+      title: 'A Task is blocked',
+      body: 'The Task is blocked: it waits for you\nobjective of run_1 · spec of t3'
+    }
   ])
 })
 

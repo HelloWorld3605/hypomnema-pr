@@ -458,6 +458,66 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, mcp m
 		}
 
 		end(id, "end_turn")
+	case "worker-background-command":
+		// agy 1.5.10+ keeps session/prompt open while a non-daemon run_command runs in the background
+		// (Orca antigravity-dialect.ts:253-254, acp-antigravity-background-tasks.test.ts:44-140).
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"call_bg","name":"run_command","kind":"execute","status":"in_progress",`+
+			`"title":"make verify","rawInput":{"CommandLine":"make verify","WaitMsBeforeAsync":500}}}}`, sid)
+		chunk(sid, "agent_message_chunk", "Checking the build in the background...")
+		logLine("background-started " + sid)
+
+		if gate := os.Getenv("FAKE_AGY_GATE"); gate != "" {
+			for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); {
+				if _, err := os.Stat(gate); err == nil {
+					break
+				}
+
+				select {
+				case <-cancelled:
+					end(id, "cancelled")
+
+					return
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+		} else if delay, err := time.ParseDuration(os.Getenv("FAKE_AGY_PROMPT_DELAY")); err == nil && delay > 0 {
+			select {
+			case <-cancelled:
+				end(id, "cancelled")
+
+				return
+			case <-time.After(delay):
+			}
+		}
+
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call_update","toolCallId":"call_bg","name":"run_command","kind":"execute","status":"completed",`+
+			`"rawOutput":{"output":"Command exited with code 0.\n\nCommand output:\nBG_DONE_MARKER\r\n","exit_code":0},`+
+			`"content":[{"type":"content","content":{"type":"text",`+
+			`"text":"Command exited with code 0.\n\nCommand output:\nBG_DONE_MARKER\r\n"}}]}}}`, sid)
+
+		if os.Getenv("FAKE_AGY_NO_FINISH") != "1" {
+			if err := bridge.Finish(toolsDir, bridge.Final{Summary: "BG_DONE_MARKER"}); err != nil {
+				chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+			}
+		}
+
+		end(id, "end_turn")
+	case "worker-background-notice-only":
+		// Gap 9 contrast case: same background notice phrasing as worker-background-command, with no command running.
+		if n == 1 {
+			chunk(sid, "agent_message_chunk", "Checking the build in the background...")
+			end(id, "end_turn")
+
+			return
+		}
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "finished after nudge"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
+		end(id, "end_turn")
 	case "thinking":
 		chunk(sid, "agent_thought_chunk", "let me think")
 		chunk(sid, "agent_message_chunk", "PONG")

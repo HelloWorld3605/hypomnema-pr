@@ -111,6 +111,13 @@ type TurnSteerer interface {
 	Steer(ctx context.Context, w *Worker, m nodeproto.SteerMessage) (ok bool, fallbackReason string)
 }
 
+// TurnBackgroundWorker is optionally implemented by a Turn whose CLI keeps
+// session/prompt open while an in-turn non-daemon backgrounded command runs
+// (issue #2057; agy 1.5.10+, Orca antigravity-dialect.ts:253-254).
+type TurnBackgroundWorker interface {
+	BackgroundWork() bool
+}
+
 // Result is what the CLI said of its turn.
 type Result struct {
 	// Done says the CLI ended the turn with its result.
@@ -1210,6 +1217,26 @@ func (s *Supervisor) Answer(id string, q nodeproto.Question) {
 
 		return
 	}
+}
+
+// WorkingInBackground reports whether the active worker of Dispatch id is waiting on an in-turn non-daemon
+// backgrounded command (issue #2057).
+func (s *Supervisor) WorkingInBackground(id string) bool {
+	w := s.get(id)
+	if w == nil {
+		return false
+	}
+
+	w.mu.Lock()
+	inactive := w.stopping || w.confirming
+	w.mu.Unlock()
+	if inactive {
+		return false
+	}
+
+	bw, ok := w.turn.(TurnBackgroundWorker)
+
+	return ok && bw.BackgroundWork()
 }
 
 // Steer enqueues a live message for a running worker in strict arrival FIFO order

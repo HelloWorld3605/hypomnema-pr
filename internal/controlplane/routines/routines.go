@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -56,10 +57,37 @@ const (
 	deliverTimeout = 2 * time.Minute
 )
 
+// Event environment variables passed to event-triggered script Routine runs (issue #1983).
+const (
+	EnvEventFile   = "HYPOMNEMA_EVENT_FILE"
+	EnvEventSource = "HYPOMNEMA_EVENT_SOURCE"
+	EnvEventKind   = "HYPOMNEMA_EVENT_KIND"
+	EnvEventKey    = "HYPOMNEMA_EVENT_KEY"
+)
+
+type execEnvKey struct{}
+
+func withExecEnv(ctx context.Context, env []string) context.Context {
+	if len(env) == 0 {
+		return ctx
+	}
+
+	return context.WithValue(ctx, execEnvKey{}, slices.Clone(env))
+}
+
+// ExecEnv returns extra environment variables (KEY=VALUE) attached to ctx for a script run, if any.
+func ExecEnv(ctx context.Context) []string {
+	env, _ := ctx.Value(execEnvKey{}).([]string)
+
+	return slices.Clone(env)
+}
+
 // Store is what the runner keeps that spans the Routines and other records,
 // chats and approvals (orchestration.Service).
 type Store interface {
 	ClaimDueRoutines(ctx context.Context, limit int) ([]routinestore.StartedRun, bool, error)
+	FlushDueRoutineEvents(ctx context.Context) ([]routinestore.StartedRun, error)
+	NextPendingRoutineEventFlush(ctx context.Context) (time.Time, bool, error)
 	RunRoutineNow(ctx context.Context, id string) (routinestore.StartedRun, error)
 	FinishRoutineRun(ctx context.Context, runID string, r routinestore.RunResult) (routinestore.Settled, error)
 	RoutineRunAnswers(ctx context.Context, runID string) (orchestration.RunAnswers, error)
@@ -173,6 +201,8 @@ type Runner struct {
 	// scripts are the runs whose script is running now, by run id, each with
 	// what stops it.
 	scripts map[string]context.CancelFunc
+	// started tracks script/builtin-check run IDs already launched by this Runner so Follow never starts one twice.
+	started map[string]struct{}
 	// attachments are the files the launchers of live runs gave, by run id (Attach), each taken when its run is
 	// delivered or ends.
 	attachments map[string]Attachment
@@ -199,7 +229,7 @@ func New(store Store, routines Routines, cfg Config) *Runner {
 
 	return &Runner{
 		store: store, routines: routines, cfg: cfg, scripts: map[string]context.CancelFunc{},
-		attachments: map[string]Attachment{},
+		started: map[string]struct{}{}, attachments: map[string]Attachment{},
 	}
 }
 
@@ -211,6 +241,9 @@ func run(ctx context.Context, argv []string, token string) (string, int, error) 
 	//nolint:gosec // The owner's configured command, with a Bot's name and a Routine's id the control plane made.
 	// It is ended by closing its input, below, not by the context.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), argv[0], argv[1:]...)
+	if extra := ExecEnv(ctx); len(extra) > 0 {
+		cmd.Env = append(os.Environ(), extra...)
+	}
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -303,15 +336,56 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.CatchUp(ctx)
 
 	for {
+		r.FlushEvents(ctx)
 		r.Follow(ctx)
+
+		var (
+			flushC     <-chan time.Time
+			flushTimer *time.Timer
+		)
+
+		if next, ok, err := r.store.NextPendingRoutineEventFlush(ctx); err != nil {
+			r.failed(ctx, "reading the next pending routine event flush time", "", err)
+		} else if ok {
+			wait := max(next.Sub(r.cfg.Now()), time.Duration(0))
+			flushTimer = time.NewTimer(wait)
+			flushC = flushTimer.C
+		}
 
 		select {
 		case <-ctx.Done():
+			if flushTimer != nil {
+				flushTimer.Stop()
+			}
+
 			return nil
 		case <-tick.C:
+			if flushTimer != nil {
+				flushTimer.Stop()
+			}
+
 			r.Tick(ctx)
+		case <-flushC:
 		case <-wake:
+			if flushTimer != nil {
+				flushTimer.Stop()
+			}
 		}
+	}
+}
+
+// FlushEvents starts any debounced event-triggered Routine runs whose quiet window or max wait has elapsed
+// (issue #1983).
+func (r *Runner) FlushEvents(ctx context.Context) {
+	started, err := r.store.FlushDueRoutineEvents(ctx)
+	if err != nil {
+		r.failed(ctx, "flushing due routine events", "", err)
+
+		return
+	}
+
+	for _, s := range started {
+		r.begin(ctx, s)
 	}
 }
 
@@ -482,10 +556,16 @@ func (r *Runner) begin(ctx context.Context, s routinestore.StartedRun) {
 		limit += stopGrace
 	}
 
+	r.mu.Lock()
+	if _, exists := r.started[s.Run.ID]; exists {
+		r.mu.Unlock()
+
+		return
+	}
+
 	// The run outlives the request that started it; it ends with the control plane, or when it is stopped.
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
-
-	r.mu.Lock()
+	r.started[s.Run.ID] = struct{}{}
 	r.scripts[s.Run.ID] = cancel
 	r.mu.Unlock()
 
@@ -588,8 +668,29 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 		defer r.cfg.Tokens.RevokeBotToken(token)
 	}
 
+	execCtx := ctx
+	if s.Run.StartedBy == routinestore.StartedByEvent && s.Run.Event != nil {
+		eventFile, err := writeEventPayloadFile(s.Run.Event)
+		if err != nil {
+			r.finish(record, s.Run.ID, routinestore.RunResult{
+				State: routinestore.RunFailed, Error: "writing the event payload failed: " + err.Error(),
+			})
+
+			return
+		}
+
+		defer func() { _ = os.Remove(eventFile) }()
+
+		execCtx = withExecEnv(ctx, []string{
+			EnvEventFile + "=" + eventFile,
+			EnvEventSource + "=" + s.Run.Event.Source,
+			EnvEventKind + "=" + s.Run.Event.Kind,
+			EnvEventKey + "=" + s.Run.Event.Key,
+		})
+	}
+
 	argv := append(append([]string{}, r.cfg.Command...), s.Routine.Bot, s.Routine.ID)
-	output, code, err := r.cfg.Exec(ctx, argv, token)
+	output, code, err := r.cfg.Exec(execCtx, argv, token)
 	// The launcher gives the file the script left before it ends (Attach).
 	upload := r.takeAttachment(s.Run.ID)
 
@@ -846,8 +947,8 @@ func (r *Runner) answered(ctx context.Context, runID string, result routinestore
 }
 
 // Follow looks at every live prompt run and ends those whose Bot has
-// answered and stopped working. A script's run ends when its script does,
-// and so does a prompt run's check, which has no chat yet.
+// answered and stopped working, and starts any live event-triggered script or
+// built-in check run that was created directly by TriggerRoutineEvent.
 func (r *Runner) Follow(ctx context.Context) {
 	live, err := r.routines.LiveRoutineRuns(ctx)
 	if err != nil {
@@ -856,7 +957,34 @@ func (r *Runner) Follow(ctx context.Context) {
 		return
 	}
 
+	liveIDs := make(map[string]struct{}, len(live))
 	for _, l := range live {
+		liveIDs[l.Run.ID] = struct{}{}
+	}
+
+	r.mu.Lock()
+	for id := range r.started {
+		if _, alive := liveIDs[id]; !alive {
+			if _, running := r.scripts[id]; !running {
+				delete(r.started, id)
+			}
+		}
+	}
+	r.mu.Unlock()
+
+	for _, l := range live {
+		if (l.Run.Script != "" || l.Run.BuiltinCheck != "") && l.Run.ChatID == "" && len(l.Run.Deliveries) == 0 {
+			r.mu.Lock()
+			_, already := r.started[l.Run.ID]
+			r.mu.Unlock()
+
+			if !already {
+				r.begin(ctx, l)
+			}
+
+			continue
+		}
+
 		// What the run is, is its own snapshot (routinestore.RoutineRun.Prompt), not the Routine as it is now: a run
 		// a check woke stays a prompt run when its Routine becomes a script alone meanwhile, and ends as one (issue
 		// #1071).
@@ -868,6 +996,34 @@ func (r *Runner) Follow(ctx context.Context) {
 			r.failed(ctx, "following a run", l.Run.ID, err)
 		}
 	}
+}
+
+func writeEventPayloadFile(ev *routinestore.IncomingEvent) (string, error) {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return "", fmt.Errorf("marshaling event payload: %w", err)
+	}
+
+	f, err := os.CreateTemp("", "hypomnema-event-*.json")
+	if err != nil {
+		return "", fmt.Errorf("creating event payload file: %w", err)
+	}
+
+	path := f.Name()
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+
+		return "", fmt.Errorf("writing event payload file: %w", err)
+	}
+
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+
+		return "", fmt.Errorf("closing event payload file: %w", err)
+	}
+
+	return path, nil
 }
 
 func (r *Runner) followPrompt(ctx context.Context, l routinestore.StartedRun) error {

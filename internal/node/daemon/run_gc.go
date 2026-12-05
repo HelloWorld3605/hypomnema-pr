@@ -1,0 +1,192 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
+	"github.com/kl3inIT/hypomnema/internal/node/shim"
+	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+)
+
+const (
+	// defaultRunDirRetention is how long settled Dispatch run directories are kept before TTL eviction
+	// (act_runner config.example.yaml:12-18,62-73; issue #2082).
+	defaultRunDirRetention = 7 * 24 * time.Hour
+	// defaultRunDirMaxBytes is the total size budget for settled Dispatch run directories before oldest-first
+	// eviction (act_runner config.example.yaml:12-18; issue #2082).
+	defaultRunDirMaxBytes int64 = 1 << 30
+	// transcriptSentDone matches internal/node/transcript's completion marker so size-cap eviction does not
+	// delete a recent Dispatch's journal before the forwarder finishes sending it.
+	transcriptSentDone = "sent.done"
+)
+
+type runDirCandidate struct {
+	id         string
+	path       string
+	modTime    time.Time
+	bytes      int64
+	unsentLogs bool
+}
+
+// cleanRunDirs removes settled Dispatch run directories (<nodeHome>/run/<dspID>) older than the retention TTL
+// or exceeding the total size budget (oldest first), only for directories matching the dsp_* ID pattern whose
+// worker is proven stopped (act_runner runner.go:175-289, config.example.yaml:12-18,62-73; issue #2082).
+func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport) {
+	if d.cfg.Maintenance.CleanRunDir == nil || d.cfg.Maintenance.ShimRoot == "" {
+		return
+	}
+	held, err := d.db.List(ctx)
+	if err != nil {
+		d.cleanupWarning(ctx, d.cfg.Maintenance.ShimRoot, err)
+		r.notLookedAt(ClassDispatchRun, "the node's state could not be read")
+		return
+	}
+	retention := d.cfg.Maintenance.RunDirRetention
+	if retention <= 0 {
+		retention = defaultRunDirRetention
+	}
+	maxBytes := d.cfg.Maintenance.RunDirMaxBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultRunDirMaxBytes
+	}
+	now := time.Now()
+	if d.cfg.Maintenance.Now != nil {
+		now = d.cfg.Maintenance.Now()
+	}
+
+	var candidates []runDirCandidate
+	for _, id := range listedDirs(d.cfg.Maintenance.ShimRoot, "dsp") {
+		if ctx.Err() != nil {
+			return
+		}
+		if slices.ContainsFunc(held, func(h statedb.Dispatch) bool {
+			return h.ID == id && h.State != statedb.StateEnded
+		}) {
+			continue
+		}
+		dir := filepath.Join(d.cfg.Maintenance.ShimRoot, id)
+		modTime, ok := runDirModTime(dir)
+		if !ok {
+			continue
+		}
+		bytes := runDirSize(ctx, dir)
+		candidates = append(candidates, runDirCandidate{
+			id:         id,
+			path:       dir,
+			modTime:    modTime,
+			bytes:      bytes,
+			unsentLogs: hasUnsentJournal(dir),
+		})
+	}
+
+	for _, c := range selectRunDirsToRemove(candidates, now, retention, maxBytes) {
+		if ctx.Err() != nil {
+			return
+		}
+		err := d.cfg.Maintenance.CleanRunDir(ctx, c.id)
+		d.outcome(ctx, r, ClassDispatchRun, c.id, c.path, c.bytes, err)
+	}
+}
+
+// selectRunDirsToRemove picks settled run directories to remove: first any older than retention, then the
+// oldest remaining directories (whose transcripts have been sent) until total retained bytes fit maxBytes.
+func selectRunDirsToRemove(
+	candidates []runDirCandidate, now time.Time, retention time.Duration, maxBytes int64,
+) []runDirCandidate {
+	sorted := slices.Clone(candidates)
+	slices.SortFunc(sorted, func(a, b runDirCandidate) int {
+		if c := a.modTime.Compare(b.modTime); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+
+	remove := make([]bool, len(sorted))
+	var remainingBytes int64
+	for i, c := range sorted {
+		if now.Sub(c.modTime) > retention {
+			remove[i] = true
+			continue
+		}
+		remainingBytes += c.bytes
+	}
+
+	if remainingBytes > maxBytes {
+		for i, c := range sorted {
+			if remainingBytes <= maxBytes {
+				break
+			}
+			if remove[i] || c.unsentLogs {
+				continue
+			}
+			remove[i] = true
+			remainingBytes -= c.bytes
+		}
+	}
+
+	var out []runDirCandidate
+	for i, c := range sorted {
+		if remove[i] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// runDirModTime returns the most recent modification time of dir and its immediate entries so an old
+// directory whose journal or exit record was recently written is not misjudged as expired.
+func runDirModTime(dir string) (time.Time, bool) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return time.Time{}, false
+	}
+	latest := info.ModTime()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return latest, true
+	}
+	for _, entry := range entries {
+		if childInfo, err := entry.Info(); err == nil && childInfo.ModTime().After(latest) {
+			latest = childInfo.ModTime()
+		}
+	}
+	return latest, true
+}
+
+func hasUnsentJournal(dir string) bool {
+	if _, err := os.Lstat(filepath.Join(dir, shim.JournalFile)); errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(dir, transcriptSentDone))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func runDirSize(ctx context.Context, dir string) int64 {
+	if entries, bytes := diskguard.TreeSize(ctx, dir); entries > 0 || bytes > 0 {
+		return bytes
+	}
+	var total int64
+	_ = filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return filepath.SkipDir
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if info, err := entry.Info(); err == nil && !info.IsDir() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}

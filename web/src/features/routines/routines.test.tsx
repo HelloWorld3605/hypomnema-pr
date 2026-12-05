@@ -738,3 +738,170 @@ test("a chat's items place a setup by its time and a run's result as its card", 
   expect(items.map((i) => i.kind)).toEqual(["owner", "routine-setup", "reply", "routine-run"])
   expect(items[3]).toMatchObject({ runId: "rrn_7", routineId: "rtn_brief" })
 })
+
+test("creating an event-only Routine submits triggers without a schedule and validates empty triggers", async () => {
+  const calls = server([])
+  open("/routines?bot=coordinator")
+
+  await userEvent.click(await screen.findByRole("button", { name: "New" }))
+  const dialog = await screen.findByRole("dialog", { name: "New Routine" })
+  const d = within(dialog)
+
+  await userEvent.type(d.getByLabelText("Name"), "pr-watch")
+  await userEvent.click(d.getByRole("button", { name: "Events only" }))
+  await userEvent.type(d.getByLabelText("Prompt"), "Review opened PRs.")
+
+  // Submitting Events only without any trigger shows a validation error.
+  await userEvent.click(d.getByRole("button", { name: "Make it" }))
+  expect(
+    await d.findByText("Add at least one event trigger, or choose a schedule."),
+  ).toBeInTheDocument()
+
+  // Add a GitHub trigger with filters and submit.
+  await userEvent.click(d.getByRole("button", { name: "Add trigger" }))
+  await userEvent.click(d.getByRole("button", { name: "Filters" }))
+  await userEvent.type(d.getByLabelText("Repositories"), "kl3inIT/hypomnema")
+  await userEvent.type(d.getByLabelText("Label"), "urgent")
+  await userEvent.type(d.getByLabelText("Debounce (seconds)"), "30")
+  await userEvent.click(d.getByRole("switch", { name: "Include your own PRs" }))
+
+  await userEvent.click(d.getByRole("button", { name: "Make it" }))
+  await waitFor(() =>
+    expect(calls).toContainEqual({
+      call: "PUT /bots/coordinator/routines/pr-watch",
+      query: "",
+      body: {
+        kind: "prompt",
+        prompt: "Review opened PRs.",
+        triggers: [
+          {
+            source: "github",
+            kind: "pr_opened",
+            in: ["kl3inIT/hypomnema"],
+            label: "urgent",
+            from_owner: true,
+            debounce_seconds: 30,
+          },
+        ],
+        announce: true,
+      },
+    }),
+  )
+})
+
+test("event-only Routine displays trigger chips and event-triggered run badge", async () => {
+  const eventRoutine = routine("rtn_pr", {
+    name: "pr-watch",
+    kind: "prompt",
+    script: undefined,
+    script_text: undefined,
+    prompt: "Review the opened PR.",
+    every_minutes: undefined,
+    cron: undefined,
+    timezone: undefined,
+    next_run_at: undefined,
+    schedule: "on events",
+    sentence: "On events, coordinator works on a prompt.",
+    triggers: [
+      {
+        id: "trg_1",
+        source: "github",
+        kind: "pr_opened",
+        in: ["kl3inIT/hypomnema"],
+        label: "urgent",
+      },
+    ],
+  })
+  server([eventRoutine], {
+    runs: [
+      run("rrn_ev1", {
+        routine_id: "rtn_pr",
+        started_by: "event",
+        event_source: "github",
+        event_kind: "pr_opened",
+        event_subject: "kl3inIT/hypomnema#42",
+        output: "Reviewed PR #42",
+        exit_code: undefined,
+        chat_id: "cht_ev1",
+      }),
+    ],
+  })
+  open("/routines?open=rtn_pr")
+
+  // List item shows trigger chip.
+  const list = await screen.findByRole("list", { name: "Routines" })
+  expect(within(list).getByText("GitHub · pr_opened")).toBeInTheDocument()
+
+  // Detail panel shows triggers section, "On matching events", and run's Event badge + metadata.
+  const panel = await screen.findByRole("complementary", { name: "Routine" })
+  const p = within(panel)
+  expect(await p.findByTestId("routine-triggers")).toHaveTextContent("GitHub · pr_opened")
+  expect(p.getByTestId("routine-triggers")).toHaveTextContent("in kl3inIT/hypomnema · label urgent")
+  expect(p.getByText("On matching events")).toBeInTheDocument()
+
+  const badge = await p.findByTestId("run-event-badge")
+  expect(badge).toHaveTextContent("Event")
+  expect(badge).toHaveTextContent("GitHub · pr_opened")
+  expect(badge).toHaveTextContent("kl3inIT/hypomnema#42")
+
+  // Editing an event-only Routine loads "Events only" and existing trigger.
+  await userEvent.click(p.getByRole("button", { name: "Edit" }))
+  const dialog = await screen.findByRole("dialog", { name: "Edit pr-watch" })
+  expect(within(dialog).getByTestId("trigger-row-0")).toBeInTheDocument()
+  expect(within(dialog).getByLabelText("Repositories")).toHaveValue("kl3inIT/hypomnema")
+})
+
+test("paused event Routine shows Not scheduled and editing preserves max_wait_seconds", async () => {
+  const pausedEvent = routine("rtn_paused_ev", {
+    name: "paused-watch",
+    kind: "prompt",
+    script: undefined,
+    script_text: undefined,
+    prompt: "Check events.",
+    every_minutes: undefined,
+    cron: undefined,
+    timezone: undefined,
+    next_run_at: undefined,
+    schedule: "on events",
+    sentence: "On events, coordinator works on a prompt.",
+    state: "paused",
+    triggers: [
+      {
+        id: "trg_deb",
+        source: "github",
+        kind: "pr_opened",
+        debounce_seconds: 30,
+        max_wait_seconds: 120,
+      },
+    ],
+  })
+  const calls = server([pausedEvent])
+  open("/routines?open=rtn_paused_ev")
+
+  const panel = await screen.findByRole("complementary", { name: "Routine" })
+  const p = within(panel)
+  expect(await p.findByText("Not scheduled")).toBeInTheDocument()
+  expect(p.queryByText("On matching events")).not.toBeInTheDocument()
+
+  await userEvent.click(p.getByRole("button", { name: "Edit" }))
+  const dialog = await screen.findByRole("dialog", { name: "Edit paused-watch" })
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }))
+  await waitFor(() =>
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        call: "PUT /bots/coordinator/routines/paused-watch",
+        body: expect.objectContaining({
+          triggers: [
+            expect.objectContaining({
+              id: "trg_deb",
+              source: "github",
+              kind: "pr_opened",
+              debounce_seconds: 30,
+              max_wait_seconds: 120,
+            }),
+          ],
+        }),
+      }),
+    ),
+  )
+})

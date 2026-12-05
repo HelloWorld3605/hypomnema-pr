@@ -475,7 +475,7 @@ var diagnosticMarkers = []string{
 	"needs sign-in", "needs sign in", "needs setup",
 	"quota", "rate limit", "rate_limit",
 	"unauthorized", "invalid_grant", "authentication",
-	"permission denied", "403",
+	"permission denied",
 	// Google's ban of the account (live capture 2026-12-03, agy 1.5.23).
 	"disabled in this account", "violation of terms of service",
 	"not have a valid license",
@@ -529,6 +529,10 @@ func isAgentDiagnostic(text string) bool {
 	}
 
 	lower := strings.ToLower(t)
+	if httpStatus403.MatchString(lower) {
+		return true
+	}
+
 	for _, marker := range diagnosticMarkers {
 		if strings.Contains(lower, marker) {
 			return true
@@ -653,8 +657,15 @@ func stopReasonError(stop string) error {
 }
 
 // quotaWords are the words of a used-up Antigravity quota (Orca's ANTIGRAVITY_QUOTA_WORDS).
-var quotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted your (?:quota|capacity) on this model|` +
-	`RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached`)
+var (
+	quotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted your (?:quota|capacity) on this model|` +
+		`RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached`)
+	// Word-bounded HTTP status codes so digits inside token counts or request IDs (e.g. 4291234, 401234, 1403000)
+	// are not misread as HTTP 401/403/429 (issue #2049).
+	httpStatus401 = regexp.MustCompile(`\b401\b`)
+	httpStatus403 = regexp.MustCompile(`\b403\b`)
+	httpStatus429 = regexp.MustCompile(`\b429\b`)
+)
 
 // classifyError gives a failure its kind by its words (9router-go's classifyError; Orca's quota words first).
 func classifyError(err error) error {
@@ -674,14 +685,14 @@ func classifyError(err error) error {
 	case quotaWords.MatchString(msg):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
 	case strings.Contains(msg, "invalid_grant"), strings.Contains(msg, "unauthorized"),
-		strings.Contains(msg, "401"), strings.Contains(msg, "oauth-personal"), strings.Contains(msg, "login"),
+		httpStatus401.MatchString(msg), strings.Contains(msg, "oauth-personal"), strings.Contains(msg, "login"),
 		strings.Contains(msg, "sign-in"), strings.Contains(msg, "sign in"), strings.Contains(msg, "authentication"),
 		strings.Contains(msg, "unauthenticated"):
 		return fmt.Errorf("%w: %w", ErrAuth, err)
-	case strings.Contains(msg, "quota"), strings.Contains(msg, "429"), strings.Contains(msg, "rate_limit"),
+	case strings.Contains(msg, "quota"), httpStatus429.MatchString(msg), strings.Contains(msg, "rate_limit"),
 		strings.Contains(msg, "rate limit"):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
-	case strings.Contains(msg, "403"), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"),
+	case httpStatus403.MatchString(msg), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"),
 		strings.Contains(msg, "tos"), strings.Contains(msg, "not have a valid license"),
 		strings.Contains(msg, "terms of service"):
 		return fmt.Errorf("%w: %w", ErrPolicy, err)
@@ -717,19 +728,26 @@ func launchSpec(bin string, dir *AccountDir) commandSpec {
 	return commandSpec{bin: bin, dir: dir, env: append(env, homeEnv(home)...)}
 }
 
-// homeEnv are the variables that put agy on a home: the home in HOME and the XDG folders, the file token store forced
-// (SSH_CONNECTION), no browser and its updater off.
-func homeEnv(home string) []string {
+// workerHomeEnv are the variables that put a native agy worker on its Conversation's home: HOME, USERPROFILE, and
+// the XDG config/data/state folders stay isolated per Conversation so OAuth tokens and crash-recovery stores never
+// collide, while XDG_CACHE_HOME is left to the node's shared cache environment.
+func workerHomeEnv(home string) []string {
 	return []string{
 		"HOME=" + home,
 		"USERPROFILE=" + home,
 		"SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22",
 		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
-		"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
+		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"),
 		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
 		"BROWSER=" + noBrowser(),
 		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
 	}
+}
+
+// homeEnv are the variables that put a gateway agy turn on a home: the home in HOME and all XDG folders, the file
+// token store forced (SSH_CONNECTION), no browser and its updater off.
+func homeEnv(home string) []string {
+	return append(workerHomeEnv(home), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
 }
 
 // acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, an optional custom agent
@@ -761,9 +779,9 @@ func stripped(key string) bool {
 	}
 
 	switch k {
-	case "HOME", "USERPROFILE", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
-		"XDG_STATE_HOME", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "GEMINI_API_KEY", "GCLOUD_PROJECT",
-		"CLOUDSDK_CORE_PROJECT", "ANTIGRAVITY_APP_DATA_DIR":
+	case "HOME", "USERPROFILE", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+		"XDG_CACHE_HOME", "XDG_STATE_HOME", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "GEMINI_API_KEY",
+		"GCLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "ANTIGRAVITY_APP_DATA_DIR":
 		return true
 	}
 

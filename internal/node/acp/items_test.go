@@ -386,3 +386,47 @@ func TestAnOpencodeCommandThatDidNotExitCleanlyIsAFailedResult(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (issue #2057): agy 1.5.10+ starts a run_command in_progress, emits a mid-turn message while the command
+// runs in the background, and later settles it with a tool_call_update whose rawOutput carries exit_code and output
+// (Orca antigravity-dialect.ts:119-158, acp-antigravity-background-tasks.test.ts:44-194).
+func TestAnAgyBackgroundCommandBecomesItems(t *testing.T) {
+	t.Parallel()
+
+	got, open := feed(NewDecoder(),
+		upd(t, "tool_call", map[string]any{
+			"toolCallId": "call_bg", "name": "run_command", "kind": "execute", "status": "in_progress",
+			"title":    "make verify",
+			"rawInput": map[string]any{"CommandLine": "make verify", "WaitMsBeforeAsync": 500},
+		}),
+		chunk(t, "agent_message_chunk", "Checking the build in the background..."),
+		upd(t, "tool_call_update", map[string]any{
+			"toolCallId": "call_bg", "name": "run_command", "kind": "execute", "status": "completed",
+			"rawOutput": map[string]any{"output": "BG_DONE_MARKER", "exit_code": 0},
+			"content":   text("BG_DONE_MARKER"),
+		}),
+		upd(t, "tool_call", map[string]any{
+			"toolCallId": "call_fail", "name": "run_command", "kind": "execute", "status": "in_progress",
+			"rawInput": map[string]any{"CommandLine": "exit 1"},
+		}),
+		upd(t, "tool_call_update", map[string]any{
+			"toolCallId": "call_fail", "name": "run_command", "kind": "execute", "status": "completed",
+			"rawOutput": map[string]any{"output": "FAIL_MARKER", "exit_code": 1},
+		}),
+		ended(t, "end_turn"),
+	)
+
+	assert.Equal(t, []int{-1, 1, -1, -1, -1, -1}, open)
+	require.Len(t, got[0], 1)
+	assert.Equal(t, nodeproto.ItemToolCall, got[0][0].Kind)
+	assert.Equal(t, "run_command", got[0][0].Tool)
+
+	assert.Equal(t, []nodeproto.Item{
+		{Kind: nodeproto.ItemMessage, Text: "Checking the build in the background..."},
+		{Kind: nodeproto.ItemToolResult, CallID: "call_bg", Text: "BG_DONE_MARKER"},
+	}, got[2])
+
+	assert.Equal(t, []nodeproto.Item{
+		{Kind: nodeproto.ItemToolResult, CallID: "call_fail", Text: "FAIL_MARKER", Failed: true},
+	}, got[4])
+}

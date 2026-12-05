@@ -270,6 +270,7 @@ func (rt *ClaudeRuntime) env(configDir string, credentials []string) []string {
 		"LANG=C.UTF-8", "MCP_TOOL_TIMEOUT="+strconv.FormatInt(toolTimeout.Milliseconds(), 10))
 
 	out = append(out, runner.HostEnv()...)
+	out = append(out, runner.SharedCacheEnv(rt.Home)...)
 
 	return append(out, rt.Env...)
 }
