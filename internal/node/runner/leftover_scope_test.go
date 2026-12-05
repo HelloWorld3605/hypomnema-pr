@@ -159,9 +159,17 @@ func deadShim(t *testing.T, dir, mode string) (int, int) {
 	stdout, err := helper.StdoutPipe()
 	require.NoError(t, err)
 	require.NoError(t, helper.Start())
-	t.Cleanup(func() { _ = helper.Process.Kill() })
+	helperReaped := false
+	t.Cleanup(func() {
+		if !helperReaped {
+			_ = helper.Process.Kill()
+			_ = helper.Wait()
+		}
+	})
 
+	helperReaped = true
 	line := readLineBounded(t, bufio.NewReader(stdout), helper, 10*time.Second, "session helper pid")
+	helperReaped = false
 	left, err := strconv.Atoi(strings.TrimSpace(line))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = syscall.Kill(left, syscall.SIGKILL) })
@@ -178,6 +186,7 @@ func deadShim(t *testing.T, dir, mode string) (int, int) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), pidFile, 0o600))
 
 	require.NoError(t, stdin.Close())
+	helperReaped = true
 	require.NoError(t, waitCmd(t, helper, 10*time.Second, "session helper to exit"))
 	require.True(t, lives(left), "the shim's process outlives it")
 

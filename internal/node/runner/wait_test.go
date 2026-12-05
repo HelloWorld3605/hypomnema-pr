@@ -104,7 +104,8 @@ func runCmd(t testing.TB, d time.Duration, desc, name string, args ...string) (*
 	return cmd, err
 }
 
-// readLineBounded reads one newline-terminated line from r within d; on timeout it kills cmd and fails the test.
+// readLineBounded reads one newline-terminated line from r within d; on timeout or read error it kills and reaps cmd
+// and fails the test.
 func readLineBounded(t testing.TB, r *bufio.Reader, cmd *exec.Cmd, d time.Duration, desc string) string {
 	t.Helper()
 
@@ -118,17 +119,41 @@ func readLineBounded(t testing.TB, r *bufio.Reader, cmd *exec.Cmd, d time.Durati
 		ch <- result{line: line, err: err}
 	}()
 
+	reap := func(drainRead bool) (int, error, bool) {
+		if cmd.Process == nil {
+			return 0, nil, true
+		}
+		pid := cmd.Process.Pid
+		_ = cmd.Process.Kill()
+		if drainRead {
+			select {
+			case <-ch:
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			return pid, err, true
+		case <-time.After(2 * time.Second):
+			return pid, nil, false
+		}
+	}
+
 	select {
 	case res := <-ch:
-		require.NoError(t, res.err, "%s: reading %s", t.Name(), desc)
+		if res.err != nil {
+			_, _, _ = reap(false)
+			require.NoError(t, res.err, "%s: reading %s", t.Name(), desc)
+		}
 		return res.line
 	case <-time.After(d):
-		pid := 0
-		if cmd.Process != nil {
-			pid = cmd.Process.Pid
-			_ = cmd.Process.Kill()
+		pid, err, exited := reap(true)
+		if exited {
+			t.Fatalf("%s: timed out after %s waiting for %s (pid %d; after kill: %v)", t.Name(), d, desc, pid, err)
 		}
-		t.Fatalf("%s: timed out after %s waiting for %s (pid %d)", t.Name(), d, desc, pid)
+		t.Fatalf("%s: timed out after %s waiting for %s (pid %d; did not exit after kill)", t.Name(), d, desc, pid)
 		return ""
 	}
 }
