@@ -90,10 +90,13 @@ func (s *Supervisor) proven(id string, missingOK, withoutLaunching bool) (ok boo
 
 	dir := s.dir(id)
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		if !missingOK {
+			return false, "run directory is missing", false
+		}
 		parent := filepath.Dir(dir)
 		_, parentErr := os.Lstat(parent)
 
-		return missingOK && (diskguard.RealDir(parent) || errors.Is(parentErr, os.ErrNotExist)), "", false
+		return diskguard.RealDir(parent) || errors.Is(parentErr, os.ErrNotExist), "", false
 	}
 
 	if !diskguard.RealDir(dir) {

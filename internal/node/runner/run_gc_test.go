@@ -101,3 +101,29 @@ func TestARunDirectoryTheGCFreedStillProvesItsStop(t *testing.T) {
 	require.NoError(t, s.CleanRunDir(t.Context(), id), "freeing it again changes nothing")
 	require.NoError(t, s.CheckStopped(id, false))
 }
+
+func TestSupervisorCheckStoppedMissingRunDir(t *testing.T) {
+	t.Parallel()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "run"), 0o700))
+
+	s := newTestSupervisor(t, &Supervisor{
+		Home:   home,
+		Logger: slog.New(slog.DiscardHandler),
+		Tagged: func(map[string]bool) map[string][]int { return nil },
+	})
+
+	id := platform.NewID("dsp")
+
+	// Accepted dispatch whose run dir is missing -> ErrStopUnproven (not bare ErrInUse).
+	err = s.CheckStopped(id, false)
+	require.ErrorIs(t, err, diskguard.ErrStopUnproven)
+	require.ErrorIs(t, err, diskguard.ErrInUse)
+	require.ErrorContains(t, err, "run directory is missing")
+	assert.False(t, s.Stopped(id, false))
+
+	// Unaccepted dispatch (missingOK=true) with missing run dir -> proven stopped.
+	require.NoError(t, s.CheckStopped(id, true))
+	assert.True(t, s.Stopped(id, true))
+}

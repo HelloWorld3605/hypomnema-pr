@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // Ported from 9router-go's internal/acp/agy/translate.go and the tool helpers of internal/acp/agy/mcp_bridge.go and
@@ -554,6 +555,8 @@ const (
 	UpdateToolCall
 	UpdateDone
 	UpdateError
+	// UpdateUsage is the turn's consumption, read from the session/prompt answer, never from an update.
+	UpdateUsage
 )
 
 // ParseUpdate reads a session/update notification, in the flat and the nested (params.update.sessionUpdate) shapes
@@ -597,6 +600,30 @@ func ParseUpdate(raw json.RawMessage) (UpdateKind, string, error) {
 		return UpdateError, outer.Message, nil
 	default:
 		return UpdateIgnore, "", nil
+	}
+}
+
+// FinalUsage reads the usage of a session/prompt answer: what the turn consumed across agy's own model calls (omp
+// step-writer.ts:96-108; Hermes acp-usage-telemetry.md). nil when the answer has none (an older agy).
+func FinalUsage(raw json.RawMessage) *nodeproto.Usage {
+	var result struct {
+		Usage *struct {
+			Input      int64 `json:"inputTokens"`
+			Output     int64 `json:"outputTokens"`
+			CacheRead  int64 `json:"cachedReadTokens"`
+			CacheWrite int64 `json:"cachedWriteTokens"`
+			Thought    int64 `json:"thoughtTokens"`
+		} `json:"usage"`
+	}
+
+	if json.Unmarshal(raw, &result) != nil || result.Usage == nil {
+		return nil
+	}
+
+	u := result.Usage
+
+	return &nodeproto.Usage{
+		Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Reasoning: u.Thought,
 	}
 }
 
