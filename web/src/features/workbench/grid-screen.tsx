@@ -3,6 +3,7 @@ import { Maximize2, Minimize2, X } from "lucide-react"
 import { useState } from "react"
 
 import "@/api/client"
+import { PanelErrorBoundary } from "@/components/panel-error-boundary"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { AppSidebar } from "@/features/shell/app-shell"
@@ -196,27 +197,29 @@ function GridPane({
       onPointerDownCapture={onUse}
       onFocusCapture={onUse}
     >
-      <PaneView
-        id={id}
-        pane={pane}
-        onChange={onChange}
-        beside={beside}
-        end={
-          <>
-            {/* Back to main chat opens the main chat of the Bot of the chat in front in this pane (issue #923). */}
-            <BackToMainChat
-              chatId={chat}
-              onBack={(main) => onChange(openTab(pane, { kind: "chat", chat: main }))}
-            />
-            <PaneButton label={full ? "Back to the grid" : "Full screen"} onClick={onFull}>
-              {full ? <Minimize2 /> : <Maximize2 />}
-            </PaneButton>
-            <PaneButton label="Remove from the grid" onClick={onRemove}>
-              <X />
-            </PaneButton>
-          </>
-        }
-      />
+      <PanelErrorBoundary name={title} resetKey={pane.active}>
+        <PaneView
+          id={id}
+          pane={pane}
+          onChange={onChange}
+          beside={beside}
+          end={
+            <>
+              {/* Back to main chat opens the main chat of the Bot of the chat in front in this pane (issue #923). */}
+              <BackToMainChat
+                chatId={chat}
+                onBack={(main) => onChange(openTab(pane, { kind: "chat", chat: main }))}
+              />
+              <PaneButton label={full ? "Back to the grid" : "Full screen"} onClick={onFull}>
+                {full ? <Minimize2 /> : <Maximize2 />}
+              </PaneButton>
+              <PaneButton label="Remove from the grid" onClick={onRemove}>
+                <X />
+              </PaneButton>
+            </>
+          }
+        />
+      </PanelErrorBoundary>
       {drop}
     </section>
   )

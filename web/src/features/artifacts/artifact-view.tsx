@@ -3,6 +3,7 @@ import { lazy, Suspense } from "react"
 import { readArtifactFileQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import { openArtifactFrame, readArtifactFile, readArtifactSheets } from "@/api/generated/sdk.gen"
 import type { Artifact, ArtifactRevision } from "@/api/generated/types.gen"
+import { PanelErrorBoundary } from "@/components/panel-error-boundary"
 import { Spinner } from "@/components/ui/spinner"
 import { problemOf } from "@/lib/server-error"
 import { FileView, type PreviewReader } from "@/features/preview/preview-loader"
@@ -74,11 +75,13 @@ function PageCode(props: Props) {
   if (text.data === undefined) return <Loading />
 
   return (
-    <Suspense fallback={<Loading />}>
-      <div className="flex min-h-0 flex-1 flex-col">
-        <CodeView kind="file" path={props.revision.entry} content={text.data} />
-      </div>
-    </Suspense>
+    <PanelErrorBoundary name="Code editor" resetKey={props.revision.entry}>
+      <Suspense fallback={<Loading />}>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <CodeView kind="file" path={props.revision.entry} content={text.data} />
+        </div>
+      </Suspense>
+    </PanelErrorBoundary>
   )
 }
 

@@ -3,12 +3,15 @@ import { useEffect } from "react"
 
 import { LoginScreen } from "@/features/auth/login-screen"
 import { checkSession, useSession } from "@/features/auth/session"
+import { RouteErrorView, RouteNotFoundView } from "@/components/route-error"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { AppDrawer, LiveUpdates } from "@/features/shell/app-shell"
 import { rememberAppPage } from "@/lib/back-from-settings"
 
 export const Route = createRootRoute({
   component: RootLayout,
+  errorComponent: RouteErrorView,
+  notFoundComponent: RouteNotFoundView,
 })
 
 // The whole window; each screen lays out its own sidebar and header, as t3code's AppSidebarLayout. Without a

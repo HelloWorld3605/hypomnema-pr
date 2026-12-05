@@ -270,8 +270,8 @@ func (p *proc) flushDeltas() {
 // stoppedText is the row that ends a turn the owner stopped.
 const stoppedText = "Stopped"
 
-// failedPrefix starts the row that says pi's model call failed.
-const failedPrefix = "pi's model call failed: "
+// failedPrefix starts the row that says a model call failed.
+const failedPrefix = "Model call failed: "
 
 // keepReply keeps an assistant message's text and thinking, and its error.
 // Tool calls are kept when they end, with their results. A turn the owner

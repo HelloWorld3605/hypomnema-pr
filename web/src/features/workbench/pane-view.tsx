@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router"
 import {
   Clapperboard,
   FileDiff,
@@ -319,6 +320,7 @@ export function PaneView({
             </DropdownMenu>
           </div>
         </div>
+        {front?.kind === "chat" && <ActiveBotLink chatId={front.chat} />}
         {filesOf !== null && (
           <div className="flex shrink-0 items-center ps-1.5">
             <Button
@@ -521,6 +523,31 @@ type TabProps = {
   onPick: () => void
   onDragStart: (event: React.DragEvent) => void
   onClose?: () => void
+}
+
+// ActiveBotLink is the clickable Bot chip in the chat header that jumps to that Bot's profile and settings
+// (Rakazo apps/web/src/pages/shell/chat/chat-header.tsx:70-99).
+function ActiveBotLink({ chatId }: { chatId: string }) {
+  const chat = useChat(chatId).data
+  const main = mainBotOf(useBots().data ?? [])
+  const botId = chat?.bot || main
+  const name = useBotName(botId)
+  if (!chat || !botId) return null
+
+  return (
+    <div className="flex shrink-0 items-center ps-1.5">
+      <Link
+        to="/bots/$id"
+        params={{ id: botId }}
+        aria-label={`${name} settings`}
+        title={`Open ${name} profile and settings`}
+        className="flex h-7 max-w-36 items-center gap-1.5 rounded-full px-1.5 pe-2.5 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <AgentAvatar name={name} working={chat.working} className="size-5 shrink-0" />
+        <span className="truncate max-sm:hidden">{name}</span>
+      </Link>
+    </div>
+  )
 }
 
 // ChatTab is a chat's tab: its Bot's avatar and its title.
