@@ -194,7 +194,8 @@ var policies = map[string]policy{
 	"DeleteWhatsAppChannel":       {scope: scopeOwner},
 	"BeginWhatsAppChannelLink":    {scope: scopeOwner},
 	"GetWhatsAppChannelLink":      {scope: scopeOwner},
-	"CompleteWhatsAppChannelLink": {scope: scopeOwner},
+	// Completing waits for the phone's scan, as CompleteIntegrationSignIn does (PR #2184's review).
+	"CompleteWhatsAppChannelLink": {scope: scopeOwner, long: true},
 	"AddWhatsAppChannelPerson":    {scope: scopeOwner},
 	"RemoveWhatsAppChannelPerson": {scope: scopeOwner},
 	"SetWhatsAppChannelGroup":     {scope: scopeOwner},
