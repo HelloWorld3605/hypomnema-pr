@@ -30,6 +30,7 @@ import { formatAccountLabel } from "@/lib/privacy"
 import { said } from "@/lib/said"
 import { cn } from "@/lib/utils"
 
+import { CircuitBreakers } from "./circuit-breakers"
 import { AddProviderDialog } from "./edit-api-provider"
 import {
   apiProviderState,
@@ -152,6 +153,8 @@ export function ModelsScreen() {
               </ProviderGrid>
             )}
           </SettingsSection>
+
+          <CircuitBreakers />
 
           <EgressPool />
         </>

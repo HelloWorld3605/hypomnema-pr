@@ -4511,6 +4511,32 @@ export type GatewayRequestList = {
   has_more: boolean;
 };
 
+export type GatewayBreaker = {
+  provider: string;
+  model: string;
+  state: 'open' | 'half_open';
+  failures: number;
+  cycles: number;
+  retry_after_seconds: number;
+  cooldown_until?: string;
+  last_failure_at?: string;
+  last_error?: string;
+};
+
+export type GatewayBreakerList = {
+  data: Array<GatewayBreaker>;
+};
+
+export type GatewayBreakerResetRequest = {
+  provider?: string;
+  model?: string;
+};
+
+export type GatewayBreakerResetResult = {
+  reset_count: number;
+  data: Array<GatewayBreaker>;
+};
+
 export type NewTokenAccount = {
   /**
    * The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account, or Qoder (issue #1736), whose Personal Access Token (pt-…) is the account.
@@ -12512,6 +12538,56 @@ export type ListGatewayRequestsResponses = {
 };
 
 export type ListGatewayRequestsResponse = ListGatewayRequestsResponses[keyof ListGatewayRequestsResponses];
+
+export type ListGatewayBreakersData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/breakers';
+};
+
+export type ListGatewayBreakersErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListGatewayBreakersError = ListGatewayBreakersErrors[keyof ListGatewayBreakersErrors];
+
+export type ListGatewayBreakersResponses = {
+  /**
+   * Active model circuit breakers, ordered by provider then model.
+   */
+  200: GatewayBreakerList;
+};
+
+export type ListGatewayBreakersResponse = ListGatewayBreakersResponses[keyof ListGatewayBreakersResponses];
+
+export type ResetGatewayBreakersData = {
+  body?: GatewayBreakerResetRequest;
+  path?: never;
+  query?: never;
+  url: '/gateway/breakers/reset';
+};
+
+export type ResetGatewayBreakersErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ResetGatewayBreakersError = ResetGatewayBreakersErrors[keyof ResetGatewayBreakersErrors];
+
+export type ResetGatewayBreakersResponses = {
+  /**
+   * Breakers reset, with the remaining active breakers.
+   */
+  200: GatewayBreakerResetResult;
+};
+
+export type ResetGatewayBreakersResponse = ResetGatewayBreakersResponses[keyof ResetGatewayBreakersResponses];
 
 export type GetWebSearchData = {
   body?: never;

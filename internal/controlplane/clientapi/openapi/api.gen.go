@@ -1077,6 +1077,24 @@ func (e GatewayAntigravityModeChoiceMode) Valid() bool {
 	}
 }
 
+// Defines values for GatewayBreakerState.
+const (
+	GatewayBreakerStateHalfOpen GatewayBreakerState = "half_open"
+	GatewayBreakerStateOpen     GatewayBreakerState = "open"
+)
+
+// Valid indicates whether the value is a known member of the GatewayBreakerState enum.
+func (e GatewayBreakerState) Valid() bool {
+	switch e {
+	case GatewayBreakerStateHalfOpen:
+		return true
+	case GatewayBreakerStateOpen:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GatewayEgressProviderAntigravityMode.
 const (
 	GatewayEgressProviderAntigravityModeAgy    GatewayEgressProviderAntigravityMode = "agy"
@@ -5916,6 +5934,39 @@ type GatewayAntigravityModeChoice struct {
 
 // GatewayAntigravityModeChoiceMode defines model for GatewayAntigravityModeChoice.Mode.
 type GatewayAntigravityModeChoiceMode string
+
+// GatewayBreaker defines model for GatewayBreaker.
+type GatewayBreaker struct {
+	CooldownUntil     *time.Time          `json:"cooldown_until,omitempty"`
+	Cycles            int                 `json:"cycles"`
+	Failures          int                 `json:"failures"`
+	LastError         *string             `json:"last_error,omitempty"`
+	LastFailureAt     *time.Time          `json:"last_failure_at,omitempty"`
+	Model             string              `json:"model"`
+	Provider          string              `json:"provider"`
+	RetryAfterSeconds int                 `json:"retry_after_seconds"`
+	State             GatewayBreakerState `json:"state"`
+}
+
+// GatewayBreakerState defines model for GatewayBreaker.State.
+type GatewayBreakerState string
+
+// GatewayBreakerList defines model for GatewayBreakerList.
+type GatewayBreakerList struct {
+	Data []GatewayBreaker `json:"data"`
+}
+
+// GatewayBreakerResetRequest defines model for GatewayBreakerResetRequest.
+type GatewayBreakerResetRequest struct {
+	Model    *string `json:"model,omitempty"`
+	Provider *string `json:"provider,omitempty"`
+}
+
+// GatewayBreakerResetResult defines model for GatewayBreakerResetResult.
+type GatewayBreakerResetResult struct {
+	Data       []GatewayBreaker `json:"data"`
+	ResetCount int              `json:"reset_count"`
+}
 
 // GatewayEgress defines model for GatewayEgress.
 type GatewayEgress struct {
@@ -12335,6 +12386,9 @@ type SetAudioModelJSONRequestBody = AudioModelChoice
 // SetAudioVoiceJSONRequestBody defines body for SetAudioVoice for application/json ContentType.
 type SetAudioVoiceJSONRequestBody = AudioVoice
 
+// ResetGatewayBreakersJSONRequestBody defines body for ResetGatewayBreakers for application/json ContentType.
+type ResetGatewayBreakersJSONRequestBody = GatewayBreakerResetRequest
+
 // SetDecisionOrderJSONRequestBody defines body for SetDecisionOrder for application/json ContentType.
 type SetDecisionOrderJSONRequestBody = DecisionOrder
 
@@ -14140,6 +14194,25 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /gateway/audio/voices (the `ListAudioVoices` operationId).
 	ListAudioVoices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	//
+	// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+	ListGatewayBreakers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetGatewayBreakersWithBody Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakers(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	//
@@ -19602,6 +19675,55 @@ func (c *Client) SetAudioVoice(ctx context.Context, provider AudioProvider, body
 // Corresponds with GET /gateway/audio/voices (the `ListAudioVoices` operationId).
 func (c *Client) ListAudioVoices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListAudioVoicesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+//
+// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+func (c *Client) ListGatewayBreakers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListGatewayBreakersRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetGatewayBreakersWithBody Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *Client) ResetGatewayBreakersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetGatewayBreakersRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *Client) ResetGatewayBreakers(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetGatewayBreakersRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -31300,6 +31422,73 @@ func NewListAudioVoicesRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewListGatewayBreakersRequest constructs an http.Request for the ListGatewayBreakers method
+func NewListGatewayBreakersRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/breakers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewResetGatewayBreakersRequest calls the generic ResetGatewayBreakers builder with application/json body
+func NewResetGatewayBreakersRequest(server string, body ResetGatewayBreakersJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewResetGatewayBreakersRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewResetGatewayBreakersRequestWithBody constructs an http.Request for the ResetGatewayBreakers method, with any body, and a specified content type
+func NewResetGatewayBreakersRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/breakers/reset")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -44230,6 +44419,27 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/audio/voices (the `ListAudioVoices` operationId).
 	ListAudioVoicesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAudioVoicesResponse, error)
 
+	// ListGatewayBreakersWithResponse Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+	ListGatewayBreakersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListGatewayBreakersResponse, error)
+
+	// ResetGatewayBreakersWithBodyWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakersWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error)
+
+	// ResetGatewayBreakersWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+	ResetGatewayBreakersWithResponse(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error)
+
 	// GetDecisionsWithResponse The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	//
 	// The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
@@ -52676,6 +52886,102 @@ func (r ListAudioVoicesResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListAudioVoicesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListGatewayBreakersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayBreakerList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListGatewayBreakersResponse) GetJSON200() *GatewayBreakerList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListGatewayBreakersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListGatewayBreakersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListGatewayBreakersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListGatewayBreakersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListGatewayBreakersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetGatewayBreakersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayBreakerResetResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResetGatewayBreakersResponse) GetJSON200() *GatewayBreakerResetResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ResetGatewayBreakersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetGatewayBreakersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetGatewayBreakersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetGatewayBreakersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetGatewayBreakersResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -67008,6 +67314,45 @@ func (c *ClientWithResponses) ListAudioVoicesWithResponse(ctx context.Context, r
 	return ParseListAudioVoicesResponse(rsp)
 }
 
+// ListGatewayBreakersWithResponse Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/breakers (the `ListGatewayBreakers` operationId).
+func (c *ClientWithResponses) ListGatewayBreakersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListGatewayBreakersResponse, error) {
+	rsp, err := c.ListGatewayBreakers(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListGatewayBreakersResponse(rsp)
+}
+
+// ResetGatewayBreakersWithBodyWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *ClientWithResponses) ResetGatewayBreakersWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error) {
+	rsp, err := c.ResetGatewayBreakersWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetGatewayBreakersResponse(rsp)
+}
+
+// ResetGatewayBreakersWithResponse Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/breakers/reset (the `ResetGatewayBreakers` operationId).
+func (c *ClientWithResponses) ResetGatewayBreakersWithResponse(ctx context.Context, body ResetGatewayBreakersJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetGatewayBreakersResponse, error) {
+	rsp, err := c.ResetGatewayBreakers(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetGatewayBreakersResponse(rsp)
+}
+
 // GetDecisionsWithResponse The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 //
 // The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
@@ -75861,6 +76206,72 @@ func ParseListAudioVoicesResponse(rsp *http.Response) (*ListAudioVoicesResponse,
 	return response, nil
 }
 
+// ParseListGatewayBreakersResponse parses an HTTP response from a ListGatewayBreakersWithResponse call
+func ParseListGatewayBreakersResponse(rsp *http.Response) (*ListGatewayBreakersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListGatewayBreakersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayBreakerList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetGatewayBreakersResponse parses an HTTP response from a ResetGatewayBreakersWithResponse call
+func ParseResetGatewayBreakersResponse(rsp *http.Response) (*ResetGatewayBreakersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetGatewayBreakersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayBreakerResetResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetDecisionsResponse parses an HTTP response from a GetDecisionsWithResponse call
 func ParseGetDecisionsResponse(rsp *http.Response) (*GetDecisionsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -84499,6 +84910,12 @@ type ServerInterface interface {
 	// ListAudioVoices The voices of the text-to-speech providers that are on and have a key, by name and id
 	// (GET /gateway/audio/voices)
 	ListAudioVoices(w http.ResponseWriter, r *http.Request)
+	// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	// (GET /gateway/breakers)
+	ListGatewayBreakers(w http.ResponseWriter, r *http.Request)
+	// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	// (POST /gateway/breakers/reset)
+	ResetGatewayBreakers(w http.ResponseWriter, r *http.Request)
 	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	// (GET /gateway/decisions)
 	GetDecisions(w http.ResponseWriter, r *http.Request)
@@ -88934,6 +89351,34 @@ func (siw *ServerInterfaceWrapper) ListAudioVoices(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAudioVoices(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListGatewayBreakers operation middleware
+func (siw *ServerInterfaceWrapper) ListGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGatewayBreakers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetGatewayBreakers operation middleware
+func (siw *ServerInterfaceWrapper) ResetGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetGatewayBreakers(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -97020,6 +97465,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys/{key_id}/connect/{tool}", wrapper.GetGatewayToolConfig)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage", wrapper.GetGatewayUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/requests", wrapper.ListGatewayRequests)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/breakers", wrapper.ListGatewayBreakers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/breakers/reset", wrapper.ResetGatewayBreakers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/web-search", wrapper.GetWebSearch)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/web-search/providers/{provider}", wrapper.SetWebSearchProvider)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/web-search/providers/{provider}/keys", wrapper.AddWebSearchKey)
@@ -101915,6 +102362,83 @@ type ListAudioVoicesdefaultJSONResponse struct {
 }
 
 func (response ListAudioVoicesdefaultJSONResponse) VisitListAudioVoicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListGatewayBreakersRequestObject struct {
+}
+
+type ListGatewayBreakersResponseObject interface {
+	VisitListGatewayBreakersResponse(w http.ResponseWriter) error
+}
+
+type ListGatewayBreakers200JSONResponse GatewayBreakerList
+
+func (response ListGatewayBreakers200JSONResponse) VisitListGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListGatewayBreakersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListGatewayBreakersdefaultJSONResponse) VisitListGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayBreakersRequestObject struct {
+	Body *ResetGatewayBreakersJSONRequestBody
+}
+
+type ResetGatewayBreakersResponseObject interface {
+	VisitResetGatewayBreakersResponse(w http.ResponseWriter) error
+}
+
+type ResetGatewayBreakers200JSONResponse GatewayBreakerResetResult
+
+func (response ResetGatewayBreakers200JSONResponse) VisitResetGatewayBreakersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetGatewayBreakersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ResetGatewayBreakersdefaultJSONResponse) VisitResetGatewayBreakersResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -112303,6 +112827,12 @@ type StrictServerInterface interface {
 	// ListAudioVoices The voices of the text-to-speech providers that are on and have a key, by name and id
 	// (GET /gateway/audio/voices)
 	ListAudioVoices(ctx context.Context, request ListAudioVoicesRequestObject) (ListAudioVoicesResponseObject, error)
+	// ListGatewayBreakers Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+	// (GET /gateway/breakers)
+	ListGatewayBreakers(ctx context.Context, request ListGatewayBreakersRequestObject) (ListGatewayBreakersResponseObject, error)
+	// ResetGatewayBreakers Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+	// (POST /gateway/breakers/reset)
+	ResetGatewayBreakers(ctx context.Context, request ResetGatewayBreakersRequestObject) (ResetGatewayBreakersResponseObject, error)
 	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
 	// (GET /gateway/decisions)
 	GetDecisions(ctx context.Context, request GetDecisionsRequestObject) (GetDecisionsResponseObject, error)
@@ -116458,6 +116988,64 @@ func (sh *strictHandler) ListAudioVoices(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListAudioVoicesResponseObject); ok {
 		if err := validResponse.VisitListAudioVoicesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListGatewayBreakers operation middleware
+func (sh *strictHandler) ListGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+	var request ListGatewayBreakersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListGatewayBreakers(ctx, request.(ListGatewayBreakersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListGatewayBreakers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListGatewayBreakersResponseObject); ok {
+		if err := validResponse.VisitListGatewayBreakersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetGatewayBreakers operation middleware
+func (sh *strictHandler) ResetGatewayBreakers(w http.ResponseWriter, r *http.Request) {
+	var request ResetGatewayBreakersRequestObject
+
+	var body ResetGatewayBreakersJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResetGatewayBreakers(ctx, request.(ResetGatewayBreakersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetGatewayBreakers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetGatewayBreakersResponseObject); ok {
+		if err := validResponse.VisitResetGatewayBreakersResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

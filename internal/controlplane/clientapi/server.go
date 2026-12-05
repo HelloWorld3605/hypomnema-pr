@@ -163,6 +163,7 @@ type Server struct {
 	compatibleProviders   CompatibleProviders
 	allowPrivateProviders bool
 	gatewayUsage          GatewayUsage
+	gatewayBreakers       GatewayBreakers
 	// tokenAccounts keeps an account from a pasted token; nil when the vault has no key.
 	tokenAccounts TokenAccounts
 	// gatewayModels lists what the model gateway serves; nil when the control plane wired none.

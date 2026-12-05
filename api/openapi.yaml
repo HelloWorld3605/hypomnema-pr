@@ -3212,6 +3212,33 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayRequestList" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/breakers:
+    get:
+      operationId: ListGatewayBreakers
+      summary: Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+      responses:
+        "200":
+          description: Active model circuit breakers, ordered by provider then model.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayBreakerList" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/breakers/reset:
+    post:
+      operationId: ResetGatewayBreakers
+      summary: Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GatewayBreakerResetRequest" }
+      responses:
+        "200":
+          description: Breakers reset, with the remaining active breakers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayBreakerResetResult" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/web-search:
     get:
       operationId: GetWebSearch
@@ -12177,6 +12204,42 @@ components:
         has_more:
           type: boolean
           description: Older requests of the period follow.
+    GatewayBreaker:
+      type: object
+      required: [provider, model, state, failures, cycles, retry_after_seconds]
+      properties:
+        provider: { type: string }
+        model: { type: string }
+        state:
+          type: string
+          enum: [open, half_open]
+        failures: { type: integer }
+        cycles: { type: integer }
+        retry_after_seconds: { type: integer }
+        cooldown_until: { type: string, format: date-time }
+        last_failure_at: { type: string, format: date-time }
+        last_error: { type: string }
+    GatewayBreakerList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayBreaker" }
+    GatewayBreakerResetRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        provider: { type: string }
+        model: { type: string }
+    GatewayBreakerResetResult:
+      type: object
+      required: [reset_count, data]
+      properties:
+        reset_count: { type: integer }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayBreaker" }
     NewTokenAccount:
       type: object
       required: [runtime, label, token]
