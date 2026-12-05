@@ -91,6 +91,8 @@ type Server struct {
 	answers map[string]*pendingAnswer
 	// checkpoints are the checkpoint diff/restore requests nodes have been sent, by request id (issue #1980).
 	checkpoints map[string]*pendingCheckpoint
+	// worktreeDiffs are the worktree diff requests nodes have been sent, by request id (issue #1981).
+	worktreeDiffs map[string]*pendingWorktreeDiff
 	// devices are the states of their phones nodes said last, by node id (device.go).
 	devices map[string]nodeproto.DeviceState
 	// questionParts are the nodes that said at their last hello that they tell a worker every decision of a
@@ -118,6 +120,7 @@ type Server struct {
 func New(svc *orchestration.Service, logger *slog.Logger) *Server {
 	return &Server{svc: svc, logger: logger, sessions: map[string]*session{}, streams: map[string]*pendingStream{},
 		answers: map[string]*pendingAnswer{}, checkpoints: map[string]*pendingCheckpoint{},
+		worktreeDiffs: map[string]*pendingWorktreeDiff{},
 		devices:       map[string]nodeproto.DeviceState{},
 		questionParts: map[string]bool{}, githubApp: map[string]bool{}, managedCLIs: map[string]bool{},
 		confirmsExits: map[string]bool{},
@@ -349,6 +352,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+nodeproto.PathTerminal, s.terminal)
 	mux.HandleFunc("POST "+nodeproto.PathFiles, s.filesAnswer)
 	mux.HandleFunc("POST "+nodeproto.PathCheckpoint, s.checkpointAnswer)
+	mux.HandleFunc("POST "+nodeproto.PathWorktreeDiff, s.worktreeDiffAnswer)
 	mux.HandleFunc("POST "+nodeproto.PathDevice, s.deviceAnswer)
 	mux.HandleFunc("GET "+nodeproto.PathDevice, s.deviceView)
 	mux.HandleFunc("POST "+nodeproto.PathExec, s.execAnswer)
@@ -598,6 +602,7 @@ func (s *Server) drop(sess *session) {
 	s.loseDeviceCalls(sess)
 	s.loseExecs(sess)
 	s.loseCheckpoints(sess)
+	s.loseWorktreeDiffs(sess)
 }
 
 // session is one node's WebSocket.

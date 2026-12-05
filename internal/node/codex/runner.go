@@ -240,6 +240,7 @@ func (rt *CodexRuntime) env(codexHome, key string) []string {
 	out := []string{"CODEX_HOME=" + codexHome, keyVariable + "=" + key, "LANG=C.UTF-8"}
 
 	out = append(out, runner.HostEnv()...)
+	out = append(out, runner.SharedCacheEnv(rt.Home)...)
 
 	return append(out, rt.Env...)
 }

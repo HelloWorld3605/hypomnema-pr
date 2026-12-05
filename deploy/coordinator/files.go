@@ -13,7 +13,7 @@ import (
 // Files are this folder's files, at their names.
 //
 //go:embed AGENTS.md hypomnema-background hypomnema-chat-rm hypomnema-pi hypomnema-routine
-//go:embed package.json package-lock.json pi-background.mts pi-image-eviction.mts pi-read-run.mts
+//go:embed package.json package-lock.json pi-background.mts pi-image-eviction.mts pi-read-run.mts pi-secret-mask.mts
 //go:embed setup-box.sh setup-coordinator.sh
 var Files embed.FS
 

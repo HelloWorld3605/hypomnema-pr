@@ -167,6 +167,11 @@ const (
 	// UnplaceableAfter: a ready Task with no node or account for this long is
 	// escalated (inferred).
 	UnplaceableAfter = 5 * time.Minute
+	// EntryFullWait: how long a ready Task waits for a slot on a chain entry whose accounts are only busy with other
+	// workers, each at agyWorkersPerAccount, before it goes down its chain as a rate-limited entry does (issue #2067).
+	// From 9router-go's bounded wait for an Antigravity account's slot, antigravityQueueWait = 2 * time.Minute, after
+	// which the request fails over to the combo's next model (internal/handlers/chat/antigravity_connlimit.go:31-33).
+	EntryFullWait = 2 * time.Minute
 	// AccountCoolingAlert: a rate limit this long, with every other account of
 	// the runtime also cooling, is escalated (inferred).
 	AccountCoolingAlert = time.Hour

@@ -70,6 +70,10 @@ var policies = map[string]policy{
 	"EndUnconfirmedStop":         {scope: scopeOwner},
 	"FollowUpTask":               {scope: scopeTask},
 	"SendTaskMessage":            {scope: scopeTask},
+	"GetTaskDiff":                {scope: scopeTask},
+	"ListTaskCheckpoints":        {scope: scopeTask},
+	"DiffTaskCheckpoint":         {scope: scopeTask},
+	"RewindTask":                 {scope: scopeTask},
 	"ListQuestions":              {},
 	"GetQuestion":                {},
 	"AnswerQuestion":             {scope: scopeQuestion},
@@ -160,6 +164,7 @@ var policies = map[string]policy{
 	"GetSecretValue":            {scope: scopeOwner},
 	"PutSecret":                 {scope: scopeOwner},
 	"DeleteSecret":              {scope: scopeOwner},
+	"ListSecretReads":           {scope: scopeOwner},
 	"PutGitHostConnection":      {scope: scopeOwner},
 	"DeleteGitHostConnection":   {scope: scopeOwner},
 	"PutIntegrationClient":      {scope: scopeOwner},
@@ -189,7 +194,8 @@ var policies = map[string]policy{
 
 	// Routines (issue #211). Every token reads them. A Bot, with its pi's token, makes or changes one of its own
 	// from its chat and runs it once; a Routine's script's token does neither (routines.go). The launcher, with
-	// the coordinator's token, is given a run's script once. The rest is the owner's.
+	// the coordinator's token, is given a run's script once and gives the file the run left (issue #1890). The rest is
+	// the owner's.
 	"ListRoutines":           {},
 	"GetRoutine":             {},
 	"ListRoutineRuns":        {},
@@ -198,6 +204,7 @@ var policies = map[string]policy{
 	"PatchRoutine":           {scope: scopeOwner},
 	"RunRoutine":             {},
 	"LaunchRoutineScript":    {},
+	"AttachRoutineFile":      {long: true},
 	"UndoRoutine":            {scope: scopeOwner},
 	"DeleteRoutine":          {scope: scopeOwner},
 	"PauseRoutine":           {scope: scopeOwner},
@@ -251,8 +258,12 @@ var policies = map[string]policy{
 	"ListGatewayKeys":           {scope: scopeOwner},
 	"GetGatewayUsage":           {scope: scopeOwner},
 	"ListGatewayRequests":       {scope: scopeOwner},
+	"ListGatewayBreakers":       {scope: scopeOwner},
+	"ResetGatewayBreakers":      {scope: scopeOwner},
 	"CreateGatewayKey":          {scope: scopeOwner},
 	"UpdateGatewayKey":          {scope: scopeOwner},
+	"RotateGatewayKey":          {scope: scopeOwner},
+	"ResetGatewayKeyQuota":      {scope: scopeOwner},
 	"GetGatewayKeyValue":        {scope: scopeOwner},
 	"GetGatewayToolConfig":      {scope: scopeOwner},
 	"RevokeGatewayKey":          {scope: scopeOwner},
@@ -301,13 +312,15 @@ var policies = map[string]policy{
 	"SetOwnerMemory":      {scope: scopeOwner},
 	"ChangeOwnerMemory":   {},
 	// A memory's notes (issue #589): read as the memory is; only the owner writes or removes one by hand.
-	"ListMemoryNotes":  {},
-	"GetMemoryNote":    {},
-	"PutMemoryNote":    {scope: scopeOwner},
-	"DeleteMemoryNote": {scope: scopeOwner},
-	"ListProviders":    {},
-	"ApplyProvider":    {scope: scopeOwner},
-	"DeleteProvider":   {scope: scopeOwner},
+	"ListMemoryNotes":        {},
+	"GetMemoryNote":          {},
+	"PutMemoryNote":          {scope: scopeOwner},
+	"DeleteMemoryNote":       {scope: scopeOwner},
+	"ListProviders":          {},
+	"ApplyProvider":          {scope: scopeOwner},
+	"DeleteProvider":         {scope: scopeOwner},
+	"ValidateProvider":       {scope: scopeOwner},
+	"DiscoverProviderModels": {scope: scopeOwner},
 	// Hiding a model changes what the owner's pickers and every key's GET /v1/models list (issue #1401).
 	"HideProviderModel": {scope: scopeOwner},
 	"ShowProviderModel": {scope: scopeOwner},
@@ -576,6 +589,14 @@ func (s *Server) runOf(ctx context.Context, sc scope, request any) (string, erro
 	case openapi.FollowUpTaskRequestObject:
 		return s.runOfTask(ctx, r.TaskId)
 	case openapi.SendTaskMessageRequestObject:
+		return s.runOfTask(ctx, r.TaskId)
+	case openapi.GetTaskDiffRequestObject:
+		return s.runOfTask(ctx, r.TaskId)
+	case openapi.ListTaskCheckpointsRequestObject:
+		return s.runOfTask(ctx, r.TaskId)
+	case openapi.DiffTaskCheckpointRequestObject:
+		return s.runOfTask(ctx, r.TaskId)
+	case openapi.RewindTaskRequestObject:
 		return s.runOfTask(ctx, r.TaskId)
 	case openapi.AnswerQuestionRequestObject:
 		return s.runOfQuestion(ctx, r.QuestionId)

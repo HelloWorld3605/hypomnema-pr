@@ -61,6 +61,13 @@ type sessionUpdate struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
+		// agy command outputs carry output/combined_output and exit_code directly on rawOutput
+		// (Orca antigravity-dialect.ts:119-158, acp-tool-background-handoff.ts:106-107).
+		Output              string `json:"output"`
+		CombinedOutput      string `json:"combined_output"`
+		CombinedOutputCamel string `json:"combinedOutput"`
+		ExitCode            *int   `json:"exit_code"`
+		ExitCodeCamel       *int   `json:"exitCode"`
 		// Metadata is how opencode's shell tool says a command ended
 		// (packages/core/src/shell/result.ts metadata, sent on by
 		// packages/cli/src/acp/tool.ts completedToolUpdate).
@@ -331,6 +338,12 @@ func output(u sessionUpdate) string {
 		}
 	}
 
+	if len(parts) == 0 {
+		if text := first(u.RawOutput.Output, u.RawOutput.CombinedOutput, u.RawOutput.CombinedOutputCamel); text != "" {
+			parts = append(parts, text)
+		}
+	}
+
 	return strings.Join(parts, "\n")
 }
 
@@ -338,10 +351,16 @@ func output(u sessionUpdate) string {
 // agent said so, or its command exited with another code than zero, was
 // killed by a signal or ran out of time. opencode reports those three as a
 // completed call (its notice in packages/core/src/shell/result.ts treats them
-// alike); a Codex command's exit code is read the same way (codex/items.go),
-// as t3code reads an ACP agent's (packages/provider-grok xaiAcpExtension.ts).
+// alike); agy reports exit_code on rawOutput directly (Orca
+// antigravity-dialect.ts:131-132,143, acp-tool-background-handoff.ts:106-107);
+// a Codex command's exit code is read the same way (codex/items.go), as t3code
+// reads an ACP agent's (packages/provider-grok xaiAcpExtension.ts).
 func failed(u sessionUpdate) bool {
 	m := u.RawOutput.Metadata
 
-	return u.Status == "failed" || (m.Exit != nil && *m.Exit != 0) || m.Signal != "" || m.Timeout
+	return u.Status == "failed" ||
+		(m.Exit != nil && *m.Exit != 0) ||
+		(u.RawOutput.ExitCode != nil && *u.RawOutput.ExitCode != 0) ||
+		(u.RawOutput.ExitCodeCamel != nil && *u.RawOutput.ExitCodeCamel != 0) ||
+		m.Signal != "" || m.Timeout
 }

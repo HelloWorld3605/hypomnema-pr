@@ -44,6 +44,10 @@ func (s *Server) keepMCPApp(ctx context.Context, a agent, label string, tool int
 		return
 	}
 
+	// What the chat keeps is masked as what the agent is answered is: the app holds the call's arguments and result
+	// for good, and the owner's web reads them back (issue #1785).
+	arguments, result = s.mask.JSON(arguments), s.mask.JSON(result)
+
 	title := tool.Title
 	if title == "" {
 		title = tool.Tool

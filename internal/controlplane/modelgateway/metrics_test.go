@@ -324,6 +324,6 @@ func TestTheDailyLedgerMatchesTheRequestsAndOutlivesTheCleanUp(t *testing.T) {
 	assert.Equal(t, int64(2), quarter.Totals.Requests, "the ledger survives the clean-up")
 	assert.Equal(t, int64(2), quarter.Buckets[49].Requests, "on the day they were served")
 
-	_, _, err = g.svc.UsageRequests(t.Context(), "90d", false, 50, 0)
+	_, _, err = g.svc.UsageRequests(t.Context(), "90d", modelgateway.UsageRequestsFilter{}, 50, 0)
 	require.ErrorIs(t, err, modelgateway.ErrInvalid, "the requests themselves are kept 31 days")
 }

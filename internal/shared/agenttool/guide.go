@@ -14,7 +14,8 @@ import (
 // line for each tool its agent has (src/agents/system-prompt-tool-list.ts:
 // 21-71): a tool the agent lacks is not named. Each family's line is its
 // WhenToUse (switches.go), the one source (owner, 2026-11-18); a family
-// whose WhenToUse is empty is left out. After the families come the
+// whose WhenToUse is empty is left out. After the families come the lines of the
+// remote MCP servers whose tools the agent has (ServerGuides), then the
 // command-line tools the agent reaches accounts with through the service
 // proxy, named by their command (gws, lark-cli, gh, glab), each with its
 // Def.WhenToUse, which points to the tool's skill (issue #789): OpenClaw
@@ -43,6 +44,8 @@ func ToolGuide(tools []string) string {
 			lines = append(lines, "- "+f.title()+": "+f.WhenToUse+"\n")
 		}
 	}
+
+	lines = append(lines, serverGuideLines(tools)...)
 
 	for _, d := range Catalog() {
 		if d.WhenToUse != "" && slices.Contains(tools, d.Name) {

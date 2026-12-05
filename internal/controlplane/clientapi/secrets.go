@@ -10,10 +10,11 @@ import (
 )
 
 // The vault, for the owner (issue #108). Only the owner's token may list,
-// read, keep or remove a secret; a coordinator's token is refused by the
-// policy and has no other operation that returns a value
-// (docs/decisions/2026-11-10-owner-reads-secret-values.md). A value is read
-// one secret at a time, and each read is recorded.
+// read, keep or remove a secret here; a coordinator's token is refused by the
+// policy (docs/decisions/2026-11-10-owner-reads-secret-values.md). Bots and
+// workers read through their secret tools on the agent API (issue #1785). A
+// value is read one secret at a time, and each read is recorded; the owner
+// lists the reads (ListSecretReads).
 
 // Secrets is how the API reaches the vault, which it may not import
 // (issue #66): the control plane's own wiring implements it.
@@ -103,7 +104,9 @@ func (s *Server) GetSecretValue(ctx context.Context, req openapi.GetSecretValueR
 		return nil, err
 	}
 
-	if err := s.svc.RecordSecretRead(ctx, req.Name, principal(ctx).ID); err != nil {
+	if err := s.svc.RecordSecretRead(ctx, req.Name, orchestration.SecretReadBy{
+		TokenID: principal(ctx).ID, Actor: orchestration.SecretReadByOwner,
+	}); err != nil {
 		return nil, err
 	}
 
@@ -154,4 +157,32 @@ func (s *Server) DeleteSecret(ctx context.Context, req openapi.DeleteSecretReque
 	}
 
 	return openapi.DeleteSecret204Response{}, nil
+}
+
+// secretReadsDefault is how many reads ListSecretReads answers when no limit is asked.
+const secretReadsDefault = 100
+
+// ListSecretReads answers who read the vault's values, newest first (issue #1785): the owner, the host's command,
+// a Bot's pi or a worker, with the chat, Run or Dispatch. A record never holds a value.
+func (s *Server) ListSecretReads(ctx context.Context, req openapi.ListSecretReadsRequestObject,
+) (openapi.ListSecretReadsResponseObject, error) {
+	limit := secretReadsDefault
+	if req.Params.Limit != nil {
+		limit = *req.Params.Limit
+	}
+
+	reads, err := s.svc.SecretReads(ctx, val(req.Params.Secret), limit)
+	if err != nil {
+		return nil, err
+	}
+
+	out := openapi.ListSecretReads200JSONResponse{Data: make([]openapi.SecretRead, 0, len(reads))}
+	for _, r := range reads {
+		out.Data = append(out.Data, openapi.SecretRead{
+			Id: r.ID, Secret: r.Secret, Actor: openapi.SecretReadActor(r.Actor), Tool: r.Tool, TokenId: r.TokenID,
+			Bot: r.Bot, ChatId: r.ChatID, RunId: r.RunID, DispatchId: r.DispatchID, At: r.At,
+		})
+	}
+
+	return out, nil
 }

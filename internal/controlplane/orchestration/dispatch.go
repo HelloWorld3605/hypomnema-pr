@@ -415,6 +415,12 @@ func (s *Service) Heartbeat(ctx context.Context, call NodeCall) (Beat, error) {
 			return Beat{}, fmt.Errorf("%w: dispatch %s is %s or its lease ran out", ErrConflict, d.ID, d.Status)
 		}
 
+		if call.BackgroundWork && DispatchStatus(d.Status) == DispatchRunning {
+			if _, err := q.MarkProgress(ctx, store.MarkProgressParams{Now: now, ID: d.ID, Epoch: d.Epoch}); err != nil {
+				return Beat{}, fmt.Errorf("recording background work progress of %s: %w", d.ID, err)
+			}
+		}
+
 		rows, err := q.ListUndeliveredAnswers(ctx, d.ID)
 		if err != nil {
 			return Beat{}, fmt.Errorf("reading the answers for %s: %w", d.ID, err)
@@ -506,6 +512,9 @@ func (s *Service) RecordEffect(ctx context.Context, call NodeCall, e Effect) err
 		if err := checkEpoch(d, call); err != nil {
 			return err
 		}
+
+		// Masked after the receipt's hash was taken from the effect as sent (secretmasking.go).
+		e.Ref, e.Payload = s.mask.String(e.Ref), string(s.mask.JSON([]byte(e.Payload)))
 
 		if DispatchStatus(d.Status).settled() {
 			return fmt.Errorf("%w: dispatch %s is %s", ErrConflict, d.ID, d.Status)
@@ -646,6 +655,17 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 	return nodeVoid(ctx, s, call, "finished", o, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
 			return err
+		}
+
+		// Masked after the receipt's hash was taken from the outcome as sent (secretmasking.go).
+		o.Result = s.maskResult(o.Result)
+		if o.Gate != nil {
+			gate := s.maskAsk(*o.Gate)
+			o.Gate = &gate
+		}
+
+		if result, err = json.Marshal(o.Result); err != nil {
+			return fmt.Errorf("encoding the result: %w", err)
 		}
 
 		// The gateway's record of a typed refusal outlives the CLI's words for it (review round 1 of PR #1423).
@@ -1298,7 +1318,7 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 		return out, nil
 	}
 
-	err = s.write(ctx, func(q *store.Queries, now int64) error {
+	err = s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
 		if err := s.reapQueued(ctx, q, now, &out); err != nil {
 			return err
 		}
@@ -1321,7 +1341,7 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 			}
 		}
 
-		return reapHousekeeping(ctx, q, now)
+		return s.reapHousekeeping(ctx, tx, q, now)
 	})
 	if err != nil {
 		return Reaped{}, fmt.Errorf("reaping: %w", err)
@@ -1350,7 +1370,10 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
 		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
 		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
-		OR EXISTS (SELECT 1 FROM dispatch_items WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?8))`
+		OR EXISTS (SELECT 1 FROM dispatch_items WHERE dispatch_id IN (SELECT d.id FROM dispatches d WHERE d.settled_at < ?8))
+		OR EXISTS (SELECT 1 FROM vault_mask_versions m WHERE NOT EXISTS (
+			SELECT 1 FROM vault_mask_read_contexts r
+			WHERE r.version_id = m.id AND (r.settled_at IS NULL OR r.settled_at >= ?8)))`
 
 	var work bool
 	err := s.readDB.QueryRowContext(ctx, query,
@@ -1565,7 +1588,7 @@ func reapEscalations(ctx context.Context, q *store.Queries, now int64, out *Reap
 	return nil
 }
 
-func reapHousekeeping(ctx context.Context, q *store.Queries, now int64) error {
+func (s *Service) reapHousekeeping(ctx context.Context, tx *sql.Tx, q *store.Queries, now int64) error {
 	if _, err := q.DeleteExpiredCooldowns(ctx, now); err != nil {
 		return fmt.Errorf("dropping ended cooldowns: %w", err)
 	}
@@ -1578,9 +1601,13 @@ func reapHousekeeping(ctx context.Context, q *store.Queries, now int64) error {
 		return fmt.Errorf("trimming receipts: %w", err)
 	}
 
-	settledBefore := sql.NullInt64{Int64: now - ItemRetention.Milliseconds(), Valid: true}
-	if _, err := q.DeleteDispatchItemsSettledBefore(ctx, settledBefore); err != nil {
+	settledBefore := now - ItemRetention.Milliseconds()
+	if _, err := q.DeleteDispatchItemsSettledBefore(ctx, sql.NullInt64{Int64: settledBefore, Valid: true}); err != nil {
 		return fmt.Errorf("dropping old transcript items: %w", err)
+	}
+
+	if s.destroyUnusedMaskVersions != nil {
+		return s.destroyUnusedMaskVersions(ctx, tx, settledBefore)
 	}
 
 	return nil

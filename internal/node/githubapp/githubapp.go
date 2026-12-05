@@ -5,8 +5,10 @@
 // RunGitCredentialHelper, git's credential helper; Apache-2.0, third_party/omnara/NOTICE). Here they ask the agent
 // API with the Dispatch's own key (agenttool.PathGitHubToken), as `hypomnema-node gitssh` asks it for the SSH key.
 //
-// The same directory holds `hypomnema`, whose only command here is `ci wait <pr>` (internal/shared/ciwait): the
-// worker waits for its pull request's CI on the App's events, with no call to GitHub.
+// The same directory holds `hypomnema`, whose commands here are `ci wait <pr>` (internal/shared/ciwait): the
+// worker waits for its pull request's CI on the App's events, with no call to GitHub; and `secret list|get|run`
+// (issue #1785), the vault's secrets over the agent API with the Dispatch's key (agenttool.SecretClient). A worker
+// whose offer is not the App's gets that `hypomnema` alone (PrepareCLI).
 package githubapp
 
 import (
@@ -87,6 +89,29 @@ func Prepare(dir, exe, apiURL, key, path string) ([]string, error) {
 		"GIT_CONFIG_KEY_1=credential.https://" + githost.GitHubHost + ".helper", "GIT_CONFIG_VALUE_1=" + helper,
 		agenttool.EnvURL + "=" + apiURL, agenttool.EnvKey + "=" + key,
 	}, nil
+}
+
+// PrepareCLI writes the script `hypomnema` alone into the Dispatch's directory dir, for a worker whose offer is not the
+// App's: its `secret` command reads the vault's secrets with the Dispatch's key (issue #1785). It returns what the
+// worker's environment gains: PATH with the script's directory first, and the agent API's address and key.
+func PrepareCLI(dir, exe, apiURL, key, path string) ([]string, error) {
+	bin := filepath.Join(dir, binDir)
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		return nil, fmt.Errorf("making the worker's hypomnema command: %w", err)
+	}
+
+	body := "#!/bin/sh\nexec " + quote(filepath.ToSlash(exe)) + " " + CLISubcommand + " " + quote(bin) + " \"$@\"\n"
+	if err := platform.WriteExecutable(filepath.Join(bin, "hypomnema"), body); err != nil {
+		return nil, fmt.Errorf("writing the worker's hypomnema command: %w", err)
+	}
+
+	if path != "" {
+		path = bin + string(os.PathListSeparator) + path
+	} else {
+		path = bin
+	}
+
+	return []string{"PATH=" + path, agenttool.EnvURL + "=" + apiURL, agenttool.EnvKey + "=" + key}, nil
 }
 
 // quote quotes s for a POSIX shell.
@@ -341,10 +366,17 @@ const timeoutDefault = 2 * time.Hour
 // checks <pr> --required --watch`, as before.
 func MainCLI(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: hypomnema-node hypomnema <dir> ci wait <pr>")
+		return errors.New("usage: hypomnema-node hypomnema <dir> ci wait <pr> | secret <list|get|run>")
 	}
 
 	bin, rest := args[0], args[1:]
+
+	if len(rest) >= 1 && rest[0] == "secret" {
+		// The vault's secrets for the worker and its scripts (issue #1785).
+		return agenttool.SecretClient{
+			URL: os.Getenv(agenttool.EnvURL), Key: os.Getenv(agenttool.EnvKey), HTTP: &http.Client{Timeout: time.Minute},
+		}.Main(ctx, rest[1:], os.Stdin, out, errOut)
+	}
 
 	if len(rest) < 2 || rest[0] != "ci" || rest[1] != "wait" {
 		if err := os.Setenv("PATH", pathWithout(bin)); err != nil {
@@ -353,7 +385,7 @@ func MainCLI(ctx context.Context, args []string, out, errOut io.Writer) error {
 
 		next, err := exec.LookPath("hypomnema")
 		if err != nil {
-			return errors.New("only `hypomnema ci wait <pr>` is here, for the CI of your pull request")
+			return errors.New("only `hypomnema ci wait <pr>` and `hypomnema secret` are here")
 		}
 
 		return syscall.Exec(next, append([]string{"hypomnema"}, rest...), os.Environ()) //nolint:gosec // found on PATH

@@ -2,8 +2,14 @@ package clientapi
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
@@ -132,15 +138,103 @@ func (s *Server) ListProviders(ctx context.Context, _ openapi.ListProvidersReque
 	return out, nil
 }
 
+func (s *Server) privateProvidersAllowed() bool {
+	if s.allowPrivateProviders {
+		return true
+	}
+
+	for _, env := range []string{"HYPOMNEMA_ALLOW_PRIVATE_PROVIDERS", "ALLOW_PRIVATE_NETWORKING"} {
+		v := strings.TrimSpace(strings.ToLower(os.Getenv(env)))
+		if v == "1" || v == "true" || v == "yes" {
+			return true
+		}
+	}
+
+	return false
+}
+
 // ApplyProvider stores a provider's YAML and its models.
 func (s *Server) ApplyProvider(ctx context.Context, req openapi.ApplyProviderRequestObject,
 ) (openapi.ApplyProviderResponseObject, error) {
+	var urlCheck struct {
+		BaseURL string `yaml:"base_url"`
+	}
+	if err := yaml.Unmarshal([]byte(req.Body.Source), &urlCheck); err == nil && urlCheck.BaseURL != "" {
+		if err := profilestore.ValidateProviderURL(urlCheck.BaseURL, s.privateProvidersAllowed()); err != nil {
+			return nil, err
+		}
+	}
+
 	p, err := s.svc.Profiles().ApplyProvider(ctx, req.Name, req.Body.Source)
 	if err != nil {
 		return nil, err
 	}
 
 	return openapi.ApplyProvider200JSONResponse(toProvider(p)), nil
+}
+
+// ValidateProvider tests connectivity and credentials for a compatible provider; only the owner.
+func (s *Server) ValidateProvider(ctx context.Context, req openapi.ValidateProviderRequestObject,
+) (openapi.ValidateProviderResponseObject, error) {
+	if s.compatibleProviders == nil {
+		return nil, fmt.Errorf("%w: compatible provider validation is not configured", modelgateway.ErrUnavailable)
+	}
+
+	probeReq := modelgateway.ValidateProviderRequest{
+		Kind:    string(req.Body.Kind),
+		BaseURL: req.Body.BaseUrl,
+	}
+	if req.Body.ApiType != nil {
+		probeReq.APIType = string(*req.Body.ApiType)
+	}
+	if req.Body.ApiKey != nil {
+		probeReq.APIKey = *req.Body.ApiKey
+	}
+	if req.Body.ApiKeyRef != nil {
+		probeReq.APIKeyRef = *req.Body.ApiKeyRef
+	}
+	if req.Body.TestModel != nil {
+		probeReq.TestModel = *req.Body.TestModel
+	}
+	if req.Body.CustomHeaders != nil {
+		probeReq.CustomHeaders = *req.Body.CustomHeaders
+	}
+
+	res := s.compatibleProviders.ValidateCompatibleProvider(ctx, probeReq)
+
+	out := openapi.ValidateProviderResult{
+		Valid: res.Valid,
+	}
+	if res.Error != "" {
+		out.Error = ptr(res.Error)
+	}
+	if res.Method != "" {
+		out.Method = ptr(res.Method)
+	}
+	if res.ModelsCount > 0 {
+		out.ModelsCount = &res.ModelsCount
+	}
+
+	return openapi.ValidateProvider200JSONResponse(out), nil
+}
+
+// DiscoverProviderModels fetches upstream /models for a saved compatible provider; only the owner.
+func (s *Server) DiscoverProviderModels(ctx context.Context, req openapi.DiscoverProviderModelsRequestObject,
+) (openapi.DiscoverProviderModelsResponseObject, error) {
+	if s.compatibleProviders == nil {
+		return nil, fmt.Errorf("%w: compatible provider discovery is not configured", modelgateway.ErrUnavailable)
+	}
+
+	models, err := s.compatibleProviders.DiscoverCompatibleModels(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+
+	if models == nil {
+		models = []string{}
+	}
+
+	return openapi.DiscoverProviderModels200JSONResponse{Models: models}, nil
 }
 
 // HideProviderModel hides one of a provider's models from the lists offered to clients and pickers; only the owner
@@ -240,10 +334,23 @@ func toProfileList(profiles []profilestore.Profile) openapi.ProfileList {
 }
 
 func toProvider(p profilestore.Provider) openapi.Provider {
-	return openapi.Provider{
+	out := openapi.Provider{
 		Name: p.Name, Kind: openapi.ProviderKind(p.Kind), BaseUrl: ptr(p.BaseURL), ApiKeyRef: ptr(p.APIKeyRef),
 		Models: p.Models, HiddenModels: p.HiddenModels, Source: p.Source, UpdatedAt: p.UpdatedAt,
 	}
+	if p.APIType != "" {
+		t := openapi.ProviderApiType(p.APIType)
+		out.ApiType = &t
+	}
+	if len(p.CustomHeaders) > 0 {
+		headers := make(map[string]string, len(p.CustomHeaders))
+		for k, v := range p.CustomHeaders {
+			headers[k] = v
+		}
+		out.CustomHeaders = &headers
+	}
+
+	return out
 }
 
 // ListTools returns Hypomnema's tools by family (issue #536): the names and

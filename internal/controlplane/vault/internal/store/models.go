@@ -40,3 +40,20 @@ type SecretVersion struct {
 	AccessTokenExpiresAt sql.NullInt64
 	CreatedAt            int64
 }
+
+type VaultVersionsForCrypto struct {
+	ID                   string
+	SecretID             string
+	VersionNumber        int64
+	PayloadKeys          string
+	EncryptionScheme     string
+	KeyID                string
+	EncryptedDek         []byte
+	EncryptedDekNonce    []byte
+	Nonce                []byte
+	Ciphertext           []byte
+	AccessTokenExpiresAt sql.NullInt64
+	CreatedAt            int64
+	SecretKind           string
+	MaskOnly             int64
+}

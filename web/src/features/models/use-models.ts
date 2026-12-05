@@ -22,6 +22,8 @@ import {
   listAudioVoicesQueryKey,
   listAccountsOptions,
   listAccountsQueryKey,
+  listGatewayBreakersOptions,
+  listGatewayBreakersQueryKey,
   listGatewayKeysOptions,
   listGatewayKeysQueryKey,
   listGatewayModelsOptions,
@@ -34,17 +36,29 @@ import {
 import {
   applyProvider,
   bindAccountEgress,
+  deleteProvider,
+  discoverProviderModels,
   getAccountLimits,
   hideProviderModel,
+  resetGatewayBreakers,
   setGatewayEgressNode,
   setGatewayAntigravityMode,
   setGatewayEgressProvider,
   showProviderModel,
   testAccountEgress,
+  validateProvider,
 } from "@/api/generated/sdk.gen"
-import type { AccountLimits, Audio, Decisions, Images, WebSearch } from "@/api/generated/types.gen"
+import type {
+  AccountLimits,
+  Audio,
+  Decisions,
+  Images,
+  ValidateProviderRequest,
+  WebSearch,
+} from "@/api/generated/types.gen"
 import { callsOf, everyCall } from "@/lib/query-keys"
 
+import type { RequestLogsFilter } from "./request-logs-state"
 import type { Period, RequestPeriod } from "./usage-state"
 
 // An account rests and comes back on its own, so the list is read again now and then while the page is open.
@@ -102,6 +116,59 @@ export function useApplyProvider(provider: string) {
           listGatewayModelsQueryKey(),
         ),
       }),
+  })
+}
+
+// useSaveProvider creates or updates an API provider by name and refreshes the provider and model lists.
+export function useSaveProvider() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async ({ name, source }: { name: string; source: string }) =>
+      (await applyProvider({ path: { name }, body: { source }, throwOnError: true })).data,
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(
+          listProvidersQueryKey(),
+          listModelsQueryKey(),
+          listGatewayModelsQueryKey(),
+        ),
+      }),
+  })
+}
+
+// useDeleteProvider removes a provider and refreshes the provider and model lists.
+export function useDeleteProvider() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (name: string) => {
+      await deleteProvider({ path: { name }, throwOnError: true })
+    },
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(
+          listProvidersQueryKey(),
+          listModelsQueryKey(),
+          listGatewayModelsQueryKey(),
+        ),
+      }),
+  })
+}
+
+// useValidateProvider probes connectivity and credentials for a compatible provider.
+export function useValidateProvider() {
+  return useMutation({
+    mutationFn: async (body: ValidateProviderRequest) =>
+      (await validateProvider({ body, throwOnError: true })).data,
+  })
+}
+
+// useDiscoverProviderModels fetches upstream /models for a saved compatible provider.
+export function useDiscoverProviderModels(provider: string) {
+  return useMutation({
+    mutationFn: async () =>
+      (await discoverProviderModels({ path: { name: provider }, throwOnError: true })).data,
   })
 }
 
@@ -281,19 +348,34 @@ export function useGatewayUsage(period: Period) {
   })
 }
 
-// A page of the requests the gateway served in a period, all or only the failed ones. The last page stays shown
-// while the next one is read.
+// A page of the requests the gateway served in a period, narrowed by optional multi-facet filters.
+// Live auto-refresh polls every 5s only when active (opted-in, visible tab, page 1).
 export function useGatewayRequests(
   period: RequestPeriod,
-  failedOnly: boolean,
+  filter: RequestLogsFilter,
   offset: number,
   limit: number,
+  autoRefreshActive: boolean,
 ) {
+  const search = filter.search.trim()
+
   return useQuery({
     ...listGatewayRequestsOptions({
-      query: { period, failed: failedOnly || undefined, offset, limit },
+      query: {
+        period,
+        status: filter.status === "all" ? undefined : filter.status,
+        provider: filter.provider || undefined,
+        model: filter.model || undefined,
+        key_id: filter.keyId || undefined,
+        account_id: filter.accountId || undefined,
+        search: search || undefined,
+        offset,
+        limit,
+      },
     }),
     placeholderData: keepPreviousData,
+    refetchInterval: autoRefreshActive ? 5_000 : false,
+    refetchIntervalInBackground: false,
   })
 }
 
@@ -353,5 +435,27 @@ export function useBindAccountEgress() {
 export function useTestAccountEgress() {
   return useMutation({
     mutationFn: (accountId: string) => testAccountEgress({ path: { account_id: accountId } }),
+  })
+}
+
+// Active per-model circuit breakers in the model gateway; polled so tripped/recovered pairs stay live.
+export function useGatewayBreakers() {
+  return useQuery({
+    ...listGatewayBreakersOptions(),
+    select: (page) => page.data,
+    refetchInterval: 10_000,
+  })
+}
+
+// useResetGatewayBreakers resets one (provider, model) breaker or all of them when omitted.
+export function useResetGatewayBreakers() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (body: { provider?: string; model?: string }) =>
+      (await resetGatewayBreakers({ body, throwOnError: true })).data,
+    onSuccess: (answer) => {
+      queryClient.setQueryData(listGatewayBreakersQueryKey(), { data: answer.data })
+    },
   })
 }

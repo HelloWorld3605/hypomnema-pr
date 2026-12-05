@@ -33,9 +33,9 @@ type placement struct {
 	// reasons says why each cooling account cools, and codes in which of the closed set (issue #1305).
 	reasons map[[2]string]string
 	codes   map[[2]string]string
-	// held are the accounts an unsettled worker that signs in itself runs under (issue #1956): an Antigravity account
-	// runs one agy worker at a time, on any node.
-	held map[string]bool
+	// held counts the unsettled workers that sign in themselves under each account (issue #1956): an Antigravity
+	// account runs at most agyWorkersPerAccount agy workers at once, on any node.
+	held map[string]int
 	// failed are the chain entries whose Dispatch ended worker_error lately, with until when the Tasks of their role
 	// and kind skip them (issue #1997).
 	failed map[entryCooling]int64
@@ -125,7 +125,7 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
 		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
-		answered: map[string]int64{}, held: map[string]bool{},
+		answered: map[string]int64{}, held: map[string]int{},
 	}
 	for _, runtime := range profilestore.SigningIn() {
 		held, err := q.ListAccountsInWorkers(ctx, store.ListAccountsInWorkersParams{
@@ -135,7 +135,7 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 			return nil, fmt.Errorf("listing the accounts %s workers run under: %w", runtime, err)
 		}
 		for _, id := range held {
-			p.held[id] = true
+			p.held[id]++
 		}
 	}
 	for _, fact := range gatewayCooldowns {
@@ -411,12 +411,17 @@ func (p *placement) checkAccount(runtime, id string) error {
 	}
 
 	// It waits for the other worker as it would for a cooldown, which ends by itself (issue #1956).
-	if kept && p.held[id] {
-		return fmt.Errorf("%w: account %s runs another %s worker", ErrCoolingDown, id, runtime)
+	if kept && p.held[id] >= agyWorkersPerAccount {
+		return fmt.Errorf("%w: account %s runs %d other %s workers", ErrCoolingDown, id, p.held[id], runtime)
 	}
 
 	return nil
 }
+
+// agyWorkersPerAccount is how many workers that sign in themselves run under one account at once: an Antigravity
+// account takes 3 requests in flight, the 4th is refused (owner, 2026-12-05; 9router-go
+// internal/handlers/chat/antigravity_connlimit.go:17-29, issue #2067).
+const agyWorkersPerAccount = 3
 
 // accountsOf is the runtime of the accounts a worker of the runtime runs under, and whether the control plane keeps
 // them, for a worker that signs in with one itself (agy under an Antigravity account, issue #1956), rather than a
@@ -441,7 +446,7 @@ func workerAccount(runtime string, a store.Account) bool {
 // gives it no other (issue #1956).
 func (p *placement) hold(runtime, id string) {
 	if _, kept := accountsOf(runtime); kept {
-		p.held[id] = true
+		p.held[id]++
 	}
 }
 
@@ -830,7 +835,7 @@ func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 			continue
 		}
 
-		if kept && p.held[a.ID] {
+		if kept && p.held[a.ID] >= agyWorkersPerAccount {
 			cooling = true
 
 			continue

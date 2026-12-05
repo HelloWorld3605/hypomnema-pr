@@ -55,7 +55,13 @@ func (w *world) workerUnder(more, node, chatID string, uses ...string) string {
 	require.NoError(w.t, err)
 	require.Len(w.t, sch.Created, 1)
 
-	key, err := w.svc.AddAgentSession(ctx, sch.Created[0], uses)
+	// The key is good for the Connections the node is offered, as nodeapi makes it: the Run's, and the servers
+	// given to every worker (issue #1772, PR 9).
+	pending, err := w.svc.NodePending(ctx, n.ID)
+	require.NoError(w.t, err)
+	require.Len(w.t, pending.Offers, 1)
+
+	key, err := w.svc.AddAgentSession(ctx, sch.Created[0], pending.Offers[0].Uses)
 	require.NoError(w.t, err)
 
 	return key

@@ -25,9 +25,13 @@ import { Switch } from "@/components/ui/switch"
 import { ProviderMark } from "@/components/icons/model-mark"
 import { ErrorAlert } from "@/components/error-alert"
 import { SettingsPage, SettingsSection } from "@/components/settings-page"
+import { usePrivacyMask } from "@/hooks/use-privacy"
+import { formatAccountLabel } from "@/lib/privacy"
 import { said } from "@/lib/said"
 import { cn } from "@/lib/utils"
 
+import { CircuitBreakers } from "./circuit-breakers"
+import { AddProviderDialog } from "./edit-api-provider"
 import {
   apiProviderState,
   apiProvidersOf,
@@ -41,6 +45,7 @@ import {
   type Subscription,
   type Tone,
 } from "./models-state"
+import { PrivacyToggle } from "./privacy-toggle"
 import { modelRowsOf, modelsText } from "./provider-models-state"
 import {
   useAccounts,
@@ -71,6 +76,7 @@ export function ModelsScreen() {
       title="Models"
       wide
       description="Where models come from: the subscriptions and providers the gateway serves agents from."
+      actions={<PrivacyToggle />}
     >
       <ErrorAlert error={accounts.error ?? providers.error ?? gatewayModels.error} />
       {loading ? (
@@ -113,20 +119,39 @@ export function ModelsScreen() {
             </SettingsSection>
           )}
 
-          {apis.length > 0 && (
-            <SettingsSection
-              id="api-providers"
-              icon={Plug}
-              title="API providers"
-              note="Providers reached with a key from the Vault."
-            >
+          <SettingsSection
+            id="api-providers"
+            icon={Plug}
+            title="API providers"
+            note="OpenAI-compatible and Anthropic-compatible providers reached with a key from the Vault."
+            actions={<AddProviderDialog />}
+          >
+            {apis.length === 0 ? (
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Plug />
+                  </EmptyMedia>
+                  <EmptyTitle>No API providers yet</EmptyTitle>
+                  <EmptyDescription>
+                    Add an OpenAI-compatible or Anthropic-compatible provider to serve its models
+                    through the gateway.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <AddProviderDialog />
+                </EmptyContent>
+              </Empty>
+            ) : (
               <ProviderGrid>
                 {apis.map((provider) => (
                   <ApiProviderCard key={provider.name} provider={provider} gateway={gateway} />
                 ))}
               </ProviderGrid>
-            </SettingsSection>
-          )}
+            )}
+          </SettingsSection>
+
+          <CircuitBreakers />
 
           <EgressPool />
         </>
@@ -207,11 +232,16 @@ function SubscriptionCard({
   gateway: GatewayModel[]
 }) {
   const { provider, accounts } = subscription
+  const { masked } = usePrivacyMask()
   const refresh = useRefreshAccounts()
   const state = subscriptionState(accounts)
   const on = inUse(accounts)
   const rows = modelRowsOf(provider, gateway)
   const id = `card-use-${provider.name}`
+  const cred =
+    accounts.length === 1
+      ? formatAccountLabel(accounts[0]!.label, masked)
+      : credentialLine(accounts)
 
   const change = useMutation({
     mutationFn: async (next: boolean) => {
@@ -236,7 +266,7 @@ function SubscriptionCard({
     <ProviderCard
       provider={provider}
       name={subscription.name}
-      meta={[credentialLine(accounts), modelsText(rows)]}
+      meta={[cred, modelsText(rows)]}
       status={state}
       attention={needsFix(accounts)}
       dimmed={accounts.length > 0 && !on && !needsFix(accounts)}
