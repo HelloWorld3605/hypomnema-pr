@@ -359,15 +359,9 @@ func TestTheOwnersCommandKillsARealScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, done.Killed)
 
-	exited := make(chan error, 1)
-	go func() { exited <- left.Wait() }()
-	select {
-	case err := <-exited:
-		var exit *exec.ExitError
-		require.ErrorAs(t, err, &exit, "the scope's process was killed")
-	case <-time.After(10 * time.Second):
-		t.Fatal("the scope's process was not killed")
-	}
+	var exit *exec.ExitError
+	require.ErrorAs(t, waitCmd(t, left, 10*time.Second, "real scope process to be killed"), &exit,
+		"the scope's process was killed")
 	assert.Equal(t, proofScopeEmptied, proofIn(dir))
 	assert.True(t, lives(background), "only the scope's processes are killed")
 }
@@ -405,7 +399,7 @@ func TestReviewD5LeavesCountedScopeForOwner(t *testing.T) {
 	require.NoError(t, err)
 	sup.watch(t.Context(), &Worker{id: id, dir: dir, socketDir: dir, pid: pid, r: r, turn: &fakeTurn{}, started: true})
 	r.wait(t)
-	<-entered
+	waitDone(t, entered, 10*time.Second, "D2a scope lookup to enter")
 
 	count := sup.Leftovers(t.Context(), notLive)
 	for _, d := range count.Dispatches {
@@ -416,7 +410,7 @@ func TestReviewD5LeavesCountedScopeForOwner(t *testing.T) {
 	require.ErrorContains(t, err, "the node is emptying its scope after its end")
 
 	letGo()
-	sup.settle()
+	sup.settle(t)
 	assert.Equal(t, 1, scopes.killed(), "the node's own kill after the end (D2a) is unchanged")
 	assert.Empty(t, sup.Leftovers(t.Context(), notLive).Dispatches, "nothing is left once the node emptied it")
 }
