@@ -224,6 +224,72 @@ func TestIsAgentDiagnostic(t *testing.T) {
 	}
 }
 
+func TestChunkFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, chunk, wantKind string
+	}{
+		{"api key not valid", "API key not valid. Please pass a valid API key.", nodeproto.AgyErrFailed},
+		{"api key not valid with extra prose", "API key not valid. Please pass a valid API key.\nMore context.", ""},
+		{
+			"hermes usage limit crlf",
+			"Usage Limit Reached\r\n\r\nYou have reached your current quota for this period.",
+			nodeproto.AgyErrQuota,
+		},
+		{
+			"hermes usage limit followed by prose paragraph",
+			"Usage Limit Reached\n\nYou have reached your current quota for this period.\n\nHere is what that means.",
+			"",
+		},
+		{
+			"oversized agent execution error rejected",
+			"Agent execution error: Agent execution terminated due to error. " + strings.Repeat("quota ", 400),
+			"",
+		},
+		{
+			"mid-sentence agent connection lost rejected",
+			"The log showed Agent connection was lost and could not be re-established: EOF",
+			"",
+		},
+		{
+			"warning note prose naming quota rejected",
+			"⚠ Note: check your quota setting before rerunning.",
+			"",
+		},
+		{
+			"warning prose naming resource exhausted rejected",
+			"⚠ Your app got RESOURCE_EXHAUSTED; retry in 1m.",
+			"",
+		},
+		{
+			"prose starting with agent execution error rejected",
+			"Agent execution error: the quota retry is covered by tests.",
+			"",
+		},
+		{"anchored quota exhausted banner", "⚠ quota exhausted for this account", nodeproto.AgyErrQuota},
+		{"anchored sign-in banner", "⚠ needs sign-in: run agy to log in", nodeproto.AgyErrAuth},
+		{"anchored no-license banner", "⚠ You do not have a valid license of this product.", nodeproto.AgyErrPolicy},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := ChunkFailure(tt.chunk)
+			if tt.wantKind == "" {
+				assert.Nil(t, got)
+
+				return
+			}
+
+			require.NotNil(t, got)
+			assert.Equal(t, tt.wantKind, got.Kind)
+			assert.Contains(t, got.Message, strings.TrimSpace(tt.chunk))
+		})
+	}
+}
+
 func TestIsDeferredStatus(t *testing.T) {
 	assert.True(t, isDeferredStatus("Checking model and configuration in the background..."))
 	assert.True(t, isDeferredStatus("Memeriksa konfigurasi di latar belakang"))

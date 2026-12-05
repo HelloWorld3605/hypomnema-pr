@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,6 +22,10 @@ func TestWorktreeDiffRPC(t *testing.T) {
 	ctx := t.Context()
 
 	conn := p.connect()
+	// The session registers after the upgrade; an RPC started before that
+	// returns ErrUnavailable without writing a request, and the read below
+	// would only end on its deadline.
+	require.Eventually(t, func() bool { return p.api.Online(p.node.ID) }, 30*time.Second, 10*time.Millisecond)
 
 	// Offline node returns ErrUnavailable.
 	_, err := p.api.DiffWorktree(ctx, "node_offline", "/srv/wt/r/t", "main", orchestration.WorktreeDiffOptions{})

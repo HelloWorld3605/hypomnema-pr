@@ -1,6 +1,7 @@
 package agentapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -205,11 +206,21 @@ func at(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
 
 // routineLine is a Routine in one line: its name and id, its sentence, its
 // state, its next time and its last run.
-func routineLine(r routinestore.Routine, bot string, last *routinestore.RoutineRun) string {
+func routineLine(r routinestore.Routine, bot string, last *routinestore.RoutineRun,
+	delivered []routinestore.Delivery,
+) string {
 	line := fmt.Sprintf("- %s (%s): %s %s", r.Name, r.ID, routinestore.RoutineSentence(r, bot), r.State)
 
 	if r.PausedReason != "" {
 		line += " (" + r.PausedReason + ")"
+	}
+
+	if !r.Deliver.None() {
+		// The owner's destination, which a Bot neither sets nor changes (issue #1890).
+		line += "; the owner has its output delivered to " + destinationWords(r.Deliver, delivered)
+		if !r.DeliverApproved {
+			line += " once he sets it again since the routine changed"
+		}
 	}
 
 	if r.NextRunAt != nil {
@@ -233,7 +244,61 @@ func runWords(run routinestore.RoutineRun) string {
 		words += ": " + run.Error
 	}
 
+	if run.Delivery != "" {
+		words += "; delivery " + strings.ReplaceAll(run.Delivery, "_", " ") + " ("
+
+		for i, d := range run.Deliveries {
+			if i > 0 {
+				words += ", "
+			}
+
+			words += d.To + " " + deliveryWords(d)
+		}
+
+		words += ")"
+	}
+
 	return words
+}
+
+// deliveryWords says how a run went to one destination.
+func deliveryWords(d routinestore.Delivery) string {
+	words := strings.ReplaceAll(cmp.Or(d.Delivery, routinestore.DeliveryUnknown), "_", " ")
+	if d.Error != "" {
+		words += ": " + d.Error
+	}
+
+	return words
+}
+
+// destinationWords is a Routine's list of destinations, each with its last outcome when a run had one there.
+func destinationWords(list routinestore.Destinations, delivered []routinestore.Delivery) string {
+	words := make([]string, len(list))
+
+	for i, to := range list {
+		words[i] = to.String()
+
+		for _, d := range delivered {
+			if d.To == words[i] {
+				words[i] += " (last " + deliveryWords(d) + ")"
+
+				break
+			}
+		}
+	}
+
+	return strings.Join(words, ", ")
+}
+
+// lastDeliveries is each destination's last outcome, for a Routine that delivers outside.
+func (s *Server) lastDeliveries(ctx context.Context, r routinestore.Routine) ([]routinestore.Delivery, error) {
+	if r.Deliver.None() {
+		return nil, nil
+	}
+
+	_, _, ds, err := s.store.Routines().LastDeliveries(ctx, r.ID)
+
+	return ds, err
 }
 
 // listRoutines lists the agent's Bot's Routines, or the one named with its
@@ -252,6 +317,11 @@ func (s *Server) listRoutines(ctx context.Context, a agent, name string) (string
 			return "", err
 		}
 
+		delivered, err := s.lastDeliveries(ctx, r)
+		if err != nil {
+			return "", err
+		}
+
 		var b strings.Builder
 
 		var last *routinestore.RoutineRun
@@ -259,7 +329,7 @@ func (s *Server) listRoutines(ctx context.Context, a agent, name string) (string
 			last = &runs[0]
 		}
 
-		b.WriteString(routineLine(r, bot, last))
+		b.WriteString(routineLine(r, bot, last, delivered))
 
 		if r.Kind == routinestore.RoutinePrompt {
 			b.WriteString("\n\nprompt:\n" + r.Prompt)
@@ -306,12 +376,17 @@ func (s *Server) listRoutines(ctx context.Context, a agent, name string) (string
 			return "", err
 		}
 
+		delivered, err := s.lastDeliveries(ctx, r)
+		if err != nil {
+			return "", err
+		}
+
 		var last *routinestore.RoutineRun
 		if len(runs) > 0 {
 			last = &runs[0]
 		}
 
-		lines = append(lines, routineLine(r, bot, last))
+		lines = append(lines, routineLine(r, bot, last, delivered))
 	}
 
 	return strings.Join(lines, "\n"), nil
@@ -446,7 +521,11 @@ func (s *Server) runRoutine(ctx context.Context, a agent, name string) (string, 
 		slog.String("agent", a.name), slog.String("routine", r.ID), slog.String("run", run.ID))
 
 	text := fmt.Sprintf("Run %s of routine %s started; it goes on in the background.", run.ID, r.Name)
-	if r.Announce && r.ChatID != "" {
+	switch {
+	case !r.Deliver.None():
+		text += " What it prints is delivered to " + strings.Join(r.Deliver.Strings(), ", ") + " when it ends, as " +
+			"the owner set; a delivery that fails is told in the chat the Routine was made in."
+	case r.Announce && r.ChatID != "":
 		text += " Its result is added to the chat the Routine was made in when it ends."
 	}
 

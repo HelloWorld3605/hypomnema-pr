@@ -17,12 +17,32 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
 // startsRuns stands in for the control plane's runner: a run is recorded and
 // nothing executes it, which is the runner's own test.
-type startsRuns struct{ svc *orchestration.Service }
+type startsRuns struct {
+	svc *orchestration.Service
+	// attached are the files launchers gave, by run.
+	attached map[string]routines.Attachment
+}
+
+func (s *startsRuns) Attach(ctx context.Context, routineID, key string, a routines.Attachment) error {
+	run, err := s.svc.Routines().LiveRunOfKey(ctx, routineID, key)
+	if err != nil {
+		return err
+	}
+
+	if s.attached == nil {
+		s.attached = map[string]routines.Attachment{}
+	}
+
+	s.attached[run] = a
+
+	return nil
+}
 
 func (s *startsRuns) RunNow(ctx context.Context, id string) (routinestore.RoutineRun, error) {
 	started, err := s.svc.RunRoutineNow(ctx, id)
@@ -48,8 +68,79 @@ func newRoutineWorld(t *testing.T) *world {
 	runner := &startsRuns{}
 	w := newWorldWith(t, nil, func(srv *clientapi.Server) { srv.WithRoutines(runner) })
 	runner.svc = w.svc
+	w.runner = runner
 
 	return w
+}
+
+// Scenario (issue #1890, row 8): the launcher reads the run's output directory outside the box, as the coordinator.
+// It gives the one file there; a link that leads out of the directory, two files, something that is not a file and
+// a file over the bound are refused with why, and only the size of a large file is read; an empty directory gives
+// nothing.
+func TestARunsFileIsReadOnlyFromItsOutputDirectory(t *testing.T) {
+	t.Parallel()
+
+	secret := filepath.Join(t.TempDir(), "client.json")
+	require.NoError(t, os.WriteFile(secret, []byte(`{"token":"hyp_coordinator_v1_shared"}`), 0o600))
+
+	dir := func(t *testing.T, fill func(dir string)) string {
+		t.Helper()
+
+		d := t.TempDir()
+		fill(d)
+
+		return d
+	}
+
+	cases := []struct {
+		name    string
+		dir     func(t *testing.T) string
+		refusal string
+	}{
+		{"a link out", func(t *testing.T) string {
+			return dir(t, func(d string) { require.NoError(t, os.Symlink(secret, filepath.Join(d, "report.csv"))) })
+		}, "the file report.csv is a link that leads outside the run's output directory"},
+		{"a link up and out", func(t *testing.T) string {
+			return dir(t, func(d string) {
+				require.NoError(t, os.Symlink("../../"+filepath.Base(filepath.Dir(secret))+"/client.json",
+					filepath.Join(d, "report.csv")))
+			})
+		}, "is a link that leads outside the run's output directory"},
+		{"two files", func(t *testing.T) string {
+			return dir(t, func(d string) {
+				require.NoError(t, os.WriteFile(filepath.Join(d, "a.csv"), []byte("a"), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(d, "b.csv"), []byte("b"), 0o600))
+			})
+		}, "the run's output directory holds 2 files; a run delivers one"},
+		{"a folder", func(t *testing.T) string {
+			return dir(t, func(d string) { require.NoError(t, os.Mkdir(filepath.Join(d, "reports"), 0o700)) })
+		}, "reports in the run's output directory is not a file"},
+		{"over the bound", func(t *testing.T) string {
+			return dir(t, func(d string) {
+				f, err := os.Create(filepath.Join(d, "big.xlsx")) //nolint:gosec // The test's own directory.
+				require.NoError(t, err)
+				require.NoError(t, f.Truncate(routinestore.MaxAttachmentBytes+1))
+				require.NoError(t, f.Close())
+			})
+		}, "the file big.xlsx is 52428801 bytes; a run delivers a file of at most 50 MiB"},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok, err := runAttachment(c.dir(t))
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.NotNil(t, got.Refusal)
+			assert.Contains(t, *got.Refusal, c.refusal)
+			assert.Nil(t, got.File, "nothing of the file is given")
+		})
+	}
+
+	_, ok, err := runAttachment(t.TempDir())
+	require.NoError(t, err)
+	assert.False(t, ok, "an empty directory gives nothing")
 }
 
 func TestTheOwnerSetsReadRoutineAccessFromTheCLI(t *testing.T) {
@@ -115,6 +206,34 @@ func TestRoutinesFromTheCLI(t *testing.T) {
 	assert.False(t, sync.CanUndo)
 	assert.Equal(t, "Every hour, coordinator runs the script sync.sh: the usage figures go to the Lark Base.",
 		sync.Sentence)
+
+	_, err = w.svc.SaveServiceConnection(t.Context(), orchestration.Connection{
+		Integration: "whatsapp", Label: "main", Account: "test account", Secret: "test-secret",
+	}, nil)
+	require.NoError(t, err)
+
+	_, err = w.svc.SaveServiceConnection(t.Context(), orchestration.Connection{
+		Integration: "zalo", Label: "main", Account: "test account", Secret: "test-secret",
+	}, nil)
+	require.NoError(t, err)
+
+	// A list, by the flag repeated or by commas, in the owner's order.
+	const destination = "whatsapp:main:120363000000000001@g.us"
+	const zaloGroup = "zalo:main:7000000000000000001"
+	var listed openapi.Routine
+	w.jsonCmd(t, &listed, "", "routines", "set", "sync", "--deliver", destination, "--deliver", zaloGroup)
+	assert.Equal(t, []string{destination, zaloGroup}, *listed.Deliver)
+	w.jsonCmd(t, &listed, "", "routines", "set", "sync", "--deliver", zaloGroup+","+destination)
+	assert.Equal(t, []string{zaloGroup, destination}, *listed.Deliver)
+	out, err = w.cmd(t, "routines", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "destinations "+zaloGroup+","+destination)
+
+	_, err = w.cmd(t, "routines", "set", "sync", "--deliver", "none")
+	require.NoError(t, err)
+	out, err = w.cmd(t, "routines", "list")
+	require.NoError(t, err)
+	assert.NotContains(t, out, destination)
 
 	var moved openapi.Routine
 	w.jsonCmd(t, &moved, "", "routines", "set", "sync", "--cron", "0 7 * * *", "--tz", "Asia/Ho_Chi_Minh",
@@ -183,6 +302,19 @@ func TestRoutinesFromTheCLI(t *testing.T) {
 
 	_, err = pi.cmd(t, "routines", "script", sync.Id, "--bot", "coordinator", "--into", into)
 	require.ErrorContains(t, err, "was started already", "a run's script and key are given once")
+
+	// Once the script ended, the launcher gives the file it left in the run's output directory (issue #1890).
+	out1 := filepath.Join(t.TempDir(), "out")
+	require.NoError(t, os.MkdirAll(out1, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(out1, "report.csv"), []byte("12 đơn\n"), 0o600))
+
+	_, err = w.cmd(t, "routines", "attach", sync.Id, "--run-file", runKeyFile(into, sync.Id), "--from", out1)
+	require.ErrorContains(t, err, "only the launcher", "the owner's token gives no run a file")
+
+	_, err = pi.cmd(t, "routines", "attach", sync.Id, "--run-file", runKeyFile(into, sync.Id), "--from", out1)
+	require.NoError(t, err)
+	assert.Equal(t, routines.Attachment{Dir: out1, Name: "report.csv", Data: []byte("12 đơn\n"), Size: 9},
+		w.runner.attached[run.Id])
 
 	// A Bot makes a Routine with the owner's command, from the chat it works in.
 	_, err = pi.cmdIn(t, "Summarize what changed overnight.\n", "routines", "set", "brief", "--every", "1440",

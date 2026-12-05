@@ -538,6 +538,92 @@ func isAgentDiagnostic(text string) bool {
 	return !blankLine.MatchString(t) && (googleRPCStatusError.MatchString(t) || executorOrRequestError.MatchString(t))
 }
 
+// warningFaultLead matches agy's own single-line "⚠" account, auth, ban and quota banners anchored right after "⚠ "
+// (9router-go's agy 1.5.x strings and live capture 2026-12-03), so streamed warning prose such as
+// "⚠ Note: check your quota setting before rerunning." is never misclassified.
+var warningFaultLead = regexp.MustCompile(`(?i)^\x{26a0} (?:` +
+	`needs sign[- ]in\b|needs setup\b|` +
+	`unauthorized(?::| |$)|invalid_grant\b|authentication (?:failed|required)\b|` +
+	`quota exhausted\b|` +
+	`(?:gemini|this service) has been disabled in this account\b|` +
+	`you do not have a valid license\b)`)
+
+// Non-"⚠" fault notices from agy: Orca's TURN_FAILURE_NOTICE (stablyai/orca@15a131ce,
+// src/main/acp/acp-dialects/antigravity-dialect.ts:206-210) and Hermes's vendor digests
+// (rhgo1749/hermes-antigravity-acp@73b8e7be, scripts/antigravity-acp-mux.py:35-50,108-131).
+// Each is anchored to the vendor's full prefix and bounded by maxNoticeLength and whole-line/blank-line guards
+// so prose like "Agent execution error: the quota retry is covered by tests." is never misclassified.
+const rejectedKeyNotice = "API key not valid. Please pass a valid API key."
+
+var (
+	// Orca TURN_FAILURE_NOTICE: single-line Gemini client creation failure.
+	orcaExecutionErrorNotice = regexp.MustCompile(`^Agent execution error: failed to create Gemini client: [^\n]*$`)
+	// Hermes _VENDOR_EXECUTION_PREFIX: exact vendor execution-error sentinel.
+	hermesExecutionErrorNotice = regexp.MustCompile(`^Agent execution error: Agent execution terminated due to error\.`)
+	// Hermes _VENDOR_CONNECTION_PREFIX (also covers Orca's "Failed to rebuild agent:" detail): exact server.py
+	// disconnect prefix, deliberately allowing any single-paragraph reason after the colon.
+	agentConnectionLostNotice = regexp.MustCompile(
+		`^Agent connection was lost and could not be re-established:(?: |$|\r?\n)`)
+	// Hermes _VENDOR_QUOTA_SIGNATURE (ccpa_connection/quota_errors.py): exact two-paragraph digest; any further
+	// blank line is prose.
+	usageLimitReachedNotice = regexp.MustCompile(
+		`^Usage Limit Reached\r?\n\r?\nYou have reached your current quota for this period\.`)
+)
+
+// isVendorFaultNotice says text is wholly one of agy's non-"⚠" fault notices (Orca, Hermes).
+func isVendorFaultNotice(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
+	t := strings.TrimSpace(text)
+	if t == "" {
+		return false
+	}
+
+	if t == rejectedKeyNotice {
+		return true
+	}
+
+	if loc := usageLimitReachedNotice.FindStringIndex(t); loc != nil {
+		return !blankLine.MatchString(t[loc[1]:])
+	}
+
+	if blankLine.MatchString(t) {
+		return false
+	}
+
+	return orcaExecutionErrorNotice.MatchString(t) ||
+		hermesExecutionErrorNotice.MatchString(t) ||
+		agentConnectionLostNotice.MatchString(t)
+}
+
+// isReplyNotice says a single reply chunk (or a whole turn's text) is wholly one of agy's fault notices: Orca's
+// quota and provider-failure "⚠" notices (shared with the gateway's isAgentDiagnostic), anchored single-line "⚠"
+// account/auth/ban banners, or Orca's and Hermes's non-"⚠" vendor notices. Every rule is anchored at the trimmed
+// chunk start and bounded by maxNoticeLength and whole-line/blank-line guards so streamed prose never cools an
+// account.
+func isReplyNotice(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
+	if isQuotaNotice(text) || isVendorFaultNotice(text) {
+		return true
+	}
+
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, "⚠") {
+		return false
+	}
+
+	if !strings.Contains(t, "\n") && warningFaultLead.MatchString(t) {
+		return true
+	}
+
+	return !blankLine.MatchString(t) && (googleRPCStatusError.MatchString(t) || executorOrRequestError.MatchString(t))
+}
+
 // isAgentDiagnosticPrefix says held leading text could still become a fault line: empty, the start of "⚠", or a
 // short single line after it.
 func isAgentDiagnosticPrefix(buf string) bool {
@@ -646,12 +732,16 @@ func homeEnv(home string) []string {
 	}
 }
 
-// acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, and no approval asked.
-func acpArgs(home string) []string {
-	return []string{
-		"acp", "--gemini-dir", filepath.Join(home, ".gemini"), "--app-data-dir", "antigravity-cli",
-		"--agent", relayAgentName, "--dangerously-skip-permissions",
+// acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, an optional custom agent
+// (only for gateway relay turns; native workers run agy's own agent loop as Orca's antigravity-acp-launch-spec.ts
+// does), and no approval asked.
+func acpArgs(home, agent string) []string {
+	args := []string{"acp", "--gemini-dir", filepath.Join(home, ".gemini"), "--app-data-dir", "antigravity-cli"}
+	if agent != "" {
+		args = append(args, "--agent", agent)
 	}
+
+	return append(args, "--dangerously-skip-permissions")
 }
 
 // noBrowser is a command that opens nothing.
@@ -683,7 +773,8 @@ func stripped(key string) bool {
 // acp is `agy acp` on the account's home. The client's tools are approved without a prompt: they run at the
 // client, and the bridge only hands their calls back.
 func (c commandSpec) acp() *exec.Cmd {
-	cmd := exec.Command(c.bin, acpArgs(c.dir.Root)...) //nolint:gosec,noctx // agy's own path; the pool owns the process.
+	//nolint:gosec,noctx // agy's own path; the pool owns the process.
+	cmd := exec.Command(c.bin, acpArgs(c.dir.Root, relayAgentName)...)
 	cmd.Dir, cmd.Env = c.dir.Root, c.env
 
 	return cmd

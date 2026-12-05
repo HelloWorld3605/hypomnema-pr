@@ -326,13 +326,14 @@ func (s *Service) AgentSessionOf(ctx context.Context, secret string) (AgentSessi
 }
 
 // May says whether the session's worker may use a Connection: one its Run
-// was given, not the owner's own sign-in, while the owner still allows it
-// for chats when a coordinator made the Run, and not one its Bot now reaches
-// only part of.
+// was given, or the owner gave every worker when its Dispatch was offered
+// (dispatchUses), not the owner's own sign-in, while the owner still allows it
+// for chats, or for every worker, when a coordinator made the Run, and not one
+// its Bot now reaches only part of.
 func (a AgentSession) May(c Connection) bool {
 	use := Use(c.Integration, c.Label)
 
-	return !c.User() && slices.Contains(a.Uses, use) && (!a.ByCoordinator || c.Chats) &&
+	return !c.User() && slices.Contains(a.Uses, use) && (!a.ByCoordinator || c.Chats || c.Workers) &&
 		!slices.Contains(a.Scoped, use)
 }
 

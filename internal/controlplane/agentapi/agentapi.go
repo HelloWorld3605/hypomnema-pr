@@ -89,6 +89,9 @@ type Store interface {
 	ShowArtifact(ctx context.Context, by orchestration.ArtifactMaker, in orchestration.ShowArtifact,
 	) (orchestration.Artifact, bool, error)
 	ArtifactMakerOfDispatch(ctx context.Context, dispatchID string) (orchestration.ArtifactMaker, error)
+	// ActionPolicies are the owner's answers for a Connection's actions: the "Tools" block leaves out a remote
+	// server's tool he set to never (review of PR #2024).
+	ActionPolicies(ctx context.Context, integration, label string) (map[string]string, error)
 	// KeepMCPApp keeps the app of a remote MCP server's tool a Bot's pi called, in its chat (issue #1772).
 	KeepMCPApp(ctx context.Context, in orchestration.NewMCPApp) (orchestration.MCPApp, error)
 	// ToolSwitchesOfDispatch are a worker's tool switches, its profile version's (issue #536, step 7).

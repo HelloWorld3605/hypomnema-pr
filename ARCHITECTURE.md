@@ -2512,6 +2512,59 @@ flowchart LR
     the Routine was made in, unless the owner chose none (`announce` false, `--quiet`). A Routine made without a
     chat tells its result nowhere, and neither does a check that woke nobody, nor a turn that ended without text. The message names its run in a part (`routine_run`, with the Routine's id),
     which the web draws as the run's card; its text is for every other reader.
+  - **Delivery outside** (issue #1890; OpenClaw's announce of a script job's output,
+    `docs/automation/cron-jobs/delivery.md`, `src/cron/delivery-defaults.ts`; Hermes's cron delivery to a platform,
+    `cron/delivery_outcome.py`). The owner may give a script Routine a list of destinations outside Hypomnema,
+    each `<integration>:<label>:<chat id>` with the integration `whatsapp` or `zalo` (`hypomnema routines set …
+    --deliver whatsapp:main:<group id> --deliver zalo:main:<group id>`, the flag repeated or the targets joined by
+    commas, as Hermes's `_resolve_delivery_targets` reads a job's `deliver`; a target named twice is kept once). The
+    list is kept in `routines.deliver`, joined by commas, and the API's `deliver` is an array. `--deliver none`
+    clears it. Omitting the flag keeps the stored list. Only the owner's token sets or changes it: a Bot's pi, a
+    coordinator's and a worker's are refused (403), and the store refuses a Bot's change that names one; each
+    Connection must exist. Only a script Routine has one, so no model writes what is sent. Setting it is the owner's
+    standing approval of that Routine's sends to exactly that list, for the Routine as it is then
+    (`deliver_revision`, the rule of the grants below): a change of what it runs or when, by a Bot or by him,
+    leaves the list but not the approval (`deliver_approved` false), and a run whose script differs from the
+    Routine's is not delivered either, until he sets it again. Before its sends a run claims them against the list it
+    read (`BeginRoutineDelivery` matches `deliver`, order included, and the revisions), so a list changed meanwhile
+    sends to no target; the list and its revision are read again right before each send (the text and the file
+    when they go apart), and the service proxy judges each send, so a list cleared or changed, or a policy set to
+    `never`, while the run delivers stops every send not yet started, recorded not delivered with why (OpenClaw
+    checks a standing grant when it is used, `operator-approval-standing-grants.worker.ts`). When a script run succeeds, the runner (`routines.Runner.deliver`) trims what it printed
+    and sends it to each target in turn: nothing when it is empty (`empty`), not delivered when it is longer than
+    4,096 characters (Hermes's WhatsApp limit; references split instead), else through `routines.Messaging`, which
+    has the service proxy judge each send as `whatsapp_send`'s or `zalo_send`'s act is (`serviceproxy.Act` with
+    `Preapproved`, action `<integration>.send`: `ask` passes without an approval card, `never` and the
+    owner-read-only rule still refuse) and then sends it with the owner's WhatsApp or Zalo
+    (`messaging/zalo/send.go`). A target that fails is recorded on its own and the others still go.
+  - **A delivered file** (issue #1890, row 8; Hermes's `extract_media` in `gateway/platforms/base.py`, OpenClaw's
+    `MEDIA:` lines limited to the allowed local roots, `docs/tools/index.md`). A script run has an output
+    directory, `$HYPOMNEMA_ROUTINE_OUTPUT` (`$run/out` in the launcher, the only directory of the run's folder the
+    box may write). The script writes one file there and names it on a line `MEDIA:<path>` of its output; the
+    line is taken out of the text sent. After a script that succeeded, the launcher, outside the box, runs
+    `hypomnema routines attach <routine> --run-file <key> --from <dir>` with the coordinator's token, which reads
+    the directory through `os.Root`, so a link that leads outside it is refused, and posts the file, or why there
+    is none, to `POST /routines/{id}/attachment` (`AttachRoutineFile`, the coordinator's token only, the run named
+    by its key; the runner keeps it in memory for that run). A path outside the directory, a second file, a
+    missing or unreadable file, or a file over the channel's bound (50 MiB for WhatsApp, after OpenClaw's
+    `DEFAULT_WHATSAPP_MEDIA_MAX_MB`, and for Zalo, `messaging/zalo/media.go`) is not delivered, with the reason;
+    nothing is cut. No `MEDIA:` line sends the text alone. WhatsApp sends the file as a document with the text as
+    its caption when the caption fits; Zalo, whose bridge sends a file and a text as two messages, gets the text
+    first and then the file.
+  - **Delivery records.** Each target gets its record in `routine_runs.deliveries` (JSON: `to`, `delivery`,
+    `error`): `delivered`, `not_delivered` with the error, `unknown` when the answer was lost
+    (`messaging.ErrMaybeSent`: WhatsApp's receipt, or a Zalo send whose bridge answer timed out or ended), or
+    `empty`. The records are written before the sends with no outcome and filled in as each send ends; if the
+    control plane restarts first, a target with none is unknown, the run keeps its script result and gets no
+    catch-up (Hermes, `cron/delivery_queue.py`). The run's `delivery` sums them: not delivered if any is, else
+    unknown if any is, else delivered, else empty. A delivered output goes only to the destinations (OpenClaw,
+    `delivery.md` L44). A target not delivered or unknown is told in the Routine's chat with why and the output
+    (through the Bot's Lark Channels when it has no chat), whether or not the Routine announces. Not delivered
+    counts as a failed run of the Routine (alert after 2, pause after 10, below); unknown is neither a failure nor
+    a recovery (OpenClaw). A Bot's own `whatsapp_send` off the owner's turn keeps #748's rule: the list approves
+    nothing else. The CLI, the Bot's `routines` tool and the web show the list with each target's last outcome
+    (`last_deliveries` of the newest run that delivered); the Routine's history shows each run's records, and the
+    chat card shows which target failed or is unknown and why.
   - **Who makes one.** The owner and a Bot use the same operation, `PUT /bots/{name}/routines/{routine}`
     (`hypomnema routines set`), and the Routine is on at once (OpenMausBot, `routine-requests.ts` `submit`). A
     Bot's pi does it with its `routines` tool (issue #536, see "An agent's tools"), which calls the same store
@@ -3626,15 +3679,17 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    steps 1 to 7 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 8 of 9 and step 9's guide line; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
-    holds a server's credential.
+    holds a server's credential. The first server is Context7 ([#724](https://github.com/kl3inIT/hypomnema/issues/724);
+    `https://mcp.context7.com/mcp`, tools `resolve-library-id` and `query-docs`), whose guide line is below.
     - `hypomnema integrations mcp add <name> --url URL [--auth none|headers|oauth] [--headers-file FILE|-]
-      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off] [--events on|off]` (`PUT /integrations/mcp/connections/{name}`
-      with `address`, `auth`, `headers`, `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp
-      signin <name> [--client-id ID --client-secret-file FILE|-]`, `integrations mcp list`, `integrations mcp rm
-      <name>`. The
+      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off] [--events on|off] [--workers on|off]` (`PUT
+      /integrations/mcp/connections/{name}` with `address`, `auth`, `headers`, `connect_timeout_seconds`,
+      `call_timeout_seconds`, `workers`), `integrations mcp set <name> [--workers on|off] [--chats on|off]` (`PATCH`
+      with `workers`, `chats`), `integrations mcp signin <name> [--client-id ID --client-secret-file FILE|-]`,
+      `integrations mcp list`, `integrations mcp rm <name>`. The
       headers file is one `Name: value` a line, as curl's `-H @file`; a name or value Go's HTTP transport would not
       send (a control byte, DEL) is refused before anything is kept. The address and the headers are sealed together
       as one JSON object in the vault secret `conn-mcp-<name>`, and a check reads both from one version of it, so a
@@ -3671,19 +3726,32 @@ flowchart LR
       at the endpoint's path and at the root; the protected resource metadata names its authorization server, whose
       metadata the SDK reads (RFC 8414, then OpenID Connect discovery) and which must offer PKCE S256. A server that
       answers without a credential needs no sign-in; one that answers 5xx is down, and its status is `error` with
-      that answer, not a sign-in requirement. The client is Hypomnema's Client ID Metadata Document when the
-      authorization server says `client_id_metadata_document_supported`, else a client the owner registered by hand
-      (`--client-id`, its secret `--client-secret-file`); dynamic client registration is never used, deprecated in
-      MCP 2026-07-28. The link asks for a code with PKCE S256, a `state` and the `resource` (RFC 8707); the browser
-      comes back to `/api/v1/integrations/mcp/oauth/callback`, a page only the owner's web session or owner token
-      opens, whose `state` finds the attempt once (ten minutes at most), and whose `iss` is required and must be the
-      authorization server discovery found (RFC 9207). A wrong state, a wrong or missing `iss`, another authorization
-      server, or a server whose address, headers, auth or issuer changed while the browser was away is refused
-      before the code is exchanged.
+      that answer, not a sign-in requirement. The client is, in this order (Codex's, `oauth_client_registration.rs`):
+      the one the owner gives (`--client-id`, its secret `--client-secret-file`); Hypomnema's Client ID Metadata
+      Document when the authorization server says `client_id_metadata_document_supported`; the client the owner gave
+      at an earlier sign-in there; else a public client (PKCE, `token_endpoint_auth_method` `none`, the sign-in's
+      callback its one redirect URI) registered at the authorization server's `registration_endpoint` (RFC 7591),
+      once, and kept in the vault as `mcp-registered-<hash of the issuer and the callback>` for every later sign-in
+      there (owner, 2026-12-04, after Mobbin's Supabase Auth took no metadata document); a sign-in with it that fails
+      forgets it, so the next registers another, as go-sdk's handler does. Without any, the sign-in says which
+      redirect URI to register a client with. The link asks for a code with PKCE S256, a `state` and the `resource`
+      (RFC 8707). The mix-up defense is Codex's (`oauth_callback.rs`; RFC 9700 §4.4.2): an authorization server that
+      advertises `authorization_response_iss_parameter_supported` sends the browser back to the shared
+      `/api/v1/integrations/mcp/oauth/callback`, and its `iss` is required and must be the one discovery found (RFC
+      9207); one that does not sends it back to `/api/v1/integrations/mcp/oauth/callback/<id>`, the id the base64url
+      of the first 9 bytes of the SHA-256 of the server's address (`mcpclient.CallbackID`), where a response without
+      `iss` is taken; an `iss` that is sent is always compared. The callback is a page only the owner's web session
+      or owner token opens, whose `state` finds the attempt once (ten minutes at most). A wrong state, a wrong
+      `iss`, a missing one where it is advertised, a browser back at another callback than its sign-in's, another
+      authorization server, or a server whose address, headers, auth or issuer changed while the browser was away is
+      refused before the code is exchanged. A grant made before stays: refreshes do not use the callback, and every
+      grant made before PR 9 was with an authorization server that sent `iss`, whose callback is still the shared
+      one.
     - The metadata document is served to anyone, an authorization server fetching it without a sign-in, at
       `/api/v1/integrations/mcp/oauth/client-metadata` on the public URL and cached an hour: its `client_id` is that
       address, its name Hypomnema, its one `redirect_uri` `/api/v1/integrations/mcp/oauth/callback` on the same
-      origin, the `authorization_code` and `refresh_token` grants, a `code` response, and `token_endpoint_auth_method`
+      origin (for an authorization server that does not send `iss`, the document at `…/client-metadata/<id>` names
+      `…/callback/<id>`, as Codex serves `…/<callback id>/client.json`), the `authorization_code` and `refresh_token` grants, a `code` response, and `token_endpoint_auth_method`
       `none` (a public client). The public URL is `HYPOMNEMA_PUBLIC_URL`; without one, or one that is not https,
       there is no metadata document and the owner registers a client by hand.
     - A grant is the owner's sign-in at one authorization server, with one client, for one server's address (the
@@ -3720,7 +3788,24 @@ flowchart LR
       /agent/v1/tools` lists them as `<label>__<tool>` (characters other than letters, digits, `_` and `-` made `_`,
       at most 64), as Omnigent's gateway and Coder's chat loop name a server's tools, to an agent offered the
       Connection the way every Connection reaches it: a Bot's pi by its Bot's list with the Connection on for chats, a
-      worker by its Run, the owner all; a Routine's read run none. The tool switches name Hypomnema's own tools only,
+      worker by its Run or the server's workers switch, the owner all; a Routine's read run none. The workers switch
+      (`connections.workers`, off for a new server; `orchestration/connectionworkers.go`) adds every server that has
+      it on to a Dispatch's Connections when its offer is made, beside its Run's, not kept on the Run, so a switch
+      turned off reaches no later Dispatch; a worker of a coordinator's Run may use such a server though it is off
+      for chats. Its tools keep their answers. No other kind of Connection has the switch (owner, 2026-12-04; as Claude Code's and Codex's user-level `mcpServers` / `mcp_servers`, OpenClaw's global MCP servers,
+      Coder's deployment-wide MCP servers). The MCP server's card on the web has "Give to workers" beside "Use in
+      chats".
+    - A server's guide line (`agenttool.ServerGuides`, called by `ToolGuide`): the "Tools" block an agent gets
+      (`agentapi.standingTools`, which lists the agent's MCP tools after Hypomnema's own, less those the owner set to
+      never, `agentapi.mcpGuideTools`) has one line for a
+      server whose tools go together, keyed by the tools' names (`<label>__<tool>`), not the server's address or
+      label, and shown only when the agent was given every tool it names and none is set to never. The first is Context7's: "For a
+      library's API, configuration or version, resolve the id first (`<label>__resolve-library-id`), then query
+      with the whole question (`<label>__query-docs`)", as Context7's own server says to call `resolve-library-id`
+      before `query-docs` (upstash/context7 `packages/mcp/src/index.ts`). It is not shown when the Connection is
+      absent, off for chats (for a Bot), not given (for a worker), or one of the two tools is excluded or set to
+      never.
+    - The tool switches name Hypomnema's own tools only,
       so they do not take a server's away. `POST /agent/v1/tools/call` reads the server again and calls the tool from
       the control plane with the headers the vault keeps (`integration.Service.CallMCP`). Credential echoes are
       masked in the payload, and a tool with an echo in its original name is skipped before it can become an action.
@@ -3837,7 +3922,8 @@ flowchart LR
       or never on the same approval card, and logged as `agentapi.mcp_call`. Not built: `ui/message`,
       `ui/update-model-context`, resource reads from the page, display modes other than inline, permissions
       (camera, microphone), and a rate limit on a page's calls.
-    - Not built yet (#1772, step 9): Context7 on zm.
+    - Not done in the code (#1772, step 9): connecting Context7 on zm and allowing its tools, which the owner does
+      with `integrations mcp add` and `integrations actions set`.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
@@ -8402,7 +8488,10 @@ Node (`internal/node`):
   one agy worker at a time on any node (`ListAccountsInWorkers` over the unsettled Dispatches), a Task finding none
   waits as for a cooling account, and the gateway's own Antigravity requests (direct, agy turns and images) leave that
   account alone meanwhile, refused as one at its limit of requests in flight (`modelgateway.AgyWorkers`); this is the
-  worker's side of #1959's one slot an account, built against today's `antigravity.enter`. The node writes the pair
+  worker's side of #1959's one slot an account, built against today's `antigravity.enter`. Before writing credentials
+  or starting `agy acp`, `Prepare` runs `agy --version` once offline (`agy.CheckWorkerVersion`) and refuses versions
+  below `1.5.15` (`agy.WorkerMinimumVersion`, Orca's `outdatedBelow` — older releases end turns while subagents run)
+  or unparseable versions with `agy.ErrBinary` (`start_failed`). The node writes the pair
   as agy's file token store into the Conversation's own home (`conversations/<conversation>/agy`, the gateway turns'
   `launchSpec` variables: `HOME`/`XDG_*` there, `SSH_CONNECTION`, no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`),
   where agy refreshes it for the worker's life; nothing goes back, and the control plane keeps refreshing its own pair.
@@ -8410,12 +8499,30 @@ Node (`internal/node`):
   go in `<home>/.gemini/skills` (Orca's agy home skill folders); the rules travel in the first prompt as every
   runtime's, with no `GEMINI.md`. A turn is `initialize`, `session/new` (or `session/load` for a follow-up) with the
   tools server, `session/set_model` (agy takes no model from `session/new`; an agy without it serves its default),
-  `session/prompt`; `session/cancel` stops it. agy reports no tokens: the Dispatch records none. A worker that ends
-  without `finish` is read by agy's own fault lines (`agy.WorkerFailure`, the gateway turns' classifier): a used-up
+  `session/prompt`; `session/cancel` stops it. Each startup step before `session/prompt` (`initialize`, `session/new`
+  or `session/load`, `session/set_model`) has a 60 s deadline (`agyStartupDeadline`, omp and Orca); a timeout stops the
+  shim and ends the Dispatch `start_failed` naming the stalled step. Mid-turn `session/request_permission` requests
+  from agy are never auto-approved for commands, writes, network targets, warned options (`agy.security.warning`), or
+  `interaction_` questions (Orca `antigravity-dialect.ts`); only strictly local read-only kinds (`read` without a
+  URL/network target, and `think`) are auto-answered with `allow_once` alone (never `allow_always`). Every other
+  permission or choice is raised through the worker's bridge question path to the coordinator (or owner) and canceled
+  with `session/cancel` and a recorded failure reason if refused or unanswered within 165 s (`agyPermissionDeadline`,
+  omp). agy reports no tokens: the Dispatch records none. Each `agent_message_chunk` is classified on its own as it
+  arrives (`agy.ChunkFailure`, reusing the gateway's quota/provider-failure `"⚠"` rules, anchored single-line `"⚠"`
+  account/auth/ban banners, plus Orca's and Hermes's anchored non-`"⚠"` vendor notices, bounded by 2048-byte and
+  whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`
+  uses that chunk fault or falls back to `agy.WorkerFailure` on the joined text since the last tool call: a used-up
   quota ends it `rate_limited` with the cooling code `usage_limit` until the reset agy names (else 30 minutes), a ban
   `rate_limited` with `auth` for a day, as the gateway parks an account for the same words, so its chain moves on; the
   cooldown is the account's (runtime `antigravity`), which the gateway rests too. A refused sign-in is `needs_auth`;
-  anything else, the model's words included, `worker_error`. Not yet tried with a real agy and account (the
+  anything else, the model's words included, `worker_error`. Among `worker_error` endings, agy's own error answers and
+  structured trailing reply notices (`agy.IsSessionLostNotice`, `agy.IsContextOverflowNotice` in `internal/node/agy/worker.go`,
+  reusing `turn.go`'s `googleRPCStatusError`, `executorOrRequestError` and `blankLine` matchers without latching across
+  subsequent prose) set `ContextOverflow` on context-window exhaustion (`contextwindow.Exceeded`, matching `codex`) and
+  `ResumeFailed` on a resumed turn whose session was lost or poisoned (`Session not found` on `session/resume` or
+  `session/load`, `Failed to rebuild agent`, corrupted thought signature with 400/`INVALID_ARGUMENT`, missing plan
+  model, or placeholder model key; Orca `antigravity-dialect.ts:259-278`), so the control plane closes the dead
+  Conversation and opens a fresh `session/new` on the next Dispatch (issue #2023, gap 7). Not yet tried with a real agy and account (the
   coordinator checks after release: one token pair in two homes, `trustedWorkspaces`, long runs under the skip flag,
   agy's own web and image tools, which stay on).
 - The daemon (`internal/node/daemon`) says hello claiming the Dispatches it holds, listing every one it holds, and
@@ -9321,6 +9428,14 @@ Node (`internal/node`):
       lets the owner safely rewind a settled Task's worktree with confirmation (preserving `HEAD` with an
       `already_pushed` notice and no force-push), and offers one-click **Undo rewind** whenever a ready `pre_rewind`
       checkpoint exists.
+    - For repo-backed Tasks, `TaskPanel` adds a two-tab bar (`Transcript` | `Changes (N)`) that widens the drawer to
+      `max-w-[68rem]` on `Changes` (`task-changes.tsx`, issue #1981). `TaskChangesTab` reads `GET /tasks/{task_id}/diff`
+      metadata first (`scope=branch` or `working_tree`), auto-loads the first 4 non-binary file patches and loads the
+      rest on demand, renders inline unified/split diffs with `@pierre/diffs` (Apache-2.0) backed by an off-thread
+      pure-JS Shiki worker pool (`diff-worker-pool-provider.tsx`), lets the owner click or drag line numbers to attach
+      editable line-level review comments (`diff-comment-annotation.tsx`, persisted per Task in `sessionStorage`), and
+      sends batched comments formatted with dynamic-backtick fenced diff excerpts (`review-comment-format.ts`) to the
+      worker through `POST /tasks/{task_id}/messages` (#688).
   - Questions are answered as in t3code's pending-input panel: options as radios that 1 to 9 pick, text where the
     option takes it, Enter sends. A question to pi is shown, and the owner can take it over (forward).
   - Several panes on one screen (issue #235; `web/src/features/workbench`, after Omnigent's grid of sessions,

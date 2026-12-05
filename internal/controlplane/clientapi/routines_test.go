@@ -339,3 +339,108 @@ func TestOnlyTheOwnerSetsWhatABotDoesWithHisAccounts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, read, *got.JSON200.OwnerAccounts)
 }
+
+// Scenario (issue #1890): only the owner sets where a Routine's output is delivered outside Hypomnema, since setting
+// it is his standing approval of what the Routine sends there. A Bot's pi, the coordinator and a worker are refused;
+// the owner's names a Connection he has, is shown on the Routine with its approval, and a Bot's later change without
+// one keeps it. Absent, a change keeps it; none takes it away.
+func TestOnlyTheOwnerSetsWhereARoutineDelivers(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	owner, _ := w.token("owner", bearertoken.Owner)
+	coordinator, _ := w.token("pi-coordinator", bearertoken.Coordinator)
+	chat, err := w.svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+	pi := w.piToken("pi-coordinator", chat.ID, orchestration.DefaultBotID)
+	worker, err := w.svc.AddAgentSession(ctx, "dsp_1", []string{"whatsapp:main"})
+	require.NoError(t, err)
+
+	for _, integration := range []string{"whatsapp", "zalo"} {
+		_, err = w.svc.SaveServiceConnection(ctx, orchestration.Connection{
+			Integration: integration, Label: "main", Account: "+84 900 000 001", Secret: "conn-" + integration,
+		}, nil)
+		require.NoError(t, err)
+	}
+
+	script, text, minutes := "stats.sh", "#!/bin/sh\necho 12\n", 1440
+	group := "whatsapp:main:120363000000000001@g.us"
+	zaloGroup := "zalo:main:7000000000000000001"
+	both := []string{group + ", " + zaloGroup}
+	spec := openapi.RoutineSettings{
+		Kind: openapi.Script, Script: &script, ScriptText: &text, EveryMinutes: &minutes, ChatId: &chat.ID,
+		Deliver: &both,
+	}
+
+	for name, c := range map[string]*openapi.ClientWithResponses{
+		"a bot's pi": pi, "the coordinator": coordinator, "a worker": w.client(worker),
+	} {
+		refused, err := c.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "daily-stats", spec)
+		require.NoError(t, err)
+		assert.Contains(t, []int{http.StatusForbidden, http.StatusUnauthorized}, refused.StatusCode(), name)
+	}
+
+	unknown := []string{group, "whatsapp:other:120363000000000009@g.us"}
+	spec.Deliver = &unknown
+	missing, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "daily-stats", spec)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, missing.StatusCode(), "a Connection he does not have")
+
+	spec.Deliver = &both
+	made, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "daily-stats", spec)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, made.StatusCode(), string(made.Body))
+	assert.Equal(t, []string{group, zaloGroup}, *made.JSON200.Deliver, "the list, in his order")
+	assert.True(t, *made.JSON200.DeliverApproved)
+	assert.Nil(t, made.JSON200.LastDeliveries, "no run delivered yet")
+
+	spec.Deliver, spec.ChatId = nil, nil
+	summary := "the numbers for the team"
+	spec.Summary = &summary
+	kept, err := pi.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "daily-stats", spec)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, kept.StatusCode(), string(kept.Body))
+	assert.Equal(t, []string{group, zaloGroup}, *kept.JSON200.Deliver, "a Bot's change keeps the owner's list")
+
+	// A run's delivery to each destination, and each destination's last outcome on the Routine.
+	started, err := w.svc.RunRoutineNow(ctx, made.JSON200.Id)
+	require.NoError(t, err)
+
+	deliveries := []routinestore.Delivery{
+		{To: group, Delivery: routinestore.DeliveryDelivered},
+		{To: zaloGroup, Delivery: routinestore.DeliveryUnknown, Error: "timed out"},
+	}
+	_, err = w.svc.FinishRoutineRun(ctx, started.Run.ID, routinestore.RunResult{
+		State: routinestore.RunSucceeded, Output: "12", Delivery: routinestore.DeliveryOfAll(deliveries),
+		Deliveries: deliveries,
+	})
+	require.NoError(t, err)
+
+	shown, err := owner.GetRoutineWithResponse(ctx, made.JSON200.Id)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, shown.StatusCode(), string(shown.Body))
+	timedOut := "timed out"
+	want := []openapi.RoutineDelivery{
+		{To: group, Delivery: openapi.RoutineDeliveryDeliveryDelivered},
+		{To: zaloGroup, Delivery: openapi.RoutineDeliveryDeliveryUnknown, Error: &timedOut},
+	}
+	assert.Equal(t, want, *shown.JSON200.LastDeliveries)
+	assert.Equal(t, started.Run.ID, *shown.JSON200.LastDeliveryRunId)
+	assert.Equal(t, openapi.RoutineRunDeliveryUnknown, *shown.JSON200.LastRun.Delivery)
+	assert.Equal(t, want, *shown.JSON200.LastRun.Deliveries)
+
+	// Only the launcher, with the coordinator's token, gives a run its file.
+	file := []byte("PK")
+	attach := openapi.RoutineAttachment{Key: "hyp_run_v1_x", Dir: "/out", Name: &script, File: &file}
+	refused, err := owner.AttachRoutineFileWithResponse(ctx, made.JSON200.Id, attach)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refused.StatusCode())
+
+	none := []string{routinestore.DeliverNone}
+	spec.Deliver, spec.ChatId = &none, &chat.ID
+	cleared, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "daily-stats", spec)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, cleared.StatusCode(), string(cleared.Body))
+	assert.Nil(t, cleared.JSON200.Deliver)
+}
