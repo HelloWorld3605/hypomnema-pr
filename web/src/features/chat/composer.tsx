@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 
 import type { ChatAttachment } from "@/api/generated/types.gen"
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 
@@ -300,17 +300,19 @@ export function Composer({
         <div className="flex min-w-0 items-center justify-end gap-2 px-2 pb-2">
           {attachments && (
             <div className="me-auto">
-              <Button
+              <button
                 type="button"
-                variant="ghost"
-                size="icon-sm"
                 aria-label="Attach files"
                 title="Attach files"
                 disabled={disabled}
+                className={cn(
+                  buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                  "relative after:absolute after:-inset-2 after:content-['']",
+                )}
                 onClick={() => picker.current?.click()}
               >
                 <Paperclip />
-              </Button>
+              </button>
               <input
                 ref={picker}
                 type="file"
@@ -331,7 +333,7 @@ export function Composer({
               type="button"
               aria-label="Stop"
               onClick={onStop}
-              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs inset-shadow-control-highlight shadow-destructive/24 transition-colors duration-150 hover:bg-destructive active:shadow-none active:inset-shadow-control-pressed"
+              className="relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs inset-shadow-control-highlight shadow-destructive/24 transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:bg-destructive active:shadow-none active:inset-shadow-control-pressed"
             >
               <svg
                 width="12"
@@ -357,7 +359,7 @@ export function Composer({
               type="submit"
               aria-label="Send"
               disabled={disabled || sending || (!text.trim() && files === 0)}
-              className="relative isolate flex size-9 items-center justify-center overflow-hidden rounded-full bg-message-action text-message-action-foreground shadow-xs transition duration-150 hover:scale-105 hover:bg-message-action-hover active:shadow-none active:inset-shadow-control-pressed enabled:cursor-pointer enabled:inset-shadow-control-highlight enabled:shadow-message-action/24 disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none disabled:hover:scale-100 sm:size-8"
+              className="relative isolate flex size-9 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:scale-105 hover:bg-message-action-hover active:shadow-none active:inset-shadow-control-pressed enabled:cursor-pointer enabled:inset-shadow-control-highlight enabled:shadow-message-action/24 disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none disabled:hover:scale-100 sm:size-8"
             >
               <svg
                 width="14"

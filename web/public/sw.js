@@ -4,6 +4,27 @@
 
 /* global self, clients */
 
+// Take control promptly on worker updates (Coder serviceWorker.ts:18,22; OpenClaw ui/public/sw.js:395,401).
+self.addEventListener("install", () => {
+  self.skipWaiting()
+})
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim())
+})
+
+// sameOriginTarget resolves raw against this origin and falls back to "/" for invalid or cross-origin URLs.
+function sameOriginTarget(raw) {
+  try {
+    const url = new URL(raw || "/", self.location.origin)
+    if (url.origin === self.location.origin) return url
+  } catch {
+    // An address that does not parse falls back to the app root.
+  }
+
+  return new URL("/", self.location.origin)
+}
+
 // A push is a Declarative Web Push message ({web_push: 8030, notification: {title, body, navigate, tag}}), which
 // Safari shows by itself; this shows it in the browsers that hand it here, as Coder's serviceWorker.ts does. Safari
 // shows the declarative notification when this handler shows none (WebKit's "Meet Declarative Web Push"), so the
@@ -20,20 +41,18 @@ self.addEventListener("push", (event) => {
   }
   if (!notification || !notification.title) return
 
-  const target = new URL(notification.navigate || "/", self.location.origin)
+  const target = sameOriginTarget(notification.navigate)
 
   event.waitUntil(
-    clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
       // A push for the chat the owner is reading is not shown (Coder, serviceWorker.ts:25-79); any other page's is,
-      // the test push that opens Settings included.
-      const looking =
-        target.pathname.startsWith("/chats/") &&
-        windows.some(
-          (w) =>
-            w.visibilityState === "visible" &&
-            w.focused &&
-            new URL(w.url).pathname === target.pathname,
-        )
+      // the test push that opens Settings included. Ask active windows via where() so SPA navigation is reflected.
+      let looking = false
+      if (target.pathname.startsWith("/chats/")) {
+        const active = windows.filter((w) => w.visibilityState === "visible" && w.focused)
+        const urls = await Promise.all(active.map((w) => where(w)))
+        looking = urls.some((url) => url.pathname === target.pathname)
+      }
       if (looking) return undefined
 
       return self.registration.showNotification(notification.title, {
@@ -63,7 +82,7 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close()
 
-  const target = new URL(event.notification.data?.url || "/", self.location.origin)
+  const target = sameOriginTarget(event.notification.data?.url)
 
   event.waitUntil(
     clients
