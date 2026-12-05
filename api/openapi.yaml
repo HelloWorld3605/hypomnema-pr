@@ -2796,6 +2796,37 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayModelList" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/models/{model}:
+    parameters:
+      - name: model
+        in: path
+        required: true
+        description: The model's public name; a slash in it is sent as %2F.
+        schema: { type: string, minLength: 1, maxLength: 100 }
+    put:
+      operationId: ApplyGatewayModel
+      summary: Create or replace a gateway-table model (alias or fallback chain); only the owner
+      description: >-
+        Stores a model in the gateway's table with its ordered fallback targets and optional attribute overrides.
+        Every target must name a provider the gateway serves and a model that provider offers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApplyGatewayModelRequest" }
+      responses:
+        "200":
+          description: The model, its attributes resolved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayModel" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: DeleteGatewayModel
+      summary: Remove a gateway-table model; only the owner
+      responses:
+        "204": { description: The model was removed from the gateway's table. }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/models/{model}/attributes:
     parameters:
       - name: model
@@ -3005,6 +3036,45 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/keys/{key_id}/rotate:
+    parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    post:
+      operationId: RotateGatewayKey
+      summary: Rotate an owner-made key in place and return its new value once; only the owner
+      description: >-
+        Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage
+        history. The previous secret stops working immediately.
+      responses:
+        "200":
+          description: The rotated key and its new value.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+              description: Always `no-store`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedGatewayKey" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/keys/{key_id}/reset-quota:
+    parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    post:
+      operationId: ResetGatewayKeyQuota
+      summary: Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+      responses:
+        "200":
+          description: The updated key with its new quota reset timestamp.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayKey" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/keys/{key_id}/connect/{tool}:
     parameters:
       - name: key_id
@@ -3129,6 +3199,30 @@ paths:
           in: query
           description: Only the requests that failed.
           schema: { type: boolean }
+        - name: status
+          in: query
+          description: Filter requests by status category (all, ok, failed, or retried).
+          schema: { type: string, enum: ["all", "ok", "failed", "retried"] }
+        - name: provider
+          in: query
+          description: Only requests served by this provider.
+          schema: { type: string }
+        - name: model
+          in: query
+          description: Only requests for this requested model name.
+          schema: { type: string }
+        - name: key_id
+          in: query
+          description: Only requests made with this gateway key ID.
+          schema: { type: string }
+        - name: account_id
+          in: query
+          description: Only requests served by this subscription account ID.
+          schema: { type: string }
+        - name: search
+          in: query
+          description: Case-insensitive substring filter across model, provider, key name, error, moved-on reason, and request ID.
+          schema: { type: string }
         - name: offset
           in: query
           schema: { type: integer, minimum: 0 }
@@ -3141,6 +3235,33 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayRequestList" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/breakers:
+    get:
+      operationId: ListGatewayBreakers
+      summary: Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+      responses:
+        "200":
+          description: Active model circuit breakers, ordered by provider then model.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayBreakerList" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/breakers/reset:
+    post:
+      operationId: ResetGatewayBreakers
+      summary: Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GatewayBreakerResetRequest" }
+      responses:
+        "200":
+          description: Breakers reset, with the remaining active breakers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayBreakerResetResult" }
         default: { $ref: "#/components/responses/Error" }
   /gateway/web-search:
     get:
@@ -5310,6 +5431,22 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProviderList" }
         default: { $ref: "#/components/responses/Error" }
+  /providers/validate:
+    post:
+      operationId: ValidateProvider
+      summary: Test connectivity and credentials for a compatible provider; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ValidateProviderRequest" }
+      responses:
+        "200":
+          description: Validation result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidateProviderResult" }
+        default: { $ref: "#/components/responses/Error" }
   /providers/{name}:
     parameters:
       - $ref: "#/components/parameters/Name"
@@ -5337,6 +5474,19 @@ paths:
         removes those first. Deleting a provider removes its models too.
       responses:
         "204": { description: The provider is removed. }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{name}/discover-models:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+    post:
+      operationId: DiscoverProviderModels
+      summary: Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+      responses:
+        "200":
+          description: Discovered model IDs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiscoverModelsResult" }
         default: { $ref: "#/components/responses/Error" }
   /providers/{name}/hidden-models/{model}:
     parameters:
@@ -11567,6 +11717,23 @@ components:
           type: string
           format: date-time
           description: When the gateway last served a request with it; absent when never.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the key stops authenticating; absent when it never expires.
+        rpm_limit:
+          type: integer
+          description: Maximum requests per minute; absent when unlimited.
+        tpm_limit:
+          type: integer
+          description: Maximum tokens per minute; absent when unlimited.
+        token_quota:
+          type: integer
+          description: Maximum total tokens since creation or last quota reset; absent when unlimited.
+        quota_reset_at:
+          type: string
+          format: date-time
+          description: When the key's token quota watermark was last reset; absent when never reset.
     GatewayKeyAccount:
       type: object
       required: [id, runtime]
@@ -11619,6 +11786,22 @@ components:
           description: >-
             Its own web search order (issue #1277): these are asked first, the others after in the order of
             Settings; the order of Settings when left out or empty. A provider switched off stays off.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the key expires; never expires when omitted.
+        rpm_limit:
+          type: integer
+          minimum: 1
+          description: Maximum requests per minute; unlimited when omitted.
+        tpm_limit:
+          type: integer
+          minimum: 1
+          description: Maximum tokens per minute; unlimited when omitted.
+        token_quota:
+          type: integer
+          minimum: 1
+          description: Maximum total tokens; unlimited when omitted.
     GatewayKeyUpdate:
       type: object
       minProperties: 1
@@ -11655,6 +11838,21 @@ components:
           description: >-
             Its own web search order (issue #1277); empty means the order of Settings again, omitted means
             unchanged.
+        expires_at:
+          type: string
+          description: RFC3339 date-time when the key expires; empty string clears expiration, omitted leaves it unchanged.
+        rpm_limit:
+          type: integer
+          minimum: 0
+          description: Maximum requests per minute; 0 clears the limit, omitted leaves it unchanged.
+        tpm_limit:
+          type: integer
+          minimum: 0
+          description: Maximum tokens per minute; 0 clears the limit, omitted leaves it unchanged.
+        token_quota:
+          type: integer
+          minimum: 0
+          description: Maximum total tokens; 0 clears the quota, omitted leaves it unchanged.
     GatewayEndpointSelection:
       type: string
       enum: [search, fetch, images, audio, decisions, "*"]
@@ -12030,6 +12228,42 @@ components:
         has_more:
           type: boolean
           description: Older requests of the period follow.
+    GatewayBreaker:
+      type: object
+      required: [provider, model, state, failures, cycles, retry_after_seconds]
+      properties:
+        provider: { type: string }
+        model: { type: string }
+        state:
+          type: string
+          enum: [open, half_open]
+        failures: { type: integer }
+        cycles: { type: integer }
+        retry_after_seconds: { type: integer }
+        cooldown_until: { type: string, format: date-time }
+        last_failure_at: { type: string, format: date-time }
+        last_error: { type: string }
+    GatewayBreakerList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayBreaker" }
+    GatewayBreakerResetRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        provider: { type: string }
+        model: { type: string }
+    GatewayBreakerResetResult:
+      type: object
+      required: [reset_count, data]
+      properties:
+        reset_count: { type: integer }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayBreaker" }
     NewTokenAccount:
       type: object
       required: [runtime, label, token]
@@ -12250,6 +12484,11 @@ components:
           description: >-
             The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and
             a request that names it is still served. A name made in the gateway's table is never hidden.
+        in_table:
+          type: boolean
+          description: >-
+            Whether this model is stored in the gateway's table (a custom alias or multi-target fallback chain)
+            rather than auto-exposed from a subscription.
         targets:
           type: array
           description: Where it is served from, tried in order.
@@ -12366,6 +12605,17 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/GatewayModel" }
+    ApplyGatewayModelRequest:
+      type: object
+      additionalProperties: false
+      required: [targets]
+      properties:
+        targets:
+          type: array
+          minItems: 1
+          description: Ordered fallback targets tried in sequence.
+          items: { $ref: "#/components/schemas/GatewayModelTarget" }
+        attributes: { $ref: "#/components/schemas/GatewayModelSettings" }
     AccountList:
       type: object
       required: [data]
@@ -13440,6 +13690,7 @@ components:
           enum:
             - anthropic
             - openai_compatible
+            - anthropic_compatible
             - claude_subscription
             - codex_subscription
             - antigravity_subscription
@@ -13452,6 +13703,14 @@ components:
         api_key_ref:
           type: string
           description: Where the API key is kept, by name; never the key.
+        api_type:
+          type: string
+          enum: [chat, responses]
+          description: Wire protocol for openai_compatible providers (defaults to chat).
+        custom_headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Outbound custom HTTP headers for compatible providers (gateway-owned headers are blocked).
         models:
           type: array
           items: { type: string }
@@ -13470,6 +13729,44 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/Provider" }
+    ValidateProviderRequest:
+      type: object
+      required: [kind, base_url]
+      properties:
+        kind:
+          type: string
+          enum: [openai_compatible, anthropic_compatible]
+        base_url: { type: string }
+        api_type:
+          type: string
+          enum: [chat, responses]
+        api_key:
+          type: string
+          description: Optional inline API key used only for this test connection probe (never stored).
+        api_key_ref:
+          type: string
+          description: Optional Vault or environment key reference (e.g. vault:name) used when api_key is omitted.
+        test_model:
+          type: string
+          description: Optional model ID for minimal inference verification.
+        custom_headers:
+          type: object
+          additionalProperties: { type: string }
+    ValidateProviderResult:
+      type: object
+      required: [valid]
+      properties:
+        valid: { type: boolean }
+        error: { type: string }
+        method: { type: string }
+        models_count: { type: integer }
+    DiscoverModelsResult:
+      type: object
+      required: [models]
+      properties:
+        models:
+          type: array
+          items: { type: string }
     Model:
       type: object
       required: [provider, name, kind, hidden]

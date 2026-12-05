@@ -45,6 +45,11 @@ type GatewayKey struct {
 	LastUsedAt         sql.NullInt64
 	CoordinatorTokenID sql.NullString
 	OwnAccounts        int64
+	ExpiresAt          sql.NullInt64
+	RpmLimit           sql.NullInt64
+	TpmLimit           sql.NullInt64
+	TokenQuota         sql.NullInt64
+	QuotaResetAt       sql.NullInt64
 }
 
 type GatewayModel struct {

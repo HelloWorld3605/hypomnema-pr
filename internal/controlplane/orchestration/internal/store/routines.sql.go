@@ -114,6 +114,23 @@ func (q *Queries) CountPendingApprovalsOfRoutineRun(ctx context.Context, routine
 	return count, err
 }
 
+const countRecentEventRuns = `-- name: CountRecentEventRuns :one
+SELECT count(*) FROM routine_runs
+WHERE routine_id = ?1 AND started_by = 'event' AND started_at > ?2
+`
+
+type CountRecentEventRunsParams struct {
+	RoutineID string
+	Since     int64
+}
+
+func (q *Queries) CountRecentEventRuns(ctx context.Context, arg CountRecentEventRunsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countRecentEventRuns, arg.RoutineID, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRoutineGrants = `-- name: CountRoutineGrants :one
 SELECT count(*) FROM routine_grants g JOIN routines r ON r.id = g.routine_id AND r.revision = g.revision
 WHERE g.routine_id = ?1 AND g.integration = ?2 AND g.label = ?3 AND g.action = ?4
@@ -170,6 +187,20 @@ func (q *Queries) CountRoutinesOfChat(ctx context.Context, chatID string) (int64
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deletePendingRoutineEvent = `-- name: DeletePendingRoutineEvent :exec
+DELETE FROM routine_pending_events WHERE routine_id = ?1 AND group_key = ?2
+`
+
+type DeletePendingRoutineEventParams struct {
+	RoutineID string
+	GroupKey  string
+}
+
+func (q *Queries) DeletePendingRoutineEvent(ctx context.Context, arg DeletePendingRoutineEventParams) error {
+	_, err := q.db.ExecContext(ctx, deletePendingRoutineEvent, arg.RoutineID, arg.GroupKey)
+	return err
 }
 
 const deleteRoutine = `-- name: DeleteRoutine :exec
@@ -232,6 +263,15 @@ type DeleteRoutineRunsBeyondParams struct {
 // The newest runs of a Routine are kept; a run still going is never removed.
 func (q *Queries) DeleteRoutineRunsBeyond(ctx context.Context, arg DeleteRoutineRunsBeyondParams) error {
 	_, err := q.db.ExecContext(ctx, deleteRoutineRunsBeyond, arg.RoutineID, arg.Keep)
+	return err
+}
+
+const deleteRoutineTriggers = `-- name: DeleteRoutineTriggers :exec
+DELETE FROM routine_triggers WHERE routine_id = ?1
+`
+
+func (q *Queries) DeleteRoutineTriggers(ctx context.Context, routineID string) error {
+	_, err := q.db.ExecContext(ctx, deleteRoutineTriggers, routineID)
 	return err
 }
 
@@ -402,6 +442,39 @@ func (q *Queries) FinishRoutineRun(ctx context.Context, arg FinishRoutineRunPara
 	return result.RowsAffected()
 }
 
+const foldRoutineRunEvent = `-- name: FoldRoutineRunEvent :execrows
+UPDATE routine_runs
+SET event_source = ?1, event_kind = ?2, event_key = ?3, event_subject = ?4,
+    event_payload_json = ?5, event_keys_json = ?6
+WHERE id = ?7 AND state IN ('running', 'waiting')
+`
+
+type FoldRoutineRunEventParams struct {
+	EventSource      string
+	EventKind        string
+	EventKey         string
+	EventSubject     string
+	EventPayloadJson string
+	EventKeysJson    string
+	ID               string
+}
+
+func (q *Queries) FoldRoutineRunEvent(ctx context.Context, arg FoldRoutineRunEventParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, foldRoutineRunEvent,
+		arg.EventSource,
+		arg.EventKind,
+		arg.EventKey,
+		arg.EventSubject,
+		arg.EventPayloadJson,
+		arg.EventKeysJson,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getBuiltinRoutineReceipt = `-- name: GetBuiltinRoutineReceipt :one
 SELECT bot_id, builtin_key, applied_hash, applied_at FROM builtin_routine_receipts WHERE bot_id = ?1 AND builtin_key = ?2
 `
@@ -419,6 +492,32 @@ func (q *Queries) GetBuiltinRoutineReceipt(ctx context.Context, arg GetBuiltinRo
 		&i.BuiltinKey,
 		&i.AppliedHash,
 		&i.AppliedAt,
+	)
+	return i, err
+}
+
+const getPendingRoutineEvent = `-- name: GetPendingRoutineEvent :one
+SELECT routine_id, group_key, trigger_id, first_at, flush_at, event_count, event_key, event_json, event_keys_json FROM routine_pending_events WHERE routine_id = ?1 AND group_key = ?2
+`
+
+type GetPendingRoutineEventParams struct {
+	RoutineID string
+	GroupKey  string
+}
+
+func (q *Queries) GetPendingRoutineEvent(ctx context.Context, arg GetPendingRoutineEventParams) (RoutinePendingEvent, error) {
+	row := q.db.QueryRowContext(ctx, getPendingRoutineEvent, arg.RoutineID, arg.GroupKey)
+	var i RoutinePendingEvent
+	err := row.Scan(
+		&i.RoutineID,
+		&i.GroupKey,
+		&i.TriggerID,
+		&i.FirstAt,
+		&i.FlushAt,
+		&i.EventCount,
+		&i.EventKey,
+		&i.EventJson,
+		&i.EventKeysJson,
 	)
 	return i, err
 }
@@ -572,7 +671,7 @@ func (q *Queries) GetRoutineByName(ctx context.Context, arg GetRoutineByNamePara
 }
 
 const getRoutineRun = `-- name: GetRoutineRun :one
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries FROM routine_runs WHERE id = ?1
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries, event_source, event_kind, event_key, event_subject, event_payload_json, event_keys_json FROM routine_runs WHERE id = ?1
 `
 
 func (q *Queries) GetRoutineRun(ctx context.Context, id string) (RoutineRun, error) {
@@ -599,6 +698,12 @@ func (q *Queries) GetRoutineRun(ctx context.Context, id string) (RoutineRun, err
 		&i.BuiltinCheck,
 		&i.Delivery,
 		&i.Deliveries,
+		&i.EventSource,
+		&i.EventKind,
+		&i.EventKey,
+		&i.EventSubject,
+		&i.EventPayloadJson,
+		&i.EventKeysJson,
 	)
 	return i, err
 }
@@ -758,28 +863,36 @@ func (q *Queries) InsertRoutinePrompt(ctx context.Context, arg InsertRoutineProm
 
 const insertRoutineRun = `-- name: InsertRoutineRun :exec
 INSERT INTO routine_runs (id, routine_id, started_by, state, started_at, chat_id, access, prompt, script, script_text,
-                          builtin_check, timeout_seconds, resumes_run_id)
+                          builtin_check, timeout_seconds, resumes_run_id, event_source, event_kind, event_key,
+                          event_subject, event_payload_json, event_keys_json)
 VALUES (?1, ?2, ?3, 'running', ?4, ?5, ?6, ?7, ?8, ?9,
-        ?10, ?11, ?12)
+        ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+        ?17, ?18)
 `
 
 type InsertRoutineRunParams struct {
-	ID             string
-	RoutineID      string
-	StartedBy      string
-	Now            int64
-	ChatID         sql.NullString
-	Access         string
-	Prompt         string
-	Script         string
-	ScriptText     string
-	BuiltinCheck   string
-	TimeoutSeconds int64
-	ResumesRunID   sql.NullString
+	ID               string
+	RoutineID        string
+	StartedBy        string
+	Now              int64
+	ChatID           sql.NullString
+	Access           string
+	Prompt           string
+	Script           string
+	ScriptText       string
+	BuiltinCheck     string
+	TimeoutSeconds   int64
+	ResumesRunID     sql.NullString
+	EventSource      string
+	EventKind        string
+	EventKey         string
+	EventSubject     string
+	EventPayloadJson string
+	EventKeysJson    string
 }
 
 // The run keeps a copy of what its Routine was when it started: its access, its prompt, its script and its built-in
-// pre-check (#1023, #1814), and the run a restart cut that it catches up (#1170).
+// pre-check (#1023, #1814), the run a restart cut that it catches up (#1170), and its triggering event (#1983).
 func (q *Queries) InsertRoutineRun(ctx context.Context, arg InsertRoutineRunParams) error {
 	_, err := q.db.ExecContext(ctx, insertRoutineRun,
 		arg.ID,
@@ -794,6 +907,56 @@ func (q *Queries) InsertRoutineRun(ctx context.Context, arg InsertRoutineRunPara
 		arg.BuiltinCheck,
 		arg.TimeoutSeconds,
 		arg.ResumesRunID,
+		arg.EventSource,
+		arg.EventKind,
+		arg.EventKey,
+		arg.EventSubject,
+		arg.EventPayloadJson,
+		arg.EventKeysJson,
+	)
+	return err
+}
+
+const insertRoutineTrigger = `-- name: InsertRoutineTrigger :exec
+INSERT INTO routine_triggers (id, routine_id, source, kind, in_json, subject, label, text_contains, from_json,
+                              except_from_json, from_owner, debounce_seconds, max_wait_seconds, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+        ?11, ?12, ?13, ?14, ?14)
+`
+
+type InsertRoutineTriggerParams struct {
+	ID              string
+	RoutineID       string
+	Source          string
+	Kind            string
+	InJson          string
+	Subject         string
+	Label           string
+	TextContains    string
+	FromJson        string
+	ExceptFromJson  string
+	FromOwner       int64
+	DebounceSeconds int64
+	MaxWaitSeconds  int64
+	Now             int64
+}
+
+func (q *Queries) InsertRoutineTrigger(ctx context.Context, arg InsertRoutineTriggerParams) error {
+	_, err := q.db.ExecContext(ctx, insertRoutineTrigger,
+		arg.ID,
+		arg.RoutineID,
+		arg.Source,
+		arg.Kind,
+		arg.InJson,
+		arg.Subject,
+		arg.Label,
+		arg.TextContains,
+		arg.FromJson,
+		arg.ExceptFromJson,
+		arg.FromOwner,
+		arg.DebounceSeconds,
+		arg.MaxWaitSeconds,
+		arg.Now,
 	)
 	return err
 }
@@ -871,8 +1034,96 @@ func (q *Queries) ListDecidedApprovalsOfRoutineRun(ctx context.Context, routineR
 	return items, nil
 }
 
+const listDuePendingRoutineEvents = `-- name: ListDuePendingRoutineEvents :many
+SELECT routine_id, group_key, trigger_id, first_at, flush_at, event_count, event_key, event_json, event_keys_json FROM routine_pending_events WHERE flush_at <= ?1 ORDER BY flush_at, routine_id, group_key
+`
+
+func (q *Queries) ListDuePendingRoutineEvents(ctx context.Context, now int64) ([]RoutinePendingEvent, error) {
+	rows, err := q.db.QueryContext(ctx, listDuePendingRoutineEvents, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RoutinePendingEvent{}
+	for rows.Next() {
+		var i RoutinePendingEvent
+		if err := rows.Scan(
+			&i.RoutineID,
+			&i.GroupKey,
+			&i.TriggerID,
+			&i.FirstAt,
+			&i.FlushAt,
+			&i.EventCount,
+			&i.EventKey,
+			&i.EventJson,
+			&i.EventKeysJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEnabledTriggersForEvent = `-- name: ListEnabledTriggersForEvent :many
+SELECT t.id, t.routine_id, t.source, t.kind, t.in_json, t.subject, t.label, t.text_contains, t.from_json, t.except_from_json, t.from_owner, t.debounce_seconds, t.max_wait_seconds, t.created_at, t.updated_at FROM routine_triggers t
+JOIN routines r ON r.id = t.routine_id
+WHERE r.state = 'on' AND t.source = ?1 AND t.kind = ?2
+ORDER BY r.created_at, r.id, t.created_at, t.id
+`
+
+type ListEnabledTriggersForEventParams struct {
+	Source string
+	Kind   string
+}
+
+func (q *Queries) ListEnabledTriggersForEvent(ctx context.Context, arg ListEnabledTriggersForEventParams) ([]RoutineTrigger, error) {
+	rows, err := q.db.QueryContext(ctx, listEnabledTriggersForEvent, arg.Source, arg.Kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RoutineTrigger{}
+	for rows.Next() {
+		var i RoutineTrigger
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoutineID,
+			&i.Source,
+			&i.Kind,
+			&i.InJson,
+			&i.Subject,
+			&i.Label,
+			&i.TextContains,
+			&i.FromJson,
+			&i.ExceptFromJson,
+			&i.FromOwner,
+			&i.DebounceSeconds,
+			&i.MaxWaitSeconds,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveRoutineRuns = `-- name: ListLiveRoutineRuns :many
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries FROM routine_runs WHERE state IN ('running', 'waiting') ORDER BY started_at, id
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries, event_source, event_kind, event_key, event_subject, event_payload_json, event_keys_json FROM routine_runs WHERE state IN ('running', 'waiting') ORDER BY started_at, id
 `
 
 func (q *Queries) ListLiveRoutineRuns(ctx context.Context) ([]RoutineRun, error) {
@@ -905,7 +1156,91 @@ func (q *Queries) ListLiveRoutineRuns(ctx context.Context) ([]RoutineRun, error)
 			&i.BuiltinCheck,
 			&i.Delivery,
 			&i.Deliveries,
+			&i.EventSource,
+			&i.EventKind,
+			&i.EventKey,
+			&i.EventSubject,
+			&i.EventPayloadJson,
+			&i.EventKeysJson,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingEventsOfRoutine = `-- name: ListPendingEventsOfRoutine :many
+SELECT routine_id, group_key, trigger_id, first_at, flush_at, event_count, event_key, event_json, event_keys_json FROM routine_pending_events WHERE routine_id = ?1
+`
+
+func (q *Queries) ListPendingEventsOfRoutine(ctx context.Context, routineID string) ([]RoutinePendingEvent, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingEventsOfRoutine, routineID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RoutinePendingEvent{}
+	for rows.Next() {
+		var i RoutinePendingEvent
+		if err := rows.Scan(
+			&i.RoutineID,
+			&i.GroupKey,
+			&i.TriggerID,
+			&i.FirstAt,
+			&i.FlushAt,
+			&i.EventCount,
+			&i.EventKey,
+			&i.EventJson,
+			&i.EventKeysJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecentEventRuns = `-- name: ListRecentEventRuns :many
+SELECT id, event_key, event_keys_json FROM routine_runs
+WHERE routine_id = ?1 AND started_by = 'event'
+ORDER BY started_at DESC, id DESC
+LIMIT ?2
+`
+
+type ListRecentEventRunsParams struct {
+	RoutineID string
+	Lim       int64
+}
+
+type ListRecentEventRunsRow struct {
+	ID            string
+	EventKey      string
+	EventKeysJson string
+}
+
+func (q *Queries) ListRecentEventRuns(ctx context.Context, arg ListRecentEventRunsParams) ([]ListRecentEventRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentEventRuns, arg.RoutineID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentEventRunsRow{}
+	for rows.Next() {
+		var i ListRecentEventRunsRow
+		if err := rows.Scan(&i.ID, &i.EventKey, &i.EventKeysJson); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -958,7 +1293,7 @@ func (q *Queries) ListRoutineGrants(ctx context.Context, routineID string) ([]Ro
 }
 
 const listRoutineRuns = `-- name: ListRoutineRuns :many
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries FROM routine_runs WHERE routine_id = ?1 ORDER BY started_at DESC, id DESC LIMIT ?3 OFFSET ?2
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries, event_source, event_kind, event_key, event_subject, event_payload_json, event_keys_json FROM routine_runs WHERE routine_id = ?1 ORDER BY started_at DESC, id DESC LIMIT ?3 OFFSET ?2
 `
 
 type ListRoutineRunsParams struct {
@@ -998,6 +1333,55 @@ func (q *Queries) ListRoutineRuns(ctx context.Context, arg ListRoutineRunsParams
 			&i.BuiltinCheck,
 			&i.Delivery,
 			&i.Deliveries,
+			&i.EventSource,
+			&i.EventKind,
+			&i.EventKey,
+			&i.EventSubject,
+			&i.EventPayloadJson,
+			&i.EventKeysJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRoutineTriggers = `-- name: ListRoutineTriggers :many
+SELECT id, routine_id, source, kind, in_json, subject, label, text_contains, from_json, except_from_json, from_owner, debounce_seconds, max_wait_seconds, created_at, updated_at FROM routine_triggers WHERE routine_id = ?1 ORDER BY created_at, id
+`
+
+func (q *Queries) ListRoutineTriggers(ctx context.Context, routineID string) ([]RoutineTrigger, error) {
+	rows, err := q.db.QueryContext(ctx, listRoutineTriggers, routineID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RoutineTrigger{}
+	for rows.Next() {
+		var i RoutineTrigger
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoutineID,
+			&i.Source,
+			&i.Kind,
+			&i.InJson,
+			&i.Subject,
+			&i.Label,
+			&i.TextContains,
+			&i.FromJson,
+			&i.ExceptFromJson,
+			&i.FromOwner,
+			&i.DebounceSeconds,
+			&i.MaxWaitSeconds,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1084,7 +1468,7 @@ func (q *Queries) ListRoutines(ctx context.Context, arg ListRoutinesParams) ([]R
 }
 
 const liveRoutineRunOfChat = `-- name: LiveRoutineRunOfChat :one
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries FROM routine_runs WHERE chat_id = ?1 AND state IN ('running', 'waiting')
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries, event_source, event_kind, event_key, event_subject, event_payload_json, event_keys_json FROM routine_runs WHERE chat_id = ?1 AND state IN ('running', 'waiting')
 `
 
 // The live run a chat was opened for; a chat is one run's.
@@ -1112,12 +1496,18 @@ func (q *Queries) LiveRoutineRunOfChat(ctx context.Context, chatID sql.NullStrin
 		&i.BuiltinCheck,
 		&i.Delivery,
 		&i.Deliveries,
+		&i.EventSource,
+		&i.EventKind,
+		&i.EventKey,
+		&i.EventSubject,
+		&i.EventPayloadJson,
+		&i.EventKeysJson,
 	)
 	return i, err
 }
 
 const liveRoutineRunOfKey = `-- name: LiveRoutineRunOfKey :one
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries FROM routine_runs WHERE key_hash = ?1 AND state IN ('running', 'waiting')
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries, event_source, event_kind, event_key, event_subject, event_payload_json, event_keys_json FROM routine_runs WHERE key_hash = ?1 AND state IN ('running', 'waiting')
 `
 
 // The live run whose launcher was given the key with this digest.
@@ -1145,12 +1535,18 @@ func (q *Queries) LiveRoutineRunOfKey(ctx context.Context, keyHash sql.NullStrin
 		&i.BuiltinCheck,
 		&i.Delivery,
 		&i.Deliveries,
+		&i.EventSource,
+		&i.EventKind,
+		&i.EventKey,
+		&i.EventSubject,
+		&i.EventPayloadJson,
+		&i.EventKeysJson,
 	)
 	return i, err
 }
 
 const liveRunOfRoutine = `-- name: LiveRunOfRoutine :one
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries FROM routine_runs WHERE routine_id = ?1 AND state IN ('running', 'waiting')
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries, event_source, event_kind, event_key, event_subject, event_payload_json, event_keys_json FROM routine_runs WHERE routine_id = ?1 AND state IN ('running', 'waiting')
 `
 
 // The run of a Routine that is still going or waits for the owner; there is at most one.
@@ -1178,6 +1574,12 @@ func (q *Queries) LiveRunOfRoutine(ctx context.Context, routineID string) (Routi
 		&i.BuiltinCheck,
 		&i.Delivery,
 		&i.Deliveries,
+		&i.EventSource,
+		&i.EventKind,
+		&i.EventKey,
+		&i.EventSubject,
+		&i.EventPayloadJson,
+		&i.EventKeysJson,
 	)
 	return i, err
 }
@@ -1232,7 +1634,7 @@ func (q *Queries) ResumeRoutineRun(ctx context.Context, id string) (int64, error
 }
 
 const routineRunOfChat = `-- name: RoutineRunOfChat :one
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries FROM routine_runs WHERE chat_id = ?1 ORDER BY started_at DESC LIMIT 1
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, builtin_check, delivery, deliveries, event_source, event_kind, event_key, event_subject, event_payload_json, event_keys_json FROM routine_runs WHERE chat_id = ?1 ORDER BY started_at DESC LIMIT 1
 `
 
 // The run a chat was opened for, live or ended.
@@ -1260,6 +1662,12 @@ func (q *Queries) RoutineRunOfChat(ctx context.Context, chatID sql.NullString) (
 		&i.BuiltinCheck,
 		&i.Delivery,
 		&i.Deliveries,
+		&i.EventSource,
+		&i.EventKind,
+		&i.EventKey,
+		&i.EventSubject,
+		&i.EventPayloadJson,
+		&i.EventKeysJson,
 	)
 	return i, err
 }
@@ -1487,6 +1895,47 @@ func (q *Queries) UpsertBuiltinRoutineReceipt(ctx context.Context, arg UpsertBui
 		arg.BuiltinKey,
 		arg.AppliedHash,
 		arg.AppliedAt,
+	)
+	return err
+}
+
+const upsertPendingRoutineEvent = `-- name: UpsertPendingRoutineEvent :exec
+INSERT INTO routine_pending_events (routine_id, group_key, trigger_id, first_at, flush_at, event_count, event_key,
+                                    event_json, event_keys_json)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+        ?9)
+ON CONFLICT (routine_id, group_key) DO UPDATE SET
+    trigger_id = excluded.trigger_id,
+    flush_at = excluded.flush_at,
+    event_count = excluded.event_count,
+    event_key = excluded.event_key,
+    event_json = excluded.event_json,
+    event_keys_json = excluded.event_keys_json
+`
+
+type UpsertPendingRoutineEventParams struct {
+	RoutineID     string
+	GroupKey      string
+	TriggerID     string
+	FirstAt       int64
+	FlushAt       int64
+	EventCount    int64
+	EventKey      string
+	EventJson     string
+	EventKeysJson string
+}
+
+func (q *Queries) UpsertPendingRoutineEvent(ctx context.Context, arg UpsertPendingRoutineEventParams) error {
+	_, err := q.db.ExecContext(ctx, upsertPendingRoutineEvent,
+		arg.RoutineID,
+		arg.GroupKey,
+		arg.TriggerID,
+		arg.FirstAt,
+		arg.FlushAt,
+		arg.EventCount,
+		arg.EventKey,
+		arg.EventJson,
+		arg.EventKeysJson,
 	)
 	return err
 }

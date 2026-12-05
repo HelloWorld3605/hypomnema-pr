@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
+import { Link, useNavigate } from "@tanstack/react-router"
 import {
   ArrowDown,
   ArrowLeft,
@@ -63,11 +63,15 @@ import { Meter } from "@/components/meter"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
 import { SettingsPage, SettingsSection } from "@/components/settings-page"
+import { usePrivacyMask } from "@/hooks/use-privacy"
+import { formatAccountLabel } from "@/lib/privacy"
 import { said } from "@/lib/said"
 import { since } from "@/lib/time"
 
 import { AccountSignInDialog, type SignInRuntime } from "./account-sign-in"
+import { DiscoverModelsDialog } from "./discover-models-dialog"
 import { EditApiProviderDialog } from "./edit-api-provider"
+import { PrivacyToggle } from "./privacy-toggle"
 import {
   accountRefused,
   accountState,
@@ -97,6 +101,7 @@ import {
   useAccountLimits,
   useAccounts,
   useBindAccountEgress,
+  useDeleteProvider,
   useGatewayEgress,
   useGatewayModels,
   useProviders,
@@ -236,6 +241,7 @@ function SubscriptionDetail({
       description={subscription.account}
       actions={
         <>
+          <PrivacyToggle />
           <AccountSignInDialog
             runtime={subscription.runtime as SignInRuntime}
             name={subscription.name}
@@ -340,28 +346,58 @@ function FreeProviderDetail({
 }
 
 function ApiProviderDetail({ provider, gateway }: { provider: Provider; gateway: GatewayModel[] }) {
+  const navigate = useNavigate()
+  const removeProvider = useDeleteProvider()
   const rows = modelRowsOf(provider, gateway)
   const state = apiProviderState(provider)
-  const kindLabel = provider.kind === "anthropic" ? "Anthropic API" : "OpenAI-compatible API"
+  const kindLabel =
+    provider.kind === "anthropic"
+      ? "Anthropic API"
+      : provider.kind === "anthropic_compatible"
+        ? "Anthropic-compatible API"
+        : "OpenAI-compatible API"
+  const customHeaderEntries = Object.entries(provider.custom_headers ?? {})
 
   return (
     <SettingsPage
       title={provider.name}
       wide
       description={kindLabel}
-      actions={<EditApiProviderDialog provider={provider} />}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <DiscoverModelsDialog provider={provider} />
+          <EditApiProviderDialog provider={provider} />
+          <ConfirmDialog
+            trigger={
+              <Button variant="outline" size="sm" aria-label={`Delete ${provider.name}`}>
+                <Trash2 data-icon="inline-start" />
+                Delete
+              </Button>
+            }
+            title={`Delete ${provider.name}?`}
+            consequence="This removes the provider and its models. If a bot, chat, profile, or gateway model still references it, deletion will be refused."
+            action="Delete provider"
+            run={() => removeProvider.mutateAsync(provider.name)}
+            onDone={() => navigate({ to: "/settings/models" })}
+            done={`${provider.name} was deleted`}
+          />
+        </div>
+      }
     >
       <div className="flex flex-wrap items-center gap-2.5">
         <Back />
         <ProviderMark kind={provider.kind} className="size-5 shrink-0" />
         <Badge variant={state.tone}>{state.label}</Badge>
+        {provider.kind === "openai_compatible" && provider.api_type === "responses" && (
+          <Badge variant="outline">Responses API</Badge>
+        )}
       </div>
 
       <SettingsSection
         id="access"
         icon={KeyRound}
         title="Access"
-        note="Endpoint and Vault key reference. The key value stays in the Vault."
+        note="Endpoint, Vault key reference, and outbound header overrides. The key value stays in the Vault."
       >
         <ItemGroup>
           {provider.base_url && (
@@ -388,6 +424,18 @@ function ApiProviderDetail({ provider, gateway }: { provider: Provider; gateway:
               </ItemTitle>
             </ItemContent>
           </Item>
+          {customHeaderEntries.length > 0 && (
+            <Item variant="muted" size="sm">
+              <ItemContent>
+                <ItemTitle>
+                  Custom headers
+                  <span className="font-mono text-xs font-normal text-muted-foreground">
+                    {customHeaderEntries.map(([k]) => k).join(", ")}
+                  </span>
+                </ItemTitle>
+              </ItemContent>
+            </Item>
+          )}
         </ItemGroup>
       </SettingsSection>
 
@@ -485,9 +533,12 @@ function AccountRow({
   last: boolean
   subscription: Subscription
 }) {
+  const { masked } = usePrivacyMask()
   const refresh = useRefreshAccounts()
   const subscription = owner.name
   const state = accountState(account)
+  const displayLabel = formatAccountLabel(account.label, masked)
+  const displayEmail = account.email ? formatAccountLabel(account.email, masked) : undefined
 
   const move = useMutation({
     mutationFn: (direction: "up" | "down") =>
@@ -541,11 +592,11 @@ function AccountRow({
         </span>
         <ItemContent>
           <ItemTitle>
-            {account.label}
-            {account.email && account.email !== account.label && (
+            {displayLabel}
+            {displayEmail && account.email !== account.label && (
               <span className="inline-flex items-center gap-1 font-normal text-muted-foreground">
                 <Mail className="size-3" aria-hidden />
-                {account.email}
+                {displayEmail}
               </span>
             )}
           </ItemTitle>
@@ -612,7 +663,7 @@ function AccountRow({
                     Remove
                   </Button>
                 }
-                title={`Remove ${account.label}${account.email ? ` (${account.email})` : ""}?`}
+                title={`Remove ${displayLabel}${displayEmail ? ` (${displayEmail})` : ""}?`}
                 consequence={`Its sign-in is deleted from Hypomnema. Work that runs under it now ends with an error; later work uses the next ${subscription} account.`}
                 action="Remove"
                 run={() => removeAccount({ path: { account_id: account.id } })}

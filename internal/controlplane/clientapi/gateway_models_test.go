@@ -112,3 +112,83 @@ func TestTheOwnerSetsAGatewayModelsAttributes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, missing.StatusCode())
 }
+
+// Scenario: the owner creates, updates and deletes a multi-target gateway-table model (combo / fallback chain)
+// through the client API, while a coordinator is refused mutations.
+func TestTheOwnerManagesGatewayModelCombos(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	g := gatewayOver(t, w.svc)
+	w.srv.WithGatewayModels(g)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+	coord, _ := w.token("pi", bearertoken.Coordinator)
+
+	targets := []openapi.GatewayModelTarget{
+		{Provider: "codex-subscription", UpstreamModel: "gpt-6.1-sol"},
+		{Provider: "claude-subscription", UpstreamModel: "claude-sonnet-5-5"},
+	}
+	window := int64(250_000)
+	maxOut := int64(32_000)
+
+	// Coordinator cannot create or delete a gateway model.
+	refusedPut, err := coord.ApplyGatewayModelWithResponse(ctx, "fast/combo", openapi.ApplyGatewayModelRequest{
+		Targets: targets,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refusedPut.StatusCode())
+
+	refusedDel, err := coord.DeleteGatewayModelWithResponse(ctx, "fast/combo")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refusedDel.StatusCode())
+
+	// Owner creates a multi-target combo with optional context/max_output overrides.
+	created, err := owner.ApplyGatewayModelWithResponse(ctx, "fast/combo", openapi.ApplyGatewayModelRequest{
+		Targets: targets,
+		Attributes: &openapi.GatewayModelSettings{
+			ContextWindow: &window,
+			MaxOutput:     &maxOut,
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, created.StatusCode(), string(created.Body))
+	assert.Equal(t, "fast/combo", created.JSON200.Name)
+	require.NotNil(t, created.JSON200.InTable)
+	assert.True(t, *created.JSON200.InTable)
+	assert.Equal(t, targets, created.JSON200.Targets)
+	assert.Equal(t, openapi.GatewayModelSourceSet, created.JSON200.Attributes.ContextWindow.Source)
+	require.NotNil(t, created.JSON200.Attributes.ContextWindow.Value)
+	assert.Equal(t, window, *created.JSON200.Attributes.ContextWindow.Value)
+	assert.Equal(t, openapi.GatewayModelSourceSet, created.JSON200.Attributes.MaxOutput.Source)
+	require.NotNil(t, created.JSON200.Attributes.MaxOutput.Value)
+	assert.Equal(t, maxOut, *created.JSON200.Attributes.MaxOutput.Value)
+
+	// Owner updates the combo by reversing target order and clearing attribute overrides.
+	reversed := []openapi.GatewayModelTarget{targets[1], targets[0]}
+	updated, err := owner.ApplyGatewayModelWithResponse(ctx, "fast/combo", openapi.ApplyGatewayModelRequest{
+		Targets: reversed,
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, updated.StatusCode(), string(updated.Body))
+	assert.Equal(t, reversed, updated.JSON200.Targets)
+	assert.NotEqual(t, openapi.GatewayModelSourceSet, updated.JSON200.Attributes.ContextWindow.Source)
+
+	// Invalid target is rejected with 400.
+	bad, err := owner.ApplyGatewayModelWithResponse(ctx, "bad-combo", openapi.ApplyGatewayModelRequest{
+		Targets: []openapi.GatewayModelTarget{{Provider: "codex-subscription", UpstreamModel: "does-not-exist"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, bad.StatusCode(), string(bad.Body))
+
+	// Owner deletes the combo.
+	deleted, err := owner.DeleteGatewayModelWithResponse(ctx, "fast/combo")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNoContent, deleted.StatusCode())
+
+	// Deleting again returns 404.
+	missing, err := owner.DeleteGatewayModelWithResponse(ctx, "fast/combo")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, missing.StatusCode())
+}

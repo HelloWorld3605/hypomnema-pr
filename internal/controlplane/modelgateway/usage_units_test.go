@@ -61,7 +61,7 @@ func TestEachKindIsCountedInItsOwnUnitAndPriced(t *testing.T) {
 		},
 	}))
 
-	rows, _, err := g.svc.UsageRequests(ctx, "24h", false, 50, 0)
+	rows, _, err := g.svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{}, 50, 0)
 	require.NoError(t, err)
 	require.Len(t, rows, 9)
 

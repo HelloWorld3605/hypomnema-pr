@@ -679,6 +679,11 @@ type GatewayKey struct {
 	LastUsedAt         sql.NullInt64
 	CoordinatorTokenID sql.NullString
 	OwnAccounts        int64
+	ExpiresAt          sql.NullInt64
+	RpmLimit           sql.NullInt64
+	TpmLimit           sql.NullInt64
+	TokenQuota         sql.NullInt64
+	QuotaResetAt       sql.NullInt64
 }
 
 type GatewayKeyAccount struct {
@@ -1389,27 +1394,63 @@ type RoutineGrant struct {
 	CreatedAt   int64
 }
 
+type RoutinePendingEvent struct {
+	RoutineID     string
+	GroupKey      string
+	TriggerID     string
+	FirstAt       int64
+	FlushAt       int64
+	EventCount    int64
+	EventKey      string
+	EventJson     string
+	EventKeysJson string
+}
+
 type RoutineRun struct {
-	ID             string
-	RoutineID      string
-	StartedBy      string
-	State          string
-	StartedAt      int64
-	EndedAt        sql.NullInt64
-	ExitCode       sql.NullInt64
-	Output         string
-	Error          string
-	ChatID         sql.NullString
-	KeyHash        sql.NullString
-	Access         string
-	Prompt         string
-	Script         string
-	ScriptText     string
-	TimeoutSeconds int64
-	ResumesRunID   sql.NullString
-	BuiltinCheck   string
-	Delivery       string
-	Deliveries     string
+	ID               string
+	RoutineID        string
+	StartedBy        string
+	State            string
+	StartedAt        int64
+	EndedAt          sql.NullInt64
+	ExitCode         sql.NullInt64
+	Output           string
+	Error            string
+	ChatID           sql.NullString
+	KeyHash          sql.NullString
+	Access           string
+	Prompt           string
+	Script           string
+	ScriptText       string
+	TimeoutSeconds   int64
+	ResumesRunID     sql.NullString
+	BuiltinCheck     string
+	Delivery         string
+	Deliveries       string
+	EventSource      string
+	EventKind        string
+	EventKey         string
+	EventSubject     string
+	EventPayloadJson string
+	EventKeysJson    string
+}
+
+type RoutineTrigger struct {
+	ID              string
+	RoutineID       string
+	Source          string
+	Kind            string
+	InJson          string
+	Subject         string
+	Label           string
+	TextContains    string
+	FromJson        string
+	ExceptFromJson  string
+	FromOwner       int64
+	DebounceSeconds int64
+	MaxWaitSeconds  int64
+	CreatedAt       int64
+	UpdatedAt       int64
 }
 
 type Run struct {
