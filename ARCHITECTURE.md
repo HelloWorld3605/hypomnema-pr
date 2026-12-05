@@ -435,8 +435,10 @@ sequenceDiagram
   Task's end or a merge, can still add a follow-up or a review Task. The pass is made once at startup and after
   each of the minute's pull-request passes (`pullrequests.go`); it runs the same transition as `runs finish`
   (`transitionRun`, one `run.finished` event), and a Run finished or canceled by hand is not touched. A pull
-  request that is not followed (no token) and that only a report's evidence names keeps its Run open for the
-  coordinator or the owner.
+  request that only a report's evidence names (no lookup row yet, such as a repository without a token or an ended
+  Task) is also recorded on `pull_request_lookups` (`seedReportPullRequests`, issue #2128), so the minute's pass
+  reads it, settles it if it merges or closes, or marks it unreadable after 12 tries instead of holding its Run
+  for ever.
 - A follow-up (issue #666, `orchestration/followups.go`, migration 00101) asks more of a succeeded Task, or of one
   blocked at a Gate (issue #714), of an open Run whose worker's Conversation is still open: the note is kept in `task_follow_ups` (every one, in order, with
   who asked: the owner or the coordinator, by the token), the failure count is reset, and the Task goes from

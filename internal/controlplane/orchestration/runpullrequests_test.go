@@ -843,3 +843,244 @@ func TestAPullRequestClosedWhileTheRunWaitedForTheOwnerSettlesItOnceTheOwnerGoes
 	w.advance(autoFinishAfter)
 	assert.Equal(t, []string{w.run.ID}, w.sweep(t))
 }
+
+// Issue #2128: a successful read is not repeated within one pass when the followed and ended-Task parts share a PR,
+// and a pull request named only in a Task's report is read by the pass instead of holding its Run forever.
+
+func TestAPassReadsAPullRequestOnceWhenFollowedAndEndedTasksShareIt(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	// Old Run A: Task finds 1802, gets a follow-up, and is canceled (so it is in endedTaskPullRequests).
+	pA, h := fixRound(t, w)
+	runA := w.run
+	require.NoError(t, w.s.CancelTask(ctx, pA.task.ID))
+	pA.deliver(t)
+
+	// New Run B: a Task continues old Run A's canceled Task on the same branch and succeeds; 1802 is found for it.
+	_, err := w.db.ExecContext(ctx, `UPDATE nodes SET task_branches = 1`)
+	require.NoError(t, err)
+	chatB, err := w.s.CreateChat(ctx, "", "Continue on same branch")
+	require.NoError(t, err)
+	w.run, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "Continue", CreatedBy: "pi", ChatID: chatB.ID, Repo: "kl3inIT/hypomnema",
+	})
+	require.NoError(t, err)
+	runB := w.run
+
+	taskB := w.tasks(NewTask{
+		Ref: "continue", Profile: "implementer", Spec: "finish the PR", Continues: pA.task.ID,
+	})[0]
+	_, c := w.start(taskB.ID)
+	done := success("Auto-merge on.")
+	done.Result.Evidence = nil
+	require.NoError(t, w.finish(c, done))
+
+	h.states[1802] = githost.RequestState{Status: githost.RequestOpen, Head: "0c0ffee1", AutoMerge: true}
+	h.follow(t, w)
+	_, err = w.s.WakeChats(ctx)
+	require.NoError(t, err)
+	require.NoError(t, w.s.MarkDelivered(ctx, chatB.ID, 1<<40))
+
+	// Open state: both Run B (followed) and Run A (ended Task) want 1802, but the host is called only once.
+	w.advance(lookupReadAgain)
+	before := h.exact
+	h.follow(t, w)
+	assert.Equal(t, before+1, h.exact, "the followed pass read 1802; the ended-Task part reuses it")
+
+	// Merged state: still only one host call, and both Runs settle and finish.
+	h.states[1802] = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
+	w.advance(lookupReadAgain)
+	before = h.exact
+	h.follow(t, w)
+	assert.Equal(t, before+1, h.exact, "merged read is also shared once across followed and ended-Task parts")
+
+	pA.deliver(t)
+	_, err = w.s.WakeChats(ctx)
+	require.NoError(t, err)
+	require.NoError(t, w.s.MarkDelivered(ctx, chatB.ID, 1<<40))
+
+	w.advance(autoFinishAfter)
+	assert.ElementsMatch(t, []string{runA.ID, runB.ID}, w.sweep(t))
+	assert.Equal(t, RunFinished, w.runStatus(t, runA.ID))
+	assert.Equal(t, RunFinished, w.runStatus(t, runB.ID))
+}
+
+func TestACachedClosedReadFromFollowedPartDoesNotOverwriteReopenedEndedTask(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	pA, h := fixRound(t, w)
+	runA := w.run
+	require.NoError(t, w.s.CancelTask(ctx, pA.task.ID))
+	pA.deliver(t)
+
+	_, err := w.db.ExecContext(ctx, `UPDATE nodes SET task_branches = 1`)
+	require.NoError(t, err)
+	chatB, err := w.s.CreateChat(ctx, "", "Continue on same branch")
+	require.NoError(t, err)
+	w.run, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "Continue", CreatedBy: "pi", ChatID: chatB.ID, Repo: "kl3inIT/hypomnema",
+	})
+	require.NoError(t, err)
+
+	taskB := w.tasks(NewTask{
+		Ref: "continue", Profile: "implementer", Spec: "finish the PR", Continues: pA.task.ID,
+	})[0]
+	_, c := w.start(taskB.ID)
+	done := success("Auto-merge on.")
+	done.Result.Evidence = nil
+	require.NoError(t, w.finish(c, done))
+
+	h.states[1802] = githost.RequestState{Status: githost.RequestOpen, Head: "0c0ffee1", AutoMerge: true}
+	h.follow(t, w)
+	pA.deliver(t)
+
+	req := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1802}
+	closed := githost.RequestState{Status: githost.RequestClosed, Head: "0c0ffee1"}
+	calls := 0
+
+	// During the followed part's read of 1802, the App delivers closed then reopened; the read returns stale closed.
+	staleClosed := func(ctx context.Context, _ FollowedRequest) (githost.Request, githost.RequestState, error) {
+		calls++
+
+		_, err := w.s.SettleClosedPullRequest(ctx, req, closed)
+		require.NoError(t, err)
+		_, err = w.s.ReopenPullRequest(ctx, req)
+		require.NoError(t, err)
+
+		return req, closed, nil
+	}
+
+	w.advance(lookupReadAgain)
+	require.NoError(t, w.s.FollowPullRequests(ctx, staleClosed, true))
+	assert.Equal(t, 1, calls, "cached read is reused without a second host call")
+
+	// Run A's ended Task must still see reopened, not the stale cached closed.
+	w.run = runA
+	assert.Equal(t, string(PullRequestReopened), lastPullRequestState(t, w))
+	pA.deliver(t)
+	w.advance(autoFinishAfter)
+	assert.NotContains(t, w.sweep(t), runA.ID)
+	assert.Equal(t, RunOpen, w.runStatus(t, runA.ID))
+}
+
+func TestAReportOnlyPullRequestStopsHoldingTheRun(t *testing.T) {
+	t.Parallel()
+
+	t.Run("fresh no token", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctx := t.Context()
+		chat, err := w.s.CreateChat(ctx, "", "Ship")
+		require.NoError(t, err)
+		w.run, err = w.s.CreateRun(ctx, NewRun{
+			Objective: "Ship", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema",
+		})
+		require.NoError(t, err)
+
+		task := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Spec: "fix"})[0]
+		_, c := w.start(task.ID)
+		require.NoError(t, w.finish(c, withPR(success("Waited for checks."), fixPR)))
+
+		h := &fakeHost{cannot: true}
+		deliver := func() {
+			_, err := w.s.WakeChats(ctx)
+			require.NoError(t, err)
+			require.NoError(t, w.s.MarkDelivered(ctx, chat.ID, 1<<40))
+		}
+
+		for try := 1; try < lookupUnreadableAfter; try++ {
+			h.follow(t, w)
+			deliver()
+			w.advance(lookupRetryAfter)
+			assert.Empty(t, w.sweep(t), "try %d: report-only PR is not unreadable yet", try)
+		}
+
+		h.follow(t, w)
+		deliver()
+		w.advance(autoFinishAfter)
+		assert.Equal(t, []string{w.run.ID}, w.sweep(t), "unreadable after its tries, it stops holding the Run")
+		assert.Equal(t, []any{fixPR}, finishedPayload(t, w)["unreadable_pull_requests"])
+	})
+
+	t.Run("pre-existing unfollowed without lookup", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctx := t.Context()
+		chat, err := w.s.CreateChat(ctx, "", "Ship")
+		require.NoError(t, err)
+		w.run, err = w.s.CreateRun(ctx, NewRun{
+			Objective: "Ship", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema",
+		})
+		require.NoError(t, err)
+
+		task := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Spec: "fix"})[0]
+		_, c := w.start(task.ID)
+		require.NoError(t, w.finish(c, withPR(success("Waited for checks."), fixPR)))
+
+		h := &fakeHost{cannot: true}
+		deliver := func() {
+			_, err := w.s.WakeChats(ctx)
+			require.NoError(t, err)
+			require.NoError(t, w.s.MarkDelivered(ctx, chat.ID, 1<<40))
+		}
+
+		// Simulate a pre-existing Run settled as unfollowed before #2128: no pull_request_lookups row.
+		h.follow(t, w)
+		deliver()
+		_, err = w.db.ExecContext(ctx, `DELETE FROM pull_request_lookups`)
+		require.NoError(t, err)
+
+		for try := 1; try < lookupUnreadableAfter; try++ {
+			h.follow(t, w)
+			deliver()
+			w.advance(lookupRetryAfter)
+			assert.Empty(t, w.sweep(t), "try %d: seeded report-only PR is not unreadable yet", try)
+		}
+
+		h.follow(t, w)
+		deliver()
+		w.advance(autoFinishAfter)
+		assert.Equal(t, []string{w.run.ID}, w.sweep(t), "seeded and marked unreadable, the Run finishes")
+		assert.Equal(t, []any{fixPR}, finishedPayload(t, w)["unreadable_pull_requests"])
+	})
+
+	t.Run("ended task report-only with token", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctx := t.Context()
+		chat, err := w.s.CreateChat(ctx, "", "Ship")
+		require.NoError(t, err)
+		w.run, err = w.s.CreateRun(ctx, NewRun{
+			Objective: "Ship", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema",
+		})
+		require.NoError(t, err)
+
+		task := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Spec: "fix"})[0]
+		_, c := w.start(task.ID)
+		failed := withPR(success("failed after opening PR"), fixPR)
+		failed.Class = FailureWorkerError
+		require.NoError(t, w.finish(c, failed))
+		require.NoError(t, w.s.CancelTask(ctx, task.ID))
+
+		h := &fakeHost{
+			states: map[int]githost.RequestState{1802: {Status: githost.RequestMerged, Head: "0c0ffee1"}},
+		}
+		h.follow(t, w)
+		_, err = w.s.WakeChats(ctx)
+		require.NoError(t, err)
+		require.NoError(t, w.s.MarkDelivered(ctx, chat.ID, 1<<40))
+
+		w.advance(autoFinishAfter)
+		assert.Equal(t, []string{w.run.ID}, w.sweep(t), "seeded from report, read, settled, and finished")
+		assert.Empty(t, finishedPayload(t, w)["unreadable_pull_requests"])
+	})
+}
