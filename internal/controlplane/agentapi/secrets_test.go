@@ -1,12 +1,16 @@
 package agentapi_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -211,4 +215,80 @@ func TestPiSessionMaskReturnsOnlyRedactedInput(t *testing.T) {
 
 	status, _ = w.call(http.MethodPost, agenttool.PathSecretMask, worker, map[string][]string{"text": {"ordinary"}})
 	assert.Equal(t, http.StatusNotFound, status)
+}
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+
+	deadlineSet bool
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(time.Time) error {
+	d.deadlineSet = true
+
+	return nil
+}
+
+// Scenario (issue #2020): when masking is active, maskedAnswer.Unwrap lets http.ResponseController reach the
+// underlying ResponseWriter (e.g. SetWriteDeadline on long-running tools like web_fetch).
+func TestMaskedAnswerUnwrapsForResponseController(t *testing.T) {
+	t.Parallel()
+
+	var api *agentapi.Server
+
+	w := newWorldWith(t, 0, func(s *agentapi.Server) {
+		api = s.WithWeb(&fakeWeb{}).WithRuntimes(func(context.Context, string) (string, error) { return "claude", nil })
+	})
+	mask := secretmask.New()
+	api.WithSecrets(vaultOf{svc: w.svc, mask: mask, secrets: map[string]map[string]string{
+		"vmap-llm-nonprod": {"value": fakeAPIKey},
+	}}, mask)
+
+	pi, _ := w.botPi(orchestration.Bot{Name: "vmap"})
+	_, _, isError := w.use(pi, agenttool.ToolSecretRead, `{"name":"vmap-llm-nonprod"}`)
+	require.False(t, isError)
+
+	body, err := json.Marshal(agenttool.BrowserCall{
+		Tool: agenttool.ToolWebFetch, Arguments: json.RawMessage(`{"url":"https://example.test"}`),
+	})
+	require.NoError(t, err)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, agenttool.PathToolsCall, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+pi)
+
+	mux := http.NewServeMux()
+	api.Register(mux)
+
+	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	mux.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, rec.deadlineSet, "http.ResponseController must unwrap maskedAnswer to reach SetWriteDeadline")
+}
+
+// Scenario (issue #2020): standing tools (BotTools and WorkerTools) include secret_list and secret_read when
+// WithSecrets is wired, so the agent prompt's Tools block includes the Secrets guidance.
+func TestStandingToolsIncludeSecretsWhenWired(t *testing.T) {
+	t.Parallel()
+
+	var api *agentapi.Server
+
+	w := newWorldWith(t, 0, func(s *agentapi.Server) { api = s })
+	mask := secretmask.New()
+	api.WithSecrets(vaultOf{svc: w.svc, mask: mask, secrets: map[string]map[string]string{}}, mask)
+
+	bot, err := w.svc.PutBot(t.Context(), orchestration.Bot{Name: "vmap"})
+	require.NoError(t, err)
+
+	botTools := api.BotTools(t.Context(), bot)
+	assert.Subset(t, botTools, agenttool.SecretTools)
+	assert.Contains(t, agenttool.ToolGuide(botTools), "\n- Secrets: ")
+
+	workerKey := w.workerOf("node_a", "")
+	session, err := w.svc.AgentSessionOf(t.Context(), workerKey)
+	require.NoError(t, err)
+
+	workerTools := api.WorkerTools(t.Context(), session.DispatchID, workerKey)
+	assert.Subset(t, workerTools, agenttool.SecretTools)
+	assert.Contains(t, agenttool.ToolGuide(workerTools), "\n- Secrets: ")
 }

@@ -1881,3 +1881,26 @@ func TestTheOwnerReadsAndAnswersAGateOfTwoDecisions(t *testing.T) {
 	assert.Equal(t, openapi.QuestionStatusAnswered, answered.JSON200.Status)
 	assert.Equal(t, &[]openapi.Choice{{Option: new(1), Text: new("after the release")}}, answered.JSON200.Answer.More)
 }
+
+func TestToDispatchExposesCoolingCode(t *testing.T) {
+	t.Parallel()
+
+	withCode := toDispatch(orchestration.Dispatch{
+		ID: "dsp_1", TaskID: "tsk_1", NodeID: "nod_1", Status: orchestration.DispatchFailed,
+		FailureClass: orchestration.FailureRateLimited,
+		Result: &orchestration.Result{
+			Summary: "quota exhausted", CoolingCode: orchestration.CoolingUsageLimit,
+		},
+	})
+	require.NotNil(t, withCode.Result)
+	require.NotNil(t, withCode.Result.CoolingCode)
+	assert.Equal(t, openapi.CoolingUsageLimit, *withCode.Result.CoolingCode)
+
+	withoutCode := toDispatch(orchestration.Dispatch{
+		ID: "dsp_2", TaskID: "tsk_1", NodeID: "nod_1", Status: orchestration.DispatchFailed,
+		FailureClass: orchestration.FailureWorkerError,
+		Result:       &orchestration.Result{Summary: "boom"},
+	})
+	require.NotNil(t, withoutCode.Result)
+	assert.Nil(t, withoutCode.Result.CoolingCode)
+}

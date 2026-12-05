@@ -19,6 +19,7 @@ import (
 // (hermes_cli/worktree_sweep.py:213,290; issue #1472, section 7).
 const (
 	ClassDispatchTemp     = "dispatch-temp"
+	ClassDispatchRun      = "dispatch-run"
 	ClassWorktree         = "worktree"
 	ClassConversationTemp = "conversation-temp"
 	ClassGoCache          = "go-cache"

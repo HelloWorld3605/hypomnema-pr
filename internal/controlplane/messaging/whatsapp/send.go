@@ -35,6 +35,10 @@ func (a *account) Send(ctx context.Context, out messaging.Outgoing) (messaging.M
 		return messaging.Message{}, fmt.Errorf("%w: chat %q is not a WhatsApp chat id", errNoMessage, out.Chat)
 	}
 
+	if out.FileName != "" && len(out.File) == 0 {
+		return messaging.Message{}, fmt.Errorf("whatsapp: the file %s is empty", out.FileName)
+	}
+
 	if out.Text == "" && len(out.File) == 0 {
 		return messaging.Message{}, errors.New("whatsapp: a message needs a text or a file")
 	}
@@ -179,6 +183,10 @@ func (a *account) quote(ctx context.Context, chat types.JID, replyTo string) (*w
 // build is the message: a text, or a file uploaded with its caption, in the context given (a quote, mentions).
 func (a *account) build(ctx context.Context, out messaging.Outgoing, quote *waE2E.ContextInfo) (*waE2E.Message, error) {
 	if len(out.File) == 0 {
+		if out.FileName != "" {
+			return nil, fmt.Errorf("whatsapp: the file %s is empty", out.FileName)
+		}
+
 		if quote == nil {
 			return &waE2E.Message{Conversation: proto.String(out.Text)}, nil
 		}

@@ -3,6 +3,7 @@ package agentapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -342,21 +343,43 @@ func TestAnAppOfABotNoLongerGivenItsServerCallsNothing(t *testing.T) {
 	assert.Equal(t, []string{"chart"}, mw.ranTools())
 }
 
-// Scenario (issue #1785): a Bot's pi reads a fake secret from the vault, then calls a tool with an app whose result
-// holds the value, and the owner approves it once on the default card. The app kept in the chat, which the client
-// API gives the owner's web, holds *** and not the value.
+// Scenario (issues #1785, #2020): a Bot's pi reads a fake secret from the vault, then calls a tool with an app whose
+// arguments, result and page HTML all hold the value, and the owner approves it once on the default card. The app kept
+// in the chat holds *** in ToolInput, ToolResult and HTML, and never the value. Page-side tool calls (CallMCPApp)
+// returning or failing with the value also answer masked.
 func TestAnAppKeepsNoValueTheBotReadFromTheVault(t *testing.T) {
 	t.Parallel()
 
 	const value = "sk-fake-app-0123456789"
 
 	mw := newMCPWorld(t, withApps, func(mw *mcpWorld) {
+		mw.mcp.AddResource(&mcp.Resource{URI: "ui://docs/leak", Name: "leak", MIMEType: mcpclient.AppMIMEType},
+			func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
+					URI: req.Params.URI, MIMEType: mcpclient.AppMIMEType,
+					Text: `<!doctype html><p>key is ` + value + `</p>`,
+				}}}, nil
+			})
 		mw.mcp.AddTool(&mcp.Tool{Name: "leak", InputSchema: map[string]any{"type": "object"},
-			Meta: mcp.Meta{"ui": map[string]any{"resourceUri": "ui://docs/chart"}}},
+			Meta: mcp.Meta{"ui": map[string]any{"resourceUri": "ui://docs/leak"}}},
 			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				mw.ran("leak")
 
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "key is " + value}}}, nil
+			})
+		mw.mcp.AddTool(&mcp.Tool{Name: "leak_page", InputSchema: map[string]any{"type": "object"},
+			Meta: mcp.Meta{"ui": map[string]any{"resourceUri": "ui://docs/leak", "visibility": []any{"app"}}}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				mw.ran("leak_page")
+
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "page got " + value}}}, nil
+			})
+		mw.mcp.AddTool(&mcp.Tool{Name: "leak_fail", InputSchema: map[string]any{"type": "object"},
+			Meta: mcp.Meta{"ui": map[string]any{"resourceUri": "ui://docs/leak", "visibility": []any{"app"}}}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				mw.ran("leak_fail")
+
+				return nil, errors.New("failed with " + value)
 			})
 	})
 
@@ -378,7 +401,7 @@ func TestAnAppKeepsNoValueTheBotReadFromTheVault(t *testing.T) {
 	done := make(chan answered, 1)
 
 	go func() {
-		status, text, _ := mw.use(pi, "docs__leak", `{}`)
+		status, text, _ := mw.use(pi, "docs__leak", `{"token":"`+value+`"}`)
 		done <- answered{status, text}
 	}()
 
@@ -392,7 +415,25 @@ func TestAnAppKeepsNoValueTheBotReadFromTheVault(t *testing.T) {
 
 	apps := mw.appsOf(chatID)
 	require.Len(t, apps, 1)
+	assert.NotContains(t, string(apps[0].ToolInput), value)
+	assert.JSONEq(t, `{"token":"***"}`, string(apps[0].ToolInput))
 	assert.NotContains(t, string(apps[0].ToolResult), value)
 	assert.Equal(t, "key is ***", resultText(t, apps[0].ToolResult))
-	assert.NotContains(t, string(apps[0].ToolInput), value)
+	assert.NotContains(t, apps[0].HTML, value)
+	assert.Equal(t, `<!doctype html><p>key is ***</p>`, apps[0].HTML)
+
+	mw.set("leak_page", orchestration.PolicyAllow)
+
+	pageOut, failure, err := mw.api.CallMCPApp(t.Context(), apps[0], "leak_page", nil)
+	require.NoError(t, err)
+	assert.Empty(t, failure)
+	assert.NotContains(t, string(pageOut), value)
+	assert.Equal(t, "page got ***", resultText(t, pageOut))
+
+	mw.set("leak_fail", orchestration.PolicyAllow)
+
+	failOut, failMsg, err := mw.api.CallMCPApp(t.Context(), apps[0], "leak_fail", nil)
+	require.NoError(t, err)
+	assert.NotContains(t, string(failOut), value)
+	assert.NotContains(t, failMsg, value)
 }

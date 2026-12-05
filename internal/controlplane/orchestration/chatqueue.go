@@ -166,7 +166,7 @@ func (s *Service) SendQueuedNow(ctx context.Context, chatID string, id int64) (C
 			return notFound(err, "queued message", fmt.Sprint(id))
 		}
 
-		seq, err = unqueueTx(ctx, q, row, now)
+		seq, err = s.unqueueTx(ctx, q, row, now)
 
 		return err
 	})
@@ -194,7 +194,7 @@ func (s *Service) TakeChatQueue(ctx context.Context, chatID string) (int, error)
 		}
 
 		for _, r := range rows {
-			if _, err := unqueueTx(ctx, q, r, now); err != nil {
+			if _, err := s.unqueueTx(ctx, q, r, now); err != nil {
 				return err
 			}
 		}
@@ -211,9 +211,12 @@ func (s *Service) TakeChatQueue(ctx context.Context, chatID string) (int, error)
 }
 
 // unqueueTx moves one queued row into the chat as a person's message pi has not had yet, with its sender and source.
-func unqueueTx(ctx context.Context, q *store.Queries, r store.ChatQueue, now int64) (int64, error) {
+// The text is masked again on dequeue in case a secret was read while the message waited in the queue (issue #2020).
+func (s *Service) unqueueTx(ctx context.Context, q *store.Queries, r store.ChatQueue, now int64) (int64, error) {
+	text := s.mask.String(r.Text)
+
 	seq, err := q.InsertChatMessage(ctx, store.InsertChatMessageParams{
-		ChatID: r.ChatID, Role: string(ChatOwner), Text: r.Text, Attachments: r.Attachments,
+		ChatID: r.ChatID, Role: string(ChatOwner), Text: text, Attachments: r.Attachments,
 		SenderID: r.SenderID, SenderName: r.SenderName, Via: r.Via, Now: now,
 	})
 	if err != nil {
@@ -225,7 +228,7 @@ func unqueueTx(ctx context.Context, q *store.Queries, r store.ChatQueue, now int
 	}
 
 	if err := q.TitleUntitledChat(ctx, store.TitleUntitledChatParams{
-		ID: r.ChatID, Title: titleOf(r.Text, attachmentsOf(r.Attachments)),
+		ID: r.ChatID, Title: titleOf(text, attachmentsOf(r.Attachments)),
 	}); err != nil {
 		return 0, fmt.Errorf("titling the chat: %w", err)
 	}

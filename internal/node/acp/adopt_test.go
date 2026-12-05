@@ -152,3 +152,43 @@ func TestAnAdoptedAgyTurnKeepsDeferredStatusNudgeState(t *testing.T) {
 	assert.True(t, after.turnWorked)
 	assert.Equal(t, idNudgeBase, after.activePromptID())
 }
+
+// Scenario (issue #2057): a native agy turn tracks active non-daemon execute tool calls across daemon restarts so
+// heartbeats keep refreshing control-plane progress while a backgrounded run_command runs, while ignoring pending
+// approval calls, daemon commands (IsDaemon: true), non-execute tools, and non-agy turns.
+func TestAnAdoptedAgyTurnKeepsBackgroundCommandState(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{rt: rt, signsIn: true, session: "s-1"}
+
+	// Pending approval execute call, daemon command, and non-execute tool do not count as active background work.
+	before.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"tool_call","toolCallId":"c_pend",`+
+		`"name":"run_command","kind":"execute","status":"pending","rawInput":{"CommandLine":"rm -rf dist"}}}`))
+	before.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"tool_call","toolCallId":"c_daemon",`+
+		`"name":"run_command","kind":"execute","status":"in_progress","rawInput":{"CommandLine":"npm run dev","IsDaemon":true}}}`))
+	before.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"tool_call","toolCallId":"c_read",`+
+		`"name":"read_file","kind":"read","status":"in_progress"}}`))
+	assert.False(t, before.BackgroundWork())
+
+	// Transitioning the pending execute call to in_progress activates background work.
+	before.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"tool_call_update",`+
+		`"toolCallId":"c_pend","status":"in_progress"}}`))
+	assert.True(t, before.BackgroundWork())
+
+	// Daemon restart preserves the active background command.
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	assert.True(t, after.BackgroundWork())
+
+	// Completing the execute call clears background work.
+	after.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"tool_call_update",`+
+		`"toolCallId":"c_pend","status":"completed"}}`))
+	assert.False(t, after.BackgroundWork())
+
+	// Non-agy turns never report agy background work.
+	other := &turn{rt: rt, signsIn: false, session: "s-2"}
+	other.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"tool_call","toolCallId":"c_sh",`+
+		`"name":"run_command","kind":"execute","status":"in_progress"}}`))
+	assert.False(t, other.BackgroundWork())
+}

@@ -513,3 +513,90 @@ func TestCacheOutsideItsDefaultPlaceIsNeverTrimmed(t *testing.T) {
 		assert.FileExists(t, path, "a cache named by the environment elsewhere is left whole")
 	}
 }
+
+func TestTrimTrimsNodeSharedGoAndLintCachesWhileProtectingGoModAndState(t *testing.T) {
+	home := realTempDir(t)
+	nodeHome := filepath.Join(home, "node-home")
+	require.NoError(t, os.MkdirAll(nodeHome, 0o700))
+
+	stateDB := filepath.Join(nodeHome, "state.db")
+	require.NoError(t, os.WriteFile(stateDB, []byte("sqlite"), 0o600))
+
+	sharedBuild := SharedCacheDir(nodeHome, "go-build")
+	sharedLint := SharedCacheDir(nodeHome, "golangci-lint")
+	sharedMod := SharedCacheDir(nodeHome, "go-mod")
+	markCache(t, sharedBuild, testGoReadme)
+	markCache(t, sharedLint, testLintReadme)
+	markCache(t, sharedMod, testGoReadme)
+
+	t.Setenv("GOCACHE", sharedBuild)
+	t.Setenv("GOMODCACHE", sharedMod)
+	t.Setenv("GOENV", "off")
+	t.Setenv("GOLANGCI_LINT_CACHE", sharedLint)
+
+	oldBuild := writeCacheEntry(t, sharedBuild, 0, goCacheAge+time.Hour)
+	oldLint := writeCacheEntry(t, sharedLint, 1, goCacheAge+time.Hour)
+	protectedMod := writeCacheEntry(t, sharedMod, 2, goCacheAge+time.Hour)
+
+	caches := Caches{
+		Policy: Policy{FloorBytes: 1<<63 - 1}, WorktreeRoot: home, NodeHome: nodeHome, UserHome: home,
+		Logger: slog.New(slog.DiscardHandler),
+	}
+	caches.Trim(t.Context(), func(func()) {})
+
+	assert.NoFileExists(t, oldBuild, "node-shared go-build cache is trimmed")
+	assert.NoFileExists(t, oldLint, "node-shared golangci-lint cache is trimmed")
+	assert.FileExists(t, protectedMod, "node-shared GOMODCACHE is never trimmed")
+	assert.FileExists(t, stateDB, "node state.db stays protected")
+}
+
+func TestPrunePnpmPrunesNodeSharedStore(t *testing.T) {
+	t.Parallel()
+	if !ScopeAvailable() {
+		t.Skip("Landlock is not available for the native command")
+	}
+
+	home := realTempDir(t)
+	nodeHome := filepath.Join(home, "node-home")
+	bin := filepath.Join(home, ".local", "bin")
+	store := SharedCacheDir(nodeHome, "pnpm-store")
+	version := filepath.Join(store, "v11")
+	for _, dir := range []string{bin, version} {
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+	}
+	stateDB := filepath.Join(nodeHome, "state.db")
+	require.NoError(t, os.WriteFile(stateDB, []byte("sqlite"), 0o600))
+
+	script := `#!/bin/sh
+if [ "$4" = path ]; then
+  printf '%s/v11\n' "$2"
+elif [ "$4" = prune ]; then
+  : > "$2/pruned"
+else
+  exit 4
+fi
+`
+	require.NoError(t, platform.WriteExecutable(filepath.Join(bin, "pnpm"), script))
+
+	caches := Caches{
+		NodeHome: nodeHome, UserHome: home, WorkerPath: func() string { return bin },
+		Logger: slog.New(slog.DiscardHandler),
+	}
+	require.NoError(t, caches.prunePnpm(t.Context(), home))
+	assert.FileExists(t, filepath.Join(store, "pruned"))
+	assert.FileExists(t, stateDB)
+}
+
+func TestSharedCacheDirIsProtectedFromUnrelatedDeletions(t *testing.T) {
+	t.Parallel()
+
+	nodeHome := realTempDir(t)
+	sharedGoBuild := SharedCacheDir(nodeHome, "go-build")
+	require.NoError(t, os.MkdirAll(sharedGoBuild, 0o700))
+
+	// Unrelated deletion without allowed naming the cache must be refused.
+	require.Error(t, Protect(t.Context(), sharedGoBuild, nodeHome, ""))
+
+	// Targeted trim/prune with allowed naming the cache directory is permitted.
+	require.NoError(t, Protect(t.Context(), sharedGoBuild, nodeHome, sharedGoBuild))
+}

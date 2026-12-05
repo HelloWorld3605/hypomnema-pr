@@ -29,6 +29,35 @@ const tasks = [
   answered,
   task("failed", "run_1", { status: "failed" }),
   task("failed-closed", "run_2", { status: "failed" }),
+  task("busy-cooling", "run_1", { status: "ready", waiting_reason: "accounts_cooling" }),
+  task("limited-ready", "run_1", { status: "ready", waiting_reason: "usage_limit" }),
+  task("limited-failed", "run_1", {
+    status: "failed",
+    latest_dispatch: {
+      id: "dsp_lim",
+      task_id: "limited-failed",
+      node_id: "nod_1",
+      status: "failed",
+      failure_class: "rate_limited",
+      result: { summary: "quota exhausted", evidence: [], cooling_code: "usage_limit" },
+      epoch: 1,
+      created_at: "2026-11-09T10:00:00Z",
+      updated_at: "2026-11-09T10:00:00Z",
+    },
+  }),
+  task("plain-rate-limited", "run_1", {
+    status: "failed",
+    latest_dispatch: {
+      id: "dsp_rl",
+      task_id: "plain-rate-limited",
+      node_id: "nod_1",
+      status: "failed",
+      failure_class: "rate_limited",
+      epoch: 1,
+      created_at: "2026-11-09T10:00:00Z",
+      updated_at: "2026-11-09T10:00:00Z",
+    },
+  }),
   task("gate", "run_1", { status: "blocked", blocked_reason: "gate" }),
   task("login", "run_1", { status: "blocked", blocked_reason: "needs_auth" }),
   task("unknown", "run_1", { status: "blocked", blocked_reason: "dispatch_unknown" }),
@@ -54,5 +83,32 @@ test("the plugin waits on the Tasks the Work page puts in its you column", () =>
     .map((c) => c.task.id)
 
   expect(waitingFor(b, questions).map((i) => i.taskId)).toEqual(you)
-  expect(you).toEqual(["asking", "failed", "gate", "login", "unknown", "review"])
+  expect(you).toEqual([
+    "asking",
+    "limited-ready",
+    "limited-failed",
+    "gate",
+    "login",
+    "unknown",
+    "review",
+  ])
+})
+
+// Scenario (issue #2027 P1 1): busy accounts_cooling waits are not owner-only in either web or Orca;
+// explicit usage_limit waits are.
+test("both web and Orca exclude busy accounts_cooling and include usage_limit", () => {
+  const b = board(
+    [
+      task("busy-agy", "run_1", { status: "ready", waiting_reason: "accounts_cooling" }),
+      task("quota-agy", "run_1", { status: "ready", waiting_reason: "usage_limit" }),
+    ],
+    [open],
+  )
+  const webYou = boardCards(b)
+    .filter((c) => c.column === "you")
+    .map((c) => c.task.id)
+  const orcaYou = waitingFor(b).map((i) => i.taskId)
+
+  expect(webYou).toEqual(["quota-agy"])
+  expect(orcaYou).toEqual(["quota-agy"])
 })
