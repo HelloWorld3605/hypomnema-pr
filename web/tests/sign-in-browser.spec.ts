@@ -179,6 +179,7 @@ async function fakeServer(page: Page, options: { refuse?: boolean } = {}) {
 
   await page.routeWebSocket(/\/api\/v1\/browser\/views\//, (ws) => {
     sockets.push(ws)
+    let latestResize = 0
     ws.onMessage(async (message) => {
       const input = JSON.parse(String(message)) as Record<string, unknown>
       sent.push(input)
@@ -192,12 +193,17 @@ async function fakeServer(page: Page, options: { refuse?: boolean } = {}) {
         sockets.forEach(control)
       }
       if (input.type === "resize") {
+        const seq = ++latestResize
         const asked = { width: Number(input.width), height: Number(input.height) }
         const size = input.own
           ? { width: Math.round(asked.width), height: Math.round(asked.height) }
           : fill(asked.width, asked.height)
+        const jpeg = await draw(size)
+        // A newer resize may arrive while draw() renders an uncached size; drop the superseded frame so it cannot
+        // overwrite the newer canvas size (issue #1952).
+        if (seq !== latestResize) return
         say(ws, { type: "viewport", ...size })
-        say(ws, await draw(size))
+        say(ws, jpeg)
       }
     })
     control(ws)

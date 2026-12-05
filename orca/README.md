@@ -2,7 +2,7 @@
 
 An [Orca](https://github.com/stablyai/orca) plugin that shows what waits for you in Hypomnema while you work in
 Orca: questions from workers, reviews that stopped at their last round, usage limits and sign-ins, and owner-only
-blocked Tasks (failed Tasks in open Runs go to their coordinator instead; issue #2027). It is the Work page's
+blocked Tasks (ordinary failed Tasks in open Runs go to their coordinator instead; issue #2027). It is the Work page's
 "Needs you" column, with:
 
 - a bell and a count in Orca's status bar, hidden when nothing waits; pressing it shows or hides Orca's right
