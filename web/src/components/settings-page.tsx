@@ -19,6 +19,7 @@ import {
   MessagesSquare,
   Plug,
   Radar,
+  Route,
   Server,
   SquareTerminal,
   UserRound,
@@ -39,6 +40,7 @@ type Section = {
   to:
     | "/settings/general"
     | "/settings/models"
+    | "/settings/combos"
     | "/settings/web-search"
     | "/settings/images"
     | "/settings/muse"
@@ -89,6 +91,7 @@ const groups: { name: string; heading?: string; sections: Section[] }[] = [
     heading: "Gateway",
     sections: [
       { to: "/settings/models", label: "Models", icon: Box },
+      { to: "/settings/combos", label: "Combos", icon: Route },
       { to: "/settings/web-search", label: "Web search", icon: Globe },
       { to: "/settings/images", label: "Images", icon: ImageIcon },
       { to: "/settings/muse", label: "Muse", icon: Telescope },
