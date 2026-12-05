@@ -14,6 +14,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/codex"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // POST /v1/chat/completions (issue #20). The client speaks OpenAI's chat
@@ -58,11 +61,13 @@ type Secrets func(ctx context.Context, ref string) (string, error)
 // upstream is one place to send a request: a provider with its key and the
 // model's name there.
 type upstream struct {
-	Provider string
-	Kind     string
-	BaseURL  string
-	Model    string
-	APIKey   string
+	Provider      string
+	Kind          string
+	BaseURL       string
+	Model         string
+	APIKey        string
+	APIType       string
+	CustomHeaders map[string]string
 }
 
 // chatCall is one chat request on its way to one upstream.
@@ -96,6 +101,7 @@ type chatAdapter interface {
 // chatAdapters are the provider kinds the gateway can serve chat from.
 var chatAdapters = map[string]chatAdapter{
 	"openai_compatible":        openAICompatible{},
+	"anthropic_compatible":     anthropicCompatible{},
 	"codex_subscription":       codexSubscription{},
 	"antigravity_subscription": antigravitySubscription{},
 	"claude_subscription":      claudeSubscription{},
@@ -105,7 +111,8 @@ var chatAdapters = map[string]chatAdapter{
 }
 
 // openAICompatible serves any provider that takes OpenAI's chat format at
-// <base URL>/chat/completions with a bearer key.
+// <base URL>/chat/completions (or Responses API at <base URL>/responses when api_type is "responses")
+// with a bearer key and optional custom headers.
 type openAICompatible struct{}
 
 func (openAICompatible) declared() bool { return true }
@@ -113,18 +120,24 @@ func (openAICompatible) declared() bool { return true }
 func (openAICompatible) do(ctx context.Context, s *Server, call chatCall) (*http.Response, error) {
 	u := call.upstream
 
+	if u.APIType == profilestore.APITypeResponses {
+		return openAICompatibleResponses(ctx, s, call)
+	}
+
 	body, err := call.req.forUpstream(u.Model)
 	if err != nil {
 		return nil, err
 	}
 
-	url := strings.TrimRight(u.BaseURL, "/") + "/chat/completions"
+	targetURL := profilestore.CompatibleLaneURL(profilestore.ProviderOpenAICompatible, u.APIType, u.BaseURL)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("building the request to provider %q: %w", u.Provider, err)
 	}
 
+	// Custom headers first, then gateway-owned headers so custom headers can never override auth/content-type.
+	applySanitizedCustomHeaders(req.Header, u.CustomHeaders)
 	// The client's own headers are not forwarded, as in four of the five references.
 	req.Header.Set("Authorization", "Bearer "+u.APIKey)
 	req.Header.Set("Content-Type", "application/json")
@@ -141,6 +154,62 @@ func (openAICompatible) do(ctx context.Context, s *Server, call chatCall) (*http
 	}
 
 	return resp, nil
+}
+
+// openAICompatibleResponses translates a /v1/chat/completions request to OpenAI's Responses API for an
+// openai_compatible provider configured with api_type: responses.
+func openAICompatibleResponses(ctx context.Context, s *Server, call chatCall) (*http.Response, error) {
+	u := call.upstream
+
+	built, err := codex.BuildRequest(call.req.raw, codex.Options{
+		Model: u.Model, CacheKey: chatSession(call), Plain: true,
+	})
+	if err != nil {
+		//nolint:nilerr // A request that cannot be translated is the client's to fix: a 400, not a failover.
+		return codexRefusal(&codex.Failure{
+			Status: http.StatusBadRequest, Type: typeInvalidRequest, Code: "invalid_request", Message: err.Error(),
+		}, s.svc.clock.Now()), nil
+	}
+
+	targetURL := profilestore.CompatibleLaneURL(profilestore.ProviderOpenAICompatible, u.APIType, u.BaseURL)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(built.Body))
+	if err != nil {
+		return nil, fmt.Errorf("building the request to provider %q: %w", u.Provider, err)
+	}
+
+	applySanitizedCustomHeaders(req.Header, u.CustomHeaders)
+	req.Header.Set("Authorization", "Bearer "+u.APIKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+
+	resp, err := doChatHTTP(s.client, req)
+	if err != nil {
+		return nil, fmt.Errorf("calling provider %q: %w", u.Provider, err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return resp, nil
+	}
+
+	now := s.svc.clock.Now()
+	stream := codex.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
+
+	return s.translated(ctx, call, resp, translation{
+		event: stream.Event, finished: stream.Finished, completion: stream.Completion,
+		failed: func() bool { return stream.Failed() != nil },
+		refusal: func(_ bool) *http.Response {
+			failure := stream.Failed()
+			if failure == nil {
+				failure = &codex.Failure{
+					Status: http.StatusBadGateway, Type: typeServer, Code: "upstream_truncated",
+					Message: fmt.Sprintf("provider %q ended its answer early", u.Provider),
+				}
+			}
+
+			return codexRefusal(failure, now)
+		},
+	})
 }
 
 // chatClient chooses the deadline by the stream sent to the provider.
@@ -306,6 +375,7 @@ func (s *Service) upstreamFor(ctx context.Context, t Target) (upstream, chatAdap
 
 	return upstream{
 		Provider: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, Model: t.UpstreamModel, APIKey: key,
+		APIType: p.APIType, CustomHeaders: p.CustomHeaders,
 	}, adapter, nil
 }
 

@@ -5,12 +5,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
 
 // Routines from the terminal (issue #211): the owner makes, changes, pauses,
@@ -28,9 +30,20 @@ func runKeyFile(dir, routineID string) string { return filepath.Join(dir, ".run-
 
 func routineFlags(fs *flag.FlagSet) {
 	fs.String("bot", "", "the bot the routine belongs to, by id or name (default: the bot this is, or the main bot)")
-	fs.Int("every", 0, "run every this many minutes, 5 to 1440")
+	fs.Int("every", 0, "run every this many minutes, 5 to 1440 (0 clears a schedule when --on is set)")
 	fs.String("cron", "", "run by this 5-field cron expression; needs --tz")
 	fs.String("tz", "", "the IANA time zone of the cron expression, such as Asia/Ho_Chi_Minh")
+	fs.Var(&listFlag{}, "on", "start on an event (<source>.<kind>, e.g. github.pr_opened, inbox.item_created); "+
+		"repeat or join with commas; none clears triggers (allows omitting --every/--cron)")
+	fs.Var(&listFlag{}, "in", "optional repository or source filter for --on triggers (repeat or join with commas)")
+	fs.String("subject", "", "optional subject filter for --on triggers (e.g. owner/repo#42)")
+	fs.String("label", "", "optional label filter for --on github triggers")
+	fs.String("text-contains", "", "optional case-insensitive substring filter for --on triggers")
+	fs.Var(&listFlag{}, "from", "optional actor allow-list for --on triggers (repeat or join with commas)")
+	fs.Var(&listFlag{}, "except-from", "optional actor deny-list for --on triggers (repeat or join with commas)")
+	fs.Bool("from-owner", false, "opt into matching the owner's own events (github.pr_opened only)")
+	fs.Int("debounce", 0, "optional debounce window in seconds for --on triggers")
+	fs.Int("max-wait", 0, "optional max coalescing wait in seconds for --on triggers (requires --debounce)")
 	fs.String("prompt-file", "", "a file with the prompt the bot works on at each run, or - for standard input")
 	fs.String("script-file", "", "a file with the script to run at each run with no model, or - for standard input; "+
 		"with --prompt-file, a check that runs first and wakes the bot only when it finds work")
@@ -41,6 +54,9 @@ func routineFlags(fs *flag.FlagSet) {
 	fs.String("access", "", "full or read (owner only; read is for a prompt, and its check reads as its runs do)")
 	fs.String("chat", "", "the chat the routine is made in: where its results and a failure are told")
 	fs.Bool("quiet", false, "a run's result is not told in that chat")
+	fs.Var(&listFlag{}, "deliver", "owner only: send a script routine's output by itself, without asking each "+
+		"time, instead of to its chat, to whatsapp:<label>:<chat id> or zalo:<label>:<group id>; repeat it or join "+
+		"several with commas for a list, which replaces the one it has; none to stop (default: keep what it has)")
 	jsonFlag(fs)
 }
 
@@ -69,7 +85,7 @@ func routineSettings(e *env, fs *flag.FlagSet, have *openapi.Routine) (openapi.R
 		set = openapi.RoutineSettings{
 			Kind: have.Kind, Prompt: have.Prompt, Script: have.Script, ScriptText: have.ScriptText,
 			BuiltinCheck: have.BuiltinCheck, EveryMinutes: have.EveryMinutes, Cron: have.Cron, Timezone: have.Timezone,
-			Summary: have.Summary, ChatId: have.ChatId, Announce: &have.Announce,
+			Triggers: have.Triggers, Summary: have.Summary, ChatId: have.ChatId, Announce: &have.Announce,
 		}
 
 		if val(have.Script) != "" || val(have.BuiltinCheck) != "" {
@@ -122,17 +138,70 @@ func routineSettings(e *env, fs *flag.FlagSet, have *openapi.Routine) (openapi.R
 		set.Script = &name
 	}
 
+	var (
+		hasOn             bool
+		hasTriggerFilters bool
+		onRaw             []string
+		inFilter          []string
+		fromFilter        []string
+		exceptFromFilter  []string
+		subjectFilter     string
+		labelFilter       string
+		textFilter        string
+		fromOwner         bool
+		debounceSeconds   int
+		maxWaitSeconds    int
+	)
+
 	fs.Visit(func(f *flag.Flag) {
 		v := f.Value.String()
 
 		switch f.Name {
 		case "every":
 			n := number(fs, "every")
-			set.EveryMinutes, set.Cron, set.Timezone = &n, nil, nil
+			if n == 0 {
+				set.EveryMinutes, set.Cron, set.Timezone = nil, nil, nil
+			} else {
+				set.EveryMinutes, set.Cron, set.Timezone = &n, nil, nil
+			}
 		case "cron":
-			set.Cron, set.EveryMinutes = &v, nil
+			if v == "" {
+				set.Cron, set.Timezone = nil, nil
+			} else {
+				set.Cron, set.EveryMinutes = &v, nil
+			}
 		case "tz":
 			set.Timezone = &v
+		case "on":
+			hasOn = true
+			onRaw = splitListFlag(f.Value.(*listFlag)) //nolint:forcetypeassert // routineFlags made it a listFlag.
+		case "in":
+			hasTriggerFilters = true
+			inFilter = splitListFlag(f.Value.(*listFlag)) //nolint:forcetypeassert // routineFlags made it a listFlag.
+		case "subject":
+			hasTriggerFilters = true
+			subjectFilter = v
+		case "label":
+			hasTriggerFilters = true
+			labelFilter = v
+		case "text-contains":
+			hasTriggerFilters = true
+			textFilter = v
+		case "from":
+			hasTriggerFilters = true
+			fromFilter = splitListFlag(f.Value.(*listFlag)) //nolint:forcetypeassert // routineFlags made it a listFlag.
+		case "except-from":
+			hasTriggerFilters = true
+			exceptFromFilter = splitListFlag(f.Value.(*listFlag)) //nolint:forcetypeassert // routineFlags made it a listFlag.
+		case "from-owner":
+			hasTriggerFilters = true
+			fromOwner = boolean(fs, "from-owner")
+		case "debounce":
+			hasTriggerFilters = true
+			debounceSeconds = number(fs, "debounce")
+		case "max-wait":
+			hasTriggerFilters = true
+			maxWaitSeconds = number(fs, "max-wait")
 		case "script":
 			set.Script = &v
 		case "builtin-check":
@@ -151,6 +220,9 @@ func routineSettings(e *env, fs *flag.FlagSet, have *openapi.Routine) (openapi.R
 		case "quiet":
 			announce := !boolean(fs, "quiet")
 			set.Announce = &announce
+		case "deliver":
+			list := []string(*f.Value.(*listFlag)) //nolint:forcetypeassert // routineFlags made it a listFlag.
+			set.Deliver = &list
 		}
 	})
 
@@ -158,11 +230,171 @@ func routineSettings(e *env, fs *flag.FlagSet, have *openapi.Routine) (openapi.R
 		return set, failed
 	}
 
+	if hasOn {
+		triggers, err := buildRoutineTriggers(
+			onRaw, inFilter, subjectFilter, labelFilter, textFilter,
+			fromFilter, exceptFromFilter, fromOwner, debounceSeconds, maxWaitSeconds,
+		)
+		if err != nil {
+			return set, err
+		}
+
+		set.Triggers = triggers
+	} else if hasTriggerFilters {
+		return set, fmt.Errorf("%w: event trigger filter flags require --on", ErrUsage)
+	}
+
 	if set.Kind == "" {
 		return set, fmt.Errorf("%w: say what the routine runs with --prompt-file or --script-file", ErrUsage)
 	}
 
 	return set, nil
+}
+
+func splitListFlag(l *listFlag) []string {
+	var out []string
+
+	for _, item := range *l {
+		for part := range strings.SplitSeq(item, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				out = append(out, part)
+			}
+		}
+	}
+
+	return out
+}
+
+func buildRoutineTriggers(
+	onRaw, inFilter []string,
+	subjectFilter, labelFilter, textFilter string,
+	fromFilter, exceptFromFilter []string,
+	fromOwner bool,
+	debounceSeconds, maxWaitSeconds int,
+) (*[]openapi.RoutineEventTrigger, error) {
+	if len(onRaw) == 1 && onRaw[0] == routinestore.DeliverNone {
+		return nil, nil //nolint:nilnil // "none" explicitly clears event triggers.
+	}
+
+	if len(onRaw) == 0 {
+		return nil, fmt.Errorf("%w: --on requires <source>.<kind>, such as github.pr_opened", ErrUsage)
+	}
+
+	triggers := make([]openapi.RoutineEventTrigger, 0, len(onRaw))
+
+	for _, raw := range onRaw {
+		if raw == routinestore.DeliverNone {
+			return nil, fmt.Errorf("%w: none stands alone to clear event triggers", ErrUsage)
+		}
+
+		source, kind, ok := strings.Cut(raw, ".")
+		source, kind = strings.TrimSpace(source), strings.TrimSpace(kind)
+		if !ok || source == "" || kind == "" {
+			return nil, fmt.Errorf("%w: event trigger %q must be <source>.<kind>, such as github.pr_opened",
+				ErrUsage, raw)
+		}
+
+		t := openapi.RoutineEventTrigger{
+			Source: openapi.RoutineEventTriggerSource(source),
+			Kind:   kind,
+		}
+
+		if len(inFilter) > 0 {
+			in := append([]string(nil), inFilter...)
+			t.In = &in
+		}
+
+		if subjectFilter != "" {
+			s := subjectFilter
+			t.Subject = &s
+		}
+
+		if labelFilter != "" {
+			l := labelFilter
+			t.Label = &l
+		}
+
+		if textFilter != "" {
+			tx := textFilter
+			t.TextContains = &tx
+		}
+
+		if len(fromFilter) > 0 {
+			f := append([]string(nil), fromFilter...)
+			t.From = &f
+		}
+
+		if len(exceptFromFilter) > 0 {
+			ef := append([]string(nil), exceptFromFilter...)
+			t.ExceptFrom = &ef
+		}
+
+		if fromOwner {
+			v := true
+			t.FromOwner = &v
+		}
+
+		if debounceSeconds > 0 {
+			d := debounceSeconds
+			t.DebounceSeconds = &d
+		}
+
+		if maxWaitSeconds > 0 {
+			m := maxWaitSeconds
+			t.MaxWaitSeconds = &m
+		}
+
+		triggers = append(triggers, t)
+	}
+
+	return &triggers, nil
+}
+
+func formatTrigger(t openapi.RoutineEventTrigger) string {
+	base := string(t.Source) + "." + t.Kind
+
+	var details []string
+	if in := val(t.In); len(in) > 0 {
+		details = append(details, "in="+strings.Join(in, ","))
+	}
+
+	if s := val(t.Subject); s != "" {
+		details = append(details, "subject="+s)
+	}
+
+	if l := val(t.Label); l != "" {
+		details = append(details, "label="+l)
+	}
+
+	if tx := val(t.TextContains); tx != "" {
+		details = append(details, "text="+tx)
+	}
+
+	if f := val(t.From); len(f) > 0 {
+		details = append(details, "from="+strings.Join(f, ","))
+	}
+
+	if ef := val(t.ExceptFrom); len(ef) > 0 {
+		details = append(details, "except_from="+strings.Join(ef, ","))
+	}
+
+	if val(t.FromOwner) {
+		details = append(details, "from_owner")
+	}
+
+	if d := val(t.DebounceSeconds); d > 0 {
+		if mw := val(t.MaxWaitSeconds); mw > 0 {
+			details = append(details, fmt.Sprintf("debounce=%ds/%ds", d, mw))
+		} else {
+			details = append(details, fmt.Sprintf("debounce=%ds", d))
+		}
+	}
+
+	if len(details) == 0 {
+		return base
+	}
+
+	return fmt.Sprintf("%s (%s)", base, strings.Join(details, ", "))
 }
 
 func when(t *time.Time) string {
@@ -180,12 +412,39 @@ func printRoutineLine(e *env, bots map[string]string, r openapi.Routine) {
 		last = fmt.Sprintf("last %s %s", r.LastRun.State, when(&r.LastRun.StartedAt))
 	}
 
-	e.printf("%s\t%s/%s\t%s\t%s\t%s\tnext %s\t%s\n", r.Id, nameOf(bots, r.Bot), r.Name, r.Kind, r.Schedule, r.State,
-		when(r.NextRunAt), last)
+	delivery := ""
+	if to := val(r.Deliver); len(to) > 0 {
+		delivery = "\tdestinations " + strings.Join(to, ",")
+		if !val(r.DeliverApproved) {
+			delivery += " (approval needed)"
+		}
+	}
+
+	triggers := ""
+	if ts := val(r.Triggers); len(ts) > 0 {
+		names := make([]string, len(ts))
+		for i, t := range ts {
+			names[i] = string(t.Source) + "." + t.Kind
+		}
+
+		triggers = "\ttriggers " + strings.Join(names, ",")
+	}
+
+	e.printf("%s\t%s/%s\t%s\t%s\t%s\tnext %s\t%s%s%s\n", r.Id, nameOf(bots, r.Bot), r.Name, r.Kind, r.Schedule,
+		r.State, when(r.NextRunAt), last, triggers, delivery)
 }
 
 func printRun(e *env, r openapi.RoutineRun) {
 	line := fmt.Sprintf("%s\t%s\t%s\t%s", r.Id, r.State, r.StartedBy, when(&r.StartedAt))
+	if src, kind := val(r.EventSource), val(r.EventKind); src != "" && kind != "" {
+		ev := src + "." + kind
+		if subj := val(r.EventSubject); subj != "" {
+			ev += " " + subj
+		}
+
+		line += "\tevent " + ev
+	}
+
 	if r.ExitCode != nil {
 		line += fmt.Sprintf("\texit %d", *r.ExitCode)
 	}
@@ -199,6 +458,24 @@ func printRun(e *env, r openapi.RoutineRun) {
 	if r.Error != "" {
 		e.printf("  %s\n", r.Error)
 	}
+
+	if r.Delivery != nil {
+		e.printf("  %s\n", strings.ReplaceAll(string(*r.Delivery), "_", " "))
+
+		for _, d := range val(r.Deliveries) {
+			e.printf("  - %s\n", deliveryLine(d))
+		}
+	}
+}
+
+// deliveryLine says how a run went to one destination.
+func deliveryLine(d openapi.RoutineDelivery) string {
+	line := d.To + ": " + strings.ReplaceAll(string(d.Delivery), "_", " ")
+	if failure := val(d.Error); failure != "" {
+		line += ": " + failure
+	}
+
+	return line
 }
 
 func printRoutine(e *env, bots map[string]string, r *openapi.Routine) {
@@ -222,15 +499,45 @@ func printRoutine(e *env, bots map[string]string, r *openapi.Routine) {
 
 	if chat := val(r.ChatId); chat != "" && r.Access != openapi.Read {
 		told := "its results are told there"
-		if !r.Announce {
+
+		switch {
+		case len(val(r.Deliver)) > 0:
+			told = "an output not delivered is told there"
+		case !r.Announce:
 			told = "its results are not told there"
 		}
 
 		e.printf("made in chat %s; %s\n", chat, told)
 	}
 
+	if to := val(r.Deliver); len(to) > 0 {
+		list := strings.Join(to, ",")
+		if val(r.DeliverApproved) {
+			e.printf("delivers its output to %s by itself; a delivered output is not told in its chat\n", list)
+		} else {
+			e.printf("delivers nothing to %s: it changed since the owner set it; set it again with --deliver %s\n",
+				list, list)
+		}
+
+		if last := val(r.LastDeliveries); len(last) > 0 {
+			e.printf("last delivery (run %s):\n", val(r.LastDeliveryRunId))
+
+			for _, d := range last {
+				e.printf("- %s\n", deliveryLine(d))
+			}
+		}
+	}
+
 	if r.CanUndo {
 		e.printf("a bot's change; undo it with `hypomnema routines undo %s`\n", r.Id)
+	}
+
+	if ts := val(r.Triggers); len(ts) > 0 {
+		e.printf("triggers:\n")
+
+		for _, t := range ts {
+			e.printf("- %s\n", formatTrigger(t))
+		}
 	}
 
 	if text := val(r.Prompt); text != "" {
@@ -556,6 +863,120 @@ func routinesScript(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	e.printf("%s\n%d\n%d\n", name, launch.TimeoutSeconds, resumed)
 
 	return nil
+}
+
+// routinesAttach is for the launcher of a script Routine (deploy/coordinator/hypomnema-routine), once the script
+// ended: it gives the control plane the one file the script left in the run's output directory, for the run's
+// delivery (issue #1890, row 8), or why it gives none. It reads the directory outside the box, as the coordinator,
+// so it never follows a link out of it: the directory is opened as an os.Root, which refuses a path or a link that
+// leads outside (OpenClaw reads MEDIA: files only within its allowed local roots, docs/tools/index.md). An empty
+// directory gives nothing.
+func routinesAttach(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	id, runFile, dir := fs.Arg(0), str(fs, "run-file"), str(fs, "from")
+	if runFile == "" || dir == "" {
+		return fmt.Errorf("%w: name the run's key file with --run-file and its output directory with --from", ErrUsage)
+	}
+
+	raw, err := os.ReadFile(runFile) //nolint:gosec // The launcher's own file, which routines script wrote.
+	if err != nil {
+		return fmt.Errorf("reading the run's key: %w", err)
+	}
+
+	body, ok, err := runAttachment(dir)
+	if err != nil || !ok {
+		return err
+	}
+
+	body.Key = strings.TrimSpace(string(raw))
+
+	resp, err := e.api.AttachRoutineFileWithResponse(ctx, id, body)
+	if err != nil {
+		return fmt.Errorf("giving routine %s's run its file: %w", id, err)
+	}
+
+	if resp.StatusCode() != 204 {
+		return apiError("giving routine "+id+"'s run its file", resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return nil
+}
+
+// runAttachment reads the one file of a run's output directory, or says why it gives none; ok is false when the
+// directory holds nothing.
+func runAttachment(dir string) (openapi.RoutineAttachment, bool, error) {
+	out := openapi.RoutineAttachment{Dir: dir}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return out, false, fmt.Errorf("opening the run's output directory: %w", err)
+	}
+	defer root.Close() //nolint:errcheck // read only
+
+	top, err := root.Open(".")
+	if err != nil {
+		return out, false, fmt.Errorf("reading the run's output directory: %w", err)
+	}
+
+	entries, err := top.ReadDir(-1)
+	_ = top.Close()
+
+	if err != nil {
+		return out, false, fmt.Errorf("reading the run's output directory: %w", err)
+	}
+
+	refuse := func(why string) (openapi.RoutineAttachment, bool, error) {
+		out.Refusal = &why
+
+		return out, true, nil
+	}
+
+	switch len(entries) {
+	case 0:
+		return out, false, nil
+	case 1:
+	default:
+		return refuse(fmt.Sprintf("the run's output directory holds %d files; a run delivers one", len(entries)))
+	}
+
+	name := entries[0].Name()
+	out.Name = &name
+
+	info, err := root.Stat(name)
+	switch {
+	case err != nil && entries[0].Type()&os.ModeSymlink != 0:
+		return refuse(fmt.Sprintf("the file %s is a link that leads outside the run's output directory, or to no "+
+			"file", name))
+	case err != nil:
+		return refuse(fmt.Sprintf("the file %s cannot be read: %v", name, err))
+	case !info.Mode().IsRegular():
+		return refuse(fmt.Sprintf("%s in the run's output directory is not a file", name))
+	case info.Size() > routinestore.MaxAttachmentBytes:
+		size := info.Size()
+		out.Size = &size
+
+		return refuse(fmt.Sprintf("the file %s is %d bytes; a run delivers a file of at most %d MiB", name, size,
+			routinestore.MaxAttachmentBytes>>20))
+	}
+
+	f, err := root.Open(name)
+	if err != nil {
+		return refuse(fmt.Sprintf("the file %s cannot be read: %v", name, err))
+	}
+	defer f.Close() //nolint:errcheck // read only
+
+	data, err := io.ReadAll(io.LimitReader(f, routinestore.MaxAttachmentBytes+1))
+	switch {
+	case err != nil:
+		return refuse(fmt.Sprintf("the file %s cannot be read: %v", name, err))
+	case len(data) > routinestore.MaxAttachmentBytes:
+		return refuse(fmt.Sprintf("the file %s is larger than %d MiB, the most a run delivers", name,
+			routinestore.MaxAttachmentBytes>>20))
+	}
+
+	size := int64(len(data))
+	out.File, out.Size = &data, &size
+
+	return out, true, nil
 }
 
 // writeFile puts a file beside its place and moves it there, so a run never

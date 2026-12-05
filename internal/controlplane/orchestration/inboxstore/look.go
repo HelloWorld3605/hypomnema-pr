@@ -81,7 +81,11 @@ func (s *Store) Suggest(ctx context.Context, bot, look string, sugs []LookSugges
 
 	var out Suggested
 
+	var createdItems []Todo
+
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		out = Suggested{}
+		createdItems = createdItems[:0]
 		out = Suggested{}
 
 		rows, err := q.ListLookTodosOfBot(ctx, store.ListLookTodosOfBotParams{
@@ -139,6 +143,12 @@ func (s *Store) Suggest(ctx context.Context, bot, look string, sugs []LookSugges
 				return err
 			}
 
+			item, err := s.get(ctx, q, id)
+			if err != nil {
+				return err
+			}
+
+			createdItems = append(createdItems, item)
 			out.Added = append(out.Added, id)
 		}
 
@@ -162,6 +172,10 @@ func (s *Store) Suggest(ctx context.Context, bot, look string, sugs []LookSugges
 	})
 	if err != nil {
 		return Suggested{}, err
+	}
+
+	for _, item := range createdItems {
+		s.emitCreated(ctx, item)
 	}
 
 	return out, nil

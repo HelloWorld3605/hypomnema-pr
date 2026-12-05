@@ -68,12 +68,18 @@ type Event struct {
 	CheckSuite  *Suite       `json:"check_suite"`
 	WorkflowRun *Suite       `json:"workflow_run"`
 	PullRequest *PullRequest `json:"pull_request"`
-	// Sender is who caused the delivery, as GitHub signed it (issue #1232); Issue, Comment and Review are a
-	// conversation's.
+	// Sender is who caused the delivery, as GitHub signed it (issue #1232); Issue, Label, Comment and Review are a
+	// conversation's or issue's.
 	Sender  User     `json:"sender"`
 	Issue   *Issue   `json:"issue"`
+	Label   *Label   `json:"label"`
 	Comment *Comment `json:"comment"`
 	Review  *Comment `json:"review"`
+}
+
+// Label is a GitHub issue or pull request label.
+type Label struct {
+	Name string `json:"name"`
 }
 
 // User is a GitHub account: its login, GitHub's id of it, and its type, User or Bot.
@@ -83,25 +89,32 @@ type User struct {
 	Type  string `json:"type"`
 }
 
-// Issue is an issue_comment's issue: its number, its title, and whether it is a pull request.
+// Issue is an issue or issue_comment's issue: its number, title, body, labels, link and whether it is a pull request.
 type Issue struct {
 	Number      int       `json:"number"`
 	Title       string    `json:"title"`
+	Body        string    `json:"body"`
+	HTMLURL     string    `json:"html_url"`
+	Labels      []Label   `json:"labels"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 	PullRequest *struct{} `json:"pull_request"`
 }
 
-// Comment is a comment's or a review's: its id, its author, its body and address, and where a review comment is in
-// the diff.
+// Comment is a comment's or a review's: its id, its author, its body, state and address, and where a review comment
+// is in the diff.
 type Comment struct {
 	ID      int64  `json:"id"`
 	User    User   `json:"user"`
 	Body    string `json:"body"`
+	State   string `json:"state"`
 	HTMLURL string `json:"html_url"`
 	Path    string `json:"path"`
 	Line    int    `json:"line"`
 	// InReplyToID is, for a review comment that replies in a thread, the thread's first comment.
 	InReplyToID int64 `json:"in_reply_to_id"`
-	// SubmittedAt is when a review was submitted.
+	// CreatedAt is when a comment was created; SubmittedAt is when a review was submitted.
+	CreatedAt   time.Time `json:"created_at"`
 	SubmittedAt time.Time `json:"submitted_at"`
 }
 
@@ -109,10 +122,14 @@ type Comment struct {
 // pull requests whose head that commit is (empty for a fork's, and for a push to a branch no pull request comes from,
 // such as main: issue #1780).
 type Suite struct {
-	HeadSHA      string `json:"head_sha"`
-	HeadBranch   string `json:"head_branch"`
-	Status       string `json:"status"`
-	Conclusion   string `json:"conclusion"`
+	ID           int64     `json:"id"`
+	Name         string    `json:"name"`
+	HTMLURL      string    `json:"html_url"`
+	HeadSHA      string    `json:"head_sha"`
+	HeadBranch   string    `json:"head_branch"`
+	Status       string    `json:"status"`
+	Conclusion   string    `json:"conclusion"`
+	UpdatedAt    time.Time `json:"updated_at"`
 	PullRequests []struct {
 		Number int `json:"number"`
 		Head   struct {
@@ -121,14 +138,22 @@ type Suite struct {
 	} `json:"pull_requests"`
 }
 
-// PullRequest is a pull_request event's: its number, title, state, whether it merged, its head, the branch it merges
-// into, and the commit its merge made there once it merged (issue #1780).
+// PullRequest is a pull_request event's: its number, title, body, state, whether it merged, its head, the branch it
+// merges into, and the commit its merge made there once it merged (issue #1780).
 type PullRequest struct {
-	Number int    `json:"number"`
-	Title  string `json:"title"`
-	State  string `json:"state"`
-	Merged bool   `json:"merged"`
-	Head   struct {
+	Number   int        `json:"number"`
+	Title    string     `json:"title"`
+	Body     string     `json:"body"`
+	HTMLURL  string     `json:"html_url"`
+	State    string     `json:"state"`
+	Merged   bool       `json:"merged"`
+	Labels   []Label    `json:"labels"`
+	User     User       `json:"user"`
+	Created  time.Time  `json:"created_at"`
+	Updated  time.Time  `json:"updated_at"`
+	MergedAt *time.Time `json:"merged_at"`
+	ClosedAt *time.Time `json:"closed_at"`
+	Head     struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
 	} `json:"head"`

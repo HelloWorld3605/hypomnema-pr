@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -62,6 +63,11 @@ func (a *account) Send(ctx context.Context, out messaging.Outgoing) (messaging.M
 
 	resp, err := a.client.SendMessage(ctx, chat, msg)
 	if err != nil {
+		// The message went to the server but its receipt did not come back: it may be in the chat (issue #1890).
+		if errors.Is(err, whatsmeow.ErrMessageTimedOut) || errors.Is(err, context.DeadlineExceeded) {
+			return messaging.Message{}, fmt.Errorf("whatsapp: sending: %w: %w", messaging.ErrMaybeSent, err)
+		}
+
 		return messaging.Message{}, fmt.Errorf("whatsapp: sending: %w", err)
 	}
 

@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
 
 import type { Account, GatewayKey, Provider } from "@/api/generated/types.gen"
 
 import { KeySheet } from "./gateway-key-sheet"
+import { KeyValue } from "./gateway-keys-screen"
+import { REVEAL_MS } from "./gateway-keys-state"
 
 const account = (id: string, runtime: string, label: string, position: number): Account => ({
   id,
@@ -47,6 +49,12 @@ function renderSheet(key: GatewayKey) {
       sent.push({ method: request.method, url: path, body })
 
       return json({ ...key, ...body })
+    }
+
+    if (request.method === "POST") {
+      sent.push({ method: request.method, url: path, body: null })
+
+      return json({ ...key, quota_reset_at: new Date().toISOString() })
     }
 
     switch (path) {
@@ -169,4 +177,105 @@ it("the owner renames a key whose accounts are all gone", async () => {
 
   await waitFor(() => expect(sent).toHaveLength(1))
   expect(sent[0]!.body).toEqual({ name: "beyondpilot-old", models: [] })
+})
+
+it("the owner configures rate limits, token quota, and resets quota with inline confirm", async () => {
+  const user = userEvent.setup()
+  const sent = renderSheet(laptop)
+
+  await user.click(screen.getByRole("button", { name: "Edit beyondpilot" }))
+  const sheet = screen.getByRole("dialog", { name: "Edit beyondpilot" })
+  expect(within(sheet).getByTestId("policy-summary")).toHaveTextContent("no limits")
+
+  await user.click(within(sheet).getByRole("button", { name: /Limits & expiration/ }))
+  await user.type(within(sheet).getByLabelText("Requests per minute (RPM)"), "60")
+  await user.type(within(sheet).getByLabelText("Tokens per minute (TPM)"), "100000")
+  await user.type(within(sheet).getByLabelText("Token quota"), "2000000")
+  expect(within(sheet).getByTestId("policy-summary")).toHaveTextContent(
+    "60 RPM · 100K TPM · 2M quota",
+  )
+
+  // Inline confirm for Reset quota.
+  await user.click(within(sheet).getByRole("button", { name: "Reset quota" }))
+  await user.click(within(sheet).getByRole("button", { name: "Confirm reset" }))
+  await waitFor(() =>
+    expect(sent).toContainEqual({
+      method: "POST",
+      url: "/gateway/keys/gwk_1/reset-quota",
+      body: null,
+    }),
+  )
+
+  await user.click(within(sheet).getByRole("button", { name: "Save changes" }))
+  await waitFor(() => expect(sent).toHaveLength(2))
+  expect(sent[1]!.body).toMatchObject({
+    rpm_limit: 60,
+    tpm_limit: 100000,
+    token_quota: 2000000,
+  })
+})
+
+it("KeyValue reveals secret, auto-hides after REVEAL_MS, and copies plaintext while masked", async () => {
+  vi.useFakeTimers()
+  try {
+    const secret = "hyp_gateway_v1_secretvalue1234567890_abcdef"
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    })
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url.includes("/value")) {
+        return new Response(JSON.stringify({ secret }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      }
+
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    })
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const maskedKey: GatewayKey = {
+      ...laptop,
+      masked_value: `hyp_ga${"•".repeat(33)}cdef`,
+    }
+    const { unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <KeyValue gatewayKey={maskedKey} />
+      </QueryClientProvider>,
+    )
+
+    const chip = screen.getByTestId("key-mask-chip")
+    expect(chip).toHaveTextContent("hyp_ga••••••••cdef")
+
+    // Copy while masked copies plaintext without revealing.
+    fireEvent.click(screen.getByRole("button", { name: "Copy key for beyondpilot" }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(writeText).toHaveBeenCalledWith(secret)
+    expect(chip).toHaveTextContent("hyp_ga••••••••cdef")
+
+    // Reveal shows plaintext and auto-hides after REVEAL_MS.
+    fireEvent.click(screen.getByRole("button", { name: "Show key for beyondpilot" }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(chip).toHaveTextContent(secret)
+
+    act(() => {
+      vi.advanceTimersByTime(REVEAL_MS)
+    })
+    expect(chip).toHaveTextContent("hyp_ga••••••••cdef")
+
+    unmount()
+  } finally {
+    vi.useRealTimers()
+  }
 })

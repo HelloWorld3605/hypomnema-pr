@@ -347,6 +347,29 @@ export type TaskRewindResult = {
   already_pushed: boolean;
 };
 
+export type TaskWorktreeDiffScope = 'branch' | 'working_tree';
+
+export type TaskWorktreeDiffChangeType = 'change' | 'new' | 'deleted' | 'rename-pure' | 'rename-changed';
+
+export type TaskWorktreeDiffFile = {
+  path: string;
+  previous_path?: string;
+  change_type: TaskWorktreeDiffChangeType;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+};
+
+export type TaskWorktreeDiff = {
+  base_ref: string;
+  head_ref: string;
+  merge_base?: string;
+  patch: string;
+  truncated: boolean;
+  incomplete: boolean;
+  files: Array<TaskWorktreeDiffFile>;
+};
+
 export type TaskList = {
   data: Array<Task>;
 };
@@ -2598,6 +2621,10 @@ export type DeviceSession = {
 export type McpServerStatus = {
   state: 'connected' | 'needs_sign_in' | 'fetching_tools' | 'error';
   /**
+   * The owner's switch that gives the server to every worker (issue #1772, PR 9): added to each Dispatch's Connections when its offer is made, its tools keeping their answers. Off for a new server.
+   */
+  workers: boolean;
+  /**
    * How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
    */
   auth: 'none' | 'headers' | 'oauth';
@@ -2753,6 +2780,10 @@ export type NewAccountConnection = {
    * For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps the label's; a new server starts off.
    */
   events?: boolean;
+  /**
+   * For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Absent keeps the label's; a new server starts off.
+   */
+  workers?: boolean;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
@@ -3041,6 +3072,10 @@ export type ConnectionRequestDecision = {
 export type ConnectionUse = {
   chats?: boolean;
   /**
+   * For a remote MCP server only (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Another kind of Connection has no such switch, and is refused.
+   */
+  workers?: boolean;
+  /**
    * The proxy its requests go through: socks5://, socks5h://, http:// or https:// with a host and a port, no user or path. Empty clears it, and they go direct.
    */
   proxy?: string;
@@ -3069,7 +3104,7 @@ export type NewSignIn = {
    */
   flow?: 'qr' | 'phone';
   /**
-   * For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+   * For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the one a sign-in without it names: the control plane's /api/v1/integrations/mcp/oauth/callback, or /api/v1/integrations/mcp/oauth/callback/<id> of the server for an authorization server that does not send iss. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there, or one registered at the authorization server's registration endpoint. Kept in the vault under the authorization server's issuer.
    */
   client_id?: string;
   /**
@@ -4023,6 +4058,26 @@ export type GatewayKey = {
    * When the gateway last served a request with it; absent when never.
    */
   last_used_at?: string;
+  /**
+   * When the key stops authenticating; absent when it never expires.
+   */
+  expires_at?: string;
+  /**
+   * Maximum requests per minute; absent when unlimited.
+   */
+  rpm_limit?: number;
+  /**
+   * Maximum tokens per minute; absent when unlimited.
+   */
+  tpm_limit?: number;
+  /**
+   * Maximum total tokens since creation or last quota reset; absent when unlimited.
+   */
+  token_quota?: number;
+  /**
+   * When the key's token quota watermark was last reset; absent when never reset.
+   */
+  quota_reset_at?: string;
 };
 
 export type GatewayKeyAccount = {
@@ -4062,6 +4117,22 @@ export type NewGatewayKey = {
    * Its own web search order (issue #1277): these are asked first, the others after in the order of Settings; the order of Settings when left out or empty. A provider switched off stays off.
    */
   search_order?: Array<WebSearchProvider>;
+  /**
+   * When the key expires; never expires when omitted.
+   */
+  expires_at?: string;
+  /**
+   * Maximum requests per minute; unlimited when omitted.
+   */
+  rpm_limit?: number;
+  /**
+   * Maximum tokens per minute; unlimited when omitted.
+   */
+  tpm_limit?: number;
+  /**
+   * Maximum total tokens; unlimited when omitted.
+   */
+  token_quota?: number;
 };
 
 export type GatewayKeyUpdate = {
@@ -4085,6 +4156,22 @@ export type GatewayKeyUpdate = {
    * Its own web search order (issue #1277); empty means the order of Settings again, omitted means unchanged.
    */
   search_order?: Array<WebSearchProvider>;
+  /**
+   * RFC3339 date-time when the key expires; empty string clears expiration, omitted leaves it unchanged.
+   */
+  expires_at?: string;
+  /**
+   * Maximum requests per minute; 0 clears the limit, omitted leaves it unchanged.
+   */
+  rpm_limit?: number;
+  /**
+   * Maximum tokens per minute; 0 clears the limit, omitted leaves it unchanged.
+   */
+  tpm_limit?: number;
+  /**
+   * Maximum total tokens; 0 clears the quota, omitted leaves it unchanged.
+   */
+  token_quota?: number;
 };
 
 export type GatewayEndpointSelection = 'search' | 'fetch' | 'images' | 'audio' | 'decisions' | '*';
@@ -4422,6 +4509,32 @@ export type GatewayRequestList = {
    * Older requests of the period follow.
    */
   has_more: boolean;
+};
+
+export type GatewayBreaker = {
+  provider: string;
+  model: string;
+  state: 'open' | 'half_open';
+  failures: number;
+  cycles: number;
+  retry_after_seconds: number;
+  cooldown_until?: string;
+  last_failure_at?: string;
+  last_error?: string;
+};
+
+export type GatewayBreakerList = {
+  data: Array<GatewayBreaker>;
+};
+
+export type GatewayBreakerResetRequest = {
+  provider?: string;
+  model?: string;
+};
+
+export type GatewayBreakerResetResult = {
+  reset_count: number;
+  data: Array<GatewayBreaker>;
 };
 
 export type NewTokenAccount = {
@@ -5135,7 +5248,11 @@ export type Routine = {
   cron?: string;
   timezone?: string;
   /**
-   * The schedule in words: every hour.
+   * Declarative event triggers that start the Routine outside or instead of a schedule (issue
+   */
+  triggers?: Array<RoutineEventTrigger>;
+  /**
+   * The schedule in words: every hour, or on events.
    */
   schedule: string;
   /**
@@ -5157,9 +5274,25 @@ export type Routine = {
    */
   chat_id?: string;
   /**
-   * A run's answer or a script's output goes to the chat it was made in.
+   * A run's answer or a script's output goes to the chat it was made in, unless it is delivered outside (deliver).
    */
   announce: boolean;
+  /**
+   * Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+   */
+  deliver?: Array<string>;
+  /**
+   * The owner's approval of the destinations holds: he set exactly this list, and what the Routine runs, and when, has not changed since. When false, nothing is delivered until he sets it again.
+   */
+  deliver_approved?: boolean;
+  /**
+   * Each destination's last outcome: how the newest run that delivered, or tried to, went to each; absent before one has.
+   */
+  last_deliveries?: Array<RoutineDelivery>;
+  /**
+   * The run last_deliveries are of.
+   */
+  last_delivery_run_id?: string;
   next_run_at?: string;
   /**
    * The runs that failed in a row.
@@ -5219,6 +5352,10 @@ export type RoutineSettings = {
    */
   timezone?: string;
   /**
+   * Declarative event triggers that start the Routine (issue #1983). When non-empty, every_minutes and cron may be omitted for an event-only Routine, or supplied for a hybrid schedule + event Routine.
+   */
+  triggers?: Array<RoutineEventTrigger>;
+  /**
    * How long a script, or a prompt's check, may run; 600 when absent. A prompt run works for at most an hour.
    */
   timeout_seconds?: number;
@@ -5232,9 +5369,64 @@ export type RoutineSettings = {
    */
   announce?: boolean;
   /**
+   * Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside Hypomnema, each whatsapp:<label>:<chat id> or zalo:<label>:<group id>, in order; an item may join several with commas. Setting it is his standing approval of what the Routine sends to exactly that list, as the Routine is now. An empty list, or none alone, delivers nowhere. Absent keeps what the Routine has.
+   */
+  deliver?: Array<string>;
+  /**
    * The Routine whose run asks, when one does; it is refused.
    */
   from_routine?: string;
+};
+
+/**
+ * One declarative event rule on a Routine (issue
+ */
+export type RoutineEventTrigger = {
+  id?: string;
+  /**
+   * Event producer source.
+   */
+  source: 'github' | 'inbox';
+  /**
+   * Event kind for the source (github: pr_opened, pr_pushed, pr_merged, pr_closed, ci_failed, ci_passed, issue_opened, issue_labeled, comment, review_submitted; inbox: item_created).
+   */
+  kind: string;
+  /**
+   * Optional repository or source filter list.
+   */
+  in?: Array<string>;
+  /**
+   * Optional subject filter (e.g. owner/repo#N).
+   */
+  subject?: string;
+  /**
+   * Optional label filter (github events only).
+   */
+  label?: string;
+  /**
+   * Optional case-insensitive substring filter.
+   */
+  text_contains?: string;
+  /**
+   * Optional actor allow-list.
+   */
+  from?: Array<string>;
+  /**
+   * Optional actor deny-list.
+   */
+  except_from?: Array<string>;
+  /**
+   * Opt into matching the owner's own events (allowed only on github.pr_opened).
+   */
+  from_owner?: boolean;
+  /**
+   * Optional debounce window in seconds for coalescing rapid events.
+   */
+  debounce_seconds?: number;
+  /**
+   * Optional maximum coalescing wait in seconds (requires debounce_seconds > 0).
+   */
+  max_wait_seconds?: number;
 };
 
 export type RoutineUndone = {
@@ -5270,9 +5462,9 @@ export type RoutineRun = {
   id: string;
   routine_id: string;
   /**
-   * By the schedule or by hand.
+   * By the schedule, by hand, or by an event trigger.
    */
-  started_by: 'schedule' | 'manual';
+  started_by: 'schedule' | 'manual' | 'event';
   /**
    * waiting is waiting for the owner's answer to an Approval; canceled is ended by his no, or by the Routine's removal.
    */
@@ -5292,6 +5484,68 @@ export type RoutineRun = {
    * A prompt run's chat.
    */
   chat_id?: string;
+  /**
+   * Source of the event that started this run (e.g. github, inbox).
+   */
+  event_source?: string;
+  /**
+   * Kind of the event that started this run (e.g. pr_opened).
+   */
+  event_kind?: string;
+  /**
+   * Subject of the event that started this run (e.g. owner/repo#42).
+   */
+  event_subject?: string;
+  /**
+   * How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its answer was lost: it may be in the chat), empty when the output had nothing to send.
+   */
+  delivery?: 'delivered' | 'not_delivered' | 'unknown' | 'empty';
+  /**
+   * How the output went to each destination, in the Routine's order.
+   */
+  deliveries?: Array<RoutineDelivery>;
+};
+
+export type RoutineDelivery = {
+  /**
+   * The destination: <integration>:<label>:<chat id>.
+   */
+  to: string;
+  /**
+   * How the output went there.
+   */
+  delivery: 'delivered' | 'not_delivered' | 'unknown' | 'empty';
+  /**
+   * Why it was not delivered, or why it is unknown.
+   */
+  error?: string;
+};
+
+export type RoutineAttachment = {
+  /**
+   * The run's key, which its launcher was given.
+   */
+  key: string;
+  /**
+   * The run's output directory, as the script saw it.
+   */
+  dir: string;
+  /**
+   * The file's name in it.
+   */
+  name?: string;
+  /**
+   * The file, at most 50 MiB.
+   */
+  file?: string;
+  /**
+   * The file's size in bytes.
+   */
+  size?: number;
+  /**
+   * Why the launcher gives no file, such as a link that leads outside the directory.
+   */
+  refusal?: string;
 };
 
 export type RoutineRunList = {
@@ -5585,12 +5839,22 @@ export type ProfileList = {
 
 export type Provider = {
   name: string;
-  kind: 'anthropic' | 'openai_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'opencode_go' | 'opencode_free' | 'openrouter' | 'qoder' | 'model_gateway';
+  kind: 'anthropic' | 'openai_compatible' | 'anthropic_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'opencode_go' | 'opencode_free' | 'openrouter' | 'qoder' | 'model_gateway';
   base_url?: string;
   /**
    * Where the API key is kept, by name; never the key.
    */
   api_key_ref?: string;
+  /**
+   * Wire protocol for openai_compatible providers (defaults to chat).
+   */
+  api_type?: 'chat' | 'responses';
+  /**
+   * Outbound custom HTTP headers for compatible providers (gateway-owned headers are blocked).
+   */
+  custom_headers?: {
+    [key: string]: string;
+  };
   models: Array<string>;
   /**
    * The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
@@ -5602,6 +5866,38 @@ export type Provider = {
 
 export type ProviderList = {
   data: Array<Provider>;
+};
+
+export type ValidateProviderRequest = {
+  kind: 'openai_compatible' | 'anthropic_compatible';
+  base_url: string;
+  api_type?: 'chat' | 'responses';
+  /**
+   * Optional inline API key used only for this test connection probe (never stored).
+   */
+  api_key?: string;
+  /**
+   * Optional Vault or environment key reference (e.g. vault:name) used when api_key is omitted.
+   */
+  api_key_ref?: string;
+  /**
+   * Optional model ID for minimal inference verification.
+   */
+  test_model?: string;
+  custom_headers?: {
+    [key: string]: string;
+  };
+};
+
+export type ValidateProviderResult = {
+  valid: boolean;
+  error?: string;
+  method?: string;
+  models_count?: number;
+};
+
+export type DiscoverModelsResult = {
+  models: Array<string>;
 };
 
 export type Model = {
@@ -7476,6 +7772,10 @@ export type NewAccountConnectionWritable = {
    */
   events?: boolean;
   /**
+   * For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Absent keeps the label's; a new server starts off.
+   */
+  workers?: boolean;
+  /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
   chats?: boolean;
@@ -7501,7 +7801,7 @@ export type NewSignInWritable = {
    */
   flow?: 'qr' | 'phone';
   /**
-   * For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+   * For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the one a sign-in without it names: the control plane's /api/v1/integrations/mcp/oauth/callback, or /api/v1/integrations/mcp/oauth/callback/<id> of the server for an authorization server that does not send iss. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there, or one registered at the authorization server's registration endpoint. Kept in the vault under the authorization server's issuer.
    */
   client_id?: string;
   /**
@@ -8206,6 +8506,50 @@ export type SendTaskMessageResponses = {
 };
 
 export type SendTaskMessageResponse = SendTaskMessageResponses[keyof SendTaskMessageResponses];
+
+export type GetTaskDiffData = {
+  body?: never;
+  path: {
+    task_id: string;
+  };
+  query?: {
+    /**
+     * Baseline to diff against (`branch` or `working_tree`). Defaults to `branch`.
+     */
+    scope?: TaskWorktreeDiffScope;
+    /**
+     * Optional worktree-relative file path to scope the diff to a single file.
+     */
+    path?: string;
+    /**
+     * When true, return changed file metadata without unified patch content.
+     */
+    metadata_only?: boolean;
+    /**
+     * Maximum unified patch bytes to return before truncating.
+     */
+    max_bytes?: number;
+  };
+  url: '/tasks/{task_id}/diff';
+};
+
+export type GetTaskDiffErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetTaskDiffError = GetTaskDiffErrors[keyof GetTaskDiffErrors];
+
+export type GetTaskDiffResponses = {
+  /**
+   * The worktree diff.
+   */
+  200: TaskWorktreeDiff;
+};
+
+export type GetTaskDiffResponse = GetTaskDiffResponses[keyof GetTaskDiffResponses];
 
 export type ListTaskCheckpointsData = {
   body?: never;
@@ -12039,6 +12383,60 @@ export type GetGatewayKeyValueResponses = {
 
 export type GetGatewayKeyValueResponse = GetGatewayKeyValueResponses[keyof GetGatewayKeyValueResponses];
 
+export type RotateGatewayKeyData = {
+  body?: never;
+  path: {
+    key_id: string;
+  };
+  query?: never;
+  url: '/gateway/keys/{key_id}/rotate';
+};
+
+export type RotateGatewayKeyErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RotateGatewayKeyError = RotateGatewayKeyErrors[keyof RotateGatewayKeyErrors];
+
+export type RotateGatewayKeyResponses = {
+  /**
+   * The rotated key and its new value.
+   */
+  200: CreatedGatewayKey;
+};
+
+export type RotateGatewayKeyResponse = RotateGatewayKeyResponses[keyof RotateGatewayKeyResponses];
+
+export type ResetGatewayKeyQuotaData = {
+  body?: never;
+  path: {
+    key_id: string;
+  };
+  query?: never;
+  url: '/gateway/keys/{key_id}/reset-quota';
+};
+
+export type ResetGatewayKeyQuotaErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ResetGatewayKeyQuotaError = ResetGatewayKeyQuotaErrors[keyof ResetGatewayKeyQuotaErrors];
+
+export type ResetGatewayKeyQuotaResponses = {
+  /**
+   * The updated key with its new quota reset timestamp.
+   */
+  200: GatewayKey;
+};
+
+export type ResetGatewayKeyQuotaResponse = ResetGatewayKeyQuotaResponses[keyof ResetGatewayKeyQuotaResponses];
+
 export type GetGatewayToolConfigData = {
   body?: never;
   path: {
@@ -12116,6 +12514,30 @@ export type ListGatewayRequestsData = {
      * Only the requests that failed.
      */
     failed?: boolean;
+    /**
+     * Filter requests by status category (all, ok, failed, or retried).
+     */
+    status?: 'all' | 'ok' | 'failed' | 'retried';
+    /**
+     * Only requests served by this provider.
+     */
+    provider?: string;
+    /**
+     * Only requests for this requested model name.
+     */
+    model?: string;
+    /**
+     * Only requests made with this gateway key ID.
+     */
+    key_id?: string;
+    /**
+     * Only requests served by this subscription account ID.
+     */
+    account_id?: string;
+    /**
+     * Case-insensitive substring filter across model, provider, key name, error, moved-on reason, and request ID.
+     */
+    search?: string;
     offset?: number;
     limit?: number;
   };
@@ -12139,6 +12561,56 @@ export type ListGatewayRequestsResponses = {
 };
 
 export type ListGatewayRequestsResponse = ListGatewayRequestsResponses[keyof ListGatewayRequestsResponses];
+
+export type ListGatewayBreakersData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/breakers';
+};
+
+export type ListGatewayBreakersErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListGatewayBreakersError = ListGatewayBreakersErrors[keyof ListGatewayBreakersErrors];
+
+export type ListGatewayBreakersResponses = {
+  /**
+   * Active model circuit breakers, ordered by provider then model.
+   */
+  200: GatewayBreakerList;
+};
+
+export type ListGatewayBreakersResponse = ListGatewayBreakersResponses[keyof ListGatewayBreakersResponses];
+
+export type ResetGatewayBreakersData = {
+  body?: GatewayBreakerResetRequest;
+  path?: never;
+  query?: never;
+  url: '/gateway/breakers/reset';
+};
+
+export type ResetGatewayBreakersErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ResetGatewayBreakersError = ResetGatewayBreakersErrors[keyof ResetGatewayBreakersErrors];
+
+export type ResetGatewayBreakersResponses = {
+  /**
+   * Breakers reset, with the remaining active breakers.
+   */
+  200: GatewayBreakerResetResult;
+};
+
+export type ResetGatewayBreakersResponse = ResetGatewayBreakersResponses[keyof ResetGatewayBreakersResponses];
 
 export type GetWebSearchData = {
   body?: never;
@@ -14732,6 +15204,33 @@ export type LaunchRoutineScriptResponses = {
 
 export type LaunchRoutineScriptResponse = LaunchRoutineScriptResponses[keyof LaunchRoutineScriptResponses];
 
+export type AttachRoutineFileData = {
+  body: RoutineAttachment;
+  path: {
+    routine_id: string;
+  };
+  query?: never;
+  url: '/routines/{routine_id}/attachment';
+};
+
+export type AttachRoutineFileErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AttachRoutineFileError = AttachRoutineFileErrors[keyof AttachRoutineFileErrors];
+
+export type AttachRoutineFileResponses = {
+  /**
+   * Kept for the run's delivery.
+   */
+  204: void;
+};
+
+export type AttachRoutineFileResponse = AttachRoutineFileResponses[keyof AttachRoutineFileResponses];
+
 export type PauseRoutineData = {
   body?: never;
   path: {
@@ -15478,6 +15977,31 @@ export type ListProvidersResponses = {
 
 export type ListProvidersResponse = ListProvidersResponses[keyof ListProvidersResponses];
 
+export type ValidateProviderData = {
+  body: ValidateProviderRequest;
+  path?: never;
+  query?: never;
+  url: '/providers/validate';
+};
+
+export type ValidateProviderErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ValidateProviderError = ValidateProviderErrors[keyof ValidateProviderErrors];
+
+export type ValidateProviderResponses = {
+  /**
+   * Validation result.
+   */
+  200: ValidateProviderResult;
+};
+
+export type ValidateProviderResponse = ValidateProviderResponses[keyof ValidateProviderResponses];
+
 export type DeleteProviderData = {
   body?: never;
   path: {
@@ -15531,6 +16055,33 @@ export type ApplyProviderResponses = {
 };
 
 export type ApplyProviderResponse = ApplyProviderResponses[keyof ApplyProviderResponses];
+
+export type DiscoverProviderModelsData = {
+  body?: never;
+  path: {
+    name: string;
+  };
+  query?: never;
+  url: '/providers/{name}/discover-models';
+};
+
+export type DiscoverProviderModelsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DiscoverProviderModelsError = DiscoverProviderModelsErrors[keyof DiscoverProviderModelsErrors];
+
+export type DiscoverProviderModelsResponses = {
+  /**
+   * Discovered model IDs.
+   */
+  200: DiscoverModelsResult;
+};
+
+export type DiscoverProviderModelsResponse = DiscoverProviderModelsResponses[keyof DiscoverProviderModelsResponses];
 
 export type ShowProviderModelData = {
   body?: never;

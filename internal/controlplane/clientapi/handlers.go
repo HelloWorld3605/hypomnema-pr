@@ -420,6 +420,27 @@ func (s *Server) SendTaskMessage(ctx context.Context, req openapi.SendTaskMessag
 	return openapi.SendTaskMessage201JSONResponse(toTaskMessage(msg)), nil
 }
 
+// GetTaskDiff asks the Task's node for the changed file list and bounded unified patch of its worktree (issue #1981).
+func (s *Server) GetTaskDiff(ctx context.Context, req openapi.GetTaskDiffRequestObject,
+) (openapi.GetTaskDiffResponseObject, error) {
+	var scope orchestration.WorktreeDiffScope
+	if req.Params.Scope != nil {
+		scope = orchestration.WorktreeDiffScope(*req.Params.Scope)
+	}
+
+	diff, err := s.svc.DiffTaskWorktree(ctx, req.TaskId, orchestration.WorktreeDiffOptions{
+		Scope:        scope,
+		Path:         val(req.Params.Path),
+		MetadataOnly: val(req.Params.MetadataOnly),
+		MaxBytes:     val(req.Params.MaxBytes),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.GetTaskDiff200JSONResponse(toTaskWorktreeDiff(diff)), nil
+}
+
 // ListTaskCheckpoints returns all turn-level hidden Git checkpoints recorded for a Task (issue #1980).
 func (s *Server) ListTaskCheckpoints(ctx context.Context, req openapi.ListTaskCheckpointsRequestObject,
 ) (openapi.ListTaskCheckpointsResponseObject, error) {

@@ -106,6 +106,11 @@ name=$(printf '%s\n' "$said" | sed -n 1p)
 limit=$(printf '%s\n' "$said" | sed -n 2p)
 resumed=$(printf '%s\n' "$said" | sed -n 3p)
 key="$run/.run-$routine"
+# The run's output directory (issue #1890, row 8): the one place the script may leave the one file its run delivers
+# with what it prints, which it names on a line MEDIA:<path> of its output, as Hermes and OpenClaw read a job's
+# MEDIA: lines. It is in the run's folder, so it goes with it.
+out="$run/out"
+mkdir "$out"
 
 case "$name" in
   "" | .* | *[!A-Za-z0-9._-]*) rm -rf "$run"; fail "the routine names no file" ;;
@@ -156,12 +161,14 @@ exec 3<&0
 # ~/.hypomnema/client.json holds the run's token. Read-write: the Bot's directory. The script has the Bot's tools on
 # its PATH and no model. HYPOMNEMA_ROUTINE says that it is a Routine's run; HYPOMNEMA_ROUTINE_RUN_FILE names the
 # file with the run's key, by which what the script asks the owner to approve is known as this run's;
-# HYPOMNEMA_ROUTINE_RESUMED=1 that it catches up a run a restart cut. It is ended
+# HYPOMNEMA_ROUTINE_RESUMED=1 that it catches up a run a restart cut; HYPOMNEMA_ROUTINE_OUTPUT is the run's output
+# directory, read-write in the box, where it leaves the file it delivers. It is ended
 # at its limit here, outside the box: timeout stops bubblewrap, and the box dies with it.
 timeout -k 10 "$limit" env -i \
   HOME="$user_home" USER=coordinator LOGNAME=coordinator LANG=C.UTF-8 TERM=dumb \
   PATH="$docs_path$home/tools/bin:$node/bin:/usr/local/bin:/usr/bin:/bin" \
   HYPOMNEMA_BOT="$bot" HYPOMNEMA_ROUTINE="$routine" HYPOMNEMA_ROUTINE_RUN_FILE="$key" HYPOMNEMA_TOOLS_HOME="$home" \
+  HYPOMNEMA_ROUTINE_OUTPUT="$out" \
   ${resumed_env:+"$resumed_env"} \
   "$bwrap" \
   --unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --die-with-parent \
@@ -178,6 +185,7 @@ timeout -k 10 "$limit" env -i \
   --ro-bind-try "$home/tools" "$home/tools" \
   --ro-bind-try "$home/skills" "$home/skills" \
   --ro-bind "$run" "$run" \
+  --bind "$out" "$out" \
   --bind "$dir" "$dir" \
   --chdir "$dir" \
   -- "$run/$name" < /dev/null 3<&- 4<<CLIENT &
@@ -196,5 +204,13 @@ set +e
 wait "$script"
 code=$?
 kill "$watcher" 2> /dev/null
+# A script that succeeded and left a file: it is given to the control plane for the run's delivery, read here,
+# outside the box, by `hypomnema routines attach`, which never follows a link out of the output directory. The box
+# has ended, so nothing changes the directory meanwhile. Nothing it says reaches the run's output, which the control
+# plane delivers; a file it could not give is not delivered, and the run says so.
+if [ "$code" -eq 0 ] && [ -n "$(ls -A "$out" 2> /dev/null)" ]; then
+  HOME="$user_home" "$hypomnema" routines attach "$routine" --run-file "$key" --from "$out" \
+    < /dev/null > /dev/null 2>&1 || true
+fi
 rm -rf "$run"
 exit "$code"

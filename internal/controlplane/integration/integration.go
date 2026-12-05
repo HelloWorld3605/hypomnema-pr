@@ -68,6 +68,7 @@ type Store interface {
 	ConnectionsOf(ctx context.Context, integration string) ([]orchestration.Connection, error)
 	RemoveConnection(ctx context.Context, integration, label string) (orchestration.Connection, error)
 	SetConnectionChats(ctx context.Context, integration, label string, allowed bool) (orchestration.Connection, error)
+	SetConnectionWorkers(ctx context.Context, integration, label string, on bool) (orchestration.Connection, error)
 	SetConnectionProxy(ctx context.Context, integration, label, proxy string) (orchestration.Connection, error)
 	SetConnectionDialAddress(ctx context.Context, integration, label, dial string) (orchestration.Connection, error)
 	SetIntegrationClient(ctx context.Context, integration, clientID, secret string) error
@@ -130,6 +131,9 @@ type Service struct {
 	// the version of each issuer's tokens a refresh after a 401 gave, guarded by mcpMu.
 	mcpPublic    string
 	mcpRefreshed map[string]int
+	// mcpRegisterMu makes one client registration at a time (mcpoauth.go, registeredClient), so two sign-ins that
+	// start together at an authorization server register one client there.
+	mcpRegisterMu sync.Mutex
 	// events subscribes the servers' events and receives them (mcpevents.go); nil when none was wired.
 	events *mcpEvents
 }
@@ -616,6 +620,27 @@ func (s *Service) SetChats(ctx context.Context, integration, label string, allow
 	}
 
 	changed, err := s.store.SetConnectionChats(ctx, d.ID, label, allowed)
+	if err != nil {
+		return Connection{}, err
+	}
+
+	return s.view(ctx, d, changed), nil
+}
+
+// SetWorkers turns on or off the switch that gives a remote MCP server to every worker (issue #1772, PR 9), beside
+// the one for chats; a Connection of another kind has none.
+func (s *Service) SetWorkers(ctx context.Context, integration, label string, on bool) (Connection, error) {
+	d, err := s.definition(integration)
+	if err != nil {
+		return Connection{}, err
+	}
+
+	if !d.IsMCP() {
+		return Connection{}, fmt.Errorf("%w: only a remote MCP server (mcp:<name>) is given to every worker",
+			ErrInvalid)
+	}
+
+	changed, err := s.store.SetConnectionWorkers(ctx, d.ID, label, on)
 	if err != nil {
 		return Connection{}, err
 	}
