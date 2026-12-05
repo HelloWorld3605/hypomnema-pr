@@ -2261,3 +2261,58 @@ for (const theme of ["light", "dark"] as const) {
     expect(await fits(page)).toBe(true)
   })
 }
+
+// Regression (issue #2143): the Add compatible provider dialog stays inside the viewport on mobile and short desktop
+// screens, keeps its header and footer visible, and scrolls its DialogPanel all the way to the bottom fields.
+for (const viewport of [
+  { label: "mobile", width: 390, height: 844 },
+  { label: "short desktop", width: 1024, height: 600 },
+]) {
+  test(`Add compatible provider dialog scrolls on ${viewport.label} viewport (#2143)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height })
+    await fakeServer(page)
+    await page.goto("/settings/models")
+
+    await page.getByRole("button", { name: "Add provider" }).click()
+    const dialog = page.getByRole("dialog", { name: "Add compatible provider" })
+    await expect(dialog).toBeVisible()
+
+    const dialogBox = await dialog.boundingBox()
+    expect(dialogBox).not.toBeNull()
+    expect(dialogBox!.y).toBeGreaterThanOrEqual(0)
+    expect(dialogBox!.y + dialogBox!.height).toBeLessThanOrEqual(viewport.height + 1)
+    expect(dialogBox!.x).toBeGreaterThanOrEqual(0)
+    expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(viewport.width + 1)
+
+    const cancelButton = dialog.getByRole("button", { name: "Cancel" })
+    const submitButton = dialog.getByRole("button", { name: "Add provider" })
+    await expect(cancelButton).toBeVisible()
+    await expect(submitButton).toBeVisible()
+    const submitBox = await submitButton.boundingBox()
+    expect(submitBox).not.toBeNull()
+    expect(submitBox!.y + submitBox!.height).toBeLessThanOrEqual(viewport.height + 1)
+
+    const scrollViewport = dialog.locator('[data-slot="scroll-area-viewport"]')
+    await expect(scrollViewport).toBeVisible()
+    const metricsBefore = await scrollViewport.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      scrollTop: el.scrollTop,
+    }))
+    expect(metricsBefore.scrollHeight).toBeGreaterThan(metricsBefore.clientHeight)
+
+    const scrolledTop = await scrollViewport.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+      return el.scrollTop
+    })
+    expect(scrolledTop).toBeGreaterThan(0)
+
+    const modelsInput = dialog.getByLabel("Models")
+    await expect(modelsInput).toBeVisible()
+    await modelsInput.fill("deepseek-v4")
+    await expect(modelsInput).toHaveValue("deepseek-v4")
+    await expect(dialog.getByRole("button", { name: "Add header" })).toBeVisible()
+  })
+}
