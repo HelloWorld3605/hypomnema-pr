@@ -12,6 +12,7 @@ import { newChatId } from "@/features/chat/chat-id"
 import { Composer } from "@/features/chat/composer"
 import { readDraft, tabDraft } from "@/features/chat/drafts"
 import { useStartChat } from "@/features/chat/start-chat"
+import { useComposerCatalog } from "@/features/chat/use-composer-triggers"
 
 // DraftChat is a new chat in a pane's tab (issue #235): the composer of the New chat page, with the Bot picked
 // from "+". Its first message makes the chat, which then takes this tab's place. As the New chat page, it chooses
@@ -34,6 +35,7 @@ export function DraftChat({
   const name = useBotName(of)
   const attachments = useAttachments(chatId, of, saved)
   const [model, setModel] = useDraftChoice(of)
+  const catalog = useComposerCatalog()
   const start = useStartChat(
     chatId,
     () => bot || undefined,
@@ -60,6 +62,8 @@ export function DraftChat({
             onStop={() => {}}
             working={false}
             attachments={attachments}
+            skills={catalog.skills}
+            mentions={catalog.mentions}
             draft={{ key, chat: chatId, bot: of }}
             controls={<ChatModelControls bot={of} choice={model} onChange={setModel} />}
           />

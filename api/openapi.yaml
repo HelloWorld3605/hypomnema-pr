@@ -8047,10 +8047,9 @@ components:
           items: { $ref: "#/components/schemas/RoleRoutingChain" }
     RoleRoutingChain:
       type: object
-      required: [kind, effort, entries]
+      required: [kind, entries]
       properties:
         kind: { $ref: "#/components/schemas/TaskKind" }
-        effort: { type: string }
         entries:
           type: array
           items: { $ref: "#/components/schemas/RoleRoutingEntry" }
@@ -8062,6 +8061,11 @@ components:
         provider: { type: string }
         provider_kind: { type: string }
         model: { type: string }
+        effort:
+          type: string
+          description: >-
+            The effort a Task that names none runs this entry with: the entry's own or its role's default, normalized
+            to what its runtime and model take (issue #2155). Absent when they take none.
         display_name:
           type: string
           description: The model's full display name from its vendor list or models.dev catalog, when known.

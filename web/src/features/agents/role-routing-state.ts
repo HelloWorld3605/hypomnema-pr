@@ -7,6 +7,8 @@ import type {
 import { restLabel, restTone, type Tone } from "@/features/models/models-state"
 import { modelIsId, modelName } from "@/lib/model-name"
 
+import { effortLabel } from "./profiles-state"
+
 // What the Agents page shows of a role's routing chains (issue #2021): the chains read from the server's
 // GET /role-routing/chains endpoint (never the built-in YAML), with each model's full name and each unavailable
 // provider's reason worded as on the Accounts (Models) page.
@@ -75,18 +77,24 @@ export function entryUnavailable(
   }
 }
 
+// entryEffort is the effort a chain entry runs with, as its badge says it beside the model (issue #2155): each entry
+// carries its own, as every rung of an oh-my-opencode chain names its reasoning level
+// (docs/guide/agent-model-matching.md:102-157). Null when the entry's runtime and model take none.
+export function entryEffort(entry: Pick<RoleRoutingEntry, "effort">) {
+  return entry.effort ? `${effortLabel(entry.effort)} effort` : null
+}
+
 export type ChainGroup = {
   // kinds lists the Task kinds that share this chain, in the server's order.
   kinds: TaskKind[]
-  // efforts holds each of those kinds' effort, in the same order.
-  efforts: string[]
   entries: RoleRoutingEntry[]
 }
 
-const entryKey = (e: RoleRoutingEntry) => `${e.runtime}/${e.provider}/${e.model}`
+const entryKey = (e: RoleRoutingEntry) => `${e.runtime}/${e.provider}/${e.model}/${e.effort ?? ""}`
 
-// groupChains merges the Task kinds whose chains list the same entries in the same order, so a role that runs every
-// kind on one chain shows it once (issue #2130; owner, 2026-12-05). Kinds that differ keep their own group.
+// groupChains merges the Task kinds whose chains list the same entries, at the same efforts, in the same order, so a
+// role that runs every kind on one chain shows it once (issues #2130 and #2155; owner, 2026-12-05). Kinds that differ
+// keep their own group.
 export function groupChains(chains: RoleRoutingChain[]): ChainGroup[] {
   const groups: ChainGroup[] = []
   const byKey = new Map<string, ChainGroup>()
@@ -95,9 +103,8 @@ export function groupChains(chains: RoleRoutingChain[]): ChainGroup[] {
     const group = byKey.get(key)
     if (group) {
       group.kinds.push(chain.kind)
-      group.efforts.push(chain.effort)
     } else {
-      const next = { kinds: [chain.kind], efforts: [chain.effort], entries: chain.entries }
+      const next = { kinds: [chain.kind], entries: chain.entries }
       byKey.set(key, next)
       groups.push(next)
     }

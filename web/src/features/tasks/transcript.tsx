@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import { lazy, Suspense, useMemo, useState } from "react"
 
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   WorkLogBlock,
   WorkLogButton,
@@ -66,7 +67,22 @@ export function Transcript({
   const list = useMemo(() => rows(transcript.items), [transcript.items])
   const [unfolded, setUnfolded] = useState(false)
 
-  if (!transcript.loaded) return <p className="text-xs text-muted-foreground">Loading…</p>
+  if (!transcript.loaded) {
+    return (
+      <output className="flex flex-col gap-2 py-1">
+        <span className="sr-only">Loading transcript</span>
+        <div className="flex h-6 w-3/4">
+          <Skeleton style={{ flex: 1 }} />
+        </div>
+        <div className="flex h-6 w-11/12">
+          <Skeleton style={{ flex: 1 }} />
+        </div>
+        <div className="flex h-6 w-2/3">
+          <Skeleton style={{ flex: 1 }} />
+        </div>
+      </output>
+    )
+  }
 
   if (list.length === 0) {
     return (
@@ -209,7 +225,7 @@ function Chevron({ open }: { open: boolean }) {
     <span className="flex size-4 shrink-0 items-center justify-center">
       <ChevronRight
         className={cn(
-          "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",
+          "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200 motion-reduce:transition-none",
           open && "rotate-90",
         )}
       />

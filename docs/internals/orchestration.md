@@ -58,7 +58,9 @@ worker itself.
   that trigger the Bot's coordinator turn without blocking the originating transaction.
 - **Placement and role routing.** `scheduler.go`, `placement.go`, and `role_routing.go` match ready Tasks to eligible,
   non-drained nodes with fresh disk/resource samples, respecting profile fallbacks, account cooldowns, and concurrency
-  limits.
+  limits. Each role chain entry runs with its own effort, else its role's default, checked against what its runtime
+  and model take when the routing is applied and lowered to the nearest level they take when it runs
+  (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
 - **Migrations.** Add migrations with `make migration-create NAME=...` (timestamped so parallel branches never collide)
   and run `make migration-fix` right before merge. Never edit a numbered migration already on `main`; CI enforces both
   rules.

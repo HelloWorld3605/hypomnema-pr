@@ -39,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { errorText } from "@/lib/server-error"
 
@@ -563,10 +564,35 @@ export function TaskChangesTab({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           {metadataQuery.isPending && (
-            <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-              <Spinner />
-              Loading worktree changes…
-            </div>
+            <output className="flex flex-col gap-3 py-2">
+              <span className="sr-only">Loading worktree changes</span>
+              {[0, 1].map((idx) => (
+                <div key={idx} className="overflow-hidden rounded-lg border bg-card">
+                  <div className="flex items-center gap-2 border-b bg-muted/30 px-3 py-2.5">
+                    <div className="flex size-3.5 shrink-0">
+                      <Skeleton style={{ flex: 1 }} />
+                    </div>
+                    <div className="flex h-3.5 w-48">
+                      <Skeleton style={{ flex: 1 }} />
+                    </div>
+                    <div className="ms-auto flex h-4 w-16">
+                      <Skeleton style={{ flex: 1 }} />
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-2 px-3 py-3">
+                    <div className="flex h-3.5 w-11/12">
+                      <Skeleton style={{ flex: 1 }} />
+                    </div>
+                    <div className="flex h-3.5 w-4/5">
+                      <Skeleton style={{ flex: 1 }} />
+                    </div>
+                    <div className="flex h-3.5 w-3/5">
+                      <Skeleton style={{ flex: 1 }} />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </output>
           )}
 
           {metadataQuery.error && <ErrorAlert error={metadataQuery.error} />}
@@ -686,10 +712,21 @@ export function TaskChangesTab({
                               </Button>
                             </div>
                           ) : patchQuery?.isPending ? (
-                            <div className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground">
-                              <Spinner />
-                              Loading diff…
-                            </div>
+                            <output className="flex flex-col gap-2 px-3 py-3">
+                              <span className="sr-only">Loading diff</span>
+                              <div className="flex h-3.5 w-11/12">
+                                <Skeleton style={{ flex: 1 }} />
+                              </div>
+                              <div className="flex h-3.5 w-5/6">
+                                <Skeleton style={{ flex: 1 }} />
+                              </div>
+                              <div className="flex h-3.5 w-4/5">
+                                <Skeleton style={{ flex: 1 }} />
+                              </div>
+                              <div className="flex h-3.5 w-2/3">
+                                <Skeleton style={{ flex: 1 }} />
+                              </div>
+                            </output>
                           ) : patchQuery?.error ? (
                             <div className="p-3">
                               <ErrorAlert error={patchQuery.error} />

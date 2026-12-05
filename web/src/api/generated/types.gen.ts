@@ -407,7 +407,6 @@ export type RoleRoutingRole = {
 
 export type RoleRoutingChain = {
   kind: TaskKind;
-  effort: string;
   entries: Array<RoleRoutingEntry>;
 };
 
@@ -416,6 +415,10 @@ export type RoleRoutingEntry = {
   provider: string;
   provider_kind?: string;
   model: string;
+  /**
+   * The effort a Task that names none runs this entry with: the entry's own or its role's default, normalized to what its runtime and model take (issue #2155). Absent when they take none.
+   */
+  effort?: string;
   /**
    * The model's full display name from its vendor list or models.dev catalog, when known.
    */
