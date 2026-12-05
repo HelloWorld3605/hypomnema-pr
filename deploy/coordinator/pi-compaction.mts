@@ -39,6 +39,24 @@
 // When the summary cannot be made (the model fails, stops at its token cap, answers with a tool call or with nothing),
 // the handler throws: pi records the extension's error and runs its own compaction (extensions/runner.js emit), as its
 // custom-compaction example falls back, so a chat is never left without one.
+//
+// - The deadline: the request has its own deadline of DEADLINE_MS, chained to pi's abort signal. pi waits for a
+//   threshold compaction before it answers the next message (_compactBeforeNextAssistantResponse,
+//   agent-session.js:495-503 in pi 1.8.0), and the control plane waits 5 minutes for an RPC `compact`
+//   (compactTimeout, internal/controlplane/coordinator/usage.go:29), so a summarizer that stalls would hold the owner's
+//   message and then leave no time for pi's fallback. When the deadline passes, the request is aborted and the handler
+//   throws at once, even if the provider does not stop, and pi's own compaction runs. From OpenClaw's
+//   compactWithSafetyTimeout (src/agents/embedded-agent-runner/compaction-safety-timeout.ts:23-81: a timeout signal
+//   joined to the caller's with AbortSignal.any, and the work raced against the caller's abort); the 120 seconds are
+//   Hermes's default `auxiliary.compression.timeout` (agent/auxiliary_client.py:5997-6005), which with pi's fallback
+//   stays inside the control plane's 5 minutes. OpenClaw's own default is 180 seconds (:9).
+// - The fallback's previous summary: pi hands the same preparation object to the hook and then to its own compaction
+//   (agent-session.js:2378-2420 for /compact and RPC, :2683-2722 for threshold and overflow), and its compaction
+//   copies preparation.previousSummary verbatim into the summary of a split turn with nothing else to summarize
+//   (compaction/compaction.js:696-706), or gives it to the model as the summary to update (:520-531). The handler
+//   takes the prefix off preparation.previousSummary first, so a summary pi writes never carries the prefix of the
+//   one before. Writing to the event's preparation is this extension's own inference from pi's code: no reference
+//   does it.
 import {
   convertToLlm,
   serializeConversation,
@@ -59,6 +77,9 @@ export const SUMMARY_PREFIX =
   "below holds only within the scope it names and only while nothing newer contradicts it. If your own tool calls " +
   "or their results come right after this summary, you are in the middle of a turn: go on with it. Your tools stay " +
   "fully active.";
+
+/** How long the summary request may take before pi's own compaction runs instead (Hermes's 120 s default). */
+export const DEADLINE_MS = 120_000;
 
 /** The system prompt of the summary request: pi's (utils.ts:162-164) with Hermes's data rule (:3637-3643). */
 export const SYSTEM_PROMPT =
@@ -141,19 +162,24 @@ export function formatFileLists(readFiles: string[], modifiedFiles: string[]): s
 
 /**
  * summarize makes the compaction pi stores in place of its own: Hypomnema's summary after the prefix, with pi's
- * firstKeptEntryId, so the turns after it stay as they were. It throws when no summary can be made.
+ * firstKeptEntryId, so the turns after it stay as they were. It throws when no summary can be made, or when none
+ * came within deadlineMs.
  */
-export async function summarize(event: SessionBeforeCompactEvent, ctx: ExtensionContext) {
-  const { preparation, customInstructions, signal } = event;
+export async function summarize(event: SessionBeforeCompactEvent, ctx: ExtensionContext, deadlineMs = DEADLINE_MS) {
+  const { preparation, customInstructions } = event;
+  // pi's own compaction, when this one fails, reads the same preparation (see the file's comment).
+  if (preparation.previousSummary !== undefined) preparation.previousSummary = withoutPrefix(preparation.previousSummary);
   const model = ctx.model;
   if (!model) throw new Error("no model is selected to write the summary with");
 
   const messages = [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages];
   const conversation = serializeConversation(convertToLlm(messages));
+  const deadline = AbortSignal.timeout(deadlineMs);
+  const signal = event.signal ? AbortSignal.any([event.signal, deadline]) : deadline;
   const options: Record<string, unknown> = { signal, cacheRetention: "none", sessionId: crypto.randomUUID() };
   if (model.reasoning && ctx.thinkingLevel && ctx.thinkingLevel !== "off") options.reasoning = ctx.thinkingLevel;
 
-  const response = await ctx.modelRegistry
+  const request = ctx.modelRegistry
     .streamSimple(
       model,
       {
@@ -169,6 +195,7 @@ export async function summarize(event: SessionBeforeCompactEvent, ctx: Extension
       options,
     )
     .result();
+  const response = await untilAborted(request, signal, deadline, deadlineMs);
 
   // pi's getSummarizationFailure (compaction.ts) and its refusal of a tool call.
   if (response.stopReason === "error" || response.stopReason === "aborted") {
@@ -194,6 +221,30 @@ export async function summarize(event: SessionBeforeCompactEvent, ctx: Extension
       details: { readFiles, modifiedFiles },
     },
   };
+}
+
+/**
+ * untilAborted is the request's result, or a rejection as soon as signal aborts, even when the provider goes on
+ * (OpenClaw's racePromiseWithAbortSignal in compactWithSafetyTimeout).
+ */
+function untilAborted<T>(request: Promise<T>, signal: AbortSignal, deadline: AbortSignal, deadlineMs: number): Promise<T> {
+  const reason = () =>
+    new Error(deadline.aborted ? `summarization took longer than ${deadlineMs} ms` : "summarization was aborted");
+  if (signal.aborted) return Promise.reject(reason());
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(reason());
+    signal.addEventListener("abort", abort, { once: true });
+    request.then(
+      (value) => {
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", abort);
+        reject(error);
+      },
+    );
+  });
 }
 
 export default function compaction(pi: ExtensionAPI): void {
