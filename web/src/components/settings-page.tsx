@@ -283,22 +283,27 @@ export function SettingsSection({
   icon: Icon,
   title,
   note,
+  actions,
   children,
 }: {
   id: string
   icon: LucideIcon
   title: string
   note?: string
+  actions?: ReactNode
   children: ReactNode
 }) {
   return (
     <section aria-labelledby={id} className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <h2 id={id} className="flex items-center gap-2 text-sm font-semibold text-foreground">
-          <Icon className="size-4 text-muted-foreground" aria-hidden />
-          {title}
-        </h2>
-        {note && <p className="text-xs text-muted-foreground">{note}</p>}
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 id={id} className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <Icon className="size-4 text-muted-foreground" aria-hidden />
+            {title}
+          </h2>
+          {note && <p className="text-xs text-muted-foreground">{note}</p>}
+        </div>
+        {actions && <div className="shrink-0">{actions}</div>}
       </div>
       {children}
     </section>

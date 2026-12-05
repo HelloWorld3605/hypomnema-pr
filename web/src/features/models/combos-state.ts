@@ -15,6 +15,7 @@ type ProviderKind = Provider["kind"]
 // Provider kinds the model gateway has a chat adapter for (internal/controlplane/modelgateway/chat.go).
 const SERVED_PROVIDER_KINDS: ReadonlySet<ProviderKind> = new Set<ProviderKind>([
   "openai_compatible",
+  "anthropic_compatible",
   "codex_subscription",
   "antigravity_subscription",
   "claude_subscription",
