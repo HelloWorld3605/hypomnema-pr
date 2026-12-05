@@ -19,7 +19,8 @@ import (
 // pass (pullrequests.go) does it now, on what it read of the pull request (owner rule 2026-12-03: a step the
 // coordinator missed twice moves into the control plane, on events, as #1801-#1803 did):
 //
-//   - the newest verdict that is not blocked covers the head read: a later push has its own review (reviewstart.go);
+//   - the step follows the newest verdict, not blocked, of the head read; a later verdict of an older head (a
+//     review run again, step 6) does not hide it, and a later push has its own review (reviewstart.go);
 //   - incorrect, below the review round limit: a Task continuing the author's (`continues`: its branch and pull
 //     request, with its profile, kind, runtime, model and effort), whose spec is the verdict's findings word for word,
 //     the head they are of and the standing rules. At the limit nothing is made: the owner's Inbox item (#871) stands;
@@ -103,8 +104,10 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, fmt.Errorf("reading the review verdicts of %s: %w", f.URL, err)
 	}
 
-	last := lastVerdict(verdicts)
-	if last == nil || !sameCommit(last.HeadSha, head) {
+	// The verdict of the head read: a later verdict of an older head, such as a review of it run again (the review
+	// reference's step 6), does not take the step of this one away.
+	last := verdictOfHead(verdicts, head)
+	if last == nil {
 		return plan, nil
 	}
 
@@ -140,6 +143,17 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 	}
 
 	return reviewRoundPlanned{action: action, author: author, verdict: *last}, nil
+}
+
+// verdictOfHead is the newest verdict of verdicts, newest first, that is not blocked and covers head, or nil.
+func verdictOfHead(verdicts []store.ReviewVerdict, head string) *store.ReviewVerdict {
+	for i := range verdicts {
+		if verdicts[i].Verdict != "blocked" && sameCommit(verdicts[i].HeadSha, head) {
+			return &verdicts[i]
+		}
+	}
+
+	return nil
 }
 
 // staleRead says whether a newer read of the host, or a push a node reported after the read, saw another head of
@@ -283,13 +297,14 @@ func fixRoundTask(ctx context.Context, q *store.Queries, author, review store.Ta
 }
 
 // autoMergeNote is the follow-up that asks the author to turn auto-merge on once its review passed, as the review
-// reference's step 5 has the coordinator ask it "if the spec permits it".
+// reference's step 5 has the coordinator ask it: only "if the spec permits it" (review round 1 of PR #2098).
 func autoMergeNote(reviewID, pr, head string) string {
 	return fmt.Sprintf("Review passed. Review Task %s found your pull request %s correct at head %s, and its checks "+
-		"are green. The review your spec asked for first is done: turn on auto-merge now, pinned to that head, as your "+
-		"merge steps say, and call `finish` saying \"auto-merge on at <sha>\". If your spec says the owner merges or to "+
-		"ask before merging, leave auto-merge off and say so in `finish`; if the repository lacks what auto-merge "+
-		"needs, say what in `finish`.", reviewID, pr, short(head))
+		"are green. Turn on auto-merge, pinned to that head, as your merge steps say, only if your spec permits it: a "+
+		"spec whose only bar was that a review comes before the merge permits it now. If your spec says not to turn on "+
+		"auto-merge, that the owner merges, or to ask before merging, leave auto-merge off and call `finish` saying so. "+
+		"Otherwise call `finish` saying \"auto-merge on at <sha>\", or what the repository lacks for it.",
+		reviewID, pr, short(head))
 }
 
 // reviewRoundWakeText is what a review_round escalation tells the coordinator.

@@ -8290,8 +8290,8 @@ The owner's commands:
   The same minute's pass takes the step after a verdict (issue #2091, `orchestration/reviewrounds.go`), where only
   the coordinator did before and a pull request waited for it up to 109 hours: oh-my-opencode repeats a review round
   after any rejection, run by the system (`docs/guide/agent-model-matching.md:124`), and Claude Code's `/steward`
-  carries a pull request until it merges. When the newest verdict that is not blocked covers the head read, an
-  `incorrect` one below the review round limit (the limit as above) gets one Task continuing the followed Task
+  carries a pull request until it merges. Going by the newest verdict, not blocked, of the head read (a later
+  verdict of an older head, such as a review run again, does not hide it), an `incorrect` one below the review round limit (the limit as above) gets one Task continuing the followed Task
   (`continues`, with its profile, kind, runtime, model and effort, in its Run), whose spec is `Pull request:` and
   `Head:`, the standing rules (fix every P1, a failing test first, merge the base on a conflict, regenerate
   generated files, push with `publish_branch`, do not merge nor turn on auto-merge), `## Findings (review Task
