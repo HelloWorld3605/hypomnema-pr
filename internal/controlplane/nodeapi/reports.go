@@ -8,6 +8,7 @@ import (
 	"log/slog"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -176,6 +177,13 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 		call.Checkpoint = checkpointOf(p.Checkpoint)
 
 		return nil, svc.ReportFinished(ctx, call, outcomeOf(p))
+	case nodeproto.ReportTurnUsage:
+		p, err := decode[nodeproto.TurnUsage](r.Payload)
+		if err != nil {
+			return nil, err
+		}
+
+		return nil, s.recordWorkerUsage(ctx, call, p)
 	case nodeproto.ReportReattach:
 		p, err := decode[nodeproto.Reattach](r.Payload)
 		if err != nil {
@@ -255,6 +263,7 @@ func outcomeOf(f nodeproto.Finished) orchestration.Outcome {
 	if f.Usage != nil {
 		out.Result.Usage = &orchestration.Usage{
 			Input: f.Usage.Input, Output: f.Usage.Output, CacheRead: f.Usage.CacheRead, CacheWrite: f.Usage.CacheWrite,
+			Reasoning: f.Usage.Reasoning,
 		}
 	}
 
@@ -264,6 +273,43 @@ func outcomeOf(f nodeproto.Finished) orchestration.Outcome {
 	}
 
 	return out
+}
+
+// recordWorkerUsage records a turn a worker reports as it ends when it called its model from its node, with no
+// gateway between (issue #2118): a Dispatch of the calling node whose runtime signs in itself (agy) under an account,
+// not the gateway. The turn is recorded whatever the Dispatch's epoch or state: its tokens were spent. A worker whose
+// model the gateway serves has each request recorded there, so its turns would count twice; they are passed over.
+func (s *Server) recordWorkerUsage(ctx context.Context, call orchestration.NodeCall, turn nodeproto.TurnUsage) error {
+	if s.workerUsage == nil {
+		return nil
+	}
+
+	if turn.Turn < 1 {
+		return fmt.Errorf("%w: a turn's number starts at 1", errBadPayload)
+	}
+
+	d, err := s.svc.GetDispatch(ctx, call.DispatchID)
+	if err != nil {
+		return err
+	}
+
+	if d.NodeID != call.NodeID {
+		return fmt.Errorf("%w: dispatch %s is not this node's", orchestration.ErrConflict, d.ID)
+	}
+
+	conv, err := s.svc.GetConversation(ctx, d.ConversationID)
+	if err != nil {
+		return err
+	}
+
+	accounts, signsIn := profilestore.SignsInWith(conv.Runtime)
+	if !signsIn || conv.AccountRef == profilestore.GatewayAccountRef {
+		return nil
+	}
+
+	return s.workerUsage(ctx, WorkerUsage{
+		DispatchID: d.ID, AccountID: conv.AccountRef, AccountRuntime: accounts, Model: d.Model, Turn: turn,
+	})
 }
 
 // items stores a batch of a worker's transcript and answers with the newest

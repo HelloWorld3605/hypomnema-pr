@@ -1299,6 +1299,24 @@ func (e GatewayRequestRefusal) Valid() bool {
 	}
 }
 
+// Defines values for GatewayRequestSource.
+const (
+	GatewayRequestSourceGateway GatewayRequestSource = "gateway"
+	GatewayRequestSourceWorker  GatewayRequestSource = "worker"
+)
+
+// Valid indicates whether the value is a known member of the GatewayRequestSource enum.
+func (e GatewayRequestSource) Valid() bool {
+	switch e {
+	case GatewayRequestSourceGateway:
+		return true
+	case GatewayRequestSourceWorker:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GatewayTool.
 const (
 	GatewayToolClaudeCode GatewayTool = "claude_code"
@@ -6416,6 +6434,9 @@ type GatewayRequest struct {
 	// Refusal The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
 	Refusal *GatewayRequestRefusal `json:"refusal,omitempty"`
 
+	// Source Who recorded the row (issue #2118): gateway for a request the model gateway served; worker for a turn of a worker that called its model from its node with no gateway between (the native agy worker), whose node reported its consumption when the turn ended. A turn's tokens are consumption summed over the worker's own model calls, not a context's size.
+	Source GatewayRequestSource `json:"source"`
+
 	// Status The provider's HTTP status, or 429 for a gateway account refusal; 0 when no status was recorded.
 	Status int  `json:"status"`
 	Stream bool `json:"stream"`
@@ -6444,6 +6465,9 @@ type GatewayRequestList struct {
 	// HasMore Older requests of the period follow.
 	HasMore bool `json:"has_more"`
 }
+
+// GatewayRequestSource Who recorded the row (issue #2118): gateway for a request the model gateway served; worker for a turn of a worker that called its model from its node with no gateway between (the native agy worker), whose node reported its consumption when the turn ended. A turn's tokens are consumption summed over the worker's own model calls, not a context's size.
+type GatewayRequestSource string
 
 // GatewayTool A tool that can be configured from the Connect a tool button on Gateway keys.
 type GatewayTool string
@@ -11464,12 +11488,15 @@ type WorkUsage struct {
 	PromptTokens      int64 `json:"prompt_tokens"`
 	ReasoningTokens   int64 `json:"reasoning_tokens"`
 
-	// Reported The tokens the runtimes reported of the Dispatches that sent the gateway nothing.
+	// Reported The tokens the runtimes reported of the Dispatches that sent the gateway nothing; for a native agy worker, the sum of its turns, each a usage row of source worker (issue #2118).
 	Reported struct {
 		CacheRead  int64 `json:"cache_read"`
 		CacheWrite int64 `json:"cache_write"`
 		Input      int64 `json:"input"`
 		Output     int64 `json:"output"`
+
+		// Reasoning The thought tokens, a part of the output, where the runtime says.
+		Reasoning *int64 `json:"reasoning,omitempty"`
 	} `json:"reported"`
 	Requests int64 `json:"requests"`
 
@@ -11991,6 +12018,9 @@ type ListGatewayRequestsParams struct {
 
 	// AccountId Only requests served by this subscription account ID.
 	AccountId *string `form:"account_id,omitempty" json:"account_id,omitempty"`
+
+	// Source Only the rows the gateway recorded for its requests (gateway), or the turns a worker that calls its model from its node reported (worker, the native agy worker; issue #2118).
+	Source *GatewayRequestSource `form:"source,omitempty" json:"source,omitempty"`
 
 	// Search Case-insensitive substring filter across model, provider, key name, error, moved-on reason, and request ID.
 	Search *string `form:"search,omitempty" json:"search,omitempty"`
@@ -33322,6 +33352,18 @@ func NewListGatewayRequestsRequest(server string, params *ListGatewayRequestsPar
 		if params.AccountId != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "account_id", *params.AccountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Source != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "source", *params.Source, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -90455,6 +90497,19 @@ func (siw *ServerInterfaceWrapper) ListGatewayRequests(w http.ResponseWriter, r 
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "account_id"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "source", r.URL.Query(), &params.Source, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "source"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
 		}
 		return
 	}

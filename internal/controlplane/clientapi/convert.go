@@ -522,6 +522,9 @@ func toWorkUsage(u orchestration.WorkUsage) openapi.WorkUsage {
 
 	out.Reported.Input, out.Reported.Output = u.Reported.Input, u.Reported.Output
 	out.Reported.CacheRead, out.Reported.CacheWrite = u.Reported.CacheRead, u.Reported.CacheWrite
+	if u.Reported.Reasoning > 0 {
+		out.Reported.Reasoning = &u.Reported.Reasoning
+	}
 
 	return out
 }

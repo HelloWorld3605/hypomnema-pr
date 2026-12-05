@@ -35,6 +35,7 @@ function makeRequest(overrides: Partial<GatewayRequest> = {}): GatewayRequest {
     cache_write_tokens: 0,
     cache_write_1h_tokens: 0,
     estimated: false,
+    source: "gateway",
     duration_ms: 1400,
     ...overrides,
   }
@@ -50,6 +51,7 @@ describe("request log filter helpers", () => {
 
     const active = {
       status: "failed" as const,
+      source: "all" as const,
       provider: "openai",
       model: "sol",
       keyId: "gwk_1",
@@ -58,6 +60,9 @@ describe("request log filter helpers", () => {
     }
     expect(hasActiveRequestFilters(active)).toBe(true)
     expect(countActiveRequestFilters(active)).toBe(5)
+
+    // Issue #2118: the source counts as a filter once it narrows the rows to the gateway's or a worker's.
+    expect(countActiveRequestFilters({ ...emptyRequestLogsFilter, source: "worker" })).toBe(1)
   })
 
   it("derives sorted unique filter options from usage summary and rows", () => {
@@ -223,6 +228,13 @@ describe("buildRequestCopyText", () => {
     expect(text).toContain("Speed: 52.5 tok/s")
     expect(text).toContain("API cost: $0.0123 as claude-sonnet-5-5")
     expect(text).toContain("Error:\nrate limit exceeded")
+    expect(text).toContain("Source: Gateway (gateway)")
+  })
+
+  it("says a native agy worker's turn came from the worker (issue #2118)", () => {
+    const text = buildRequestCopyText(makeRequest({ source: "worker" }))
+
+    expect(text).toContain("Source: Worker (worker)")
   })
 })
 

@@ -3188,6 +3188,12 @@ paths:
           in: query
           description: Only requests served by this subscription account ID.
           schema: { type: string }
+        - name: source
+          in: query
+          description: >-
+            Only the rows the gateway recorded for its requests (gateway), or the turns a worker that calls its model
+            from its node reported (worker, the native agy worker; issue #2118).
+          schema: { $ref: "#/components/schemas/GatewayRequestSource" }
         - name: search
           in: query
           description: Case-insensitive substring filter across model, provider, key name, error, moved-on reason, and request ID.
@@ -7526,13 +7532,19 @@ components:
           description: The gateway requests the price book has no price for.
         reported:
           type: object
-          description: The tokens the runtimes reported of the Dispatches that sent the gateway nothing.
+          description: >-
+            The tokens the runtimes reported of the Dispatches that sent the gateway nothing; for a native agy worker,
+            the sum of its turns, each a usage row of source worker (issue #2118).
           required: [input, output, cache_read, cache_write]
           properties:
             input: { type: integer, format: int64 }
             output: { type: integer, format: int64 }
             cache_read: { type: integer, format: int64 }
             cache_write: { type: integer, format: int64 }
+            reasoning:
+              type: integer
+              format: int64
+              description: The thought tokens, a part of the output, where the runtime says.
     RunList:
       type: object
       required: [data]
@@ -12167,11 +12179,20 @@ components:
         by_account:
           type: array
           items: { $ref: "#/components/schemas/GatewayUsageGroup" }
+    GatewayRequestSource:
+      type: string
+      enum: [gateway, worker]
+      x-enum-varnames: [GatewayRequestSourceGateway, GatewayRequestSourceWorker]
+      description: >-
+        Who recorded the row (issue #2118): gateway for a request the model gateway served; worker for a turn of a
+        worker that called its model from its node with no gateway between (the native agy worker), whose node
+        reported its consumption when the turn ended. A turn's tokens are consumption summed over the worker's own
+        model calls, not a context's size.
     GatewayRequest:
       type: object
       required: [id, created_at, key_id, key_name, model, provider, upstream_model, stream, attempts, outcome, status,
         prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, cache_write_tokens, cache_write_1h_tokens,
-        estimated, duration_ms]
+        estimated, source, duration_ms]
       properties:
         id: { type: string }
         created_at: { type: string, format: date-time }
@@ -12242,6 +12263,7 @@ components:
         estimated:
           type: boolean
           description: The provider reported no usage; the counts are the sizes divided by four.
+        source: { $ref: "#/components/schemas/GatewayRequestSource" }
         duration_ms: { type: integer, format: int64 }
         ttft_ms:
           type: integer

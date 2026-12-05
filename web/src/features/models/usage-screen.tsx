@@ -70,7 +70,10 @@ import {
   hasActiveRequestFilters,
   resolveInitialVisibility,
   shouldAutoRefresh,
+  sourceLabel,
+  sourceTitle,
   type RequestLogsFilter,
+  type RequestSourceFilter,
   type RequestStatusFilter,
 } from "./request-logs-state"
 
@@ -466,6 +469,12 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
 
 const allFilterValue = "__all__"
 
+const sourceFilterOptions: { value: RequestSourceFilter; label: string }[] = [
+  { value: "all", label: "All sources" },
+  { value: "gateway", label: "Gateway" },
+  { value: "worker", label: "Worker" },
+]
+
 const statusFilterOptions: { value: RequestStatusFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "ok", label: "Success" },
@@ -563,6 +572,25 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
+        <Select
+          value={filter.source}
+          onValueChange={(value: string | null) =>
+            updateFilter({ source: (value ?? "all") as RequestSourceFilter })
+          }
+        >
+          <SelectTrigger aria-label="Filter by source" size="sm">
+            <SelectValue>
+              {sourceFilterOptions.find((opt) => opt.value === filter.source)?.label}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {sourceFilterOptions.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Select
           value={filter.provider || allFilterValue}
           onValueChange={(value) =>
@@ -678,6 +706,7 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
               <TableHead>Model</TableHead>
               <TableHead>Served by</TableHead>
               <TableHead>Key</TableHead>
+              <TableHead>Source</TableHead>
               <TableHead>Outcome</TableHead>
               <TableHead>
                 <span className="block text-end">In</span>
@@ -748,6 +777,18 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
                     <span className="block whitespace-nowrap">{r.key_name}</span>
                   </TableCell>
                   <TableCell>
+                    <Tooltip>
+                      <TooltipTrigger>
+                        <Badge variant={r.source === "worker" ? "secondary" : "outline"}>
+                          {sourceLabel(r.source)}
+                        </Badge>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        <span className="block max-w-64 text-pretty">{sourceTitle(r.source)}</span>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TableCell>
+                  <TableCell>
                     <span className="flex flex-col items-start gap-1">
                       <span className="flex flex-wrap items-center gap-1">
                         <Badge variant={o.tone}>{o.label}</Badge>
@@ -800,7 +841,7 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
             })}
             {requests.data && rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={10}>
+                <TableCell colSpan={11}>
                   <p className="py-6 text-center text-muted-foreground">
                     {hasActiveRequestFilters(filter)
                       ? "No request matches the current filters."
@@ -950,6 +991,7 @@ function RequestSheet({
                   />
                 )}
                 <Detail label="Key" value={request.key_name} />
+                <Detail label="Source" value={sourceTitle(request.source)} />
                 <Detail
                   label="Status"
                   value={request.status > 0 ? String(request.status) : "None"}

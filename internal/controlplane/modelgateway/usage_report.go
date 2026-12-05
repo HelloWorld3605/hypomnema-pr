@@ -412,8 +412,6 @@ func (s *Service) usageByAccount(ctx context.Context, q *store.Queries, since ti
 
 // UsageRequestsFilter narrows a page of gateway requests (learned from OmniRoute RequestLoggerV2.tsx).
 type UsageRequestsFilter struct {
-	// Source filters by who reported the row (issue #2118); a stub until the implementation.
-	Source     UsageSource
 	FailedOnly bool
 	Status     string
 	Provider   string
@@ -421,6 +419,8 @@ type UsageRequestsFilter struct {
 	KeyID      string
 	AccountID  string
 	Search     string
+	// Source is UsageSourceGateway or UsageSourceWorker; empty for both (issue #2118).
+	Source UsageSource
 }
 
 // UsageRequests returns a page of a period's requests, newest first, and
@@ -443,6 +443,12 @@ func (s *Service) UsageRequests(
 		return nil, false, fmt.Errorf("%w: status must be all, ok, failed or retried", ErrInvalid)
 	}
 
+	switch filter.Source {
+	case "", UsageSourceGateway, UsageSourceWorker:
+	default:
+		return nil, false, fmt.Errorf("%w: source must be gateway or worker", ErrInvalid)
+	}
+
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -456,6 +462,7 @@ func (s *Service) UsageRequests(
 		KeyID:      strings.TrimSpace(filter.KeyID),
 		AccountID:  strings.TrimSpace(filter.AccountID),
 		Search:     strings.TrimSpace(filter.Search),
+		Source:     string(filter.Source),
 		RowLimit:   int64(limit + 1),
 		RowOffset:  int64(max(offset, 0)),
 	})

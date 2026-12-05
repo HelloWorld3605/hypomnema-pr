@@ -38,7 +38,9 @@ func (s *Service) RoleMetrics(ctx context.Context, since time.Time) ([]RoleMetri
 
 // What a Task and a Run used (issue #856), as Omnigent shows a session's cost (cli.py:7363-7404), Orca attributes
 // usage to a run and Companion keeps a run's costUsd: the model gateway's requests of each Dispatch, found through
-// the Dispatch's keys, and for a Dispatch whose runtime did not go through the gateway the tokens it reported.
+// the Dispatch's keys, and for a Dispatch whose runtime did not go through the gateway the tokens it reported: for
+// a native agy worker, the sum of the turns its node reported as usage rows of source worker (issue #2118), which are
+// not counted as the gateway's requests.
 
 // WorkUsage is what a Task, a Run or a Dispatch used.
 type WorkUsage struct {
@@ -66,6 +68,7 @@ func (u *WorkUsage) add(o WorkUsage) {
 	u.Reported.Output += o.Reported.Output
 	u.Reported.CacheRead += o.Reported.CacheRead
 	u.Reported.CacheWrite += o.Reported.CacheWrite
+	u.Reported.Reasoning += o.Reported.Reasoning
 }
 
 // dispatchUsage is one Dispatch's use. The gateway's request rows are read while they are kept, and the totals
@@ -87,7 +90,7 @@ func dispatchUsage(r store.ListDispatchUsageRow) WorkUsage {
 	default:
 		u.Reported = Usage{
 			Input: r.ReportedInput, Output: r.ReportedOutput, CacheRead: r.ReportedCacheRead,
-			CacheWrite: r.ReportedCacheWrite,
+			CacheWrite: r.ReportedCacheWrite, Reasoning: r.ReportedReasoning,
 		}
 	}
 

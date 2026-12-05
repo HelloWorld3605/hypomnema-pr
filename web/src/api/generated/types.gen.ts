@@ -126,13 +126,17 @@ export type WorkUsage = {
    */
   unpriced: number;
   /**
-   * The tokens the runtimes reported of the Dispatches that sent the gateway nothing.
+   * The tokens the runtimes reported of the Dispatches that sent the gateway nothing; for a native agy worker, the sum of its turns, each a usage row of source worker (issue #2118).
    */
   reported: {
     input: number;
     output: number;
     cache_read: number;
     cache_write: number;
+    /**
+     * The thought tokens, a part of the output, where the runtime says.
+     */
+    reasoning?: number;
   };
 };
 
@@ -4449,6 +4453,11 @@ export type GatewayUsage = {
   by_account: Array<GatewayUsageGroup>;
 };
 
+/**
+ * Who recorded the row (issue #2118): gateway for a request the model gateway served; worker for a turn of a worker that called its model from its node with no gateway between (the native agy worker), whose node reported its consumption when the turn ended. A turn's tokens are consumption summed over the worker's own model calls, not a context's size.
+ */
+export type GatewayRequestSource = 'gateway' | 'worker';
+
 export type GatewayRequest = {
   id: string;
   created_at: string;
@@ -4512,6 +4521,7 @@ export type GatewayRequest = {
    * The provider reported no usage; the counts are the sizes divided by four.
    */
   estimated: boolean;
+  source: GatewayRequestSource;
   duration_ms: number;
   /**
    * Time to first token: from the gateway receiving the request to the first chunk it streamed to the client; absent for an answer that is not a stream.
@@ -12570,6 +12580,10 @@ export type ListGatewayRequestsData = {
      * Only requests served by this subscription account ID.
      */
     account_id?: string;
+    /**
+     * Only the rows the gateway recorded for its requests (gateway), or the turns a worker that calls its model from its node reported (worker, the native agy worker; issue #2118).
+     */
+    source?: GatewayRequestSource;
     /**
      * Case-insensitive substring filter across model, provider, key name, error, moved-on reason, and request ID.
      */

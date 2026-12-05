@@ -768,6 +768,7 @@ type GatewayUsage struct {
 	CoolingCode        string
 	Refusal            string
 	MovedOnReason      string
+	Source             string
 }
 
 type GatewayUsageDaily struct {
