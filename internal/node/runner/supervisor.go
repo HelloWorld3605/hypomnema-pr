@@ -843,6 +843,10 @@ func (s *Supervisor) watch(ctx context.Context, w *Worker) {
 // Stop sends the turn's interrupt and closes the worker's input; one still
 // alive after stopGrace is killed. A turn with no interrupt is killed at once.
 func (s *Supervisor) Stop(id string) {
+	if bridgeDir := bridge.Dir(s.dir(id)); bridge.AskHoldEnabled(bridgeDir) {
+		bridge.WithdrawOpen(bridgeDir)
+	}
+
 	w := s.get(id)
 	if w == nil {
 		_ = shim.RevokeLaunch(s.dir(id))
@@ -1097,6 +1101,10 @@ func scopeEmptied(dir string) bool {
 func (s *Supervisor) Release(id string) {
 	w, emptying := s.dropForRelease(id)
 	dir := s.dir(id)
+
+	if bridgeDir := bridge.Dir(dir); bridge.AskHoldEnabled(bridgeDir) {
+		bridge.WithdrawOpen(bridgeDir)
+	}
 
 	if w != nil {
 		// A retried stop's kill in flight ends first; none starts once the worker is dropped (killScope).
