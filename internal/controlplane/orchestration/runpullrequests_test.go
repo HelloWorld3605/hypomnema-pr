@@ -754,3 +754,92 @@ func TestAPassReadsAPullRequestOnceWhenItsReadFailsInTheFollowedPartAndItHasARev
 	assert.Equal(t, before+1, h.exact, "the followed pass read it; neither the review stall's part nor the "+
 		"pull requests of open Runs read it again")
 }
+
+// Review round 3 of PR #2103.
+
+// ownerGoesOn is the owner's "one more round" on the Run's review stall: the coordinator adds a Task, which ends.
+func ownerGoesOn(t *testing.T, w *world) {
+	t.Helper()
+
+	task := w.tasks(NewTask{Ref: "one-more-round", Profile: "implementer", Spec: "fix the findings"})[0]
+	_, c := w.start(task.ID)
+	done := success("Fixed the findings.")
+	done.Result.Evidence = nil
+	require.NoError(t, w.finish(c, done))
+	require.False(t, w.reviewStall(t) != nil && w.reviewStall(t).WaitingForOwner, "the Run no longer waits")
+}
+
+func TestAReopeningWhileTheRunWaitsForTheOwnerMakesAReadInFlightStale(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p, h := earlierDispatchPR(t, w)
+	waitForTheOwner(t, w)
+	ctx := t.Context()
+
+	req := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1802}
+	closed := githost.RequestState{Status: githost.RequestClosed, Head: "0c0ffee1"}
+
+	// The App says 1802 closed while the Run waits for the owner: nothing is settled.
+	_, err := w.s.SettleClosedPullRequest(ctx, req, closed)
+	require.NoError(t, err)
+	require.Empty(t, lastPullRequestState(t, w))
+
+	// A pass reads 1802; meanwhile the App says it reopened, and the owner goes on: a Task is added and ends. The
+	// read answers the stale closed.
+	raced := false
+	staleClosed := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		if f.Hint == nil || raced {
+			return h.read(ctx, f)
+		}
+
+		raced = true
+		_, err := w.s.ReopenPullRequest(ctx, req)
+		require.NoError(t, err)
+		ownerGoesOn(t, w)
+
+		return req, closed, nil
+	}
+
+	require.NoError(t, w.s.FollowPullRequests(ctx, staleClosed, true))
+	require.True(t, raced)
+	assert.NotEqual(t, "closed", lastPullRequestState(t, w), "the read began before the reopening: it is stale")
+	p.deliver(t)
+
+	// 1802 is open at the host.
+	for range 3 {
+		w.advance(lookupReadAgain)
+		h.follow(t, w)
+		p.deliver(t)
+	}
+
+	w.advance(autoFinishAfter)
+	assert.Empty(t, w.sweep(t), "1802 is open again")
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+}
+
+func TestAPullRequestClosedWhileTheRunWaitedForTheOwnerSettlesItOnceTheOwnerGoesOn(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p, h := earlierDispatchPR(t, w)
+	waitForTheOwner(t, w)
+
+	req := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1802}
+	closed := githost.RequestState{Status: githost.RequestClosed, Head: "0c0ffee1"}
+	_, err := w.s.SettleClosedPullRequest(t.Context(), req, closed)
+	require.NoError(t, err)
+	require.Empty(t, lastPullRequestState(t, w))
+
+	h.states[1802] = closed
+	ownerGoesOn(t, w)
+	p.deliver(t)
+
+	w.advance(lookupReadAgain)
+	h.follow(t, w)
+	p.deliver(t)
+	assert.Equal(t, "closed", lastPullRequestState(t, w), "read after the delivery, the close is real")
+
+	w.advance(autoFinishAfter)
+	assert.Equal(t, []string{w.run.ID}, w.sweep(t))
+}
