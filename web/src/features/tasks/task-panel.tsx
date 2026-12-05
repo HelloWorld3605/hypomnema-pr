@@ -1,15 +1,18 @@
 import { Dialog } from "@base-ui/react/dialog"
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
+import { cn } from "cn"
 import { ArrowDown, X } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
 import "@/api/client"
+import { getTaskDiffOptions } from "@/api/generated/@tanstack/react-query.gen"
 import { followUpTask, forwardQuestion, reopenTask } from "@/api/generated/sdk.gen"
 import type { Dispatch } from "@/api/generated/types.gen"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useNow } from "@/hooks/use-now"
 import { errorText, problemOf } from "@/lib/server-error"
@@ -35,19 +38,34 @@ import { firstLine } from "@/lib/text"
 
 import { LiveMessageComposer } from "./live-message-composer"
 import { useCancelTask, useRefreshTasks } from "./task-actions"
+import { TaskChangesTab } from "./task-changes"
 import { TaskCheckpoints } from "./task-checkpoints"
 import { Transcript } from "./transcript"
+
+type PanelTab = "transcript" | "changes"
 
 // TaskPanel opens one Task over the page it came from, as Omnigent opens a session over its canvas
 // (web/src/canvas/CanvasWorkspace.tsx): Escape or the close button returns to the page as it was. The page keeps
 // the open Task in its URL, so a link or a reload opens it again.
 export function TaskPanel({ taskId, onClose }: { taskId?: string; onClose: () => void }) {
+  const [tabState, setTabState] = useState<{ taskId?: string; tab: PanelTab }>({
+    taskId,
+    tab: "transcript",
+  })
+  const activeTab: PanelTab = tabState.taskId === taskId ? tabState.tab : "transcript"
+  const setActiveTab = (tab: PanelTab) => setTabState({ taskId, tab })
+
   return (
     <Dialog.Root open={!!taskId} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/60 transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <Dialog.Popup className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[46rem] flex-col border-l bg-background transition-transform outline-none data-ending-style:translate-x-8 data-starting-style:translate-x-8 max-sm:border-l-0">
-          {taskId && <PanelBody taskId={taskId} />}
+        <Dialog.Popup
+          className={cn(
+            "fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l bg-background transition-transform outline-none data-ending-style:translate-x-8 data-starting-style:translate-x-8 max-sm:border-l-0",
+            activeTab === "changes" ? "max-w-[68rem]" : "max-w-[46rem]",
+          )}
+        >
+          {taskId && <PanelBody taskId={taskId} activeTab={activeTab} onTabChange={setActiveTab} />}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -68,8 +86,25 @@ function useCard(taskId: string): Card | undefined {
   return boardCards({ data: [task.data], runs: [run.data], after: 0 })[0]
 }
 
-function PanelBody({ taskId }: { taskId: string }) {
+function PanelBody({
+  taskId,
+  activeTab,
+  onTabChange,
+}: {
+  taskId: string
+  activeTab: PanelTab
+  onTabChange: (tab: PanelTab) => void
+}) {
   const card = useCard(taskId)
+  const hasRepo = Boolean(card?.run.repo)
+  const diffMetaQuery = useQuery({
+    ...getTaskDiffOptions({
+      path: { task_id: taskId },
+      query: { scope: "branch", metadata_only: true },
+    }),
+    enabled: hasRepo,
+    retry: false,
+  })
 
   if (!card) {
     return (
@@ -89,6 +124,8 @@ function PanelBody({ taskId }: { taskId: string }) {
   const live = isLive(dispatch)
   const canSendLive =
     run.status === "open" && task.status === "running" && !!dispatch && !stopping(task)
+  const effectiveTab: PanelTab = hasRepo ? activeTab : "transcript"
+  const changedFileCount = diffMetaQuery.data?.files.length
 
   return (
     <>
@@ -105,122 +142,154 @@ function PanelBody({ taskId }: { taskId: string }) {
         </Dialog.Close>
       </header>
 
-      {/* The panel opens at a running worker's newest step and follows it (Omnigent's Conversation, with
-          use-stick-to-bottom); a question or a finished Task opens at the top, where the reader starts. */}
-      <StickToBottom
-        className="relative min-h-0 flex-1 overflow-y-hidden"
-        initial={live && !card.question ? "instant" : false}
-        resize="smooth"
-      >
-        <StickToBottom.Content className="flex flex-col gap-5 px-5 pt-4 pb-8">
-          <div className="flex flex-wrap gap-1.5 text-xs text-muted-foreground">
-            <Chip>{waiting ?? statusText(card)}</Chip>
-            {/* The Run opens in the chat that started it, where it is docked (issue #327); one made from the
-                command line has no chat and is only named. */}
-            {run.chat_id ? (
-              <Link
-                to="/chats/$chatId"
-                params={{ chatId: run.chat_id }}
-                aria-label={`Open Run ${firstLine(run.objective, 60)} in its chat`}
-                className="inline-flex h-6 max-w-full items-center truncate rounded-md bg-foreground/5 px-2 hover:text-foreground"
-              >
-                {firstLine(run.objective, 60)}
-              </Link>
-            ) : (
-              <Chip>{firstLine(run.objective, 60)}</Chip>
-            )}
-            {run.repo && <Chip>{repoLabel(run)}</Chip>}
-            {card.node && <Chip>{card.node}</Chip>}
-            {(dispatch?.model || task.model) && <Chip>{dispatch?.model || task.model}</Chip>}
-            <Chip>{task.profile}</Chip>
-            {task.kind && <Chip>{task.kind}</Chip>}
-            {pr && <PullRequestBadge pr={pr} />}
-          </div>
+      {hasRepo && (
+        <div className="shrink-0 border-b px-4 py-1.5">
+          <Tabs
+            value={effectiveTab}
+            onValueChange={(value) => {
+              if (value === "transcript" || value === "changes") {
+                onTabChange(value)
+              }
+            }}
+          >
+            <TabsList variant="line">
+              <TabsTrigger value="transcript">Transcript</TabsTrigger>
+              <TabsTrigger value="changes">
+                {changedFileCount !== undefined ? `Changes (${changedFileCount})` : "Changes"}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+      )}
 
-          {/* Why each model of its chain cannot run now, the one it waits on included (issue #1424), one wrapped line
-              each, so a long model name or time is read whole on a phone. */}
-          {chain.length > 0 && (
-            <Section title="Models of its chain">
-              <ul className="flex flex-col gap-1 text-xs leading-relaxed text-muted-foreground">
-                {chain.map((line) => (
-                  <li key={line} className="[overflow-wrap:anywhere]">
-                    {line}
-                  </li>
-                ))}
-              </ul>
-            </Section>
-          )}
+      {effectiveTab === "changes" ? (
+        <TaskChangesTab
+          key={task.id}
+          taskId={task.id}
+          runStatus={run.status}
+          taskStatus={task.status}
+          canSteerLive={canSendLive}
+        />
+      ) : (
+        <>
+          {/* The panel opens at a running worker's newest step and follows it (Omnigent's Conversation, with
+              use-stick-to-bottom); a question or a finished Task opens at the top, where the reader starts. */}
+          <StickToBottom
+            className="relative min-h-0 flex-1 overflow-y-hidden"
+            initial={live && !card.question ? "instant" : false}
+            resize="smooth"
+          >
+            <StickToBottom.Content className="flex flex-col gap-5 px-5 pt-4 pb-8">
+              <div className="flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+                <Chip>{waiting ?? statusText(card)}</Chip>
+                {/* The Run opens in the chat that started it, where it is docked (issue #327); one made from the
+                    command line has no chat and is only named. */}
+                {run.chat_id ? (
+                  <Link
+                    to="/chats/$chatId"
+                    params={{ chatId: run.chat_id }}
+                    aria-label={`Open Run ${firstLine(run.objective, 60)} in its chat`}
+                    className="inline-flex h-6 max-w-full items-center truncate rounded-md bg-foreground/5 px-2 hover:text-foreground"
+                  >
+                    {firstLine(run.objective, 60)}
+                  </Link>
+                ) : (
+                  <Chip>{firstLine(run.objective, 60)}</Chip>
+                )}
+                {run.repo && <Chip>{repoLabel(run)}</Chip>}
+                {card.node && <Chip>{card.node}</Chip>}
+                {(dispatch?.model || task.model) && <Chip>{dispatch?.model || task.model}</Chip>}
+                <Chip>{task.profile}</Chip>
+                {task.kind && <Chip>{task.kind}</Chip>}
+                {pr && <PullRequestBadge pr={pr} />}
+              </div>
 
-          <PendingApprovals taskId={task.id} />
-          {card.question && <QuestionForm question={card.question} showSummary={false} />}
-          {card.piQuestion && <PiQuestion card={card} />}
-          <Actions card={card} />
+              {/* Why each model of its chain cannot run now, the one it waits on included (issue #1424), one wrapped line
+                  each, so a long model name or time is read whole on a phone. */}
+              {chain.length > 0 && (
+                <Section title="Models of its chain">
+                  <ul className="flex flex-col gap-1 text-xs leading-relaxed text-muted-foreground">
+                    {chain.map((line) => (
+                      <li key={line} className="[overflow-wrap:anywhere]">
+                        {line}
+                      </li>
+                    ))}
+                  </ul>
+                </Section>
+              )}
 
-          {(dispatch?.result || task.result) && (
-            <Section title="Result">
-              <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/88">
-                {dispatch?.result?.summary || task.result}
-              </p>
-              {dispatch?.result?.evidence.map((e) => (
-                <p key={e.kind + e.ref} className="mt-1 truncate text-xs text-muted-foreground">
-                  {e.kind}:{" "}
-                  {evidenceLink(e.kind, e.ref) ? (
-                    <a
-                      href={evidenceLink(e.kind, e.ref)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-link hover:underline"
-                    >
-                      {e.ref}
-                    </a>
-                  ) : (
-                    <span className="font-mono">{e.ref}</span>
-                  )}
+              <PendingApprovals taskId={task.id} />
+              {card.question && <QuestionForm question={card.question} showSummary={false} />}
+              {card.piQuestion && <PiQuestion card={card} />}
+              <Actions card={card} />
+
+              {(dispatch?.result || task.result) && (
+                <Section title="Result">
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/88">
+                    {dispatch?.result?.summary || task.result}
+                  </p>
+                  {dispatch?.result?.evidence.map((e) => (
+                    <p key={e.kind + e.ref} className="mt-1 truncate text-xs text-muted-foreground">
+                      {e.kind}:{" "}
+                      {evidenceLink(e.kind, e.ref) ? (
+                        <a
+                          href={evidenceLink(e.kind, e.ref)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-link hover:underline"
+                        >
+                          {e.ref}
+                        </a>
+                      ) : (
+                        <span className="font-mono">{e.ref}</span>
+                      )}
+                    </p>
+                  ))}
+                </Section>
+              )}
+
+              <Section title="Task">
+                <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/88">
+                  {task.spec}
                 </p>
+              </Section>
+
+              <Used taskId={task.id} />
+
+              {task.follow_ups?.map((f) => (
+                <Section
+                  key={f.id}
+                  title={`${f.asked_by === "owner" ? "You asked" : "The Bot asked"} for more · ${since(f.created_at)}`}
+                >
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/88">
+                    {f.note}
+                  </p>
+                </Section>
               ))}
-            </Section>
-          )}
 
-          <Section title="Task">
-            <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/88">
-              {task.spec}
-            </p>
-          </Section>
+              <TaskCheckpoints taskId={task.id} active={live} enabled={Boolean(run.repo)} />
 
-          <Used taskId={task.id} />
+              <Section title="Transcript">
+                {dispatch ? (
+                  <Transcript
+                    key={dispatch.id}
+                    dispatchId={dispatch.id}
+                    live={live}
+                    worked={workedFor(dispatch)}
+                  />
+                ) : (
+                  <p className="rounded-lg border border-dashed border-border-strong px-3 py-2.5 text-xs text-muted-foreground">
+                    No worker has started on it yet.
+                  </p>
+                )}
+              </Section>
+            </StickToBottom.Content>
+            <JumpToLatest />
+          </StickToBottom>
 
-          {task.follow_ups?.map((f) => (
-            <Section
-              key={f.id}
-              title={`${f.asked_by === "owner" ? "You asked" : "The Bot asked"} for more · ${since(f.created_at)}`}
-            >
-              <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/88">
-                {f.note}
-              </p>
-            </Section>
-          ))}
-
-          <TaskCheckpoints taskId={task.id} active={live} enabled={Boolean(run.repo)} />
-
-          <Section title="Transcript">
-            {dispatch ? (
-              <Transcript
-                key={dispatch.id}
-                dispatchId={dispatch.id}
-                live={live}
-                worked={workedFor(dispatch)}
-              />
-            ) : (
-              <p className="rounded-lg border border-dashed border-border-strong px-3 py-2.5 text-xs text-muted-foreground">
-                No worker has started on it yet.
-              </p>
-            )}
-          </Section>
-        </StickToBottom.Content>
-        <JumpToLatest />
-      </StickToBottom>
-
-      {canSendLive && <LiveMessageComposer key={task.id} taskId={task.id} />}
+          {canSendLive && <LiveMessageComposer key={task.id} taskId={task.id} />}
+        </>
+      )}
     </>
   )
 }

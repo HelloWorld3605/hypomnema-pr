@@ -4894,6 +4894,25 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RoutineScriptLaunch" }
         default: { $ref: "#/components/responses/Error" }
+  /routines/{routine_id}/attachment:
+    parameters:
+      - $ref: "#/components/parameters/RoutineID"
+    post:
+      operationId: AttachRoutineFile
+      summary: The file a script run delivers with its text, given by its launcher
+      description: >-
+        Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the
+        run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with
+        the coordinator's token; a run takes one. The body is at most about 70 MB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoutineAttachment" }
+      responses:
+        "204":
+          description: Kept for the run's delivery.
+        default: { $ref: "#/components/responses/Error" }
   /routines/{routine_id}/pause:
     parameters:
       - $ref: "#/components/parameters/RoutineID"
@@ -10023,9 +10042,14 @@ components:
         Connection's address. connected answered and listed its tools; needs_sign_in refused its credential
         (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken
         to, for the reason given.
-      required: [state, tools, headers, auth, connect_timeout_seconds, call_timeout_seconds]
+      required: [state, tools, headers, auth, connect_timeout_seconds, call_timeout_seconds, workers]
       properties:
         state: { type: string, enum: [connected, needs_sign_in, fetching_tools, error] }
+        workers:
+          type: boolean
+          description: >-
+            The owner's switch that gives the server to every worker (issue #1772, PR 9): added to each Dispatch's
+            Connections when its offer is made, its tools keeping their answers. Off for a new server.
         auth:
           type: string
           enum: [none, headers, oauth]
@@ -10206,6 +10230,11 @@ components:
           description: >-
             For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps
             the label's; a new server starts off.
+        workers:
+          type: boolean
+          description: >-
+            For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's
+            Connections. Absent keeps the label's; a new server starts off.
         chats:
           type: boolean
           description: >-
@@ -10496,6 +10525,11 @@ components:
       additionalProperties: false
       properties:
         chats: { type: boolean }
+        workers:
+          type: boolean
+          description: >-
+            For a remote MCP server only (issue #1772, PR 9): whether it is given to every worker, beside its
+            Run's Connections. Another kind of Connection has no such switch, and is refused.
         proxy:
           type: string
           maxLength: 256
@@ -10550,10 +10584,11 @@ components:
           maxLength: 1024
           description: >-
             For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered
-            by hand at its authorization server, whose redirect URI is the control plane's
-            /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata
-            Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier
-            sign-in there. Kept in the vault under the authorization server's issuer.
+            by hand at its authorization server, whose redirect URI is the one a sign-in without it names: the
+            control plane's /api/v1/integrations/mcp/oauth/callback, or /api/v1/integrations/mcp/oauth/callback/<id>
+            of the server for an authorization server that does not send iss. Absent: Hypomnema's metadata
+            document is the client, or the client given at an earlier sign-in there, or one registered at the
+            authorization server's registration endpoint. Kept in the vault under the authorization server's issuer.
         client_secret:
           type: string
           maxLength: 1024
@@ -12896,7 +12931,29 @@ components:
         chat_id: { type: string, description: The chat it was made in. }
         announce:
           type: boolean
-          description: A run's answer or a script's output goes to the chat it was made in.
+          description: >-
+            A run's answer or a script's output goes to the chat it was made in, unless it is delivered outside
+            (deliver).
+        deliver:
+          type: array
+          items: { type: string }
+          description: >-
+            Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his
+            order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or
+            zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made
+            in; one that was not delivered is.
+        deliver_approved:
+          type: boolean
+          description: >-
+            The owner's approval of the destinations holds: he set exactly this list, and what the Routine runs, and
+            when, has not changed since. When false, nothing is delivered until he sets it again.
+        last_deliveries:
+          type: array
+          items: { $ref: "#/components/schemas/RoutineDelivery" }
+          description: >-
+            Each destination's last outcome: how the newest run that delivered, or tried to, went to each; absent
+            before one has.
+        last_delivery_run_id: { type: string, description: The run last_deliveries are of. }
         next_run_at: { type: string, format: date-time }
         failures: { type: integer, description: The runs that failed in a row. }
         skipped:
@@ -12963,6 +13020,14 @@ components:
         announce:
           type: boolean
           description: Whether a run's result goes to that chat; it does when absent.
+        deliver:
+          type: array
+          items: { type: string, maxLength: 256 }
+          description: >-
+            Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside
+            Hypomnema, each whatsapp:<label>:<chat id> or zalo:<label>:<group id>, in order; an item may join
+            several with commas. Setting it is his standing approval of what the Routine sends to exactly that list,
+            as the Routine is now. An empty list, or none alone, delivers nowhere. Absent keeps what the Routine has.
         from_routine:
           type: string
           maxLength: 64
@@ -13014,6 +13079,41 @@ components:
         output: { type: string, description: "The end of what a script printed, or a prompt run's answer." }
         error: { type: string }
         chat_id: { type: string, description: A prompt run's chat. }
+        delivery:
+          type: string
+          enum: [delivered, not_delivered, unknown, empty]
+          description: >-
+            How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers
+            nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its
+            answer was lost: it may be in the chat), empty when the output had nothing to send.
+        deliveries:
+          type: array
+          items: { $ref: "#/components/schemas/RoutineDelivery" }
+          description: How the output went to each destination, in the Routine's order.
+    RoutineDelivery:
+      type: object
+      required: [to, delivery]
+      properties:
+        to: { type: string, description: "The destination: <integration>:<label>:<chat id>." }
+        delivery:
+          type: string
+          enum: [delivered, not_delivered, unknown, empty]
+          description: How the output went there.
+        error: { type: string, description: "Why it was not delivered, or why it is unknown." }
+    RoutineAttachment:
+      type: object
+      additionalProperties: false
+      required: [key, dir]
+      properties:
+        key: { type: string, maxLength: 256, description: "The run's key, which its launcher was given." }
+        dir: { type: string, maxLength: 4096, description: "The run's output directory, as the script saw it." }
+        name: { type: string, maxLength: 255, description: "The file's name in it." }
+        file: { type: string, format: byte, description: "The file, at most 50 MiB." }
+        size: { type: integer, format: int64, description: "The file's size in bytes." }
+        refusal:
+          type: string
+          maxLength: 1024
+          description: Why the launcher gives no file, such as a link that leads outside the directory.
     RoutineRunList:
       type: object
       required: [data, total]

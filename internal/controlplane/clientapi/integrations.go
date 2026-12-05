@@ -49,6 +49,7 @@ type Integrations interface {
 	Disconnect(ctx context.Context, id, label string) (revoked bool, err error)
 	// SetChats says whether the coordinator may use a Connection in chats.
 	SetChats(ctx context.Context, id, label string, allowed bool) (integration.Connection, error)
+	SetWorkers(ctx context.Context, id, label string, on bool) (integration.Connection, error)
 	// SetProxy sets the proxy a Connection's requests go through (issue #850); empty clears it.
 	SetProxy(ctx context.Context, id, label, proxy string) (integration.Connection, error)
 	// SetDialAddress sets where a Connection's requests are dialed instead of their host's; empty clears it.
@@ -102,7 +103,7 @@ func toIntegrationConnection(c integration.Connection) openapi.IntegrationConnec
 			State: openapi.McpServerStatusState(m.State), Reason: opt(m.Reason), Protocol: opt(m.Protocol),
 			Tools: append([]string{}, m.Tools...), Headers: append([]string{}, m.Headers...),
 			ConnectTimeoutSeconds: int(m.ConnectTimeout.Seconds()), CallTimeoutSeconds: int(m.CallTimeout.Seconds()),
-			Auth: openapi.McpServerStatusAuth(m.Auth), Issuer: opt(m.Issuer),
+			Auth: openapi.McpServerStatusAuth(m.Auth), Issuer: opt(m.Issuer), Workers: m.Workers,
 		}
 		if len(m.ToolsInclude) > 0 {
 			out.Mcp.ToolsInclude = new(append([]string{}, m.ToolsInclude...))
@@ -342,6 +343,7 @@ func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIn
 		}
 
 		server.ToolsInclude, server.ToolsExclude, server.Events = b.ToolsInclude, b.ToolsExclude, b.Events
+		server.Workers = b.Workers
 
 		conn, err = s.integrations.ConnectMCP(ctx, req.Integration, req.Label, server)
 	case val(b.RoleArn) != "" || val(b.Key) != "":
@@ -379,17 +381,23 @@ func seconds(n *int) *time.Duration {
 }
 
 // PatchIntegrationConnection says whether the coordinator may use a
-// Connection in chats, and sets the proxy its requests go through (issue
+// Connection in chats, whether a remote MCP server is given to every worker
+// (issue #1772, PR 9), and sets the proxy its requests go through (issue
 // #850). What the body leaves out stays.
 func (s *Server) PatchIntegrationConnection(ctx context.Context, req openapi.PatchIntegrationConnectionRequestObject,
 ) (openapi.PatchIntegrationConnectionResponseObject, error) {
-	if req.Body.Chats == nil && req.Body.Proxy == nil && req.Body.DialAddress == nil {
-		return nil, fmt.Errorf("%w: say chats, proxy or dial_address", orchestration.ErrInvalid)
+	if req.Body.Chats == nil && req.Body.Workers == nil && req.Body.Proxy == nil && req.Body.DialAddress == nil {
+		return nil, fmt.Errorf("%w: say chats, workers, proxy or dial_address", orchestration.ErrInvalid)
 	}
 
 	// A git host's Connection may be used in chats too: a Bot reads GitHub with it through the service proxy
 	// (issue #685). Its token lives with the git hosts, so the switch is set on the Connection itself.
 	if _, err := s.svc.GitHostOf(ctx, req.Integration); err == nil {
+		if req.Body.Workers != nil {
+			return nil, fmt.Errorf("%w: only a remote MCP server (mcp:<name>) is given to every worker",
+				orchestration.ErrInvalid)
+		}
+
 		conn, err := s.svc.ConnectionOf(ctx, req.Integration, req.Label)
 		if err == nil && req.Body.Chats != nil {
 			conn, err = s.svc.SetConnectionChats(ctx, req.Integration, req.Label, *req.Body.Chats)
@@ -421,6 +429,12 @@ func (s *Server) PatchIntegrationConnection(ctx context.Context, req openapi.Pat
 		conn integration.Connection
 		err  error
 	)
+
+	if req.Body.Workers != nil {
+		if conn, err = s.integrations.SetWorkers(ctx, req.Integration, req.Label, *req.Body.Workers); err != nil {
+			return nil, err
+		}
+	}
 
 	if req.Body.Chats != nil {
 		if conn, err = s.integrations.SetChats(ctx, req.Integration, req.Label, *req.Body.Chats); err != nil {

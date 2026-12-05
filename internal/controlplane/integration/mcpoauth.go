@@ -23,8 +23,16 @@ import (
 // Onyx's shared mode). The client Hypomnema signs in as is its Client ID Metadata Document, served by the control
 // plane at MCPClientMetadataPath on its public URL, as Onyx serves its own (onyx
 // backend/onyx/server/features/mcp/client_metadata.py:9-24), or a client the owner registered by hand when the
-// authorization server takes no metadata document; its secret is kept in the vault under the issuer too. No dynamic
-// client registration: deprecated in MCP 2026-07-28 (owner, 2026-12-03).
+// authorization server takes no metadata document; its secret is kept in the vault under the issuer too. When the
+// owner gave none and the authorization server has a registration endpoint (RFC 7591), a public client is registered
+// there once and kept in the vault for its issuer and callback, as Codex falls back to dynamic registration
+// (codex-rs/rmcp-client/src/oauth_client_registration.rs; owner, 2026-12-04, after Mobbin's Supabase Auth took no
+// metadata document).
+//
+// The browser comes back to MCPCallbackPath when the authorization server sends its issuer back and says so (RFC
+// 9207); otherwise to MCPCallbackPath/<the server's callback id> (mcpclient.CallbackID), the mix-up defense of RFC
+// 9700 §4.4.2.2 that Codex takes (oauth_callback.rs), and the metadata document of such a sign-in is served at
+// MCPClientMetadataPath/<the same id>, naming that callback, as Codex's is at .../<callback id>/client.json.
 //
 // The sign-in runs go-sdk's handler (mcpclient.SignIn) on the control plane: it starts from the owner's request,
 // which gets the link; the authorization server sends the browser back to MCPCallbackPath, a page of the owner's
@@ -69,6 +77,9 @@ type mcpSignIn struct {
 	// state is the state of the link, which the callback must bring back; delivered says a callback came.
 	state     string
 	delivered bool
+	// registered says the client was registered at the authorization server's registration endpoint
+	// (registeredClient).
+	registered bool
 	// config is the server as the sign-in started: its address, headers, auth and issuer, hashed. A completion whose
 	// server is not that one anymore is refused before the code is exchanged.
 	config   string
@@ -94,7 +105,8 @@ func (s *Service) WithMCPOAuth(publicURL string) *Service {
 	return s
 }
 
-// mcpRedirect is the address the authorization servers send the browser back to.
+// mcpRedirect is the callback the authorization servers send the browser back to, which a server that is not
+// issuer-bound has its own path under (mcpclient.Discovery.RedirectURL).
 func (s *Service) mcpRedirect() (string, error) {
 	u, err := url.Parse(s.mcpPublic)
 	if s.mcpPublic == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -105,26 +117,43 @@ func (s *Service) mcpRedirect() (string, error) {
 	return s.mcpPublic + MCPCallbackPath, nil
 }
 
-// mcpMetadataURL is the address of the Client ID Metadata Document: an https one only, as the draft asks; empty
-// when the control plane has none.
-func (s *Service) mcpMetadataURL() string {
+// mcpMetadataURL is the address of the Client ID Metadata Document a sign-in to the server at serverURL uses: the
+// shared one when its authorization server is issuer-bound, else the server's own, whose callback is the server's
+// (Codex's .../<callback id>/client.json). An https one only, as the draft asks; empty when the control plane has none.
+func (s *Service) mcpMetadataURL(found mcpclient.Discovery, serverURL string) string {
 	if !strings.HasPrefix(s.mcpPublic, "https://") {
 		return ""
 	}
 
-	return s.mcpPublic + MCPClientMetadataPath
+	return found.RedirectURL(s.mcpPublic+MCPClientMetadataPath, serverURL)
 }
 
-// MCPClientMetadata is the Client ID Metadata Document the control plane serves; ErrUnavailable when its public URL
-// is not an https one.
-func (s *Service) MCPClientMetadata() (mcpclient.MetadataDocument, error) {
-	id := s.mcpMetadataURL()
-	if id == "" {
+// isMetadataDocument says whether a client's id is one of Hypomnema's metadata documents.
+func (s *Service) isMetadataDocument(clientID string) bool {
+	base := s.mcpPublic + MCPClientMetadataPath
+
+	return strings.HasPrefix(s.mcpPublic, "https://") && (clientID == base || strings.HasPrefix(clientID, base+"/"))
+}
+
+// MCPClientMetadata is the Client ID Metadata Document the control plane serves: the shared one for an empty
+// callbackID, else the one of the server whose callback id it is. ErrUnavailable when its public URL is not an https
+// one; ErrNotFound for an id that is not the shape of one.
+func (s *Service) MCPClientMetadata(callbackID string) (mcpclient.MetadataDocument, error) {
+	if !strings.HasPrefix(s.mcpPublic, "https://") {
 		return mcpclient.MetadataDocument{}, fmt.Errorf("%w: the control plane's public URL (HYPOMNEMA_PUBLIC_URL) "+
 			"is not an https one", orchestration.ErrUnavailable)
 	}
 
-	return mcpclient.NewMetadataDocument(id, s.mcpPublic+MCPCallbackPath), nil
+	id, redirect := s.mcpPublic+MCPClientMetadataPath, s.mcpPublic+MCPCallbackPath
+	if callbackID != "" {
+		if !mcpclient.ValidCallbackID(callbackID) {
+			return mcpclient.MetadataDocument{}, fmt.Errorf("%w: no metadata document %q", ErrNotFound, callbackID)
+		}
+
+		id, redirect = id+"/"+callbackID, redirect+"/"+callbackID
+	}
+
+	return mcpclient.NewMetadataDocument(id, redirect), nil
 }
 
 // issuerKey is an issuer as its tokens are kept: without a trailing slash, which RFC 8414 §3.3 tells to ignore, as
@@ -165,13 +194,33 @@ func mcpConfigKey(sealed sealedMCP) string {
 }
 
 // mcpClientRecord is what refreshing an issuer's tokens takes: the token endpoint and the client the tokens were
-// issued to. Kept as one secret, since a client's secret is in it.
+// issued to. Kept as one secret, since a client's secret is in it. Registered says the client was registered at the
+// issuer's registration endpoint for one callback, so the next sign-in there takes it again only for that callback
+// (registeredClient), not as a client the owner gave.
 type mcpClientRecord struct {
-	Issuer    string `json:"issuer"`
-	TokenURL  string `json:"token_url"`
-	ClientID  string `json:"client_id"`
-	Secret    string `json:"client_secret,omitempty"`
-	AuthStyle int    `json:"auth_style"`
+	Issuer     string `json:"issuer"`
+	TokenURL   string `json:"token_url"`
+	ClientID   string `json:"client_id"`
+	Secret     string `json:"client_secret,omitempty"`
+	AuthStyle  int    `json:"auth_style"`
+	Registered bool   `json:"registered,omitempty"`
+}
+
+// mcpRegistration is a client registered at an issuer's registration endpoint for one callback (RFC 7591), kept so
+// every later sign-in there takes it again. Kept as one secret, since a secret the authorization server gave is in it.
+type mcpRegistration struct {
+	Issuer          string    `json:"issuer"`
+	Redirect        string    `json:"redirect_uri"`
+	ClientID        string    `json:"client_id"`
+	Secret          string    `json:"client_secret,omitempty"`
+	SecretExpiresAt time.Time `json:"client_secret_expires_at,omitzero"`
+}
+
+// mcpRegistrationName is the vault secret of the client registered at an issuer for a callback.
+func mcpRegistrationName(issuer, redirect string) string {
+	sum := sha256.Sum256([]byte(issuerKey(issuer) + "\x00" + redirect))
+
+	return "mcp-registered-" + hex.EncodeToString(sum[:16])
 }
 
 // mcpClientOf is the client a grant at issuer was issued to. A grant kept before its client was scoped (or whose
@@ -271,14 +320,17 @@ func (s *Service) BeginMCP(ctx context.Context, label string, client MCPClient) 
 		return SignIn{}, fmt.Errorf("%w: %w", ErrSignInFailed, err)
 	}
 
-	signInClient, err := s.mcpSignInClient(ctx, found, client, redirect, label)
+	redirect = found.RedirectURL(redirect, srv.URL)
+
+	signInClient, registered, err := s.mcpSignInClient(linkCtx, found, client, redirect, srv.URL, label)
 	if err != nil {
 		return SignIn{}, err
 	}
 
 	id := s.newID("signin")
 	pending := &signIn{def: d, label: label, started: s.clock.Now(), mcp: &mcpSignIn{
-		config: config, link: make(chan string, 1), callback: make(chan mcpCallback, 1), done: make(chan struct{}),
+		config: config, registered: registered, link: make(chan string, 1),
+		callback: make(chan mcpCallback, 1), done: make(chan struct{}),
 	}}
 
 	flowCtx, cancelFlow := context.WithTimeout(context.WithoutCancel(ctx), mcpSignInTimeout)
@@ -298,41 +350,130 @@ func (s *Service) BeginMCP(ctx context.Context, label string, client MCPClient) 
 	}
 }
 
-// mcpSignInClient is the client a sign-in asks consent as: the one the owner gave; else Hypomnema's metadata
-// document, where the authorization server takes one; else the client kept from an earlier sign-in there.
+// mcpSignInClient is the client a sign-in asks consent as, in the order MCP 2026-07-28 and Codex take them
+// (oauth_client_registration.rs): the one the owner gave; else Hypomnema's metadata document, where the
+// authorization server takes one; else the client the owner gave at an earlier sign-in there; else the client
+// registered there for this callback, registered now when the authorization server has a registration endpoint
+// (registered is true then). Without any, the owner is asked for one.
 func (s *Service) mcpSignInClient(ctx context.Context, found mcpclient.Discovery, client MCPClient, redirect,
-	label string,
-) (mcpclient.SignInClient, error) {
-	out := mcpclient.SignInClient{RedirectURL: redirect, ID: client.ID, Secret: client.Secret}
+	serverURL, label string,
+) (out mcpclient.SignInClient, registered bool, err error) {
+	out = mcpclient.SignInClient{RedirectURL: redirect, ID: client.ID, Secret: client.Secret}
 	if out.ID != "" {
-		return out, nil
+		return out, false, nil
 	}
 
-	if metadata := s.mcpMetadataURL(); metadata != "" && found.MetadataDocument {
+	if metadata := s.mcpMetadataURL(found, serverURL); metadata != "" && found.MetadataDocument {
 		out.MetadataDocument = metadata
 
-		return out, nil
+		return out, false, nil
 	}
 
 	kept, ok, err := s.mcpClientLastOf(ctx, found.Issuer)
 	if err != nil {
-		return mcpclient.SignInClient{}, err
+		return mcpclient.SignInClient{}, false, err
 	}
 
-	if ok && kept.ClientID != s.mcpMetadataURL() && issuerKey(kept.Issuer) == issuerKey(found.Issuer) {
+	if ok && !kept.Registered && !s.isMetadataDocument(kept.ClientID) &&
+		issuerKey(kept.Issuer) == issuerKey(found.Issuer) {
 		out.ID, out.Secret = kept.ClientID, kept.Secret
 
-		return out, nil
+		return out, false, nil
 	}
 
-	why := "takes no Client ID Metadata Document"
+	reg, ok, err := s.registeredClient(ctx, found, redirect)
+	if err != nil {
+		return mcpclient.SignInClient{}, false, err
+	}
+
+	if ok {
+		out.ID, out.Secret = reg.ClientID, reg.Secret
+
+		return out, true, nil
+	}
+
+	why := "takes no Client ID Metadata Document and has no registration endpoint"
 	if found.MetadataDocument {
 		why = "takes a Client ID Metadata Document, but the control plane's public URL is not an https one"
 	}
 
-	return mcpclient.SignInClient{}, fmt.Errorf("%w: the authorization server at %s %s; register a client there "+
-		"whose redirect URI is %s and give it: `hypomnema integrations mcp signin %s --client-id ID "+
+	return mcpclient.SignInClient{}, false, fmt.Errorf("%w: the authorization server at %s %s; register a client "+
+		"there whose redirect URI is %s and give it: `hypomnema integrations mcp signin %s --client-id ID "+
 		"[--client-secret-file FILE]`", ErrInvalid, found.Issuer, why, redirect, label)
+}
+
+// registeredClient is the client registered at found's authorization server for redirect: the one kept, else one
+// registered now and kept, when the authorization server has a registration endpoint. One whose secret ended is
+// registered again. One registration at a time, so two sign-ins that start together register one client.
+func (s *Service) registeredClient(ctx context.Context, found mcpclient.Discovery, redirect string,
+) (mcpRegistration, bool, error) {
+	s.mcpRegisterMu.Lock()
+	defer s.mcpRegisterMu.Unlock()
+
+	name := mcpRegistrationName(found.Issuer, redirect)
+
+	opened, err := s.vault.Open(ctx, name)
+	switch {
+	case err == nil:
+		var reg mcpRegistration
+		if json.Unmarshal([]byte(opened.Payload[vault.KeyValue]), &reg) == nil && reg.ClientID != "" &&
+			issuerKey(reg.Issuer) == issuerKey(found.Issuer) && reg.Redirect == redirect &&
+			(reg.SecretExpiresAt.IsZero() || s.clock.Now().Before(reg.SecretExpiresAt)) {
+			return reg, true, nil
+		}
+	case !errors.Is(err, vault.ErrNotFound):
+		return mcpRegistration{}, false, vaultError(err)
+	}
+
+	if found.RegistrationURL == "" {
+		return mcpRegistration{}, false, nil
+	}
+
+	got, err := s.mcp.Register(ctx, found, redirect)
+	if err != nil {
+		return mcpRegistration{}, false, fmt.Errorf("%w: %w", ErrSignInFailed, err)
+	}
+
+	reg := mcpRegistration{
+		Issuer: issuerKey(found.Issuer), Redirect: redirect, ClientID: got.ID, Secret: got.Secret,
+		SecretExpiresAt: got.SecretExpiresAt,
+	}
+
+	raw, err := json.Marshal(reg) //nolint:gosec // The record is the vault's secret, kept sealed.
+	if err != nil {
+		return mcpRegistration{}, false, fmt.Errorf("keeping the registered client: %w", err)
+	}
+
+	if err := s.putSecret(ctx, name, vault.KindGeneric, vault.Refreshed{
+		Payload: vault.Payload{vault.KeyValue: string(raw)},
+	}, map[string]string{
+		"issuer": reg.Issuer, "client_id": reg.ClientID, "redirect_uri": redirect,
+		"what": "the OAuth client registered at this issuer for this callback (RFC 7591)",
+	}); err != nil {
+		return mcpRegistration{}, false, err
+	}
+
+	return reg, true, nil
+}
+
+// forgetRegistration deletes the client registered at issuer for redirect, unless another replaced it since.
+func (s *Service) forgetRegistration(ctx context.Context, issuer, redirect, clientID string) {
+	s.mcpRegisterMu.Lock()
+	defer s.mcpRegisterMu.Unlock()
+
+	name := mcpRegistrationName(issuer, redirect)
+
+	opened, err := s.vault.Open(ctx, name)
+	if err != nil {
+		return
+	}
+
+	var reg mcpRegistration
+	if json.Unmarshal([]byte(opened.Payload[vault.KeyValue]), &reg) == nil && reg.ClientID != clientID {
+		return
+	}
+
+	_ = s.vault.Delete(ctx, name)
 }
 
 // runMCPSignIn runs a sign-in to its end and keeps what it gave.
@@ -368,10 +509,17 @@ func (s *Service) runMCPSignIn(ctx context.Context, cancel context.CancelFunc, i
 
 	var conn Connection
 	if err == nil {
-		conn, err = s.keepMCPGrant(ctx, d, label, grant, client, pending.mcp.config)
+		conn, err = s.keepMCPGrant(ctx, d, label, grant, client, pending.mcp.registered, pending.mcp.config)
 	}
 
 	if err != nil {
+		// A registered client may be why the sign-in failed (the authorization server deleted it since): it is
+		// forgotten, so the next sign-in registers another, as go-sdk's handler forgets its registration when an
+		// authorization fails (authorization_code.go:363-371).
+		if pending.mcp.registered {
+			s.forgetRegistration(context.WithoutCancel(ctx), found.Issuer, client.RedirectURL, client.ID)
+		}
+
 		err = fmt.Errorf("%w: %w", ErrSignInFailed, err)
 	}
 
@@ -388,10 +536,11 @@ func (s *Service) dropOldSignIns(now time.Time) {
 	}
 }
 
-// CompleteMCPCallback takes the browser back from the authorization server, on the control plane's page: its state
-// finds the sign-in that waits for it, once, and the answer is that sign-in's end. A state that no sign-in waits for
-// is refused, and the sign-in that waits keeps waiting.
-func (s *Service) CompleteMCPCallback(ctx context.Context, query url.Values) (Connection, error) {
+// CompleteMCPCallback takes the browser back from the authorization server, on the control plane's page: the shared
+// callback for an empty callbackID, else the server's own; its state finds the sign-in that waits for it, once, and
+// the answer is that sign-in's end. A state that no sign-in waits for is refused, and the sign-in that waits keeps
+// waiting; one that came back to another callback than its own is refused (mcpclient.SignIn).
+func (s *Service) CompleteMCPCallback(ctx context.Context, callbackID string, query url.Values) (Connection, error) {
 	state := query.Get("state")
 
 	s.mu.Lock()
@@ -425,7 +574,13 @@ func (s *Service) CompleteMCPCallback(ctx context.Context, query url.Values) (Co
 		return Connection{}, err
 	}
 
-	back := mcpCallback{got: mcpclient.Callback{Code: query.Get("code"), State: state, Iss: query.Get("iss")}}
+	redirect := s.mcpPublic + MCPCallbackPath
+	if callbackID != "" {
+		redirect += "/" + callbackID
+	}
+
+	back := mcpCallback{got: mcpclient.Callback{Code: query.Get("code"), State: state, Iss: query.Get("iss"),
+		Redirect: redirect}}
 
 	switch {
 	case query.Get("error") != "":
@@ -503,9 +658,9 @@ func (s *Service) completeMCP(ctx context.Context, id string, pending *signIn) (
 // keepMCPGrant keeps what a sign-in gave: the client, then the grant's tokens, then the issuer and client on the
 // server, which is checked again with them.
 func (s *Service) keepMCPGrant(ctx context.Context, d Definition, label string, g mcpclient.Grant,
-	client mcpclient.SignInClient, config string,
+	client mcpclient.SignInClient, registered bool, config string,
 ) (Connection, error) {
-	if err := s.keepMCPTokens(ctx, d, label, g, client, config); err != nil {
+	if err := s.keepMCPTokens(ctx, d, label, g, client, registered, config); err != nil {
 		return Connection{}, err
 	}
 
@@ -524,7 +679,7 @@ func (s *Service) keepMCPGrant(ctx context.Context, d Definition, label string, 
 }
 
 func (s *Service) keepMCPTokens(ctx context.Context, d Definition, label string, g mcpclient.Grant,
-	client mcpclient.SignInClient, config string,
+	client mcpclient.SignInClient, registered bool, config string,
 ) error {
 	s.mcpWriteMu.Lock()
 	defer s.mcpWriteMu.Unlock()
@@ -552,6 +707,7 @@ func (s *Service) keepMCPTokens(ctx context.Context, d Definition, label string,
 
 	rec, err := json.Marshal(mcpClientRecord{ //nolint:gosec // The record is the vault's secret, kept sealed.
 		Issuer: issuer, TokenURL: g.TokenURL, ClientID: g.ClientID, Secret: client.Secret, AuthStyle: g.AuthStyle,
+		Registered: registered,
 	})
 	if err != nil {
 		return fmt.Errorf("keeping the client: %w", err)
@@ -835,10 +991,11 @@ func (n noSignIn) err() error {
 func (n noSignIn) Token(context.Context) (string, error) { return "", n.err() }
 func (n noSignIn) Refused(context.Context, string) error { return n.err() }
 
-// mcpSignInClientID is the client a sign-in at found's authorization server would use: Hypomnema's metadata document
-// where it is taken, else the client kept from an earlier sign-in there. Empty when neither is there.
-func (s *Service) mcpSignInClientID(ctx context.Context, found mcpclient.Discovery) (string, error) {
-	if metadata := s.mcpMetadataURL(); metadata != "" && found.MetadataDocument {
+// mcpSignInClientID is the client a sign-in to the server at serverURL would use at found's authorization server,
+// without registering one: Hypomnema's metadata document where it is taken, else the client the owner gave at an
+// earlier sign-in there, else the one registered there for the server's callback. Empty when none is there.
+func (s *Service) mcpSignInClientID(ctx context.Context, found mcpclient.Discovery, serverURL string) (string, error) {
+	if metadata := s.mcpMetadataURL(found, serverURL); metadata != "" && found.MetadataDocument {
 		return metadata, nil
 	}
 
@@ -847,11 +1004,23 @@ func (s *Service) mcpSignInClientID(ctx context.Context, found mcpclient.Discove
 		return "", err
 	}
 
-	if ok && kept.ClientID != s.mcpMetadataURL() {
+	if ok && !kept.Registered && !s.isMetadataDocument(kept.ClientID) {
 		return kept.ClientID, nil
 	}
 
-	return "", nil
+	redirect, err := s.mcpRedirect()
+	if err != nil {
+		return "", nil //nolint:nilerr // Without a public URL no sign-in was made, so there is no client to take.
+	}
+
+	found.RegistrationURL = "" // Only the one kept: a check never registers a client.
+
+	reg, ok, err := s.registeredClient(ctx, found, found.RedirectURL(redirect, serverURL))
+	if err != nil || !ok {
+		return "", err
+	}
+
+	return reg.ClientID, nil
 }
 
 // adoptIssuer finds the issuer of a server whose auth is oauth and whose issuer is not known yet, and keeps it on
@@ -867,7 +1036,7 @@ func (s *Service) adoptIssuer(ctx context.Context, d Definition, conn orchestrat
 		return err
 	}
 
-	clientID, err := s.mcpSignInClientID(ctx, found)
+	clientID, err := s.mcpSignInClientID(ctx, found, srv.URL)
 	if err != nil || clientID == "" {
 		return err
 	}

@@ -1,10 +1,10 @@
 -- name: InsertRoutine :exec
 INSERT INTO routines (id, bot_id, name, kind, prompt, script, script_text, builtin_check, every_minutes, anchor_at,
                       cron, timezone, timeout_seconds, state, summary, chat_id, announce, next_run_at, created_by,
-                      undo, created_at, updated_at, access)
+                      undo, created_at, updated_at, access, deliver, deliver_revision)
 VALUES (@id, @bot, @name, @kind, @prompt, @script, @script_text, @builtin_check, @every_minutes, @anchor_at, @cron,
         @timezone, @timeout_seconds, 'on', @summary, @chat_id, @announce, @next_run_at, @created_by, @undo, @now,
-        @now, @access);
+        @now, @access, @deliver, 1);
 
 -- name: UpdateRoutine :exec
 -- What a Routine runs, when, and where its result goes; its state and its count of failures stay.
@@ -12,7 +12,8 @@ UPDATE routines
 SET kind = @kind, prompt = @prompt, script = @script, script_text = @script_text, builtin_check = @builtin_check,
     every_minutes = @every_minutes, anchor_at = @anchor_at, cron = @cron, timezone = @timezone,
     timeout_seconds = @timeout_seconds, revision = @revision, summary = @summary, chat_id = @chat_id,
-    announce = @announce, next_run_at = @next_run_at, undo = @undo, updated_at = @now, access = @access
+    announce = @announce, next_run_at = @next_run_at, undo = @undo, updated_at = @now, access = @access,
+    deliver = @deliver, deliver_revision = @deliver_revision
 WHERE id = @id;
 
 -- name: SetRoutineAccess :exec
@@ -155,9 +156,33 @@ SELECT * FROM routine_runs WHERE key_hash = @key_hash AND state IN ('running', '
 -- A run's key is given once, to the launcher that starts its script.
 UPDATE routine_runs SET key_hash = @key_hash WHERE id = @id AND state = 'running' AND key_hash IS NULL;
 
+-- name: BeginRoutineDelivery :execrows
+-- Keep the completed script's result and the sends it is about to make, one per destination with no outcome yet,
+-- before any reaches its service, while the list the run read is still the one the owner approved for the Routine as
+-- it is.
+UPDATE routine_runs
+SET deliveries = @deliveries, output = @output, exit_code = @exit_code
+WHERE routine_runs.id = @id AND routine_runs.state = 'running' AND routine_runs.deliveries = ''
+  AND EXISTS (
+    SELECT 1 FROM routines AS r
+    WHERE r.id = routine_runs.routine_id AND r.revision = @approved_revision
+      AND r.deliver_revision = r.revision AND r.deliver = @deliver
+  );
+
+-- name: RecordRoutineDeliveries :execrows
+-- The outcome of each send so far, as each ends, while the run goes on.
+UPDATE routine_runs SET deliveries = @deliveries WHERE id = @id AND state = 'running' AND deliveries != '';
+
+-- name: LastRoutineDeliveries :one
+-- The newest run of a Routine that delivered, or tried to: each destination's last outcome.
+SELECT id, started_at, deliveries FROM routine_runs
+WHERE routine_id = @routine_id AND deliveries != '' AND state NOT IN ('running', 'waiting')
+ORDER BY started_at DESC, id DESC LIMIT 1;
+
 -- name: FinishRoutineRun :execrows
 -- A run ends once: only one that is still going or waiting.
-UPDATE routine_runs SET state = @state, ended_at = @now, exit_code = @exit_code, output = @output, error = @error
+UPDATE routine_runs SET state = @state, ended_at = @now, exit_code = @exit_code, output = @output, error = @error,
+    delivery = @delivery, deliveries = @deliveries
 WHERE id = @id AND state IN ('running', 'waiting');
 
 -- name: WaitRoutineRun :execrows

@@ -589,6 +589,150 @@ test("a Routine's panel shows its facts, script, grants and runs, and its run's 
     })
 })
 
+// Scenario (issue #1890): a script Routine the owner has deliver to a WhatsApp group and a Zalo group, with a file.
+// Its panel lists where it sends by itself, each with how its last delivery went, and each run what became of its
+// output: not delivered with where and why, delivered, maybe delivered, or nothing to send. Once it changed since he
+// set the list, it says it sends nothing until he sets it again. Every id here is made up.
+test("a Routine that delivers outside shows where it sends and each run's delivery", async ({
+  page,
+}) => {
+  const group = "whatsapp:main:120363000000000001@g.us"
+  const zalo = "zalo:main:7000000000000000001"
+  const stats: Routine = {
+    ...sync,
+    name: "daily-report",
+    script: "daily-report.sh",
+    script_text:
+      '#!/bin/sh\n# Yesterday\'s numbers, in Vietnamese, with the workbook.\nreport --yesterday --out "$HYPOMNEMA_ROUTINE_OUTPUT"\n',
+    sentence:
+      "Every day at 8:00 Ho Chi Minh time, coordinator runs the script daily-report.sh: yesterday's numbers for the groups.",
+    schedule: "every day at 8:00 Ho Chi Minh time",
+    announce: true,
+    created_by: "bot",
+    grants: [],
+    deliver: [group, zalo],
+    deliver_approved: true,
+    last_delivery_run_id: "rrn_3",
+    last_deliveries: [
+      { to: group, delivery: "delivered" },
+      {
+        to: zalo,
+        delivery: "not_delivered",
+        error: "zalo: the session is not connected; try again when it is",
+      },
+    ],
+  }
+  const runs = [
+    run("rrn_3", {
+      output: "Hôm qua: 12 đơn, 48 suất, 31 người\nMEDIA:report.xlsx",
+      delivery: "not_delivered",
+      deliveries: stats.last_deliveries,
+    }),
+    run("rrn_2", {
+      started_at: minutes(-1460),
+      output: "Hôm qua: 9 đơn\nMEDIA:report.xlsx",
+      delivery: "delivered",
+      deliveries: [
+        { to: group, delivery: "delivered" },
+        { to: zalo, delivery: "delivered" },
+      ],
+    }),
+    run("rrn_1", {
+      started_at: minutes(-2900),
+      output: "Hôm qua: 15 đơn",
+      delivery: "unknown",
+      deliveries: [
+        { to: group, delivery: "delivered" },
+        {
+          to: zalo,
+          delivery: "unknown",
+          error: "zalo: sending: the message may have been sent: timed out",
+        },
+      ],
+    }),
+    run("rrn_0", {
+      started_at: minutes(-4340),
+      delivery: "empty",
+      deliveries: [
+        { to: group, delivery: "empty" },
+        { to: zalo, delivery: "empty" },
+      ],
+    }),
+  ]
+  const messages: Message[] = [runs[0], runs[2]].map((result, index) => ({
+    seq: index + 1,
+    chat_id: "cht_1",
+    role: "coordinator",
+    text: result.output,
+    parts: [
+      {
+        type: "routine_run",
+        id: result.id,
+        routine_id: stats.id,
+        text: result.output,
+      },
+    ],
+    created_at: minutes(index - 2),
+  }))
+  await fakeServer(page, [{ ...stats, last_run: runs[0] }], { runs, messages })
+  const destinations =
+    "Destinations: WhatsApp main · 120363000000000001@g.us, Zalo main · 7000000000000000001"
+  await page.goto("/routines")
+  await expect(page.getByRole("list", { name: "Routines" })).toContainText(destinations)
+  await shot(page, "routine-deliver-list")
+  await page.getByRole("button", { name: stats.name }).click()
+
+  const panel = page.getByRole("complementary", { name: "Routine" })
+  await expect(panel.getByTestId("routine-deliver")).toContainText("Sent by itself to")
+  await expect(panel.getByTestId("routine-target").first()).toHaveText(
+    "WhatsApp main · 120363000000000001@g.us✓ Last: Delivered",
+  )
+  await expect(panel.getByTestId("routine-target").nth(1)).toHaveText(
+    "Zalo main · 7000000000000000001✗ Last: Not delivered: zalo: the session is not connected; try again when it is",
+  )
+  await expect(panel.getByTestId("run").first()).toContainText(
+    "Not delivered: Zalo main · 7000000000000000001: zalo: the session",
+  )
+  await expect(panel.getByTestId("run").nth(1)).toContainText("Delivered: Hôm qua: 9 đơn")
+  await expect(panel.getByTestId("run").nth(2)).toContainText("Maybe delivered")
+  await expect(panel.getByTestId("run").nth(3)).toContainText("Nothing to send")
+  expect(await fits(page)).toBe(true)
+  await shot(page, "routine-deliver")
+
+  await panel.getByText("4 of 4 shown").scrollIntoViewIfNeeded()
+  await shot(page, "routine-deliver-runs")
+
+  await page.goto("/bots/coordinator")
+  const botRoutines = page.getByRole("region", { name: "Routines" })
+  await botRoutines.scrollIntoViewIfNeeded()
+  await expect(botRoutines).toContainText(destinations)
+  await shot(page, "routine-deliver-bot")
+
+  await page.goto("/chats/cht_1")
+  const setup = page.getByRole("region", { name: /^Set up: Every day at 8:00/ })
+  await expect(setup).toContainText(destinations)
+  await setup.scrollIntoViewIfNeeded()
+  await shot(page, "routine-deliver-setup")
+  const failed = page.getByRole("region", { name: `${stats.name}: Not delivered` })
+  await expect(failed).toContainText(
+    "Not delivered to Zalo main · 7000000000000000001: zalo: the session is not connected",
+  )
+  const unknown = page.getByRole("region", { name: `${stats.name}: Maybe delivered` })
+  await expect(unknown).toContainText("Maybe delivered to Zalo main · 7000000000000000001")
+  await expect(unknown).toContainText("Look in that chat before sending it again")
+  await failed.scrollIntoViewIfNeeded()
+  expect(await fits(page)).toBe(true)
+  await shot(page, "routine-deliver-chat")
+
+  await page.unrouteAll()
+  await fakeServer(page, [{ ...stats, deliver_approved: false, last_run: runs[0] }], { runs })
+  await page.goto("/routines?open=rtn_sync")
+  await expect(page.getByTestId("routine-deliver")).toContainText(
+    "Not sent: it changed since you set it. Set it again to send.",
+  )
+  await shot(page, "routine-deliver-stale")
+})
+
 // Scenario: the owner makes a Routine from the page. The quick choices say the schedule in words with its next
 // three runs; a schedule the server refuses says why; a script shows its file and its text.
 test("a Routine is made from the form, with its schedule in words and its next runs", async ({

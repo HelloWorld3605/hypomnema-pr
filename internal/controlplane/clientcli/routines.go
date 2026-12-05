@@ -5,12 +5,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
 
 // Routines from the terminal (issue #211): the owner makes, changes, pauses,
@@ -41,6 +43,9 @@ func routineFlags(fs *flag.FlagSet) {
 	fs.String("access", "", "full or read (owner only; read is for a prompt, and its check reads as its runs do)")
 	fs.String("chat", "", "the chat the routine is made in: where its results and a failure are told")
 	fs.Bool("quiet", false, "a run's result is not told in that chat")
+	fs.Var(&listFlag{}, "deliver", "owner only: send a script routine's output by itself, without asking each "+
+		"time, instead of to its chat, to whatsapp:<label>:<chat id> or zalo:<label>:<group id>; repeat it or join "+
+		"several with commas for a list, which replaces the one it has; none to stop (default: keep what it has)")
 	jsonFlag(fs)
 }
 
@@ -151,6 +156,9 @@ func routineSettings(e *env, fs *flag.FlagSet, have *openapi.Routine) (openapi.R
 		case "quiet":
 			announce := !boolean(fs, "quiet")
 			set.Announce = &announce
+		case "deliver":
+			list := []string(*f.Value.(*listFlag)) //nolint:forcetypeassert // routineFlags made it a listFlag.
+			set.Deliver = &list
 		}
 	})
 
@@ -180,8 +188,16 @@ func printRoutineLine(e *env, bots map[string]string, r openapi.Routine) {
 		last = fmt.Sprintf("last %s %s", r.LastRun.State, when(&r.LastRun.StartedAt))
 	}
 
-	e.printf("%s\t%s/%s\t%s\t%s\t%s\tnext %s\t%s\n", r.Id, nameOf(bots, r.Bot), r.Name, r.Kind, r.Schedule, r.State,
-		when(r.NextRunAt), last)
+	delivery := ""
+	if to := val(r.Deliver); len(to) > 0 {
+		delivery = "\tdestinations " + strings.Join(to, ",")
+		if !val(r.DeliverApproved) {
+			delivery += " (approval needed)"
+		}
+	}
+
+	e.printf("%s\t%s/%s\t%s\t%s\t%s\tnext %s\t%s%s\n", r.Id, nameOf(bots, r.Bot), r.Name, r.Kind, r.Schedule,
+		r.State, when(r.NextRunAt), last, delivery)
 }
 
 func printRun(e *env, r openapi.RoutineRun) {
@@ -199,6 +215,24 @@ func printRun(e *env, r openapi.RoutineRun) {
 	if r.Error != "" {
 		e.printf("  %s\n", r.Error)
 	}
+
+	if r.Delivery != nil {
+		e.printf("  %s\n", strings.ReplaceAll(string(*r.Delivery), "_", " "))
+
+		for _, d := range val(r.Deliveries) {
+			e.printf("  - %s\n", deliveryLine(d))
+		}
+	}
+}
+
+// deliveryLine says how a run went to one destination.
+func deliveryLine(d openapi.RoutineDelivery) string {
+	line := d.To + ": " + strings.ReplaceAll(string(d.Delivery), "_", " ")
+	if failure := val(d.Error); failure != "" {
+		line += ": " + failure
+	}
+
+	return line
 }
 
 func printRoutine(e *env, bots map[string]string, r *openapi.Routine) {
@@ -222,11 +256,33 @@ func printRoutine(e *env, bots map[string]string, r *openapi.Routine) {
 
 	if chat := val(r.ChatId); chat != "" && r.Access != openapi.Read {
 		told := "its results are told there"
-		if !r.Announce {
+
+		switch {
+		case len(val(r.Deliver)) > 0:
+			told = "an output not delivered is told there"
+		case !r.Announce:
 			told = "its results are not told there"
 		}
 
 		e.printf("made in chat %s; %s\n", chat, told)
+	}
+
+	if to := val(r.Deliver); len(to) > 0 {
+		list := strings.Join(to, ",")
+		if val(r.DeliverApproved) {
+			e.printf("delivers its output to %s by itself; a delivered output is not told in its chat\n", list)
+		} else {
+			e.printf("delivers nothing to %s: it changed since the owner set it; set it again with --deliver %s\n",
+				list, list)
+		}
+
+		if last := val(r.LastDeliveries); len(last) > 0 {
+			e.printf("last delivery (run %s):\n", val(r.LastDeliveryRunId))
+
+			for _, d := range last {
+				e.printf("- %s\n", deliveryLine(d))
+			}
+		}
 	}
 
 	if r.CanUndo {
@@ -556,6 +612,120 @@ func routinesScript(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	e.printf("%s\n%d\n%d\n", name, launch.TimeoutSeconds, resumed)
 
 	return nil
+}
+
+// routinesAttach is for the launcher of a script Routine (deploy/coordinator/hypomnema-routine), once the script
+// ended: it gives the control plane the one file the script left in the run's output directory, for the run's
+// delivery (issue #1890, row 8), or why it gives none. It reads the directory outside the box, as the coordinator,
+// so it never follows a link out of it: the directory is opened as an os.Root, which refuses a path or a link that
+// leads outside (OpenClaw reads MEDIA: files only within its allowed local roots, docs/tools/index.md). An empty
+// directory gives nothing.
+func routinesAttach(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	id, runFile, dir := fs.Arg(0), str(fs, "run-file"), str(fs, "from")
+	if runFile == "" || dir == "" {
+		return fmt.Errorf("%w: name the run's key file with --run-file and its output directory with --from", ErrUsage)
+	}
+
+	raw, err := os.ReadFile(runFile) //nolint:gosec // The launcher's own file, which routines script wrote.
+	if err != nil {
+		return fmt.Errorf("reading the run's key: %w", err)
+	}
+
+	body, ok, err := runAttachment(dir)
+	if err != nil || !ok {
+		return err
+	}
+
+	body.Key = strings.TrimSpace(string(raw))
+
+	resp, err := e.api.AttachRoutineFileWithResponse(ctx, id, body)
+	if err != nil {
+		return fmt.Errorf("giving routine %s's run its file: %w", id, err)
+	}
+
+	if resp.StatusCode() != 204 {
+		return apiError("giving routine "+id+"'s run its file", resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return nil
+}
+
+// runAttachment reads the one file of a run's output directory, or says why it gives none; ok is false when the
+// directory holds nothing.
+func runAttachment(dir string) (openapi.RoutineAttachment, bool, error) {
+	out := openapi.RoutineAttachment{Dir: dir}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return out, false, fmt.Errorf("opening the run's output directory: %w", err)
+	}
+	defer root.Close() //nolint:errcheck // read only
+
+	top, err := root.Open(".")
+	if err != nil {
+		return out, false, fmt.Errorf("reading the run's output directory: %w", err)
+	}
+
+	entries, err := top.ReadDir(-1)
+	_ = top.Close()
+
+	if err != nil {
+		return out, false, fmt.Errorf("reading the run's output directory: %w", err)
+	}
+
+	refuse := func(why string) (openapi.RoutineAttachment, bool, error) {
+		out.Refusal = &why
+
+		return out, true, nil
+	}
+
+	switch len(entries) {
+	case 0:
+		return out, false, nil
+	case 1:
+	default:
+		return refuse(fmt.Sprintf("the run's output directory holds %d files; a run delivers one", len(entries)))
+	}
+
+	name := entries[0].Name()
+	out.Name = &name
+
+	info, err := root.Stat(name)
+	switch {
+	case err != nil && entries[0].Type()&os.ModeSymlink != 0:
+		return refuse(fmt.Sprintf("the file %s is a link that leads outside the run's output directory, or to no "+
+			"file", name))
+	case err != nil:
+		return refuse(fmt.Sprintf("the file %s cannot be read: %v", name, err))
+	case !info.Mode().IsRegular():
+		return refuse(fmt.Sprintf("%s in the run's output directory is not a file", name))
+	case info.Size() > routinestore.MaxAttachmentBytes:
+		size := info.Size()
+		out.Size = &size
+
+		return refuse(fmt.Sprintf("the file %s is %d bytes; a run delivers a file of at most %d MiB", name, size,
+			routinestore.MaxAttachmentBytes>>20))
+	}
+
+	f, err := root.Open(name)
+	if err != nil {
+		return refuse(fmt.Sprintf("the file %s cannot be read: %v", name, err))
+	}
+	defer f.Close() //nolint:errcheck // read only
+
+	data, err := io.ReadAll(io.LimitReader(f, routinestore.MaxAttachmentBytes+1))
+	switch {
+	case err != nil:
+		return refuse(fmt.Sprintf("the file %s cannot be read: %v", name, err))
+	case len(data) > routinestore.MaxAttachmentBytes:
+		return refuse(fmt.Sprintf("the file %s is larger than %d MiB, the most a run delivers", name,
+			routinestore.MaxAttachmentBytes>>20))
+	}
+
+	size := int64(len(data))
+	out.File, out.Size = &data, &size
+
+	return out, true, nil
 }
 
 // writeFile puts a file beside its place and moves it there, so a run never

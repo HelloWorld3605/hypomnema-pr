@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -192,18 +193,30 @@ func emit(out *json.Encoder, v map[string]any) {
 	}
 }
 
-// reporter records what the Supervisor reports.
-type reporter struct {
-	mu       sync.Mutex
-	started  []string
-	finished []nodeproto.Finished
-	exited   int
-	stopped  int
-	done     chan struct{}
-	once     sync.Once
+// recordedAsk is one question the Supervisor relayed through reporter.Ask.
+type recordedAsk struct {
+	seq      int
+	reportID string
+	ask      nodeproto.Ask
 }
 
-func newReporter() *reporter { return &reporter{done: make(chan struct{})} }
+// reporter records what the Supervisor reports.
+type reporter struct {
+	mu        sync.Mutex
+	started   []string
+	asks      []recordedAsk
+	withdrawn []string
+	finished  []nodeproto.Finished
+	exited    int
+	stopped   int
+	asked     chan recordedAsk
+	done      chan struct{}
+	once      sync.Once
+}
+
+func newReporter() *reporter {
+	return &reporter{asked: make(chan recordedAsk, 8), done: make(chan struct{})}
+}
 
 func (r *reporter) end() { r.once.Do(func() { close(r.done) }) }
 
@@ -218,9 +231,31 @@ func (r *reporter) Started(_ context.Context, processRef, session string, _ *nod
 	return nil
 }
 
-func (r *reporter) Ask(context.Context, int, nodeproto.Ask) (string, error) { return "rep_q", nil }
-func (r *reporter) QueuedAsks(context.Context) ([]nodeproto.Report, error)  { return nil, nil }
-func (r *reporter) Withdraw(context.Context, string) error                  { return nil }
+func (r *reporter) Ask(_ context.Context, seq int, a nodeproto.Ask) (string, error) {
+	r.mu.Lock()
+	reportID := "rep_q"
+	if len(r.asks) > 0 {
+		reportID = "rep_q_" + strconv.Itoa(len(r.asks))
+	}
+	rec := recordedAsk{seq: seq, reportID: reportID, ask: a}
+	r.asks = append(r.asks, rec)
+	r.mu.Unlock()
+
+	select {
+	case r.asked <- rec:
+	default:
+	}
+
+	return reportID, nil
+}
+func (r *reporter) QueuedAsks(context.Context) ([]nodeproto.Report, error) { return nil, nil }
+func (r *reporter) Withdraw(_ context.Context, reportID string) error {
+	r.mu.Lock()
+	r.withdrawn = append(r.withdrawn, reportID)
+	r.mu.Unlock()
+
+	return nil
+}
 
 func (r *reporter) AnswerReceived(context.Context, string) error             { return nil }
 func (r *reporter) MessageAcked(context.Context, nodeproto.MessageAck) error { return nil }

@@ -84,7 +84,10 @@ type Connection struct {
 	ToolsExclude []string
 	// Events says the owner turned on a remote MCP server's events (issue #1772, decision 20; mcpevents.go), set
 	// with SetConnectionEvents: off until he does. False for every other Connection.
-	Events    bool
+	Events bool
+	// Workers says the owner gives a remote MCP server to every worker (issue #1772, PR 9; connectionworkers.go),
+	// set with SetConnectionWorkers: off until he does. False for every other Connection, which has no such switch.
+	Workers   bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -769,6 +772,7 @@ func connectionFromRow(r store.Connection) Connection {
 		ToolsInclude:       namesOf(r.ToolsInclude),
 		ToolsExclude:       namesOf(r.ToolsExclude),
 		Events:             r.Events != 0,
+		Workers:            r.Workers != 0,
 		CreatedAt:          millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt),
 	}
 }

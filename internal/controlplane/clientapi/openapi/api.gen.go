@@ -2547,6 +2547,30 @@ func (e RoutineAccess) Valid() bool {
 	}
 }
 
+// Defines values for RoutineDeliveryDelivery.
+const (
+	RoutineDeliveryDeliveryDelivered    RoutineDeliveryDelivery = "delivered"
+	RoutineDeliveryDeliveryEmpty        RoutineDeliveryDelivery = "empty"
+	RoutineDeliveryDeliveryNotDelivered RoutineDeliveryDelivery = "not_delivered"
+	RoutineDeliveryDeliveryUnknown      RoutineDeliveryDelivery = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the RoutineDeliveryDelivery enum.
+func (e RoutineDeliveryDelivery) Valid() bool {
+	switch e {
+	case RoutineDeliveryDeliveryDelivered:
+		return true
+	case RoutineDeliveryDeliveryEmpty:
+		return true
+	case RoutineDeliveryDeliveryNotDelivered:
+		return true
+	case RoutineDeliveryDeliveryUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoutineKind.
 const (
 	Prompt RoutineKind = "prompt"
@@ -2559,6 +2583,30 @@ func (e RoutineKind) Valid() bool {
 	case Prompt:
 		return true
 	case Script:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RoutineRunDelivery.
+const (
+	RoutineRunDeliveryDelivered    RoutineRunDelivery = "delivered"
+	RoutineRunDeliveryEmpty        RoutineRunDelivery = "empty"
+	RoutineRunDeliveryNotDelivered RoutineRunDelivery = "not_delivered"
+	RoutineRunDeliveryUnknown      RoutineRunDelivery = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the RoutineRunDelivery enum.
+func (e RoutineRunDelivery) Valid() bool {
+	switch e {
+	case RoutineRunDeliveryDelivered:
+		return true
+	case RoutineRunDeliveryEmpty:
+		return true
+	case RoutineRunDeliveryNotDelivered:
+		return true
+	case RoutineRunDeliveryUnknown:
 		return true
 	default:
 		return false
@@ -5529,6 +5577,9 @@ type ConnectionUse struct {
 
 	// Proxy The proxy its requests go through: socks5://, socks5h://, http:// or https:// with a host and a port, no user or path. Empty clears it, and they go direct.
 	Proxy *string `json:"proxy,omitempty"`
+
+	// Workers For a remote MCP server only (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Another kind of Connection has no such switch, and is refused.
+	Workers *bool `json:"workers,omitempty"`
 }
 
 // CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
@@ -7394,6 +7445,9 @@ type McpServerStatus struct {
 
 	// ToolsInclude The names of the tools agents are given, and no other; empty gives every tool.
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
+
+	// Workers The owner's switch that gives the server to every worker (issue #1772, PR 9): added to each Dispatch's Connections when its offer is made, its tools keeping their answers. Off for a new server.
+	Workers bool `json:"workers"`
 }
 
 // McpServerStatusAuth How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
@@ -7927,6 +7981,9 @@ type NewAccountConnection struct {
 	// ToolsInclude For an MCP server (issue #1772, decision 9): the names of its tools agents are given, and no other. Absent keeps the label's list; an empty list gives every tool.
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
 	Username     *string   `json:"username,omitempty"`
+
+	// Workers For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Absent keeps the label's; a new server starts off.
+	Workers *bool `json:"workers,omitempty"`
 }
 
 // NewAccountConnectionAuth For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
@@ -8151,7 +8208,7 @@ type NewSignIn struct {
 	// Chats The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
 	Chats *bool `json:"chats,omitempty"`
 
-	// ClientId For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+	// ClientId For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the one a sign-in without it names: the control plane's /api/v1/integrations/mcp/oauth/callback, or /api/v1/integrations/mcp/oauth/callback/<id> of the server for an authorization server that does not send iss. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there, or one registered at the authorization server's registration endpoint. Kept in the vault under the authorization server's issuer.
 	ClientId *string `json:"client_id,omitempty"`
 
 	// ClientSecret With client_id, the client's secret, for a confidential client. Kept in the vault, never answered.
@@ -8849,7 +8906,7 @@ type Routine struct {
 	// Access Full is the default. Read lets a prompt-only Routine read the owner's accounts without acting.
 	Access RoutineAccess `json:"access"`
 
-	// Announce A run's answer or a script's output goes to the chat it was made in.
+	// Announce A run's answer or a script's output goes to the chat it was made in, unless it is delivered outside (deliver).
 	Announce bool `json:"announce"`
 
 	// Bot The id of the Bot whose Routine it is.
@@ -8866,22 +8923,34 @@ type Routine struct {
 	CreatedAt time.Time `json:"created_at"`
 
 	// CreatedBy owner or bot.
-	CreatedBy    string  `json:"created_by"`
-	Cron         *string `json:"cron,omitempty"`
-	EveryMinutes *int    `json:"every_minutes,omitempty"`
+	CreatedBy string  `json:"created_by"`
+	Cron      *string `json:"cron,omitempty"`
+
+	// Deliver Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+	Deliver *[]string `json:"deliver,omitempty"`
+
+	// DeliverApproved The owner's approval of the destinations holds: he set exactly this list, and what the Routine runs, and when, has not changed since. When false, nothing is delivered until he sets it again.
+	DeliverApproved *bool `json:"deliver_approved,omitempty"`
+	EveryMinutes    *int  `json:"every_minutes,omitempty"`
 
 	// Failures The runs that failed in a row.
 	Failures int `json:"failures"`
 
 	// Grants What the owner allowed this Routine always.
-	Grants        []RoutineGrant `json:"grants"`
-	Id            string         `json:"id"`
-	Kind          RoutineKind    `json:"kind"`
-	LastRun       *RoutineRun    `json:"last_run,omitempty"`
-	LastSkippedAt *time.Time     `json:"last_skipped_at,omitempty"`
-	Name          string         `json:"name"`
-	NextRunAt     *time.Time     `json:"next_run_at,omitempty"`
-	PausedReason  *string        `json:"paused_reason,omitempty"`
+	Grants []RoutineGrant `json:"grants"`
+	Id     string         `json:"id"`
+	Kind   RoutineKind    `json:"kind"`
+
+	// LastDeliveries Each destination's last outcome: how the newest run that delivered, or tried to, went to each; absent before one has.
+	LastDeliveries *[]RoutineDelivery `json:"last_deliveries,omitempty"`
+
+	// LastDeliveryRunId The run last_deliveries are of.
+	LastDeliveryRunId *string     `json:"last_delivery_run_id,omitempty"`
+	LastRun           *RoutineRun `json:"last_run,omitempty"`
+	LastSkippedAt     *time.Time  `json:"last_skipped_at,omitempty"`
+	Name              string      `json:"name"`
+	NextRunAt         *time.Time  `json:"next_run_at,omitempty"`
+	PausedReason      *string     `json:"paused_reason,omitempty"`
 
 	// Prompt What a prompt Routine gives its Bot.
 	Prompt *string `json:"prompt,omitempty"`
@@ -8916,6 +8985,42 @@ type Routine struct {
 // RoutineAccess Full is the default. Read lets a prompt-only Routine read the owner's accounts without acting.
 type RoutineAccess string
 
+// RoutineAttachment defines model for RoutineAttachment.
+type RoutineAttachment struct {
+	// Dir The run's output directory, as the script saw it.
+	Dir string `json:"dir"`
+
+	// File The file, at most 50 MiB.
+	File *[]byte `json:"file,omitempty"`
+
+	// Key The run's key, which its launcher was given.
+	Key string `json:"key"`
+
+	// Name The file's name in it.
+	Name *string `json:"name,omitempty"`
+
+	// Refusal Why the launcher gives no file, such as a link that leads outside the directory.
+	Refusal *string `json:"refusal,omitempty"`
+
+	// Size The file's size in bytes.
+	Size *int64 `json:"size,omitempty"`
+}
+
+// RoutineDelivery defines model for RoutineDelivery.
+type RoutineDelivery struct {
+	// Delivery How the output went there.
+	Delivery RoutineDeliveryDelivery `json:"delivery"`
+
+	// Error Why it was not delivered, or why it is unknown.
+	Error *string `json:"error,omitempty"`
+
+	// To The destination: <integration>:<label>:<chat id>.
+	To string `json:"to"`
+}
+
+// RoutineDeliveryDelivery How the output went there.
+type RoutineDeliveryDelivery string
+
 // RoutineGrant An action of a Connection that passes in the Routine's runs without asking.
 type RoutineGrant struct {
 	Action      string    `json:"action"`
@@ -8942,9 +9047,15 @@ type RoutineList struct {
 // RoutineRun defines model for RoutineRun.
 type RoutineRun struct {
 	// ChatId A prompt run's chat.
-	ChatId  *string    `json:"chat_id,omitempty"`
-	EndedAt *time.Time `json:"ended_at,omitempty"`
-	Error   string     `json:"error"`
+	ChatId *string `json:"chat_id,omitempty"`
+
+	// Deliveries How the output went to each destination, in the Routine's order.
+	Deliveries *[]RoutineDelivery `json:"deliveries,omitempty"`
+
+	// Delivery How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its answer was lost: it may be in the chat), empty when the output had nothing to send.
+	Delivery *RoutineRunDelivery `json:"delivery,omitempty"`
+	EndedAt  *time.Time          `json:"ended_at,omitempty"`
+	Error    string              `json:"error"`
 
 	// ExitCode A script's exit code.
 	ExitCode *int   `json:"exit_code,omitempty"`
@@ -8961,6 +9072,9 @@ type RoutineRun struct {
 	// State waiting is waiting for the owner's answer to an Approval; canceled is ended by his no, or by the Routine's removal.
 	State RoutineRunState `json:"state"`
 }
+
+// RoutineRunDelivery How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its answer was lost: it may be in the chat), empty when the output had nothing to send.
+type RoutineRunDelivery string
 
 // RoutineRunStartedBy By the schedule or by hand.
 type RoutineRunStartedBy string
@@ -9021,8 +9135,11 @@ type RoutineSettings struct {
 	ChatId *string `json:"chat_id,omitempty"`
 
 	// Cron Five fields; needs timezone.
-	Cron         *string `json:"cron,omitempty"`
-	EveryMinutes *int    `json:"every_minutes,omitempty"`
+	Cron *string `json:"cron,omitempty"`
+
+	// Deliver Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside Hypomnema, each whatsapp:<label>:<chat id> or zalo:<label>:<group id>, in order; an item may join several with commas. Setting it is his standing approval of what the Routine sends to exactly that list, as the Routine is now. An empty list, or none alone, delivers nowhere. Absent keeps what the Routine has.
+	Deliver      *[]string `json:"deliver,omitempty"`
+	EveryMinutes *int      `json:"every_minutes,omitempty"`
 
 	// FromRoutine The Routine whose run asks, when one does; it is refused.
 	FromRoutine *string     `json:"from_routine,omitempty"`
@@ -12406,6 +12523,9 @@ type PreviewRoutineScheduleJSONRequestBody = RoutineSchedule
 
 // PatchRoutineJSONRequestBody defines body for PatchRoutine for application/json ContentType.
 type PatchRoutineJSONRequestBody PatchRoutineJSONBody
+
+// AttachRoutineFileJSONRequestBody defines body for AttachRoutineFile for application/json ContentType.
+type AttachRoutineFileJSONRequestBody = RoutineAttachment
 
 // LaunchRoutineScriptJSONRequestBody defines body for LaunchRoutineScript for application/json ContentType.
 type LaunchRoutineScriptJSONRequestBody = RoutineLaunchRequest
@@ -15890,6 +16010,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /routines/{routine_id} (the `PatchRoutine` operationId).
 	PatchRoutine(ctx context.Context, routineId RoutineID, body PatchRoutineJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AttachRoutineFileWithBody The file a script run delivers with its text, given by its launcher
+	//
+	// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+	AttachRoutineFileWithBody(ctx context.Context, routineId RoutineID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AttachRoutineFile The file a script run delivers with its text, given by its launcher
+	//
+	// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+	AttachRoutineFile(ctx context.Context, routineId RoutineID, body AttachRoutineFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RevokeRoutineGrant Take back an "always for this Routine"; only the owner
 	//
@@ -23879,6 +24017,44 @@ func (c *Client) PatchRoutineWithBody(ctx context.Context, routineId RoutineID, 
 // Corresponds with PATCH /routines/{routine_id} (the `PatchRoutine` operationId).
 func (c *Client) PatchRoutine(ctx context.Context, routineId RoutineID, body PatchRoutineJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPatchRoutineRequest(c.Server, routineId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AttachRoutineFileWithBody The file a script run delivers with its text, given by its launcher
+//
+// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+func (c *Client) AttachRoutineFileWithBody(ctx context.Context, routineId RoutineID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAttachRoutineFileRequestWithBody(c.Server, routineId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AttachRoutineFile The file a script run delivers with its text, given by its launcher
+//
+// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+func (c *Client) AttachRoutineFile(ctx context.Context, routineId RoutineID, body AttachRoutineFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAttachRoutineFileRequest(c.Server, routineId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -39136,6 +39312,53 @@ func NewPatchRoutineRequestWithBody(server string, routineId RoutineID, contentT
 	return req, nil
 }
 
+// NewAttachRoutineFileRequest calls the generic AttachRoutineFile builder with application/json body
+func NewAttachRoutineFileRequest(server string, routineId RoutineID, body AttachRoutineFileJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAttachRoutineFileRequestWithBody(server, routineId, "application/json", bodyReader)
+}
+
+// NewAttachRoutineFileRequestWithBody constructs an http.Request for the AttachRoutineFile method, with any body, and a specified content type
+func NewAttachRoutineFileRequestWithBody(server string, routineId RoutineID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "routine_id", routineId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/routines/%s/attachment", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewRevokeRoutineGrantRequest constructs an http.Request for the RevokeRoutineGrant method
 func NewRevokeRoutineGrantRequest(server string, routineId RoutineID, integration IntegrationID, label ConnectionLabel, action string) (*http.Request, error) {
 	var err error
@@ -45801,6 +46024,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /routines/{routine_id} (the `PatchRoutine` operationId).
 	PatchRoutineWithResponse(ctx context.Context, routineId RoutineID, body PatchRoutineJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchRoutineResponse, error)
+
+	// AttachRoutineFileWithBodyWithResponse The file a script run delivers with its text, given by its launcher
+	//
+	// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+	AttachRoutineFileWithBodyWithResponse(ctx context.Context, routineId RoutineID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AttachRoutineFileResponse, error)
+
+	// AttachRoutineFileWithResponse The file a script run delivers with its text, given by its launcher
+	//
+	// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+	AttachRoutineFileWithResponse(ctx context.Context, routineId RoutineID, body AttachRoutineFileJSONRequestBody, reqEditors ...RequestEditorFn) (*AttachRoutineFileResponse, error)
 
 	// RevokeRoutineGrantWithResponse Take back an "always for this Routine"; only the owner
 	//
@@ -60494,6 +60735,47 @@ func (r PatchRoutineResponse) ContentType() string {
 	return ""
 }
 
+type AttachRoutineFileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AttachRoutineFileResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AttachRoutineFileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AttachRoutineFileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AttachRoutineFileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AttachRoutineFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type RevokeRoutineGrantResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -69834,6 +70116,36 @@ func (c *ClientWithResponses) PatchRoutineWithResponse(ctx context.Context, rout
 		return nil, err
 	}
 	return ParsePatchRoutineResponse(rsp)
+}
+
+// AttachRoutineFileWithBodyWithResponse The file a script run delivers with its text, given by its launcher
+//
+// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+func (c *ClientWithResponses) AttachRoutineFileWithBodyWithResponse(ctx context.Context, routineId RoutineID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AttachRoutineFileResponse, error) {
+	rsp, err := c.AttachRoutineFileWithBody(ctx, routineId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAttachRoutineFileResponse(rsp)
+}
+
+// AttachRoutineFileWithResponse The file a script run delivers with its text, given by its launcher
+//
+// Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with the coordinator's token; a run takes one. The body is at most about 70 MB.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /routines/{routine_id}/attachment (the `AttachRoutineFile` operationId).
+func (c *ClientWithResponses) AttachRoutineFileWithResponse(ctx context.Context, routineId RoutineID, body AttachRoutineFileJSONRequestBody, reqEditors ...RequestEditorFn) (*AttachRoutineFileResponse, error) {
+	rsp, err := c.AttachRoutineFile(ctx, routineId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAttachRoutineFileResponse(rsp)
 }
 
 // RevokeRoutineGrantWithResponse Take back an "always for this Routine"; only the owner
@@ -80729,6 +81041,35 @@ func ParsePatchRoutineResponse(rsp *http.Response) (*PatchRoutineResponse, error
 	return response, nil
 }
 
+// ParseAttachRoutineFileResponse parses an HTTP response from a AttachRoutineFileWithResponse call
+func ParseAttachRoutineFileResponse(rsp *http.Response) (*AttachRoutineFileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AttachRoutineFileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseRevokeRoutineGrantResponse parses an HTTP response from a RevokeRoutineGrantWithResponse call
 func ParseRevokeRoutineGrantResponse(rsp *http.Response) (*RevokeRoutineGrantResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -83924,6 +84265,9 @@ type ServerInterface interface {
 	// PatchRoutine Set a Routine's access; only the owner
 	// (PATCH /routines/{routine_id})
 	PatchRoutine(w http.ResponseWriter, r *http.Request, routineId RoutineID)
+	// AttachRoutineFile The file a script run delivers with its text, given by its launcher
+	// (POST /routines/{routine_id}/attachment)
+	AttachRoutineFile(w http.ResponseWriter, r *http.Request, routineId RoutineID)
 	// RevokeRoutineGrant Take back an "always for this Routine"; only the owner
 	// (DELETE /routines/{routine_id}/grants/{integration}/{label}/{action})
 	RevokeRoutineGrant(w http.ResponseWriter, r *http.Request, routineId RoutineID, integration IntegrationID, label ConnectionLabel, action string)
@@ -93190,6 +93534,32 @@ func (siw *ServerInterfaceWrapper) PatchRoutine(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// AttachRoutineFile operation middleware
+func (siw *ServerInterfaceWrapper) AttachRoutineFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "routine_id" -------------
+	var routineId RoutineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "routine_id", r.PathValue("routine_id"), &routineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "routine_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AttachRoutineFile(w, r, routineId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RevokeRoutineGrant operation middleware
 func (siw *ServerInterfaceWrapper) RevokeRoutineGrant(w http.ResponseWriter, r *http.Request) {
 
@@ -95855,6 +96225,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/routines/{routine_id}", wrapper.PatchRoutine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/routines/{routine_id}/undo", wrapper.UndoRoutine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/routines/{routine_id}/launch", wrapper.LaunchRoutineScript)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/routines/{routine_id}/attachment", wrapper.AttachRoutineFile)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/routines/{routine_id}/pause", wrapper.PauseRoutine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/routines/{routine_id}/resume", wrapper.ResumeRoutine)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/routines/{routine_id}/runs", wrapper.ListRoutineRuns)
@@ -107585,6 +107956,40 @@ func (response PatchRoutinedefaultJSONResponse) VisitPatchRoutineResponse(w http
 	return err
 }
 
+type AttachRoutineFileRequestObject struct {
+	RoutineId RoutineID `json:"routine_id"`
+	Body      *AttachRoutineFileJSONRequestBody
+}
+
+type AttachRoutineFileResponseObject interface {
+	VisitAttachRoutineFileResponse(w http.ResponseWriter) error
+}
+
+type AttachRoutineFile204Response struct {
+}
+
+func (response AttachRoutineFile204Response) VisitAttachRoutineFileResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AttachRoutineFiledefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response AttachRoutineFiledefaultJSONResponse) VisitAttachRoutineFileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RevokeRoutineGrantRequestObject struct {
 	RoutineId   RoutineID       `json:"routine_id"`
 	Integration IntegrationID   `json:"integration"`
@@ -111383,6 +111788,9 @@ type StrictServerInterface interface {
 	// PatchRoutine Set a Routine's access; only the owner
 	// (PATCH /routines/{routine_id})
 	PatchRoutine(ctx context.Context, request PatchRoutineRequestObject) (PatchRoutineResponseObject, error)
+	// AttachRoutineFile The file a script run delivers with its text, given by its launcher
+	// (POST /routines/{routine_id}/attachment)
+	AttachRoutineFile(ctx context.Context, request AttachRoutineFileRequestObject) (AttachRoutineFileResponseObject, error)
 	// RevokeRoutineGrant Take back an "always for this Routine"; only the owner
 	// (DELETE /routines/{routine_id}/grants/{integration}/{label}/{action})
 	RevokeRoutineGrant(ctx context.Context, request RevokeRoutineGrantRequestObject) (RevokeRoutineGrantResponseObject, error)
@@ -120128,6 +120536,39 @@ func (sh *strictHandler) PatchRoutine(w http.ResponseWriter, r *http.Request, ro
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PatchRoutineResponseObject); ok {
 		if err := validResponse.VisitPatchRoutineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AttachRoutineFile operation middleware
+func (sh *strictHandler) AttachRoutineFile(w http.ResponseWriter, r *http.Request, routineId RoutineID) {
+	var request AttachRoutineFileRequestObject
+
+	request.RoutineId = routineId
+
+	var body AttachRoutineFileJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AttachRoutineFile(ctx, request.(AttachRoutineFileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AttachRoutineFile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AttachRoutineFileResponseObject); ok {
+		if err := validResponse.VisitAttachRoutineFileResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

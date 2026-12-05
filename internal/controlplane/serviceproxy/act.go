@@ -35,6 +35,10 @@ type Act struct {
 	// Opened is the agent's request the act is made in, whose credential is read again when an Approval the act
 	// waited for is answered (issue #1071); nil keeps Caller as it is.
 	Opened *http.Request
+	// Preapproved says the owner approved the act standing, before it was asked for: a Routine's delivery to the
+	// destination he set (issue #1890). An action that asks runs without asking; one he set to never, or that is
+	// refused whatever he set, is still refused (decide's preapproved).
+	Preapproved bool
 }
 
 // Judge answers an act: nil when it may be done now, a *RefusedError with what the caller is told otherwise.
@@ -63,7 +67,7 @@ func (p *Proxy) Judge(ctx context.Context, a Act) error {
 		title += ": " + clipTitle(a.Subject)
 	}
 
-	_, verdict, message, err := p.decide(ctx, action, s, false, func(Action) asking {
+	_, verdict, message, err := p.decide(ctx, action, s, a.Preapproved, func(Action) asking {
 		return asking{title: title, fields: a.Fields, hash: a.Hash}
 	})
 	if err != nil {

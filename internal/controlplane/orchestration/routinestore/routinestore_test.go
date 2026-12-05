@@ -106,3 +106,51 @@ func TestTheTxFunctionsUseTheCallersTransaction(t *testing.T) {
 	})
 	require.NoError(t, err, "a Tx function that opened its own would wait for the connection until the timeout")
 }
+
+// Scenario (issue #1890, row 6): the owner's list of destinations is read from a repeated flag or commas, in his
+// order, each once (Hermes dedups its targets by platform and chat); none stands alone; only WhatsApp and Zalo are
+// destinations. A run's delivery as a whole is not delivered when one destination was not, unknown when one may or
+// may not have been, else delivered, else empty.
+func TestTheOwnersListOfDestinations(t *testing.T) {
+	t.Parallel()
+
+	wa, za := "whatsapp:main:120363000000000001@g.us", "zalo:main:7000000000000000001"
+
+	list, err := routinestore.ParseDestinations(za+" , "+wa, wa, "whatsapp:other:120363000000000001@g.us")
+	require.NoError(t, err)
+	assert.Equal(t, []string{za, wa}, list.Strings(), "each chat once, at its first place")
+	assert.Equal(t, za+","+wa, list.String())
+
+	for _, none := range [][]string{{"none"}, {}, {" "}} {
+		list, err = routinestore.ParseDestinations(none...)
+		require.NoError(t, err)
+		assert.True(t, list.None(), none)
+	}
+
+	for _, bad := range []string{"none," + wa, "telegram:main:1", "zalo:main:", "zalo::1", "whatsapp:main:a b"} {
+		_, err = routinestore.ParseDestinations(bad)
+		require.ErrorIs(t, err, orchestration.ErrInvalid, bad)
+	}
+
+	d := func(states ...string) []routinestore.Delivery {
+		out := make([]routinestore.Delivery, len(states))
+		for i, s := range states {
+			out[i] = routinestore.Delivery{To: "x", Delivery: s}
+		}
+
+		return out
+	}
+
+	for want, states := range map[string][]string{
+		routinestore.DeliveryNotDelivered: {routinestore.DeliveryDelivered, routinestore.DeliveryNotDelivered,
+			routinestore.DeliveryUnknown},
+		routinestore.DeliveryUnknown:   {routinestore.DeliveryDelivered, routinestore.DeliveryUnknown},
+		routinestore.DeliveryDelivered: {routinestore.DeliveryDelivered, routinestore.DeliveryEmpty},
+		routinestore.DeliveryEmpty:     {routinestore.DeliveryEmpty, routinestore.DeliveryEmpty},
+	} {
+		assert.Equal(t, want, routinestore.DeliveryOfAll(d(states...)), states)
+	}
+
+	assert.Equal(t, routinestore.DeliveryUnknown, routinestore.DeliveryOfAll(d("")), "a send that never ended")
+	assert.Empty(t, routinestore.DeliveryOfAll(nil))
+}
