@@ -238,7 +238,7 @@ func restingLine(name string, until int64) string {
 // moved it from is not the new entry's time.
 func (p *placement) withOwnLine(task store.Task, r resolved, holds bool, first string, tried []string, at int,
 ) []string {
-	if first != ReasonAccountsCooling || len(r.chain) == 0 || r.chainIndex >= len(r.chain) {
+	if (first != ReasonAccountsCooling && first != ReasonUsageLimit) || len(r.chain) == 0 || r.chainIndex >= len(r.chain) {
 		return tried
 	}
 	until := p.roleCoolingUntil(r)
