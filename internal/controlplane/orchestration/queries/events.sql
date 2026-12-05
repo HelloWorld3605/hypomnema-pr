@@ -217,6 +217,17 @@ ORDER BY coalesce(l.next_read_at, 0), l.since, l.dispatch_id;
 UPDATE pull_request_lookups SET read_tries = 0, unreadable_at = NULL, next_read_at = CAST(@next_read_at AS INTEGER)
 WHERE lower(url) = lower(CAST(@url AS TEXT));
 
+-- name: NotePullRequestStateChanged :exec
+-- The App said the pull request at url merged, closed or reopened (issue #2101): a read of it that began before is
+-- stale, whether or not an escalation was written for it.
+UPDATE pull_request_lookups SET state_changes = state_changes + 1
+WHERE lower(url) = lower(CAST(@url AS TEXT));
+
+-- name: PullRequestStateChanges :one
+-- How many times the App said the pull request at url merged, closed or reopened (NotePullRequestStateChanged).
+SELECT CAST(coalesce(max(state_changes), 0) AS INTEGER) AS changes FROM pull_request_lookups
+WHERE lower(url) = lower(CAST(@url AS TEXT));
+
 -- name: ResetPullRequestReadTries :exec
 -- Another part of the pass read the pull request at url (issue #2101): its failed tries start over, and when it is due
 -- stays as it was.

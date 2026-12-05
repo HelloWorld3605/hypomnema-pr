@@ -156,6 +156,11 @@ func (s *Service) runPullRequestsDue(ctx context.Context, now int64) ([]lookupGr
 	for g := range groups {
 		groups[g].befores = make([]endedPRRead, len(groups[g].runs))
 
+		changes, err := s.read().PullRequestStateChanges(ctx, groups[g].url)
+		if err != nil {
+			return nil, fmt.Errorf("reading what the App said of pull request %s: %w", groups[g].url, err)
+		}
+
 		for i, row := range groups[g].runs {
 			latest, err := s.read().PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
 				RunID: nullString(row.RunID), Url: row.URL,
@@ -171,7 +176,9 @@ func (s *Service) runPullRequestsDue(ctx context.Context, now int64) ([]lookupGr
 				return nil, fmt.Errorf("reading what task %s's pull request did: %w", row.TaskID, err)
 			}
 
-			groups[g].befores[i] = endedPRRead{checked: true, latestState: latest, eventCount: len(states)}
+			groups[g].befores[i] = endedPRRead{
+				checked: true, latestState: latest, eventCount: len(states), changesChecked: true, stateChanges: changes,
+			}
 		}
 	}
 
@@ -323,7 +330,8 @@ func (s *Service) readRunPullRequest(ctx context.Context, read ReadPullRequest, 
 }
 
 // pullRequestChangedSince reports whether a pull_request event of row's Run about its URL, or of its Dispatch, was
-// written since before was taken, as settleEndedTaskPullRequest checks it (issue #1843).
+// written since before was taken, or the App said the pull request merged, closed or reopened since (even with no
+// escalation written, as for a Run waiting for its owner), as settleEndedTaskPullRequest checks it (issue #1843).
 func (s *Service) pullRequestChangedSince(ctx context.Context, row endedTaskPullRequest, before endedPRRead,
 ) (bool, error) {
 	if !before.checked {
@@ -348,7 +356,20 @@ func (s *Service) pullRequestChangedSince(ctx context.Context, row endedTaskPull
 		return false, fmt.Errorf("reading what task %s's pull request did: %w", row.TaskID, err)
 	}
 
-	return len(states) != before.eventCount, nil
+	if len(states) != before.eventCount {
+		return true, nil
+	}
+
+	if !before.changesChecked {
+		return false, nil
+	}
+
+	changes, err := s.read().PullRequestStateChanges(ctx, row.URL)
+	if err != nil {
+		return false, fmt.Errorf("reading what the App said of pull request %s: %w", row.URL, err)
+	}
+
+	return changes != before.stateChanges, nil
 }
 
 // waitsForOwner reports whether the Run waits for the owner's decision on a review stall (maxReviewRounds incorrect

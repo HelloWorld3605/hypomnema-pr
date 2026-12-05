@@ -375,6 +375,11 @@ func (s *Service) ReopenPullRequest(ctx context.Context, r githost.Request) (int
 	reopened := 0
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		// A read that began before is stale, even of a lookup with no closed escalation to reopen (issue #2101).
+		if err := q.NotePullRequestStateChanged(ctx, url); err != nil {
+			return fmt.Errorf("noting that pull request %s reopened: %w", url, err)
+		}
+
 		rows, err := q.ListSettledPullRequestDispatches(ctx, url)
 		if err != nil {
 			return fmt.Errorf("listing the dispatches of pull request %s: %w", url, err)

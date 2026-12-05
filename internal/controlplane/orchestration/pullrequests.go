@@ -773,6 +773,10 @@ func (s *Service) SettleClosedPullRequest(ctx context.Context, r githost.Request
 		return 0, nil
 	}
 
+	if err := s.notePullRequestStateChanged(ctx, r); err != nil {
+		return 0, err
+	}
+
 	if st.Status == githost.RequestMerged {
 		if kind, known := registeredKind(ctx, s.read())(r.Repo.Host); known {
 			if err := s.closeMergedReviewStalls(ctx, requestURL(kind, r)); err != nil {
@@ -835,6 +839,26 @@ func (s *Service) SettleClosedPullRequest(ctx context.Context, r githost.Request
 	return settled, nil
 }
 
+// notePullRequestStateChanged keeps on the lookups of r that the App said it merged, closed or reopened, so a read
+// of it that began before is stale, whether or not an escalation is written (issue #2101).
+func (s *Service) notePullRequestStateChanged(ctx context.Context, r githost.Request) error {
+	kind, known := registeredKind(ctx, s.read())(r.Repo.Host)
+	if !known {
+		return nil
+	}
+
+	url := requestURL(kind, r)
+
+	err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		return q.NotePullRequestStateChanged(ctx, url)
+	})
+	if err != nil {
+		return fmt.Errorf("noting what the App said of pull request %s: %w", url, err)
+	}
+
+	return nil
+}
+
 // endedTaskPullRequest is a pull request found for a Dispatch of a Task that ended other than succeeded (issue
 // #1802). The Run still waits for its merge or close.
 type endedTaskPullRequest struct {
@@ -875,6 +899,11 @@ type endedPRRead struct {
 	checked     bool
 	latestState string
 	eventCount  int
+	// changesChecked: stateChanges is what PullRequestStateChanges said before the read, so a merged, closed or
+	// reopened delivery of the App's that wrote no escalation (its Run waited for the owner) still makes the read
+	// stale (issue #2101, review round 3 of PR #2103).
+	changesChecked bool
+	stateChanges   int64
 }
 
 // settleEndedTaskPullRequests reads the pull requests of ended Dispatches once and settles the ones that merged or
@@ -1078,6 +1107,17 @@ func (s *Service) settleEndedTaskPullRequest(ctx context.Context, row endedTaskP
 			}
 
 			if len(states) != before.eventCount {
+				return nil
+			}
+		}
+
+		if before.changesChecked {
+			changes, err := q.PullRequestStateChanges(ctx, row.URL)
+			if err != nil {
+				return fmt.Errorf("reading what the App said of pull request %s: %w", row.URL, err)
+			}
+
+			if changes != before.stateChanges {
 				return nil
 			}
 		}

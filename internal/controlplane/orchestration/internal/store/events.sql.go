@@ -589,6 +589,18 @@ func (q *Queries) NotePullRequestReadFailed(ctx context.Context, arg NotePullReq
 	return err
 }
 
+const notePullRequestStateChanged = `-- name: NotePullRequestStateChanged :exec
+UPDATE pull_request_lookups SET state_changes = state_changes + 1
+WHERE lower(url) = lower(CAST(?1 AS TEXT))
+`
+
+// The App said the pull request at url merged, closed or reopened (issue #2101): a read of it that began before is
+// stale, whether or not an escalation was written for it.
+func (q *Queries) NotePullRequestStateChanged(ctx context.Context, url string) error {
+	_, err := q.db.ExecContext(ctx, notePullRequestStateChanged, url)
+	return err
+}
+
 const openMergedCIWaits = `-- name: OpenMergedCIWaits :many
 SELECT r.repo_host, r.repo, e.run_id, e.task_id, e.dispatch_id, e.payload FROM runs r CROSS JOIN events e ON e.run_id = r.id
 WHERE r.status = 'open' AND r.repo_host IS NOT NULL
@@ -707,7 +719,7 @@ func (q *Queries) PullRequestLatestState(ctx context.Context, arg PullRequestLat
 }
 
 const pullRequestLookupOf = `-- name: PullRequestLookupOf :one
-SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at FROM pull_request_lookups WHERE dispatch_id = ?1
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups WHERE dispatch_id = ?1
 `
 
 // The pull request found on a Dispatch's Task's branch, and when it was first looked up (issue #1168).
@@ -725,12 +737,13 @@ func (q *Queries) PullRequestLookupOf(ctx context.Context, dispatchID string) (P
 		&i.NextReadAt,
 		&i.ReadTries,
 		&i.UnreadableAt,
+		&i.StateChanges,
 	)
 	return i, err
 }
 
 const pullRequestLookupsOfDispatches = `-- name: PullRequestLookupsOfDispatches :many
-SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at FROM pull_request_lookups
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups
 WHERE dispatch_id IN (/*SLICE:dispatch_ids*/?) AND url <> '' AND state <> ''
 `
 
@@ -765,6 +778,7 @@ func (q *Queries) PullRequestLookupsOfDispatches(ctx context.Context, dispatchId
 			&i.NextReadAt,
 			&i.ReadTries,
 			&i.UnreadableAt,
+			&i.StateChanges,
 		); err != nil {
 			return nil, err
 		}
@@ -777,6 +791,19 @@ func (q *Queries) PullRequestLookupsOfDispatches(ctx context.Context, dispatchId
 		return nil, err
 	}
 	return items, nil
+}
+
+const pullRequestStateChanges = `-- name: PullRequestStateChanges :one
+SELECT CAST(coalesce(max(state_changes), 0) AS INTEGER) AS changes FROM pull_request_lookups
+WHERE lower(url) = lower(CAST(?1 AS TEXT))
+`
+
+// How many times the App said the pull request at url merged, closed or reopened (NotePullRequestStateChanged).
+func (q *Queries) PullRequestStateChanges(ctx context.Context, url string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, pullRequestStateChanges, url)
+	var changes int64
+	err := row.Scan(&changes)
+	return changes, err
 }
 
 const pullRequestStatesOf = `-- name: PullRequestStatesOf :many

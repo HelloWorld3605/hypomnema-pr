@@ -421,11 +421,12 @@ sequenceDiagram
   it, with no follow-up, guarded by what the store said before the pass read anything (a stale read is neither
   kept on the lookup nor settled; the App's merged or closed delivery settles such a lookup too, so a reopening
   makes it open again); neither settles one of a Run waiting for the owner on a review stall, which stays open
-  anyway; a read that succeeds anywhere in the pass starts its tries over, a 5xx, 429 or timeout (also when the
+  anyway, but each merged, closed or reopened delivery is counted on the lookups (`state_changes`), so a read that
+  began before one is stale even when no escalation was written; a read that succeeds anywhere in the pass starts its tries over, a 5xx, 429 or timeout (also when the
   App's installation token cannot be made) is no try, and one that shows 12 times in a row that the pull request
   cannot be read (no token, HTTP 404 or 410, GitHub's `NOT_FOUND`: `githost.ErrRequestGone`) is marked unreadable
   on `pull_request_lookups`
-  (`next_read_at`, `read_tries`, `unreadable_at`), no longer holds the Run, and is named in its `run.finished`
+  (`next_read_at`, `read_tries`, `unreadable_at`, `state_changes`), no longer holds the Run, and is named in its `run.finished`
   event (`unreadable_pull_requests`) and the coordinator's wake-up; no succeeded Task whose branch was not looked up yet
   (no lookup row and no settled report, or a lookup window still running); no merge recorded in the last hour
   whose CI on the base told no wake-up yet (a bound of 1 h, Orca's grace; `mergedci.go` has none, so a base that
