@@ -298,7 +298,10 @@ func TestAgyStreamDisconnectDoesNotRaceOrEstimate(t *testing.T) {
 
 	turn := []nodeproto.AgyEvent{
 		{Kind: nodeproto.AgyText, Text: "hel"},
-		{Kind: nodeproto.AgyDone, Tokens: &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8}},
+		{
+			Kind:   nodeproto.AgyDone,
+			Tokens: &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8},
+		},
 	}
 	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
 	g, _ := newAgyGateway(t, nodes, &agyAccount{})
@@ -308,7 +311,7 @@ func TestAgyStreamDisconnectDoesNotRaceOrEstimate(t *testing.T) {
 		{"/v1/messages", `{"model":"flash","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
 	} {
 		for range 3 {
-			req := httptest.NewRequest(http.MethodPost, ask.path, strings.NewReader(ask.body))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, ask.path, strings.NewReader(ask.body))
 			req.Header.Set("Authorization", "Bearer "+g.key)
 			req.Header.Set("Content-Type", "application/json")
 
