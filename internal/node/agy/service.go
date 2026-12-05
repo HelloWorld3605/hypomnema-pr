@@ -113,7 +113,10 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 		MCPTools: ToolsFromOpenAI(chat.Tools),
 	}
 
-	var sendErr error
+	var (
+		sendErr error
+		tokens  *nodeproto.Usage
+	)
 
 	turnCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -130,6 +133,19 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 			out = nodeproto.AgyEvent{Kind: nodeproto.AgyText, Text: ev.Text}
 		case UpdateThinking:
 			out = nodeproto.AgyEvent{Kind: nodeproto.AgyThinking, Text: ev.Text}
+		case UpdateUsage:
+			// The nudged turns of one request add up.
+			if tokens == nil {
+				tokens = &nodeproto.Usage{}
+			}
+
+			tokens.Input += ev.Usage.Input
+			tokens.Output += ev.Usage.Output
+			tokens.CacheRead += ev.Usage.CacheRead
+			tokens.CacheWrite += ev.Usage.CacheWrite
+			tokens.Reasoning += ev.Usage.Reasoning
+
+			return
 		case UpdateToolCall:
 			out = nodeproto.AgyEvent{Kind: nodeproto.AgyToolCall, ToolCall: &nodeproto.AgyToolCallPart{
 				ID: ev.ToolCall.ID, Name: ev.ToolCall.Name, Arguments: string(ev.ToolCall.Args),
@@ -151,7 +167,7 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 		return err
 	}
 
-	return emit(nodeproto.AgyEvent{Kind: nodeproto.AgyDone})
+	return emit(nodeproto.AgyEvent{Kind: nodeproto.AgyDone, Tokens: tokens})
 }
 
 // prepare finds agy and the account's home.

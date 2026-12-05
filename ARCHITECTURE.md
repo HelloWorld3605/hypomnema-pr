@@ -4975,7 +4975,7 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   a ban takes the account out of use for 24 hours, a refused token is refreshed once and the turn sent again, then the
   account rests for a new sign-in; a refusal and an unknown model rest nothing. A failure before the first event is a
   status the gateway fails over on, never a 200. A node without agy is left out for 10 minutes; with no node the answer
-  is a 503 and nothing rests. agy reports no token usage: the request is recorded without token counts or a cost, not with the gateway's estimate. When
+  is a 503 and nothing rests. agy reports each turn's usage in its `session/prompt` result (input, output, cache read and write, thought tokens), which the node sums onto the done event and the gateway records as the request's tokens and cost (issue #1996); a turn with no `usage` (an older agy) is recorded without token counts or a cost, not with the gateway's estimate. When
   agy declares `agentCapabilities.promptCapabilities.image` (verified offline on agy 1.5.24), user and tool-result
   inline base64 images up to `agenttool.MaxInlineImage` (5 MiB) are sent as ACP `image` prompt blocks in transcript
   order (with tool-result images kept on their own tool result through `/v1/messages` and framed with omp's
@@ -8570,7 +8570,8 @@ Node (`internal/node`):
   URL/network target, and `think`) are auto-answered with `allow_once` alone (never `allow_always`). Every other
   permission or choice is raised through the worker's bridge question path to the coordinator (or owner) and canceled
   with `session/cancel` and a recorded failure reason if refused or unanswered within 165 s (`agyPermissionDeadline`,
-  omp). agy reports no tokens: the Dispatch records none. Each `agent_message_chunk` is classified on its own as it
+  omp). The Finished usage is the `usage` of agy's `session/prompt` result, thought tokens as reasoning (issue #1996);
+  none from an agy that sends no `usage`. Each `agent_message_chunk` is classified on its own as it
   arrives (`agy.ChunkFailure`, reusing the gateway's quota/provider-failure `"⚠"` rules, anchored single-line `"⚠"`
   account/auth/ban banners, plus Orca's and Hermes's anchored non-`"⚠"` vendor notices, bounded by 2048-byte and
   whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`

@@ -591,6 +591,9 @@ type AgyEvent struct {
 	Error    *AgyError        `json:"error,omitempty"`
 	// Usage is agy's print envelope of /usage, as it wrote it.
 	Usage json.RawMessage `json:"usage,omitempty"`
+	// Tokens is what an agy turn consumed across agy's own model calls, summed, on the AgyDone event; nil when agy
+	// reported none (an older agy, issue #1996).
+	Tokens *Usage `json:"tokens,omitempty"`
 }
 
 // AgyToolCallPart is a call agy made to one of the client's tools, as OpenAI's tool_calls name it.
@@ -1335,6 +1338,8 @@ type Usage struct {
 	Output     int64 `json:"output,omitempty"`
 	CacheRead  int64 `json:"cache_read,omitempty"`
 	CacheWrite int64 `json:"cache_write,omitempty"`
+	// Reasoning is the thought tokens, a part of Output where the agent says (issue #1996).
+	Reasoning int64 `json:"reasoning,omitempty"`
 }
 
 // Finished is the payload of a finished report. Class is empty for success,
