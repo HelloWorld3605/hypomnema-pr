@@ -8,7 +8,8 @@
 // functions here that end in Tx with its own queries.
 //
 // A Channel is a door to one Bot: an account at a messaging service, of one
-// kind (Lark today), and who may talk through it. Every kind keeps its rows in
+// kind (a Lark app, or a WhatsApp number of the bot's own, issue #2153), and
+// who may talk through it. Every kind keeps its rows in
 // the same tables (channels, channel_people, channel_chats, ...). This
 // package keeps what each Channel is and who may talk through it; what
 // runs them is internal/controlplane/channels, and what talks to Lark
@@ -35,9 +36,29 @@ import (
 // provider in one set of channel tables with a provider column.
 type ChannelKind string
 
-// KindLark is a Lark app, the one kind there is (issue #404); a Channel set
-// up without a kind is one, as the column's default says.
-const KindLark ChannelKind = "lark"
+// The kinds. KindLark is a Lark app (issue #404); a Channel set up without a
+// kind is one, as the column's default says. KindWhatsApp is a WhatsApp
+// number of the bot's own, linked as a device by QR (issue #2153): never the
+// owner's number, which is the Integration whatsapp (messaging/whatsapp).
+const (
+	KindLark     ChannelKind = "lark"
+	KindWhatsApp ChannelKind = "whatsapp"
+)
+
+// WhatsAppUserServer ends the id of a person at WhatsApp by their number:
+// <digits>@s.whatsapp.net, whatsmeow's types.DefaultUserServer.
+const WhatsAppUserServer = "@s.whatsapp.net"
+
+// ValidWhatsAppPerson says whether id names a person at WhatsApp by their
+// number: digits, then WhatsAppUserServer.
+func ValidWhatsAppPerson(id string) bool {
+	digits, ok := strings.CutSuffix(id, WhatsAppUserServer)
+	if !ok || len(digits) < 5 || len(digits) > 20 {
+		return false
+	}
+
+	return strings.Trim(digits, "0123456789") == ""
+}
 
 // ChannelMode says who may talk through a Channel, after OpenClaw's
 // dmPolicy for Feishu (closed by default, an allowlist, open).
@@ -72,8 +93,10 @@ func ValidChannelName(name string) bool {
 type Channel struct {
 	Name string
 	Kind ChannelKind
-	// AppID is the Lark app's id; Secret names the vault secret with its
-	// secret. One app is one Channel.
+	// AppID is the Lark app's id, or the device a WhatsApp Channel's number
+	// is linked as; Secret names the vault secret with a Lark app's secret,
+	// and is empty for WhatsApp, whose keys are in its own sessions file. One
+	// app is one Channel.
 	AppID  string
 	Secret string
 	// Bot is the Bot a chat opened through the Channel talks with. Several
@@ -81,7 +104,7 @@ type Channel struct {
 	Bot  string
 	Mode ChannelMode
 	// OwnerID is the owner's id at the service: at Lark his open_id, in the
-	// app's own namespace.
+	// app's own namespace; at WhatsApp his number, <digits>@s.whatsapp.net.
 	OwnerID string
 	// Enabled says the Channel answers. One that is off takes no message.
 	Enabled bool
@@ -169,22 +192,8 @@ func (s *Store) SetChannel(ctx context.Context, c Channel) (Channel, error) {
 		c.Kind = KindLark
 	}
 
-	switch {
-	case c.Kind != KindLark:
-		return Channel{}, fmt.Errorf("%w: a channel's kind is %s", storeerr.ErrInvalid, KindLark)
-	case !ValidChannelName(c.Name):
-		return Channel{}, fmt.Errorf("%w: a channel's name is lowercase letters, digits and dashes, starting "+
-			"with a letter, at most %d characters", storeerr.ErrInvalid, MaxChannelName)
-	case c.AppID == "" || c.Secret == "":
-		return Channel{}, fmt.Errorf("%w: a Lark channel needs its app's id and secret", storeerr.ErrInvalid)
-	case c.Bot == "":
-		return Channel{}, fmt.Errorf("%w: a Lark channel names the bot it talks to", storeerr.ErrInvalid)
-	case !ValidChannelMode(c.Mode):
-		return Channel{}, fmt.Errorf("%w: the mode is %s, %s or %s", storeerr.ErrInvalid, ChannelOwner,
-			ChannelAllowlist, ChannelEveryone)
-	case !strings.HasPrefix(c.OwnerID, "ou_"):
-		return Channel{}, fmt.Errorf("%w: the owner is named by his Lark open_id, which starts with ou_",
-			storeerr.ErrInvalid)
+	if err := validChannel(c); err != nil {
+		return Channel{}, err
 	}
 
 	enabled, webLink := int64(0), int64(0)
@@ -206,6 +215,11 @@ func (s *Store) SetChannel(ctx context.Context, c Channel) (Channel, error) {
 		}
 
 		other, err := q.GetChannelByApp(ctx, store.GetChannelByAppParams{Kind: string(c.Kind), AppID: c.AppID})
+		if err == nil && other.Name != c.Name && c.Kind == KindWhatsApp {
+			return fmt.Errorf("%w: the WhatsApp device %s is the device of channel %s; one number is one channel",
+				storeerr.ErrConflict, c.AppID, other.Name)
+		}
+
 		if err == nil && other.Name != c.Name {
 			return fmt.Errorf("%w: the Lark app %s is the app of channel %s; one app is one channel",
 				storeerr.ErrConflict, c.AppID, other.Name)
@@ -220,10 +234,49 @@ func (s *Store) SetChannel(ctx context.Context, c Channel) (Channel, error) {
 			OwnerID: c.OwnerID, Enabled: enabled, WebLink: webLink, Now: now,
 		})
 	}); err != nil {
-		return Channel{}, fmt.Errorf("recording Lark channel %s: %w", c.Name, err)
+		return Channel{}, fmt.Errorf("recording %s channel %s: %w", c.Kind, c.Name, err)
 	}
 
 	return s.Channel(ctx, c.Name)
+}
+
+// validChannel says what keeps c from being kept: what every kind needs, a
+// name, a Bot and a mode, and what its kind names its account and owner by.
+func validChannel(c Channel) error {
+	switch {
+	case !ValidChannelName(c.Name):
+		return fmt.Errorf("%w: a channel's name is lowercase letters, digits and dashes, starting "+
+			"with a letter, at most %d characters", storeerr.ErrInvalid, MaxChannelName)
+	case c.Bot == "":
+		return fmt.Errorf("%w: a channel names the bot it talks to", storeerr.ErrInvalid)
+	case !ValidChannelMode(c.Mode):
+		return fmt.Errorf("%w: the mode is %s, %s or %s", storeerr.ErrInvalid, ChannelOwner,
+			ChannelAllowlist, ChannelEveryone)
+	}
+
+	switch c.Kind {
+	case KindLark:
+		switch {
+		case c.AppID == "" || c.Secret == "":
+			return fmt.Errorf("%w: a Lark channel needs its app's id and secret", storeerr.ErrInvalid)
+		case !strings.HasPrefix(c.OwnerID, "ou_"):
+			return fmt.Errorf("%w: the owner is named by his Lark open_id, which starts with ou_",
+				storeerr.ErrInvalid)
+		}
+	case KindWhatsApp:
+		switch {
+		case c.AppID == "":
+			return fmt.Errorf("%w: a WhatsApp channel needs the device its number is linked as; link it by QR",
+				storeerr.ErrInvalid)
+		case !ValidWhatsAppPerson(c.OwnerID):
+			return fmt.Errorf("%w: the owner is named by his WhatsApp number, <digits>%s",
+				storeerr.ErrInvalid, WhatsAppUserServer)
+		}
+	default:
+		return fmt.Errorf("%w: a channel's kind is %s or %s", storeerr.ErrInvalid, KindLark, KindWhatsApp)
+	}
+
+	return nil
 }
 
 // Channel returns one Channel; ErrNotFound when the owner set none up
@@ -231,7 +284,7 @@ func (s *Store) SetChannel(ctx context.Context, c Channel) (Channel, error) {
 func (s *Store) Channel(ctx context.Context, name string) (Channel, error) {
 	row, err := s.read().GetChannel(ctx, name)
 	if err != nil {
-		return Channel{}, storeutil.NotFound(err, "Lark channel", name)
+		return Channel{}, storeutil.NotFound(err, "channel", name)
 	}
 
 	return channelFromRow(row), nil
@@ -285,21 +338,26 @@ func CountChannelsOfBotTx(ctx context.Context, q *store.Queries, bot string) (in
 // changes the email and name kept for them.
 func (s *Store) AddChannelPerson(ctx context.Context, channel string, p ChannelPerson,
 ) (ChannelPerson, error) {
-	if !strings.HasPrefix(p.PersonID, "ou_") {
-		return ChannelPerson{}, fmt.Errorf("%w: a person is named by a Lark open_id, which starts with ou_",
-			storeerr.ErrInvalid)
-	}
-
 	if err := s.write(ctx, func(q *store.Queries, now int64) error {
-		if _, err := q.GetChannel(ctx, channel); err != nil {
-			return storeutil.NotFound(err, "Lark channel", channel)
+		ch, err := q.GetChannel(ctx, channel)
+		if err != nil {
+			return storeutil.NotFound(err, "channel", channel)
+		}
+
+		// A person is named as the Channel's kind names one: at Lark by an open_id, at WhatsApp by a number.
+		switch {
+		case ChannelKind(ch.Kind) == KindWhatsApp && !ValidWhatsAppPerson(p.PersonID):
+			return fmt.Errorf("%w: a person is named by a WhatsApp number, <digits>%s", storeerr.ErrInvalid,
+				WhatsAppUserServer)
+		case ChannelKind(ch.Kind) != KindWhatsApp && !strings.HasPrefix(p.PersonID, "ou_"):
+			return fmt.Errorf("%w: a person is named by a Lark open_id, which starts with ou_", storeerr.ErrInvalid)
 		}
 
 		return q.UpsertChannelPerson(ctx, store.UpsertChannelPersonParams{
 			Channel: channel, PersonID: p.PersonID, Email: p.Email, Name: p.Name, Now: now,
 		})
 	}); err != nil {
-		return ChannelPerson{}, fmt.Errorf("adding %s to Lark channel %s: %w", p.PersonID, channel, err)
+		return ChannelPerson{}, fmt.Errorf("adding %s to channel %s: %w", p.PersonID, channel, err)
 	}
 
 	return s.ChannelPerson(ctx, channel, p.PersonID)
@@ -719,6 +777,10 @@ type ChannelGroup struct {
 	// Name is the group's name at Lark; empty when Lark gave none.
 	Name    string
 	Enabled bool
+	// Always says the bot answers every message there, not only one that
+	// mentions it or replies to it (issue #2153; OpenClaw's /activation
+	// always, Hermes' free_response_chats).
+	Always bool
 	// AskedAt is when someone the bot answers last asked there; nil while
 	// nobody has.
 	AskedAt   *time.Time
@@ -727,7 +789,7 @@ type ChannelGroup struct {
 
 func channelGroupFromRow(r store.ChannelGroup) ChannelGroup {
 	return ChannelGroup{
-		Channel: r.Channel, ChatID: r.ExternalChatID, Name: r.Name, Enabled: r.Enabled != 0,
+		Channel: r.Channel, ChatID: r.ExternalChatID, Name: r.Name, Enabled: r.Enabled != 0, Always: r.Always != 0,
 		AskedAt: storeutil.OptionalMillis(r.AskedAt), CreatedAt: storeutil.Millis(r.CreatedAt),
 	}
 }
@@ -900,6 +962,38 @@ func (s *Store) SetChannelGroup(ctx context.Context, channel, chatID string, ena
 	return s.ChannelGroup(ctx, channel, chatID)
 }
 
+// SetChannelGroupAlways sets whether the bot answers every message in a group
+// of a Channel, or only one that mentions it or replies to it (issue #2153).
+func (s *Store) SetChannelGroupAlways(ctx context.Context, channel, chatID string, always bool,
+) (ChannelGroup, error) {
+	on := int64(0)
+	if always {
+		on = 1
+	}
+
+	var changed int64
+
+	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		var err error
+
+		changed, err = q.SetChannelGroupAlways(ctx, store.SetChannelGroupAlwaysParams{
+			Always: on, Channel: channel, ExternalChatID: chatID,
+		})
+
+		return err
+	}); err != nil {
+		return ChannelGroup{}, fmt.Errorf("setting when the bot answers in group %s of channel %s: %w", chatID,
+			channel, err)
+	}
+
+	if changed == 0 {
+		return ChannelGroup{}, fmt.Errorf("%w: the bot of channel %s is in no group %q", storeerr.ErrNotFound,
+			channel, chatID)
+	}
+
+	return s.ChannelGroup(ctx, channel, chatID)
+}
+
 // AskedInChannelGroup records that someone the bot answers asked in a
 // group now.
 func (s *Store) AskedInChannelGroup(ctx context.Context, channel, chatID string) error {
@@ -914,7 +1008,7 @@ func (s *Store) AskedInChannelGroup(ctx context.Context, channel, chatID string)
 	return nil
 }
 
-// IsChannelGroupChat says whether a chat is the conversation of a Lark group:
+// IsChannelGroupChat says whether a chat is the conversation of a Channel's group, Lark's or WhatsApp's:
 // the Bot's memory is then not in its prompt.
 func (s *Store) IsChannelGroupChat(ctx context.Context, chatID string) (bool, error) {
 	group, err := s.read().IsChannelGroupChat(ctx, chatID)

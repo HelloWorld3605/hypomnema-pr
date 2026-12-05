@@ -18,7 +18,7 @@ type CacheAges struct {
 	UnconfirmedCaches     int   `json:"unconfirmed_caches,omitempty"`
 }
 
-// Ages measures the caches Trim trims, through the same pinned handles and README check, removing nothing.
+// Ages measures the Go and golangci-lint build caches, through the same pinned handles and README check as Trim, removing nothing.
 func (c Caches) Ages(ctx context.Context) *CacheAges {
 	locations, _, err := c.goCaches(ctx)
 	if err != nil {

@@ -1874,6 +1874,170 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LarkChannelGroup" }
         default: { $ref: "#/components/responses/Error" }
+  /channels/whatsapp:
+    get:
+      operationId: ListWhatsAppChannels
+      summary: The WhatsApp Channels, the oldest first; only the owner
+      description: >-
+        A WhatsApp Channel is a WhatsApp number of the bot's own, linked as a device by QR, and who may talk
+        through it (issue #2153). It is never the owner's own number, which is the Integration whatsapp. A
+        person's direct message to the number is a message of a chat with the Channel's Bot.
+      responses:
+        "200":
+          description: The Channels.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WhatsAppChannelList" }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/whatsapp/{channel}:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+    get:
+      operationId: GetWhatsAppChannel
+      summary: A WhatsApp Channel, who may talk through it and whether it is connected; only the owner
+      responses:
+        "200":
+          description: The Channel.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WhatsAppChannel" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: PutWhatsAppChannel
+      summary: Change a WhatsApp Channel that was linked; only the owner
+      description: >-
+        A field left out keeps what the Channel had. A new Channel is made by linking its number.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WhatsAppChannelSettings" }
+      responses:
+        "200":
+          description: The Channel.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WhatsAppChannel" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: DeleteWhatsAppChannel
+      summary: Forget a WhatsApp Channel and its people, and log its number's device out; only the owner
+      description: The chats that were opened through it stay.
+      responses:
+        "204": { description: The Channel is forgotten. }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/whatsapp/{channel}/links:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+    post:
+      operationId: BeginWhatsAppChannelLink
+      summary: Start linking a WhatsApp Channel's number by QR; only the owner
+      description: >-
+        Answers the first QR code, which the bot's phone scans in WhatsApp › Linked devices › Link a device. A new
+        Channel needs the owner's own number; what is given is kept with the linking and saved with the Channel when
+        the phone scanned a code. A Channel that exists is linked again: its new device replaces the old one, which
+        is logged out. A new Channel is off and takes messages from its owner only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WhatsAppChannelSettings" }
+      responses:
+        "200":
+          description: The linking, with its first code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WhatsAppChannelLink" }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/whatsapp/{channel}/links/{link}:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+      - name: link
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    get:
+      operationId: GetWhatsAppChannelLink
+      summary: The current QR code of a linking in progress; only the owner
+      description: >-
+        The code changes about every 20 seconds. Absent once the linking ended; completing it answers how.
+      responses:
+        "200":
+          description: The linking, with its current code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WhatsAppChannelLink" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: CompleteWhatsAppChannelLink
+      summary: Wait until the phone scanned the code, and answer the Channel; only the owner
+      responses:
+        "200":
+          description: The Channel.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WhatsAppChannel" }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/whatsapp/{channel}/people:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+    post:
+      operationId: AddWhatsAppChannelPerson
+      summary: Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewWhatsAppChannelPerson" }
+      responses:
+        "200":
+          description: The person.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WhatsAppChannelPerson" }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/whatsapp/{channel}/people/{person}:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+      - name: person
+        in: path
+        required: true
+        description: The person's WhatsApp number, with its country code.
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    delete:
+      operationId: RemoveWhatsAppChannelPerson
+      summary: Take someone off a WhatsApp Channel's list; only the owner
+      responses:
+        "204": { description: The person is off the list. }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/whatsapp/{channel}/groups/{group}:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+      - name: group
+        in: path
+        required: true
+        description: The group's id at WhatsApp, such as 120363000000000000@g.us.
+        schema: { type: string, minLength: 1, maxLength: 200 }
+    put:
+      operationId: SetWhatsAppChannelGroup
+      summary: Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+      description: >-
+        A group the Channel's number is in is off until the owner switches it on. In a group that is on, the bot
+        answers a member whom the Channel's mode lets ask and who mentions it or replies to its message; the other
+        messages are kept as context for its next answer there. A group set to always answers every such member's
+        message. A field left out keeps what the group has.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WhatsAppChannelGroupSettings" }
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WhatsAppChannelGroup" }
+        default: { $ref: "#/components/responses/Error" }
   /integrations/{integration}/connections/{label}/chats:
     parameters:
       - $ref: "#/components/parameters/IntegrationID"
@@ -7913,10 +8077,9 @@ components:
           items: { $ref: "#/components/schemas/RoleRoutingChain" }
     RoleRoutingChain:
       type: object
-      required: [kind, effort, entries]
+      required: [kind, entries]
       properties:
         kind: { $ref: "#/components/schemas/TaskKind" }
-        effort: { type: string }
         entries:
           type: array
           items: { $ref: "#/components/schemas/RoleRoutingEntry" }
@@ -7928,6 +8091,11 @@ components:
         provider: { type: string }
         provider_kind: { type: string }
         model: { type: string }
+        effort:
+          type: string
+          description: >-
+            The effort a Task that names none runs this entry with: the entry's own or its role's default, normalized
+            to what its runtime and model take (issue #2155). Absent when they take none.
         display_name:
           type: string
           description: The model's full display name from its vendor list or models.dev catalog, when known.
@@ -10096,6 +10264,135 @@ components:
           minLength: 1
           maxLength: 320
           description: Their email in the app's Lark organization, or their open_id.
+    WhatsAppChannel:
+      type: object
+      description: >-
+        A WhatsApp Channel as the owner set it up, and whether it is connected: a number of the bot's own, never
+        the owner's.
+      required:
+        [name, bot, number, mode, owner, enabled, web_link, connected, people, groups, created_at, updated_at]
+      properties:
+        name: { type: string, description: The Channel's name. }
+        bot:
+          type: string
+          description: The id of the Bot a chat opened through the Channel talks with.
+        number: { type: string, description: "The bot's own WhatsApp number, such as +15550100000." }
+        mode: { $ref: "#/components/schemas/WhatsAppChannelMode" }
+        owner: { type: string, description: "The owner's own WhatsApp number, by which his messages are known." }
+        enabled: { type: boolean, description: Whether the Channel takes messages. }
+        web_link:
+          type: boolean
+          description: >-
+            Whether a reply in a direct chat ends with a link to the chat in the web client. A reply in a group
+            never has one.
+        connected:
+          type: boolean
+          description: Whether the number's device is connected to WhatsApp.
+        connected_number:
+          type: string
+          description: >-
+            The number the connection was opened as, when the Channel was linked again since: the control plane
+            must start again to use the new device.
+        last_error:
+          type: string
+          description: Why the last attempt to connect failed.
+        people:
+          type: array
+          items: { $ref: "#/components/schemas/WhatsAppChannelPerson" }
+        groups:
+          type: array
+          description: The WhatsApp groups the number is in, the most recently asked first.
+          items: { $ref: "#/components/schemas/WhatsAppChannelGroup" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    WhatsAppChannelList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/WhatsAppChannel" }
+    WhatsAppChannelMode:
+      type: string
+      enum: [owner, allowlist, everyone]
+      description: >-
+        Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who
+        writes to the number. In a group that is on, the same choice applies to each member.
+    WhatsAppChannelSettings:
+      type: object
+      additionalProperties: false
+      properties:
+        owner:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The owner's own WhatsApp number, with its country code; needed to link a new Channel.
+        bot:
+          type: string
+          maxLength: 63
+          description: >-
+            The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names
+            none.
+        mode: { $ref: "#/components/schemas/WhatsAppChannelMode" }
+        enabled: { type: boolean }
+        web_link: { type: boolean }
+    WhatsAppChannelLink:
+      type: object
+      required: [id, expires_in_seconds]
+      properties:
+        id: { type: string }
+        qr_code:
+          type: string
+          description: >-
+            What the QR code the bot's phone scans shows. A new one comes about every 20 seconds: read the linking
+            again for it. Absent once the linking ended.
+        qr_expires_at: { type: string, format: date-time, description: When the QR code stops being valid. }
+        expires_in_seconds: { type: integer }
+    WhatsAppChannelPerson:
+      type: object
+      required: [number, name, created_at]
+      properties:
+        number: { type: string, description: "Their WhatsApp number, such as +15550100001." }
+        name: { type: string, description: Their name as the bot's phone knows it; empty when it knows none. }
+        created_at: { type: string, format: date-time }
+    NewWhatsAppChannelPerson:
+      type: object
+      required: [who]
+      additionalProperties: false
+      properties:
+        who:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Their WhatsApp number, with its country code.
+    WhatsAppChannelGroup:
+      type: object
+      description: >-
+        A WhatsApp group the Channel's number is in, found when it joins one or in WhatsApp's list of its groups,
+        read every ten minutes.
+      required: [chat_id, name, enabled, always, created_at]
+      properties:
+        chat_id: { type: string, description: The group's id at WhatsApp. }
+        name: { type: string, description: The group's name; empty when WhatsApp gave none. }
+        enabled:
+          type: boolean
+          description: Whether the bot answers in the group. A group is off until the owner switches it on.
+        always:
+          type: boolean
+          description: >-
+            Whether the bot answers every message there, not only one that mentions it or replies to it. Off
+            until the owner sets it.
+        asked_at:
+          type: string
+          format: date-time
+          description: When someone last asked the bot in the group; absent when nobody has.
+        created_at: { type: string, format: date-time }
+    WhatsAppChannelGroupSettings:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        always: { type: boolean }
     IntegrationList:
       type: object
       required: [data]

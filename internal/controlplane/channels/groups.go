@@ -100,21 +100,33 @@ func (cn *conn) left(ctx context.Context, chatID string) {
 
 // inGroup handles a message in a group (issue #246). It is served only when
 // the owner switched the group on (OpenClaw's groupPolicy allowlist), the
-// message mentions the bot, @all being no mention (OpenClaw, MemoryOS), and
-// the Channel's mode lets its sender ask, applied to each sender (Hermes,
-// OpenClaw's groupSenderAllowFrom). Anything else is dropped without a word
-// and is not written into a chat (Hermes, MemoryOS): only its id is kept, as
-// every message's is, so a delivery again is not taken (issue #1171). A
-// command needs the mention too (OpenClaw).
-func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel, m Message) error {
+// message mentions the bot or replies to it (issue #2153; OpenClaw
+// docs/channels/whatsapp.md:310-322, Hermes whatsapp_common.py:255-274), @all
+// being no mention (OpenClaw, MemoryOS), or the owner set the group to answer
+// every message (OpenClaw's /activation always, docs/channels/groups.md:
+// 671-676), and the Channel's mode lets its sender ask, applied to each sender
+// before the mention is looked at (Hermes, OpenClaw's groupAllowFrom,
+// whatsapp.md:300). In a group that is on, a message from someone the mode
+// lets ask that is not served is kept as context for the next one that is,
+// by a kind whose Capabilities say GroupContext (WhatsApp; OpenClaw's pending
+// group history, whatsapp.md:407-414). Anything else is
+// dropped without a word and is not written into a chat (Hermes, MemoryOS):
+// only its id is kept, as every message's is, so a delivery again is not
+// taken (issue #1171). A command needs the mention too (OpenClaw).
+func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel, m Message, at int64) error {
 	store := cn.all.store
 
 	text, mentioned, err := cn.addressed(ctx, m)
-	if err != nil || !mentioned {
+	if err != nil {
 		return err
 	}
 
 	g, err := store.ChannelGroup(ctx, cn.name, m.ChatID)
+	if errors.Is(err, orchestration.ErrNotFound) && !mentioned {
+		// A group the roster does not hold, where nobody asks the bot: nothing to record.
+		return nil
+	}
+
 	if errors.Is(err, orchestration.ErrNotFound) {
 		// A group the roster does not hold yet, as the bot was added since the last listing: it is put on the
 		// owner's list, off, as MemoryOS lists a group that is not allowed when it is asked there. The message
@@ -137,7 +149,23 @@ func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel,
 		return err
 	}
 
-	if refusal := cn.refusalOf(ctx, ch, m.Sender); refusal != "" {
+	refusal := cn.refusalOf(ctx, ch, m.Sender)
+
+	// Only a kind that takes every group message answers one without a mention (WhatsApp's /activation).
+	always := g.Always && cn.caps.GroupContext
+
+	if !mentioned && !always {
+		// Not asked: kept as context only, from a sender the mode lets ask, by a kind that keeps a group's
+		// context (OpenClaw stores it for context); a Lark group's is dropped, as before issue #2153.
+		if refusal == "" && cn.caps.GroupContext {
+			cn.remember(m.ChatID, at, "["+cn.nameOf(ctx, m.Sender)+"]: "+defuseLabels(contextText(text, m),
+				cn.caps.Platform))
+		}
+
+		return nil
+	}
+
+	if refusal != "" {
 		cn.all.logger.InfoContext(ctx, "a group message was refused", slog.String("event", "channels.refused"),
 			slog.String("channel", cn.name), slog.String("sender", m.Sender), slog.String("reason", refusal))
 
@@ -145,7 +173,10 @@ func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel,
 	}
 
 	if !m.IsText && len(m.Files) == 0 {
-		out.notice(cn, m.ChatID, noticeTextOnly)
+		// A group answering every message says it cannot read one only to who asked the bot.
+		if mentioned {
+			out.notice(cn, m.ChatID, noticeTextOnly)
+		}
 
 		return nil
 	}
@@ -213,7 +244,19 @@ func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel,
 	files, unread := cn.received(ctx, chat.Bot, chat.ChatID, m)
 	text = withUnread(text, unread)
 
-	return cn.deliver(ctx, out, m, chat, "["+name+"]: "+defuseLabels(text, cn.caps.Platform), files, sender)
+	// What the group said since the bot last answered goes before the question, as OpenClaw injects its pending
+	// group history; it is forgotten once the question is in the chat.
+	body, shown := cn.withContext(m.ChatID, "["+name+"]: "+defuseLabels(text, cn.caps.Platform))
+
+	if err := cn.deliver(ctx, out, m, chat, body, files, sender); err != nil {
+		return err
+	}
+
+	if out.done {
+		cn.forgetContext(m.ChatID, shown)
+	}
+
+	return nil
 }
 
 // addressed is a group message's text without the account's own mentions,
@@ -227,7 +270,9 @@ func (cn *conn) addressed(ctx context.Context, m Message) (string, bool, error) 
 		return "", false, err
 	}
 
-	mentioned := false
+	// A reply to the account's own message is a mention of it (OpenClaw whatsapp.md:316 and 322, Hermes
+	// whatsapp_common.py:224-226 and 270).
+	mentioned := m.ReplyToSender != "" && m.ReplyToSender == bot
 	mentions := make([]Mention, 0, len(m.Mentions))
 
 	for _, at := range m.Mentions {

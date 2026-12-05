@@ -36,6 +36,26 @@ type Capabilities struct {
 	// notices and the label of a message name (MemoryOS,
 	// ChannelProvider.platform).
 	Platform string
+	// Organization says an account belongs to one organization, which every
+	// message names, as a Lark app does (MemoryOS, ChannelFeatures): a
+	// direct message from outside it is refused. A service without one
+	// (WhatsApp, issue #2153) leaves who may talk to the Channel's mode, as
+	// OpenClaw's WhatsApp dmPolicy does (docs/channels/whatsapp.md:268-290).
+	Organization bool
+	// GroupContext says every message of a group is taken: one that does not
+	// ask the account is kept as context for the next that does, and a group
+	// the owner set to answer every message is answered without a mention, as
+	// OpenClaw's WhatsApp keeps a group's pending history
+	// (docs/channels/whatsapp.md:407-414) (issue #2153). A service without it
+	// (Lark) drops a group message that does not mention the account before
+	// it is kept, as Hermes and MemoryOS do.
+	GroupContext bool
+	// TextChoices says a card's buttons are sent as a numbered list, as
+	// WhatsApp has no buttons: the owner's reply to a question's card with a
+	// choice's number, or its words, answers with that choice, as OpenClaw
+	// maps a plain-text reply to its one-based option
+	// (src/agents/harness/user-input-bridge.ts:341-356) (issue #2153).
+	TextChoices bool
 }
 
 // Conn is what a Channel does at its service as its account, once open.
@@ -148,8 +168,13 @@ type Message struct {
 	// account (MemoryOS, ChannelFeatures).
 	SenderOrg string
 	Org       string
-	// ReplyTo is the message this one replies to, when it is a reply.
-	ReplyTo string
+	// ReplyTo is the message this one replies to, when it is a reply;
+	// ReplyToSender who sent that one, when the service says (WhatsApp's
+	// quoted participant). A reply to the account is a mention of it (issue
+	// #2153; OpenClaw docs/channels/whatsapp.md:316, Hermes
+	// whatsapp_common.py:224-226).
+	ReplyTo       string
+	ReplyToSender string
 	// Mentions are the people and accounts the message mentions; Text holds
 	// each as its Key.
 	Mentions []Mention

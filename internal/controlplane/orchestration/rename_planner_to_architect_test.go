@@ -315,7 +315,7 @@ func TestRenamePlannerProfileKeepsHistoryAndPlacesQueuedTask(t *testing.T) {
 	dsp, err := svc.LatestDispatch(ctx, "tsk_queued")
 	require.NoError(t, err)
 	assert.Equal(t, "claude-subscription/claude-fable-5-2", dsp.Model)
-	assert.Equal(t, "high", dsp.Effort)
+	assert.Equal(t, "xhigh", dsp.Effort, "the architect's default (issue #2155)")
 
 	// 5. Old finished Task stays readable with its Dispatch.
 	doneTask, err := svc.GetTask(ctx, "tsk_done")

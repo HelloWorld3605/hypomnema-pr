@@ -14,6 +14,7 @@ import {
   useReorderDepartments,
 } from "@/features/bots/use-departments"
 import { setDragged, tabDrag } from "@/features/workbench/use-grid"
+import { useWork } from "@/features/work/use-work"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { since } from "@/lib/time"
 import { said } from "@/lib/said"
@@ -27,6 +28,9 @@ import { useCollapsedDepartments } from "./collapsed-departments"
 import { type DepartmentAttention, DepartmentHeader } from "./department-header"
 import { DepartmentNameDialog } from "./department-name-dialog"
 import { ReorderableList, RowGrab } from "./reorderable-list"
+import { SidebarBotThreadsPeek } from "./sidebar-bot-threads-peek"
+import { SidebarWorkingStep } from "./sidebar-working-step"
+import { workingThreadId } from "./sidebar-working-step-state"
 import { type SortableBindings, useSortableBindings } from "./use-sortable-bindings"
 
 // BotList is the sidebar's Bots (issue #361): a row a Bot, which opens its one main chat (issue #471), as
@@ -63,22 +67,43 @@ export function BotList({ current }: { current?: string }) {
   const [newFor, setNewFor] = useState<string | null>(null)
   const phone = useIsMobile()
 
+  const { cards } = useWork()
+  const runningPhraseByBot = new Map<string, string>()
+  const runningPhraseByChat = new Map<string, string>()
+  for (const card of cards) {
+    if (card.task.status !== "running") continue
+    const line = (card.task.spec.split("\n")[0] ?? "").trim() || card.run.objective.trim()
+    if (!line) continue
+    if (card.run.chat_id && !runningPhraseByChat.has(card.run.chat_id)) {
+      runningPhraseByChat.set(card.run.chat_id, line)
+    }
+    if (card.run.bot && !runningPhraseByBot.has(card.run.bot)) {
+      runningPhraseByBot.set(card.run.bot, line)
+    }
+  }
+
   const departmentOf = new Map(bots.data?.map((bot) => [bot.id, bot.department] as const))
   const sections = chats.data && botSections(bots.data ?? [], chats.data, departments.data)
 
-  const item = (row: BotRow, main: boolean, sortable?: SortableBindings) => (
-    <BotItem
-      key={row.bot}
-      row={row}
-      main={main}
-      department={departmentOf.get(row.bot)}
-      onNewDepartment={setNewFor}
-      sortable={sortable}
-      current={current}
-      viewed={viewed?.bot === row.bot ? viewed : undefined}
-      waiting={waiting}
-    />
-  )
+  const item = (row: BotRow, main: boolean, sortable?: SortableBindings) => {
+    const busyChat = workingThreadId(opensTo(row.mainChat, row.chats), row.chats)
+    const livePhrase =
+      (busyChat ? runningPhraseByChat.get(busyChat) : undefined) ?? runningPhraseByBot.get(row.bot)
+    return (
+      <BotItem
+        key={row.bot}
+        row={row}
+        main={main}
+        department={departmentOf.get(row.bot)}
+        onNewDepartment={setNewFor}
+        sortable={sortable}
+        current={current}
+        viewed={viewed?.bot === row.bot ? viewed : undefined}
+        waiting={waiting}
+        livePhrase={livePhrase}
+      />
+    )
+  }
 
   const section = (rows: BotRow[]) => (
     <ReorderableList ids={rows.map((row) => row.bot)} onReorder={(ids) => reorder.mutate(ids)}>
@@ -189,6 +214,7 @@ function BotItem({
   current,
   viewed,
   waiting,
+  livePhrase,
 }: {
   row: BotRow
   main: boolean
@@ -199,6 +225,7 @@ function BotItem({
   // The chat being viewed, when it is this Bot's.
   viewed?: Chat
   waiting: Set<string>
+  livePhrase?: string
 }) {
   const { bot, chats } = row
   // The row is the Bot's id; it is shown by its name, which may change (issue #466).
@@ -210,6 +237,7 @@ function BotItem({
   const target = rowChat(row, waiting)
   const needsYou = chats.some((c) => waiting.has(c.id))
   const working = chats.some((c) => c.working)
+  const workingChatId = workingThreadId(home, chats)
   // The Bot's row stands for every chat of the Bot that is open, as OpenMausBot's aria-current.
   const here =
     current !== undefined &&
@@ -222,8 +250,10 @@ function BotItem({
   // Every Bot but the main one has a menu, to move it between departments; a Bot with a chat it opens to has that chat's too, and a Bot
   // whose chat is viewed has Set as main chat.
   const hasMenu = Boolean(homeChat) || !main || Boolean(setMain)
-  const menuPlace =
-    "absolute end-1 top-2 transition-opacity md:pointer-events-none md:opacity-0 md:group-focus-within/bot:pointer-events-auto md:group-focus-within/bot:opacity-100 md:group-hover/bot:pointer-events-auto md:group-hover/bot:opacity-100 md:has-[[data-popup-open]]:pointer-events-auto"
+  const rowActionReveal =
+    "transition-opacity motion-reduce:transition-none md:pointer-events-none md:opacity-0 md:group-focus-within/bot:pointer-events-auto md:group-focus-within/bot:opacity-100 md:group-hover/bot:pointer-events-auto md:group-hover/bot:opacity-100 md:has-[[data-popup-open]]:pointer-events-auto md:has-[[data-popup-open]]:opacity-100"
+  const menuPlace = cn("absolute end-1 top-2", rowActionReveal)
+  const peekPlace = cn("absolute top-2", hasMenu ? "end-7 max-md:end-8" : "end-1", rowActionReveal)
 
   const face = (
     <span className="relative flex">
@@ -267,8 +297,8 @@ function BotItem({
               ? "bg-sidebar-row-active [:root:not(.dark)_&]:ring-1 [:root:not(.dark)_&]:ring-sidebar-border/70 [:root:not(.dark)_&]:ring-inset"
               : "group-hover/bot:bg-sidebar-row-hover",
             sortable?.dragging && "bg-sidebar-row-hover",
-            // Room for the row's menu, always shown on a phone (issue #503).
-            hasMenu && "max-md:pe-9",
+            // Room for the row's peek trigger and menu, always shown on a phone (issue #503, #2187).
+            hasMenu ? "max-md:pe-16" : "max-md:pe-9",
           )}
         >
           {/* The avatar's place: the avatar is drawn over it, outside the link, so that it can be the handle that
@@ -284,7 +314,7 @@ function BotItem({
               >
                 {name}
               </span>
-              <span className="flex shrink-0 items-center gap-1.5 text-xs text-secondary-label tabular-nums transition-opacity md:group-focus-within/bot:opacity-0 md:group-hover/bot:opacity-0">
+              <span className="flex shrink-0 items-center gap-1.5 text-xs text-secondary-label tabular-nums transition-opacity motion-reduce:transition-none md:group-focus-within/bot:opacity-0 md:group-hover/bot:opacity-0 md:group-has-[[data-popup-open]]/bot:opacity-0">
                 {homeChat ? since(homeChat.updated_at) : null}
                 {needsYou && (
                   <span
@@ -301,6 +331,8 @@ function BotItem({
                 hasHome={Boolean(home)}
                 needsYou={needsYou}
                 working={working}
+                workingChatId={workingChatId}
+                livePhrase={livePhrase}
               />
             </span>
           </span>
@@ -321,6 +353,15 @@ function BotItem({
             {face}
           </span>
         )}
+        {/* Click-only 3-thread peek popover (issue #2187), after OpenMausBot's SidebarBotThreadsPeek. */}
+        <SidebarBotThreadsPeek
+          bot={bot}
+          name={name}
+          row={row}
+          current={current}
+          waiting={waiting}
+          className={peekPlace}
+        />
         {/* The row's menu, as OpenMausBot's Bot row has an actions button: Set as main chat (issue #923), Move to
             department (issue #471), and, on a Bot with a chat it opens to, that chat's Delete (issue #503). Shown on hover
             or focus, always on a phone. */}
@@ -356,27 +397,37 @@ function BotItem({
 }
 
 // RowStatus is line 2 of a Bot's row (Rakazo sidebar-roster.tsx:459-533): live status when the Bot needs the owner
-// or is actively working, reverting to its main chat's last-message preview when idle.
+// or is actively working (with OpenMausBot's 5s anti-flicker SidebarWorkingStep), reverting to its main chat's
+// last-message preview when idle.
 function RowStatus({
   chat,
   hasHome,
   needsYou,
   working,
+  workingChatId,
+  livePhrase,
 }: {
   chat?: Chat
   hasHome: boolean
   needsYou: boolean
   working: boolean
+  workingChatId?: string
+  livePhrase?: string
 }) {
   if (needsYou) return <span className="font-semibold text-needs-you">Needs you</span>
   if (working) {
     return (
-      <span className="inline-flex items-center gap-1 font-semibold text-running">
+      <span className="inline-flex max-w-full min-w-0 items-center gap-1 font-semibold text-running">
         <CircleDashed
-          className="size-3 shrink-0 animate-spin [animation-duration:3s]"
+          className="size-3 shrink-0 animate-spin [animation-duration:3s] motion-reduce:animate-none"
           aria-hidden
         />
-        Working…
+        <SidebarWorkingStep
+          chatId={workingChatId}
+          working={working}
+          phrase={livePhrase}
+          fallback="Working…"
+        />
       </span>
     )
   }

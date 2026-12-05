@@ -4,8 +4,15 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
 import { ErrorAlert } from "@/components/error-alert"
 import { PageHeader, PageHeading } from "@/components/page-header"
-import { buttonVariants } from "@/components/ui/button"
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { Button, buttonVariants } from "@/components/ui/button"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Kbd } from "@/components/ui/kbd"
 import { Spinner } from "@/components/ui/spinner"
@@ -117,6 +124,8 @@ export function InboxScreen({
       >,
   )
   const [more, setMore] = useState<Partial<Record<GroupId, boolean>>>({})
+  const [focusedKey, setFocusedKey] = useState<string | undefined>(undefined)
+  const listRef = useRef<HTMLDivElement>(null)
 
   const shown = useMemo(
     () => rows.filter((r) => matches(r, filter, fromText(r, { chat: chatOf(r, chats) }, botName))),
@@ -146,6 +155,38 @@ export function InboxScreen({
   )
   // order is every row on screen, top to bottom: what j and k step through and where the selection moves on to.
   const order = groupIds.flatMap((g) => (open[g] ? folds[g].visible.map((r) => r.key) : []))
+  // Roving tabindex: a single Tab stop for the inbox list (rakazo sidebar-roster.tsx, t3code ComposerModelEffort.tsx).
+  const activeKey =
+    focusedKey && order.includes(focusedKey)
+      ? focusedKey
+      : selected && order.includes(selected)
+        ? selected
+        : order[0]
+
+  const handleRowKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return
+    const container = listRef.current
+    if (!container) return
+    const triggers = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("[data-inbox-row-trigger]"),
+    )
+    if (triggers.length === 0) return
+    const idx = triggers.indexOf(e.currentTarget)
+    if (idx < 0) return
+    let nextIdx = idx
+    if (e.key === "ArrowDown") nextIdx = Math.min(triggers.length - 1, idx + 1)
+    else if (e.key === "ArrowUp") nextIdx = Math.max(0, idx - 1)
+    else if (e.key === "Home") nextIdx = 0
+    else if (e.key === "End") nextIdx = triggers.length - 1
+    const next = triggers[nextIdx]
+    if (!next) return
+    e.preventDefault()
+    const nextKey = next.closest<HTMLElement>("[data-key]")?.dataset.key
+    if (nextKey) setFocusedKey(nextKey)
+    next.focus()
+    next.scrollIntoView({ block: "nearest" })
+  }
   const current = rows.find((r) => r.key === selected)
   const group = current ? groupOf(current, now) : undefined
   const at = current && group ? groups[group].findIndex((r) => r.key === current.key) : -1
@@ -279,7 +320,7 @@ export function InboxScreen({
         <ScanNow now={now} />
         <FilterChips filter={filter} onFilter={setFilter} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-8 sm:px-3">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-8 sm:px-3">
         {error ? (
           <div className="px-2">
             <ErrorAlert error={error} />
@@ -302,7 +343,19 @@ export function InboxScreen({
             </EmptyHeader>
           </Empty>
         ) : !shown.length ? (
-          <p className="px-3 py-8 text-center text-sm text-muted-foreground">Nothing matches.</p>
+          <div className="py-8">
+            <Empty>
+              <EmptyHeader>
+                <EmptyTitle>Nothing matches.</EmptyTitle>
+                <EmptyDescription>No items match your current search or filters.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="outline" size="sm" onClick={() => setFilter(noFilter)}>
+                  Clear filters
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </div>
         ) : (
           groupIds.map((g) =>
             groups[g].length ? (
@@ -314,7 +367,10 @@ export function InboxScreen({
                   className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
                 >
                   <ChevronRight
-                    className={cn("size-3.5 transition-transform", open[g] && "rotate-90")}
+                    className={cn(
+                      "size-3.5 transition-transform motion-reduce:transition-none",
+                      open[g] && "rotate-90",
+                    )}
                     aria-hidden
                   />
                   <span className={cn(g === "needs_you" && "text-needs-you")}>{groupNames[g]}</span>
@@ -336,6 +392,9 @@ export function InboxScreen({
                           onOpen={() => select(row.key)}
                           onAction={(action, until) => actions.run(row, action, until)}
                           onPriority={(priority) => actions.setPriority(row, priority)}
+                          tabIndex={row.key === activeKey ? 0 : -1}
+                          onFocus={() => setFocusedKey(row.key)}
+                          onKeyDown={handleRowKeyDown}
                         />
                       ))}
                     </ul>

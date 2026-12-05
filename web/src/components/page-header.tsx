@@ -1,7 +1,7 @@
 import { Menu } from "lucide-react"
 import type { ReactNode } from "react"
 
-import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
 import { useSidebar } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
 
@@ -14,15 +14,18 @@ export function MenuButton({ className }: { className?: string }) {
 
   return (
     <div className={cn("flex shrink-0 md:hidden", className)}>
-      <Button
-        variant="ghost"
-        size="icon"
+      <button
+        type="button"
         aria-label="Menu"
         aria-expanded={openMobile}
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "icon" }),
+          "relative after:absolute after:-inset-1.5 after:content-['']",
+        )}
         onClick={() => setOpenMobile(true)}
       >
         <Menu />
-      </Button>
+      </button>
     </div>
   )
 }

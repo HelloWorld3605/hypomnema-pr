@@ -315,6 +315,7 @@ type ChannelGroup struct {
 	Enabled        int64
 	AskedAt        sql.NullInt64
 	CreatedAt      int64
+	Always         int64
 }
 
 type ChannelMessage struct {

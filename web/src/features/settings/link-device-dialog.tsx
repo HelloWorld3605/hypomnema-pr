@@ -1,7 +1,6 @@
 import { useForm } from "@tanstack/react-form"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { KeyRound, Smartphone } from "lucide-react"
-import QRCode from "qrcode"
 import { useId, useRef, useState, type ReactElement } from "react"
 import { z } from "zod"
 
@@ -23,6 +22,7 @@ import type {
   SignInAsk,
 } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
+import { QrCode } from "@/components/qr-code"
 import { TextField } from "@/components/text-field"
 import { Button } from "@/components/ui/button"
 import {
@@ -472,29 +472,4 @@ const scanHow: Record<string, string> = {
   telegram:
     "On your phone, open Telegram › Settings › Devices › Link Desktop Device, and scan this code.",
   zalo: "On your phone, open Zalo, tap the QR scanner at the top, scan this code, then confirm the login.",
-}
-
-// QrCode draws a QR code with qrcode's own encoder (MIT; OpenClaw's web login draws its WhatsApp code with the same
-// package), one square a dark module.
-function QrCode({ text, label }: { text: string; label: string }) {
-  const { modules } = QRCode.create(text, { errorCorrectionLevel: "M" })
-  const quiet = 2
-  const size = modules.size + quiet * 2
-  let path = ""
-  for (let y = 0; y < modules.size; y++) {
-    for (let x = 0; x < modules.size; x++) {
-      if (modules.get(x, y)) path += `M${x + quiet} ${y + quiet}h1v1h-1z`
-    }
-  }
-
-  // Black on white whatever the theme, as a phone's camera reads it.
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d="${path}" fill="black"/></svg>`
-
-  return (
-    <img
-      src={`data:image/svg+xml,${encodeURIComponent(svg)}`}
-      alt={label}
-      className="size-64 rounded-md"
-    />
-  )
 }
