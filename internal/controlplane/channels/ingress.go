@@ -25,6 +25,9 @@ const (
 type received struct {
 	Message *Message   `json:"message,omitempty"`
 	Menu    *MenuPress `json:"menu,omitempty"`
+	// At is when it was taken, in nanoseconds: messages are handled each on its own goroutine, and a group's kept
+	// as context are shown in the order they came (history.go).
+	At int64 `json:"at,omitempty"`
 }
 
 // take is given one message from the service. It is called from the
@@ -37,12 +40,15 @@ type received struct {
 // all the same.
 func (cn *conn) take(ctx context.Context, m Message) {
 	// Only what a person wrote: another app's message is never an instruction. A group message that mentions
-	// nobody is not for the bot, and is dropped without being kept (Hermes, MemoryOS).
-	if !m.FromPerson || m.ID == "" || m.ChatID == "" || (!m.Direct && len(m.Mentions) == 0) {
+	// nobody is not for the bot, and is dropped without being kept (Hermes, MemoryOS), unless the kind keeps a
+	// group's messages as context (Capabilities.GroupContext: WhatsApp, issue #2153; OpenClaw
+	// docs/channels/groups.md:36-43).
+	if !m.FromPerson || m.ID == "" || m.ChatID == "" ||
+		(!m.Direct && len(m.Mentions) == 0 && !cn.caps.GroupContext) {
 		return
 	}
 
-	cn.accept(ctx, m.ID, m.ChatID, received{Message: &m})
+	cn.accept(ctx, m.ID, m.ChatID, received{Message: &m, At: cn.all.now().UnixNano()})
 }
 
 // menu is given a press of the bot's menu (issue #312): it is a message
@@ -296,7 +302,7 @@ func (cn *conn) handled(ctx context.Context, out *said, id string, in received) 
 	case in.Menu != nil:
 		return cn.menued(ctx, out, ch, id, *in.Menu)
 	case !in.Message.Direct:
-		return cn.inGroup(ctx, out, ch, *in.Message)
+		return cn.inGroup(ctx, out, ch, *in.Message, in.At)
 	default:
 		return cn.direct(ctx, out, ch, *in.Message)
 	}

@@ -96,13 +96,15 @@ import { SettingsPage } from "@/components/settings-page"
 import { useLarkChannels, useRefreshChannels } from "./use-channels"
 import { said } from "@/lib/said"
 import { useServices } from "./use-integrations"
+import { WhatsAppChannels } from "./whatsapp-channels"
 
 // Channels are the doors to the Bots from outside the web client (issues #136 and #169). A Lark Channel is a
 // Lark app, the Bot it talks to and who may talk through it; there may be several, and several may talk to one
 // Bot. The page is laid out as the Integrations page is (integrations-screen.tsx, after Orca's Integrations
 // pane), as there will be several Channels (owner, 2026-11-12): the page's header has no action; a group of
 // cards has a heading with what it is for and its own action, and each card carries its actions and its badge
-// in its header, with its rows under it. The page does what `hypomnema channels lark ...` does.
+// in its header, with its rows under it. The page does what `hypomnema channels lark ...` does. The WhatsApp
+// Channels, a number of the bot's own each (issue #2153), follow in a section of their own (whatsapp-channels.tsx).
 
 export function ChannelsScreen() {
   const channels = useLarkChannels()
@@ -153,6 +155,7 @@ export function ChannelsScreen() {
           ))
         )}
       </section>
+      <WhatsAppChannels bots={bots} taken={taken} />
     </SettingsPage>
   )
 }

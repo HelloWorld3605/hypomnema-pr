@@ -51,7 +51,7 @@ func (LarkChannel) Kind() channels.Kind { return channelstore.KindLark }
 
 // Capabilities are a Lark card's.
 func (LarkChannel) Capabilities() channels.Capabilities {
-	return channels.Capabilities{MaxText: cardLimit, Platform: "Lark"}
+	return channels.Capabilities{MaxText: cardLimit, Platform: "Lark", Organization: true}
 }
 
 // Open connects to Lark as the Channel's app.

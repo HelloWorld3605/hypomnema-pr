@@ -815,8 +815,9 @@ func (s *Supervisor) botArgs(ctx context.Context, chatID string,
 
 	args := []string{"--bot", id}
 
-	// The chat of a Lark group is not given the Bot's memory, which holds what the owner's chats taught it, and
-	// is told who writes there (issue #246; OpenClaw leaves MEMORY.md out of a group session's prompt).
+	// The chat of a Channel's group, Lark's or WhatsApp's, is not given the Bot's memory, which holds what the
+	// owner's chats taught it, and is told who writes there (issues #246 and #2153; OpenClaw leaves MEMORY.md out
+	// of a group session's prompt).
 	group, err := s.svc.Channels().IsChannelGroupChat(ctx, chatID)
 	if err != nil {
 		return nil, "", none, err
