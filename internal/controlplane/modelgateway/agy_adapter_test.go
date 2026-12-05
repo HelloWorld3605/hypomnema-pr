@@ -672,7 +672,7 @@ func TestReview2069MessagesToolImageOrder(t *testing.T) {
 		require.Equal(t, http.StatusOK, status, body)
 
 		_, forwarded := got.last(t)
-		assert.Contains(t, string(forwarded), "[Image from tool result toolu_1]")
+		assert.Contains(t, forwarded, "[Image from tool result toolu_1]")
 	})
 }
 
@@ -695,8 +695,14 @@ func TestReview2069ChatCompletionsToolImageOrder(t *testing.T) {
 				"role":    "assistant",
 				"content": nil,
 				"tool_calls": []map[string]any{
-					{"id": "call_1", "type": "function", "function": map[string]any{"name": "screenshot", "arguments": `{}`}},
-					{"id": "call_2", "type": "function", "function": map[string]any{"name": "read_file", "arguments": `{"path":"a.txt"}`}},
+					{
+						"id": "call_1", "type": "function",
+						"function": map[string]any{"name": "screenshot", "arguments": `{}`},
+					},
+					{
+						"id": "call_2", "type": "function",
+						"function": map[string]any{"name": "read_file", "arguments": `{"path":"a.txt"}`},
+					},
 				},
 			},
 			{

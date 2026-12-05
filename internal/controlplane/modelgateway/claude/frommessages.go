@@ -70,8 +70,22 @@ type blockIn struct {
 
 // ChatFromMessages turns a Messages request into a chat completions request
 // for the gateway's own model name. A stream asks for the usage frame, which a
-// Messages client cannot ask for and needs (9router-go chat.go).
+// Messages client cannot ask for and needs (9router-go chat.go). Tool-result
+// images are lifted into a trailing user message for standard OpenAI-compatible
+// providers that reject image_url blocks inside role="tool".
 func ChatFromMessages(raw []byte) ([]byte, error) {
+	return chatFromMessages(raw, false)
+}
+
+// ChatFromMessagesWithInlineToolImages turns a Messages request into a chat
+// completions request while keeping each tool_result's images inside its own
+// role="tool" message in transcript order, for agy's ACP prompt builder
+// (issue #2056; omp packages/ai/src/providers/antigravity-cli/reconcile.ts:111-145).
+func ChatFromMessagesWithInlineToolImages(raw []byte) ([]byte, error) {
+	return chatFromMessages(raw, true)
+}
+
+func chatFromMessages(raw []byte, inlineToolImages bool) ([]byte, error) {
 	var in messagesIn
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, fmt.Errorf("reading the Messages request: %w", err)
@@ -112,7 +126,7 @@ func ChatFromMessages(raw []byte) ([]byte, error) {
 	}
 
 	for i, m := range in.Messages {
-		converted, err := chatMessages(m)
+		converted, err := chatMessages(m, inlineToolImages)
 		if err != nil {
 			return nil, fmt.Errorf("message %d: %w", i, err)
 		}
@@ -213,7 +227,7 @@ func withoutBilling(text string) string {
 // tool results become tool messages, tool uses an assistant's tool calls,
 // images data URLs, thinking the assistant's reasoning (9router-go
 // convertClaudeMessage).
-func chatMessages(m messageIn) ([]any, error) {
+func chatMessages(m messageIn, inlineToolImages bool) ([]any, error) {
 	role := "user"
 	if m.Role == "assistant" {
 		role = "assistant"
@@ -247,6 +261,8 @@ func chatMessages(m messageIn) ([]any, error) {
 				parts = append(parts, item{"type": "image_url", "image_url": item{
 					"url": "data:" + b.Source.MediaType + ";base64," + b.Source.Data,
 				}})
+			} else if inlineToolImages {
+				parts = append(parts, item{"type": "image_url"})
 			}
 		case "document":
 			if b.Source != nil && b.Source.Type == "base64" {
@@ -264,6 +280,14 @@ func chatMessages(m messageIn) ([]any, error) {
 				"id": b.ID, "type": "function", "function": item{"name": b.Name, "arguments": args},
 			})
 		case "tool_result":
+			if inlineToolImages {
+				results = append(results, item{
+					"role": "tool", "tool_call_id": b.ToolUseID, "content": toolResultInline(b),
+				})
+
+				continue
+			}
+
 			resultText, images := toolResult(b)
 			results = append(results, item{"role": "tool", "tool_call_id": b.ToolUseID, "content": resultText})
 
@@ -335,6 +359,55 @@ func toolResult(b blockIn) (string, []any) {
 	}
 
 	return strings.Join(texts, "\n"), images
+}
+
+// toolResultInline keeps a tool_result's text and image blocks together in their original order inside the tool
+// message itself (plain string when text-only, array of text/image_url parts when any image block is present).
+func toolResultInline(b blockIn) any {
+	var text string
+	if json.Unmarshal(b.Content, &text) == nil {
+		return text
+	}
+
+	var blocks []blockIn
+	if json.Unmarshal(b.Content, &blocks) != nil {
+		return string(b.Content)
+	}
+
+	var (
+		parts    []any
+		texts    []string
+		hasImage bool
+	)
+
+	for _, c := range blocks {
+		switch c.Type {
+		case "text":
+			texts = append(texts, c.Text)
+			parts = append(parts, item{"type": "text", "text": c.Text})
+		case "image":
+			hasImage = true
+
+			if c.Source != nil && c.Source.Type == "base64" {
+				media := c.Source.MediaType
+				if media == "" {
+					media = "image/png"
+				}
+
+				parts = append(parts, item{"type": "image_url", "image_url": item{
+					"url": "data:" + media + ";base64," + c.Source.Data,
+				}})
+			} else {
+				parts = append(parts, item{"type": "image_url"})
+			}
+		}
+	}
+
+	if !hasImage {
+		return strings.Join(texts, "\n")
+	}
+
+	return parts
 }
 
 // collapse makes parts that are all text one string; any other part keeps the

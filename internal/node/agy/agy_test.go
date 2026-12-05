@@ -742,6 +742,42 @@ func TestBuildPromptImageEdgeCases(t *testing.T) {
 		assert.Equal(t, PromptBlock{Type: "image", Data: pngB64, MimeType: "image/png"}, blocks[1])
 		assert.Contains(t, blocks[2].Text, "</tool_result>")
 	})
+
+	t.Run("two tool results keep first result image before second result", func(t *testing.T) {
+		blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{
+			{Role: "user", Content: json.RawMessage(`"check screen and file"`)},
+			{
+				Role: "assistant",
+				ToolCalls: json.RawMessage(`[` +
+					`{"id":"toolu_1","type":"function","function":{"name":"screenshot","arguments":"{}"}},` +
+					`{"id":"toolu_2","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.txt\"}"}}` +
+					`]`),
+			},
+			{
+				Role:       "tool",
+				ToolCallID: "toolu_1",
+				Content: json.RawMessage(`[` +
+					`{"type":"text","text":"captured screen"},` +
+					`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pngB64 + `"}}` +
+					`]`),
+			},
+			{Role: "tool", ToolCallID: "toolu_2", Content: json.RawMessage(`"second tool result"`)},
+		}}, true)
+
+		require.Len(t, blocks, 3)
+		assert.Contains(t, blocks[0].Text, `<message role="tool" tool_call_id="toolu_1" name="screenshot">`)
+		assert.Contains(t, blocks[0].Text,
+			`[Images delivered in the matching <tool_result id="toolu_1" name="screenshot"> prompt block]`)
+		assert.Contains(t, blocks[0].Text, `<tool_result id="toolu_1" name="screenshot">`)
+		assert.NotContains(t, blocks[0].Text, `<message role="tool" tool_call_id="toolu_2"`,
+			"first tool image must appear before the second tool result")
+		assert.NotContains(t, blocks[0].Text, "second tool result")
+		assert.Equal(t, PromptBlock{Type: "image", Data: pngB64, MimeType: "image/png"}, blocks[1])
+		assert.Contains(t, blocks[2].Text, "</tool_result>")
+		assert.Contains(t, blocks[2].Text, `<message role="tool" tool_call_id="toolu_2" name="read_file">`)
+		assert.Contains(t, blocks[2].Text, "second tool result")
+		assert.NotContains(t, blocks[2].Text, "[User]")
+	})
 }
 
 // Scenario (issue #2056): gateway turns carry user image_url data URLs and tool-result images as ACP image prompt
