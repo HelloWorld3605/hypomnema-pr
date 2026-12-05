@@ -36,14 +36,16 @@ func newZenAgents(t *testing.T) zenAgents {
 	require.NoError(t, err)
 
 	// The Bot is written as main's API wrote it on that schema, in SQL as the other migration tests seed what an
-	// older schema held (removed_bots_test.go, departments_test.go): this code reads columns added after it.
+	// older schema held (removed_bots_test.go, departments_test.go): this code reads columns added after it. Its
+	// fallbacks are stored joined by commas, as insertBot stores them (bots.go), and its version's settings as
+	// botSettings' JSON (setupchanges.go).
 	const botID, botVer = "bot_zen", "bov_zen"
 
 	for _, stmt := range []string{
 		`UPDATE profile_versions SET provider = 'opencode-zen',
 		 source = replace(source, 'provider: opencode-go', 'provider: opencode-zen') WHERE profile = 'zen-profile'`,
 		`INSERT INTO bots (id, name, provider, model, fallbacks, created_at, updated_at)
-		 VALUES ('` + botID + `', 'Zen', 'opencode-zen', 'kimi-k3', '["opencode-go/glm-5.3"]', 1, 1)`,
+		 VALUES ('` + botID + `', 'Zen', 'opencode-zen', 'kimi-k3', 'opencode-go/glm-5.3', 1, 1)`,
 		`INSERT INTO bot_versions (id, bot_id, version, settings, source, saved_by, created_at)
 		 VALUES ('` + botVer + `', '` + botID + `', 1, '{"provider":"opencode-zen","model":"kimi-k3",` +
 			`"fallbacks":["opencode-go/glm-5.3"],"connections":{"limited":false},"workers":{"limited":false}}',
