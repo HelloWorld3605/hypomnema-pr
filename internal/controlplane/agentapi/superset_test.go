@@ -1,7 +1,6 @@
 package agentapi_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -9,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -28,26 +26,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
-
-// lockedBuffer is a log the proxy's held requests and the API write at once.
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	return b.buf.String()
-}
 
 // supersetWorld is the agent API wired as the control plane wires it for
 // Superset: the service that signs accounts in, the vault, the service proxy
@@ -122,7 +100,7 @@ func newSupersetWorld(t *testing.T, labels ...string) *supersetWorld {
 	}
 
 	return &supersetWorld{
-		world:    &world{t: t, svc: svc, srv: srv, logs: &bytes.Buffer{}},
+		world:    &world{t: t, svc: svc, srv: srv, logs: log},
 		superset: stand, proxy: proxy, agents: agents, log: log,
 	}
 }

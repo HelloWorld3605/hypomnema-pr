@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,13 +25,33 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
+// lockedBuffer is a log that concurrent handlers and tests may write and read at once.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
 type world struct {
 	t   *testing.T
 	svc *orchestration.Service
 	srv *httptest.Server
 	// asked are the Connections a token was fetched for, in order.
 	asked []string
-	logs  *bytes.Buffer
+	logs  *lockedBuffer
 	// browser stands for the shared browser.
 	browser *sharedBrowser
 	// whatsapp stands for the owner's WhatsApp the control plane keeps.
@@ -79,7 +100,7 @@ func newWorldOn(t *testing.T, clock platform.Clock, writeTimeout time.Duration, 
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	w := &world{t: t, svc: orchestration.New(db, clock, platform.NewID), logs: &bytes.Buffer{},
+	w := &world{t: t, svc: orchestration.New(db, clock, platform.NewID), logs: &lockedBuffer{},
 		browser: &sharedBrowser{}, whatsapp: &ownWhatsApp{}, judge: &ownerJudge{}}
 
 	for _, label := range []string{"work", "personal"} {
