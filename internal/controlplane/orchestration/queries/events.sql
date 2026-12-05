@@ -193,3 +193,66 @@ SELECT l.dispatch_id, l.url, d.task_id, t.run_id, r.repo_host, r.repo FROM pull_
 JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
 WHERE r.status = 'open' AND l.url <> '' AND t.status IN ('failed', 'canceled')
 ORDER BY l.dispatch_id;
+
+-- name: ListUnsettledPullRequestLookups :many
+-- The pull requests found for the Dispatches of open Runs whose Run's last word about them is not merged or closed
+-- and that are due to be read (issue #2101), whichever Task found them and however it ended: the stalest first, as
+-- Coder's gitsync acquires its stale rows (coderd/x/gitsync/worker.go:188). One marked unreadable is left out.
+SELECT l.dispatch_id, l.url, d.task_id, d.created_at AS dispatch_created_at, t.run_id, r.repo_host, r.repo
+FROM pull_request_lookups l
+JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+WHERE r.status = 'open' AND l.url <> '' AND l.unreadable_at IS NULL AND coalesce(l.next_read_at, 0) <= CAST(@now AS INTEGER)
+  AND coalesce(r.repo, '') <> '' AND coalesce(r.repo_host, '') <> ''
+  AND coalesce((
+    SELECT json_extract(e.payload, '$.state') FROM events e
+    WHERE e.run_id = t.run_id AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
+      AND lower(json_extract(e.payload, '$.pull_request')) = lower(l.url)
+      AND json_extract(e.payload, '$.state') IN ('merged', 'closed', 'reopened')
+    ORDER BY e.seq DESC LIMIT 1), '') NOT IN ('merged', 'closed')
+ORDER BY coalesce(l.next_read_at, 0), l.since, l.dispatch_id;
+
+-- name: NotePullRequestRead :exec
+-- A read of the pull request at url succeeded (issue #2101): its failed tries start over, and it is due again at
+-- next_read_at. Every lookup that found it is one pull request, so all are noted, without case as GitHub compares.
+UPDATE pull_request_lookups SET read_tries = 0, unreadable_at = NULL, next_read_at = CAST(@next_read_at AS INTEGER)
+WHERE lower(url) = lower(CAST(@url AS TEXT));
+
+-- name: NotePullRequestStateChanged :exec
+-- The App said the pull request at url merged, closed or reopened (issue #2101): a read of it that began before is
+-- stale, whether or not an escalation was written for it.
+UPDATE pull_request_lookups SET state_changes = state_changes + 1
+WHERE lower(url) = lower(CAST(@url AS TEXT));
+
+-- name: PullRequestStateChanges :one
+-- How many times the App said the pull request at url merged, closed or reopened (NotePullRequestStateChanged).
+SELECT CAST(coalesce(max(state_changes), 0) AS INTEGER) AS changes FROM pull_request_lookups
+WHERE lower(url) = lower(CAST(@url AS TEXT));
+
+-- name: ResetPullRequestReadTries :exec
+-- Another part of the pass read the pull request at url (issue #2101): its failed tries start over, and when it is due
+-- stays as it was.
+UPDATE pull_request_lookups SET read_tries = 0, unreadable_at = NULL
+WHERE lower(url) = lower(CAST(@url AS TEXT)) AND (read_tries > 0 OR unreadable_at IS NOT NULL);
+
+-- name: PostponePullRequestRead :exec
+-- The host failed to answer about the pull request at url, saying nothing of it (issue #2101): no try, due again at
+-- next_read_at.
+UPDATE pull_request_lookups SET next_read_at = CAST(@next_read_at AS INTEGER)
+WHERE lower(url) = lower(CAST(@url AS TEXT)) AND unreadable_at IS NULL;
+
+-- name: NotePullRequestReadFailed :exec
+-- A read showed the pull request at url cannot be read (issue #2101): one more try, due again at next_read_at; at
+-- @tries in a row it is marked unreadable.
+UPDATE pull_request_lookups SET read_tries = read_tries + 1, next_read_at = CAST(@next_read_at AS INTEGER),
+    unreadable_at = CASE WHEN read_tries + 1 >= CAST(@tries AS INTEGER) THEN CAST(@now AS INTEGER) ELSE NULL END
+WHERE lower(url) = lower(CAST(@url AS TEXT)) AND unreadable_at IS NULL;
+
+-- name: UnreadablePullRequestURLsOfRun :many
+-- The pull requests of a Run the control plane could not read (issue #2101): every lookup of the Run that found it is
+-- marked unreadable. They no longer hold the Run, and its finish names them.
+SELECT CAST(min(l.url) AS TEXT) AS url FROM pull_request_lookups l
+JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id
+WHERE t.run_id = @run_id AND l.url <> ''
+GROUP BY lower(l.url)
+HAVING sum(l.unreadable_at IS NULL) = 0
+ORDER BY 1;

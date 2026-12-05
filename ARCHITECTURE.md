@@ -401,7 +401,10 @@ sequenceDiagram
 - A Run finishes by itself (issue #1802, `orchestration/autofinish.go`; Linear moves an issue to Done when its pull
   request merges; Orca waits a grace period before it cleans up and re-drives pending reports when a coordinator
   binds, `6c6a59a5a43`). `FinishSettledRuns` finishes an open Run with at least one Task, in one transaction that
-  reads every condition again: all Tasks ended; no owner question and no review stall; every pull request of the
+  reads every condition again: all Tasks ended; no owner question and no review that holds it (the review on the
+  Run's last Task event holds only while it waits for the owner, or says `incorrect` and its pull request has not
+  merged or closed; a `correct` or `unknown` one does not, though the board still shows it; issue #2101); every pull
+  request of the
   Run (`pull_request_lookups` of any Dispatch of any Task, and the evidence of any non-review report) has a last
   `pull_request` escalation that says merged or closed (a `reopened` one, written on the App's `reopened` event by
   `ReopenPullRequest`, makes it open and followed again; a reopened lookup is found whatever the case of the
@@ -409,7 +412,22 @@ sequenceDiagram
   a Dispatch of a Task that ended other than succeeded (failed or canceled) is still read and settled on that
   Dispatch, by the minute's pass
   (`ListEndedTaskPullRequests`, `settleEndedTaskPullRequests`) and by the App's merged or closed delivery, so a
-  canceled follow-up cannot leave the Run open; no succeeded Task whose branch was not looked up yet
+  canceled follow-up cannot leave the Run open; every other lookup the Run has not seen merged or closed (an
+  earlier Dispatch of a succeeded Task, such as a fix round's, or one of a Task still at work) is read by the
+  minute's pass too (`readRunPullRequests`, issue #2101), at most 50 pull requests a pass, the stalest first, an
+  open one again after 2 minutes and a failed read after 10 (Coder's `defaultBatchSize`, `DiffStatusTTL` and
+  `NoTokenBackoff`, `coderd/x/gitsync/worker.go:22,36`, `gitsync.go:25`), each read once a pass whichever part of
+  it reads, and a merge or a close is written as the same escalation on the newest Dispatch of the Run that found
+  it, with no follow-up, guarded by what the store said before the pass read anything (a stale read is neither
+  kept on the lookup nor settled; the App's merged or closed delivery settles such a lookup too, so a reopening
+  makes it open again); neither settles one of a Run waiting for the owner on a review stall, which stays open
+  anyway, but each merged, closed or reopened delivery is counted on the lookups (`state_changes`), so a read that
+  began before one is stale even when no escalation was written; a read that succeeds anywhere in the pass starts its tries over, a 5xx, 429 or timeout (also when the
+  App's installation token cannot be made) is no try, and one that shows 12 times in a row that the pull request
+  cannot be read (no token, HTTP 404 or 410, GitHub's `NOT_FOUND`: `githost.ErrRequestGone`) is marked unreadable
+  on `pull_request_lookups`
+  (`next_read_at`, `read_tries`, `unreadable_at`, `state_changes`), no longer holds the Run, and is named in its `run.finished`
+  event (`unreadable_pull_requests`) and the coordinator's wake-up; no succeeded Task whose branch was not looked up yet
   (no lookup row and no settled report, or a lookup window still running); no merge recorded in the last hour
   whose CI on the base told no wake-up yet (a bound of 1 h, Orca's grace; `mergedci.go` has none, so a base that
   runs no CI would hold the Run for ever); and the Run is quiet for 5 minutes (no event, no wake-up written or
@@ -417,7 +435,8 @@ sequenceDiagram
   Task's end or a merge, can still add a follow-up or a review Task. The pass is made once at startup and after
   each of the minute's pull-request passes (`pullrequests.go`); it runs the same transition as `runs finish`
   (`transitionRun`, one `run.finished` event), and a Run finished or canceled by hand is not touched. A pull
-  request that is not followed (no token) keeps its Run open for the coordinator or the owner.
+  request that is not followed (no token) and that only a report's evidence names keeps its Run open for the
+  coordinator or the owner.
 - A follow-up (issue #666, `orchestration/followups.go`, migration 00101) asks more of a succeeded Task, or of one
   blocked at a Gate (issue #714), of an open Run whose worker's Conversation is still open: the note is kept in `task_follow_ups` (every one, in order, with
   who asked: the owner or the coordinator, by the token), the failure count is reset, and the Task goes from

@@ -2,7 +2,9 @@ package githost
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -423,4 +425,39 @@ func TestReadRequestDraftAndReviewDecision(t *testing.T) {
 	}}, GitLab, gl, "tok")
 	require.NoError(t, err)
 	assert.True(t, got.Draft)
+}
+
+// Scenario (issue #2101): a pull request or a repository that is gone is ErrRequestGone, so the control plane can stop
+// waiting for it; an answer that says nothing of the pull request, such as a 5xx, a 429 or a timeout, is not.
+func TestReadRequestSaysWhenThePullRequestIsGone(t *testing.T) {
+	t.Parallel()
+
+	r := Request{Repo: Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"}, Number: 2101}
+	notFound := `{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"],
+		"message":"Could not resolve to a Repository with the name 'kl3inIT/hypomnema'."}]}`
+
+	for _, c := range []struct {
+		name string
+		kind Kind
+		host *answering
+		gone bool
+	}{
+		{"GitHub 404", GitHub, &answering{status: http.StatusNotFound}, true},
+		{"GitHub 410", GitHub, &answering{status: http.StatusGone}, true},
+		{"GitHub NOT_FOUND", GitHub, &answering{body: notFound}, true},
+		{"GitLab 404", GitLab, &answering{status: http.StatusNotFound}, true},
+		{"GitHub 502", GitHub, &answering{status: http.StatusBadGateway}, false},
+		{"GitHub 429", GitHub, &answering{status: http.StatusTooManyRequests}, false},
+		{"GitHub other error", GitHub, &answering{body: `{"data":null,"errors":[{"type":"RATE_LIMITED"}]}`}, false},
+		{"timeout", GitHub, &answering{err: context.DeadlineExceeded}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ReadRequest(t.Context(), &http.Client{Transport: c.host}, c.kind, r, "the-token")
+			require.Error(t, err)
+			assert.Equal(t, c.gone, errors.Is(err, ErrRequestGone), err.Error())
+			assert.NotContains(t, err.Error(), "the-token")
+		})
+	}
 }

@@ -427,6 +427,8 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 	path := r.URL.Path
 
 	switch {
+	case r.Method == http.MethodPost && g.refused[path] != 0:
+		return answer(g.refused[path], map[string]any{"message": "refused"})
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/app-manifests/") &&
 		strings.HasSuffix(path, "/conversions"):
 		return answer(http.StatusCreated, map[string]any{
@@ -483,8 +485,6 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		return answer(http.StatusOK, map[string]any{
 			"permission": c.permission, "user": map[string]any{"login": parts[5], "id": c.id},
 		})
-	case r.Method == http.MethodPost && g.refused[path] != 0:
-		return answer(g.refused[path], map[string]any{"message": "refused"})
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/reviews"):
 		return g.review(path, auth, sent, strings.Contains(r.Header.Get("Accept-Encoding"), "gzip"))
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") &&

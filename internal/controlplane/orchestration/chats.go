@@ -1390,8 +1390,23 @@ func wakeText(e store.Event) string {
 		return fmt.Sprintf("Escalation (%s) on task %s of run %s: hypomnema tasks show %s --json", str("kind"),
 			e.TaskID.String, e.RunID.String, e.TaskID.String)
 	case EventRunFinished, EventRunCanceled:
-		return fmt.Sprintf("Run %s is %s: hypomnema runs show %s --json", e.RunID.String,
+		text := fmt.Sprintf("Run %s is %s: hypomnema runs show %s --json", e.RunID.String,
 			strings.TrimPrefix(e.Kind, "run."), e.RunID.String)
+
+		if unreadable, _ := p["unreadable_pull_requests"].([]any); len(unreadable) > 0 {
+			urls := make([]string, 0, len(unreadable))
+			for _, u := range unreadable {
+				if s, ok := u.(string); ok {
+					urls = append(urls, s)
+				}
+			}
+
+			text += fmt.Sprintf(". The control plane could not read its pull requests %s, so it did not wait for "+
+				"them: read them with the host's CLI and tell the owner if one is still open",
+				strings.Join(urls, ", "))
+		}
+
+		return text
 	default:
 		// Other events ask nothing of the coordinator.
 	}
