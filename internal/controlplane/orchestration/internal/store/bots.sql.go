@@ -99,7 +99,7 @@ func (q *Queries) ForgetRemovedBotName(ctx context.Context, id string) error {
 }
 
 const getBot = `-- name: GetBot :one
-SELECT id, provider, model, effort, instructions, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat, department, owner_accounts FROM bots WHERE id = ?1
+SELECT id, provider, model, effort, instructions, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat, department, owner_accounts, memory_dates FROM bots WHERE id = ?1
 `
 
 func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
@@ -130,6 +130,7 @@ func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
 		&i.MainChat,
 		&i.Department,
 		&i.OwnerAccounts,
+		&i.MemoryDates,
 	)
 	return i, err
 }
@@ -532,7 +533,7 @@ func (q *Queries) ListBotVersions(ctx context.Context, botID string) ([]BotVersi
 }
 
 const listBots = `-- name: ListBots :many
-SELECT id, provider, model, effort, instructions, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat, department, owner_accounts FROM bots ORDER BY created_at, name
+SELECT id, provider, model, effort, instructions, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat, department, owner_accounts, memory_dates FROM bots ORDER BY created_at, name
 `
 
 func (q *Queries) ListBots(ctx context.Context) ([]Bot, error) {
@@ -569,6 +570,7 @@ func (q *Queries) ListBots(ctx context.Context) ([]Bot, error) {
 			&i.MainChat,
 			&i.Department,
 			&i.OwnerAccounts,
+			&i.MemoryDates,
 		); err != nil {
 			return nil, err
 		}
@@ -802,17 +804,23 @@ func (q *Queries) SetBotDepartment(ctx context.Context, arg SetBotDepartmentPara
 }
 
 const setBotMemory = `-- name: SetBotMemory :exec
-UPDATE bots SET memory = ?1, updated_at = ?2 WHERE id = ?3
+UPDATE bots SET memory = ?1, memory_dates = ?2, updated_at = ?3 WHERE id = ?4
 `
 
 type SetBotMemoryParams struct {
-	Memory string
-	Now    int64
-	ID     string
+	Memory      string
+	MemoryDates string
+	Now         int64
+	ID          string
 }
 
 func (q *Queries) SetBotMemory(ctx context.Context, arg SetBotMemoryParams) error {
-	_, err := q.db.ExecContext(ctx, setBotMemory, arg.Memory, arg.Now, arg.ID)
+	_, err := q.db.ExecContext(ctx, setBotMemory,
+		arg.Memory,
+		arg.MemoryDates,
+		arg.Now,
+		arg.ID,
+	)
 	return err
 }
 

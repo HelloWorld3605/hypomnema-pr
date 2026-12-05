@@ -3,6 +3,7 @@ package agenttool
 import (
 	"fmt"
 	"strconv"
+	"time"
 )
 
 // ToolMemory is the memory's tool (issues #21, #536), one definition in the
@@ -54,6 +55,36 @@ func thousands(n int) string {
 // tool's view writes it.
 func MemoryNote(path string, bytes int) string {
 	return path + " (" + HumanSize(bytes) + ")"
+}
+
+// DatedMemoryNote is a note as a prompt lists it (issue #2176): its path, size and the day it was last written, as
+// MEMORY.md's entries carry theirs (MemoryEntry).
+func DatedMemoryNote(path string, bytes int, updatedAt time.Time) string {
+	return path + " (" + HumanSize(bytes) + ", " + memoryDay(updatedAt) + ")"
+}
+
+// MemoryEntry is an entry of MEMORY.md or USER.md as a prompt gives it (issue #2176): the day it was last written in
+// brackets, then the entry, or "[undated]" for an entry written before dates were kept. The date leads the line so it
+// reads as the store's and not as part of the entry, as Codex gives each memory block its updated_at beside it
+// (codex-rs/memories/write/templates/memories/consolidation.md:241).
+func MemoryEntry(text string, updatedAt time.Time) string {
+	return "[" + memoryDay(updatedAt) + "] " + text
+}
+
+// MemoryDates says what the dates beside a memory's entries and notes are, for the prompt that lists them: Claude
+// Code gives memory files their last-modified time "helping Claude reason about which memories are fresh vs. stale"
+// (CHANGELOG.md:10696), and Codex weighs updated_at as "a first-class signal: fresher validated evidence usually wins"
+// (consolidation.md:344).
+const MemoryDates = "The day in brackets before an entry, and beside a note, is when it was last written (UTC); it " +
+	"is kept by Hypomnema and is not part of the entry, so leave it out of old_str. An older entry is more likely " +
+	"stale: check it before relying on it."
+
+func memoryDay(t time.Time) string {
+	if t.IsZero() {
+		return "undated"
+	}
+
+	return t.UTC().Format(time.DateOnly)
 }
 
 // HumanSize is a size as du -h writes it, which Anthropic's memory tool's view

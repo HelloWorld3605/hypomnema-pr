@@ -53,6 +53,11 @@ type Memory struct {
 	Limit int
 	// UpdatedAt is zero for a memory never written.
 	UpdatedAt time.Time
+	// Entries are Text's entries with when each was last written (issue #2176).
+	Entries []Entry
+
+	// dates is the JSON of the entries' dates as stored, which a write stamps.
+	dates string
 }
 
 // Op is one change of a memory.
@@ -190,7 +195,9 @@ func (s *Store) changeMemory(ctx context.Context, kind, name string, op Op) (Mem
 			return err
 		}
 
-		return q.SetMemory(ctx, store.SetMemoryParams{Kind: kind, Name: name, Memory: text, Now: now})
+		return q.SetMemory(ctx, store.SetMemoryParams{
+			Kind: kind, Name: name, Memory: text, EntryDates: Stamp(m.Text, m.dates, text, now), Now: now,
+		})
 	}); err != nil {
 		return Memory{}, fmt.Errorf("changing %s: %w", memoryNoun(kind, name), err)
 	}
@@ -205,11 +212,14 @@ func (s *Store) setMemory(ctx context.Context, kind, name, text string) (Memory,
 	}
 
 	if err := s.write(ctx, func(q *store.Queries, now int64) error {
-		if _, err := readMemoryIn(ctx, q, kind, name); err != nil {
+		m, err := readMemoryIn(ctx, q, kind, name)
+		if err != nil {
 			return err
 		}
 
-		return q.SetMemory(ctx, store.SetMemoryParams{Kind: kind, Name: name, Memory: memory, Now: now})
+		return q.SetMemory(ctx, store.SetMemoryParams{
+			Kind: kind, Name: name, Memory: memory, EntryDates: Stamp(m.Text, m.dates, memory, now), Now: now,
+		})
 	}); err != nil {
 		return Memory{}, fmt.Errorf("setting %s: %w", memoryNoun(kind, name), err)
 	}
@@ -246,7 +256,8 @@ func readMemory(ctx context.Context, q *store.Queries, kind, name string) (Memor
 		return Memory{}, fmt.Errorf("reading %s: %w", memoryNoun(kind, name), err)
 	}
 
-	m.Text, m.UpdatedAt = row.Memory, time.UnixMilli(row.UpdatedAt).UTC()
+	m.Text, m.UpdatedAt, m.dates = row.Memory, time.UnixMilli(row.UpdatedAt).UTC(), row.EntryDates
+	m.Entries = Dated(row.Memory, row.EntryDates)
 
 	return m, nil
 }

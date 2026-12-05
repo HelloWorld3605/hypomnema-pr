@@ -57,7 +57,7 @@ func (q *Queries) DeleteMemoryNotesOf(ctx context.Context, arg DeleteMemoryNotes
 }
 
 const getMemory = `-- name: GetMemory :one
-SELECT kind, name, memory, updated_at FROM memories WHERE kind = ?1 AND name = ?2
+SELECT kind, name, memory, updated_at, entry_dates FROM memories WHERE kind = ?1 AND name = ?2
 `
 
 type GetMemoryParams struct {
@@ -73,6 +73,7 @@ func (q *Queries) GetMemory(ctx context.Context, arg GetMemoryParams) (Memory, e
 		&i.Name,
 		&i.Memory,
 		&i.UpdatedAt,
+		&i.EntryDates,
 	)
 	return i, err
 }
@@ -181,22 +182,26 @@ func (q *Queries) ListMemoryNotesUnder(ctx context.Context, arg ListMemoryNotesU
 }
 
 const setMemory = `-- name: SetMemory :exec
-INSERT INTO memories (kind, name, memory, updated_at) VALUES (?1, ?2, ?3, ?4)
-ON CONFLICT (kind, name) DO UPDATE SET memory = excluded.memory, updated_at = excluded.updated_at
+INSERT INTO memories (kind, name, memory, entry_dates, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+ON CONFLICT (kind, name) DO UPDATE SET memory = excluded.memory, entry_dates = excluded.entry_dates,
+  updated_at = excluded.updated_at
 `
 
 type SetMemoryParams struct {
-	Kind   string
-	Name   string
-	Memory string
-	Now    int64
+	Kind       string
+	Name       string
+	Memory     string
+	EntryDates string
+	Now        int64
 }
 
+// entry_dates holds when each entry was last written (issue #2176), kept with the entries in one write.
 func (q *Queries) SetMemory(ctx context.Context, arg SetMemoryParams) error {
 	_, err := q.db.ExecContext(ctx, setMemory,
 		arg.Kind,
 		arg.Name,
 		arg.Memory,
+		arg.EntryDates,
 		arg.Now,
 	)
 	return err

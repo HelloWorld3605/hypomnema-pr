@@ -4,11 +4,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 )
 
 // Scenario: the owner writes what the reviewer profile keeps and what every
@@ -58,7 +60,17 @@ func TestTheMemoriesOfProfilesAndTheOwnerFromTheCLI(t *testing.T) {
 	out, err = pi.cmd(t, "bots", "prompt", "coordinator")
 	require.NoError(t, err)
 	assert.Contains(t, out, "## About the owner\n\n")
-	assert.Contains(t, out, "31 of its 1375 characters are used.\n\n- The owner writes in Vietnamese.\n\n## Memory")
+	assert.Regexp(t, `31 of its 1375 characters are used\.\n\n`+
+		`- \[\d{4}-\d{2}-\d{2}\] The owner writes in Vietnamese\.\n\n## Memory`, out, "each entry after the day it was last written (issue #2176)")
+
+	// The API gives each entry with when it was last written (issue #2176).
+	var owner openapi.Memory
+	w.jsonCmd(t, &owner, "", "memory", "show", "--owner")
+	require.NotNil(t, owner.Entries)
+	require.Len(t, *owner.Entries, 1)
+	assert.Equal(t, "The owner writes in Vietnamese.", (*owner.Entries)[0].Text)
+	require.NotNil(t, (*owner.Entries)[0].UpdatedAt)
+	assert.WithinDuration(t, time.Now(), *(*owner.Entries)[0].UpdatedAt, time.Minute)
 
 	out, err = pi.cmd(t, "bots", "prompt", "--group", "coordinator")
 	require.NoError(t, err)
@@ -68,4 +80,30 @@ func TestTheMemoriesOfProfilesAndTheOwnerFromTheCLI(t *testing.T) {
 	out, err = pi.cmd(t, "memory", "add", "--owner", strings.Repeat("a", 1100))
 	require.NoError(t, err)
 	assert.Contains(t, out, "memory: 1,132 of 1,375 characters (82%). It is nearly full")
+}
+
+// Scenario (issue #2176): a Bot's prompt gives each entry of its memory and of the one about the owner after the day
+// it was last written, an entry kept before dates were as undated, and each note with the day it was written.
+func TestABotsPromptDatesEachEntryAndNote(t *testing.T) {
+	t.Parallel()
+
+	written := time.Date(2026, 12, 3, 22, 30, 0, 0, time.UTC)
+	b := openapi.Bot{
+		Id: "bot_fake", Name: "fake", Memory: "Kept before dates.\nDeploys on Tuesdays.", MemoryLimit: 2200,
+		MemoryEntries: &[]openapi.MemoryEntry{
+			{Text: "Kept before dates."}, {Text: "Deploys on Tuesdays.", UpdatedAt: &written},
+		},
+	}
+	owner := kept{
+		text: "Writes in Vietnamese.", limit: 1375,
+		dated: &[]openapi.MemoryEntry{{Text: "Writes in Vietnamese.", UpdatedAt: &written}},
+	}
+	notes := []openapi.MemoryNoteInfo{{Path: "/memories/release.md", Bytes: 15, UpdatedAt: written}}
+
+	out := botPrompt(b, owner, notes)
+
+	assert.Contains(t, out, "\n- [2026-12-03] Writes in Vietnamese.\n")
+	assert.Contains(t, out, "Your MEMORY.md now:\n\n- [undated] Kept before dates.\n- [2026-12-03] Deploys on Tuesdays.\n")
+	assert.Contains(t, out, "\n- /memories/release.md (15B, 2026-12-03)\n")
+	assert.Contains(t, out, "The day in brackets before an entry, and beside a note, is when it was last written")
 }

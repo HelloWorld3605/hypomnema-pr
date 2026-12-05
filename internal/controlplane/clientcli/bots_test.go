@@ -72,7 +72,8 @@ func TestBotsAndTheirMemoryFromTheCLI(t *testing.T) {
 
 	out, err = pi.cmd(t, "bots", "prompt", "vmap")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Your MEMORY.md now:\n\n- Linh leads the maps team; Minh the routing.\n")
+	assert.Regexp(t, `Your MEMORY\.md now:\n\n- \[\d{4}-\d{2}-\d{2}\] Linh leads the maps team; Minh the routing\.\n`, out)
+	assert.Contains(t, out, agenttool.MemoryDates, "the prompt says what the days are (issue #2176)")
 
 	// A longer subject is a note (issue #589): the owner writes one by hand, pi's prompt lists it with its size, and
 	// pi reads it with its tool, not here.
@@ -96,7 +97,8 @@ func TestBotsAndTheirMemoryFromTheCLI(t *testing.T) {
 
 	out, err = pi.cmd(t, "bots", "prompt", "vmap")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Your notes, read when their subject comes up:\n\n- /memories/dashboard.md (19B)\n")
+	assert.Regexp(t, `Your notes, read when their subject comes up:\n\n`+
+		`- /memories/dashboard\.md \(19B, \d{4}-\d{2}-\d{2}\)\n`, out)
 
 	out, err = pi.cmd(t, "bots", "prompt", "--group", "vmap")
 	require.NoError(t, err)
