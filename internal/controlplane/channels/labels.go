@@ -68,8 +68,7 @@ func defuseLabels(text, platform string) string {
 			continue
 		}
 
-		if opensDirectLabel(runes[i+1:], openings) || (false && marker(runes[i+1:])) || // STUB: markers not defused yet.
-			
+		if opensDirectLabel(runes[i+1:], openings) || marker(runes[i+1:]) ||
 			(startsLine(runes, i) && closesBeforeColon(runes[i+1:])) {
 			out[i] = '('
 		}

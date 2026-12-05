@@ -34,10 +34,6 @@ type contextLine struct {
 // remember keeps a group's message as context, as it will be shown, in the
 // order the messages were taken.
 func (cn *conn) remember(chatID string, at int64, line string) {
-	if true {
-		return // STUB: nothing is kept as context yet.
-	}
-
 	cn.mu.Lock()
 	defer cn.mu.Unlock()
 
@@ -63,10 +59,6 @@ func (cn *conn) remember(chatID string, at int64, line string) {
 // forgetContext takes once the question is in the chat. With nothing kept it
 // is the question alone.
 func (cn *conn) withContext(chatID, question string) (string, []int64) {
-	if true {
-		return question, nil // STUB: no context yet.
-	}
-
 	cn.mu.Lock()
 	defer cn.mu.Unlock()
 

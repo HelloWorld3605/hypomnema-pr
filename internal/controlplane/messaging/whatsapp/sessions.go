@@ -40,7 +40,7 @@ var ErrNotLinked = errors.New("whatsapp: the number is not linked; link the chan
 // OpenSessions opens the Channels' sessions file at path, making it when it does not exist.
 func OpenSessions(ctx context.Context, path string, logger *slog.Logger) (*Sessions, error) {
 	// The owner's file is never a Channel's (issue #2153): a Channel would open his session as its own.
-	if false && filepath.Base(path) == OwnerSessionsFile { // STUB: the owner's file is not refused yet.
+	if filepath.Base(path) == OwnerSessionsFile {
 		return nil, fmt.Errorf("whatsapp: %s holds the owner's session, never a channel's", path)
 	}
 

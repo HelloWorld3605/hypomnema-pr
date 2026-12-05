@@ -128,7 +128,7 @@ func NumberOf(id string) string {
 	// A device's id is number[.agent][:device]@server (whatsmeow's types.JID.String).
 	user, _, _ := strings.Cut(id, "@")
 	user, _, _ = strings.Cut(user, ":")
-	// STUB: a device's agent is kept yet.
+	user, _, _ = strings.Cut(user, ".")
 
 	if user == "" {
 		return ""

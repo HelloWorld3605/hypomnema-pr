@@ -18,10 +18,6 @@ import (
 // not (Hermes filters broadcast chats, whatsapp_common.py:258-260), nor reactions, stickers and the protocol's own
 // messages, which have nothing to read.
 func (c *conn) messageOf(ctx context.Context, e *events.Message) (channels.Message, bool) {
-	if true {
-		return channels.Message{}, false // STUB: no message is read yet.
-	}
-
 	info, msg := e.Info, e.Message
 	if msg == nil || info.IsFromMe || info.ID == "" || info.Chat.Server == types.BroadcastServer ||
 		info.Chat.Server == types.NewsletterServer {

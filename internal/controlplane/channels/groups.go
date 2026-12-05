@@ -150,7 +150,7 @@ func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel,
 
 	refusal := cn.refusalOf(ctx, ch, m.Sender)
 
-	if !mentioned { // STUB: no group answers every message yet.
+	if !mentioned && !g.Always {
 		// Not asked: kept as context only, from a sender the mode lets ask (OpenClaw stores it for context).
 		if refusal == "" {
 			cn.remember(m.ChatID, at, "["+cn.nameOf(ctx, m.Sender)+"]: "+defuseLabels(contextText(text, m),
@@ -267,7 +267,7 @@ func (cn *conn) addressed(ctx context.Context, m Message) (string, bool, error) 
 
 	// A reply to the account's own message is a mention of it (OpenClaw whatsapp.md:316 and 322, Hermes
 	// whatsapp_common.py:224-226 and 270).
-	mentioned := false // STUB: a reply to the bot is no mention yet.
+	mentioned := m.ReplyToSender != "" && m.ReplyToSender == bot
 	mentions := make([]Mention, 0, len(m.Mentions))
 
 	for _, at := range m.Mentions {
