@@ -75,3 +75,25 @@ func TestCleanConversationTempsSkipsActiveAndBusyAndDeduplicatesKept(t *testing.
 	assert.FileExists(t, filepath.Join(convs, busyConv, "agy", ".npm", "file"))
 	assert.FileExists(t, filepath.Join(convs, "not-a-conversation", "agy", ".cache", "go-build", "file"))
 }
+
+func TestSelectConversationDirsToRemoveTTLAndHighWater(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	candidates := []conversationDirCandidate{
+		{id: "cnv_expired", modTime: now.Add(-15 * 24 * time.Hour), bytes: 100},
+		{id: "cnv_old1", modTime: now.Add(-5 * 24 * time.Hour), bytes: 300},
+		{id: "cnv_old2", modTime: now.Add(-4 * 24 * time.Hour), bytes: 300},
+		{id: "cnv_mid", modTime: now.Add(-2 * 24 * time.Hour), bytes: 300},
+		{id: "cnv_new", modTime: now.Add(-1 * 24 * time.Hour), bytes: 300},
+	}
+
+	// Remaining after TTL: 4 * 300 = 1200 > maxBytes (1000).
+	// High-water is 80% of 1000 = 800, so oldest two (old1, old2) must be evicted to reach 600 <= 800.
+	got := selectConversationDirsToRemove(candidates, now, 14*24*time.Hour, 1000)
+	ids := make([]string, len(got))
+	for i, c := range got {
+		ids[i] = c.id
+	}
+	assert.Equal(t, []string{"cnv_expired", "cnv_old1", "cnv_old2"}, ids)
+}

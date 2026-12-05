@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -466,4 +467,59 @@ func TestTrimThatBeganBeforeARecoveryDoesNotSetBlocked(t *testing.T) {
 	d.trimCaches(ctx, &CleanupReport{})
 	require.NoError(t, json.Unmarshal(d.heartbeat(ctx).Payload, &hb))
 	assert.True(t, hb.Disk.Blocked, "a trim after the drop reports it")
+}
+
+// Scenario: whileIdle gates pnpm store prune on active dispatches / active in-use workers,
+// not on historical stop-unproven dsp_* directories (act_runner runner.go:207-225,254-289).
+func TestWhileIdleIgnoresStopUnprovenAndGatesOnLiveDispatches(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	runRoot := filepath.Join(home, "run")
+	legacyID := platform.NewID("dsp")
+	require.NoError(t, os.MkdirAll(filepath.Join(runRoot, legacyID), 0o700))
+
+	db, err := statedb.Open(ctx, filepath.Join(home, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	stopErr := fmt.Errorf("%w: pre-identity legacy dir", diskguard.ErrStopUnproven)
+	pruned := false
+	d := New(Config{Maintenance: &Maintenance{
+		NodeHome: home,
+		ShimRoot: runRoot,
+		Stopped:  func(string, bool) error { return stopErr },
+		TrimCaches: func(_ context.Context, whileIdle func(func())) bool {
+			whileIdle(func() { pruned = true })
+			return false
+		},
+	}}, db, nil, slog.New(slog.DiscardHandler))
+
+	// 1. Legacy stop-unproven dsp_* dir must not wedge pnpm store prune.
+	var r CleanupReport
+	d.trimCaches(ctx, &r)
+	assert.True(t, pruned, "stop-unproven legacy dsp_* dir must not block pnpm prune")
+	assert.Empty(t, r.Kept)
+
+	// 2. ErrInUse (without ErrStopUnproven) must block pnpm store prune and record ClassPnpmStore kept.
+	pruned = false
+	stopErr = diskguard.ErrInUse
+	r = CleanupReport{}
+	d.trimCaches(ctx, &r)
+	assert.False(t, pruned, "active ErrInUse worker must block pnpm prune")
+	assert.Equal(t, []ReportItem{{Class: ClassPnpmStore, ID: legacyID, Reason: KeepInUse}}, r.Kept)
+
+	// 3. An active (non-ended) dispatch in state.db must block pnpm store prune even when Stopped returns nil.
+	pruned = false
+	stopErr = nil
+	liveID := platform.NewID("dsp")
+	added, err := db.AddOffer(ctx, nodeproto.Offer{DispatchID: liveID}, nodeproto.Report{
+		ReportID: platform.NewID("rep"), Kind: nodeproto.ReportAccept, DispatchID: liveID,
+	})
+	require.NoError(t, err)
+	require.True(t, added)
+	r = CleanupReport{}
+	d.trimCaches(ctx, &r)
+	assert.False(t, pruned, "live dispatch in state.db must block pnpm prune")
 }

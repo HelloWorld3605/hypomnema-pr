@@ -318,7 +318,10 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		supervisor: &runner.Supervisor{
 			Home: home, SocketHome: socketHome, Exe: exe, URL: cfg.URL, Logger: logger, Isolation: isolation,
 			Memory: memory, Tagged: runner.TaggedProcesses, Decoders: decoders,
-			Worktrees: worktree.Maker{Root: home, Logger: logger, GitTimeout: timeout, GitGrace: grace},
+			Worktrees: worktree.Maker{
+				Root: home, Logger: logger, GitTimeout: timeout, GitGrace: grace,
+				CacheEnv: runner.SharedCacheEnv(home),
+			},
 		},
 		byRuntime: byRuntime, transcripts: transcripts, skills: skills.Cache{
 			Home: home, URL: cfg.URL, Token: cfg.Token, Client: &http.Client{Timeout: 5 * time.Minute},
