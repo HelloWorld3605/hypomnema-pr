@@ -853,6 +853,6 @@ func TestFormatReportShowsScoredDenominator(t *testing.T) {
 
 	var buf bytes.Buffer
 	require.NoError(t, routerbench.FormatReport(&buf, rep))
-	assert.Contains(t, buf.String(), "100.0% of 1 scored")
+	assert.Contains(t, buf.String(), "100.0% of 1 turns, incl. hard/fallback")
 	assert.NotContains(t, buf.String(), "100.0% of evaluated")
 }

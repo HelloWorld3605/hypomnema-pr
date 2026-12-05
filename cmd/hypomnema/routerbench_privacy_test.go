@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,7 +47,9 @@ func TestRouterBenchCLIProcessPrivacy(t *testing.T) {
 	_, err = orch.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, "bot reply "+marker)
 	require.NoError(t, err)
 
+	var upstreamHits atomic.Int32
 	fakeDecisionUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
 		_, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -56,8 +61,22 @@ func TestRouterBenchCLIProcessPrivacy(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&gwLogs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	gw := modelgateway.New(db, clock, platform.NewID,
-		func(context.Context, string) (modelgateway.ProviderInfo, error) {
-			return modelgateway.ProviderInfo{}, modelgateway.ErrNotFound
+		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
+			p, perr := orch.Profiles().GetProvider(ctx, name)
+			if errors.Is(perr, orchestration.ErrNotFound) {
+				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: provider %q", modelgateway.ErrNotFound, name)
+			}
+
+			if perr != nil {
+				return modelgateway.ProviderInfo{}, perr
+			}
+
+			return modelgateway.ProviderInfo{
+				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef,
+				APIType: p.APIType, CustomHeaders: p.CustomHeaders,
+				Models: p.Models, Hidden: p.HiddenModels,
+				Admits: func(model string) bool { return !p.BelowFloor(model) },
+			}, nil
 		},
 		func(context.Context, string) (string, error) { return "", nil },
 	)
@@ -82,6 +101,8 @@ func TestRouterBenchCLIProcessPrivacy(t *testing.T) {
 	code := runMain(ctx, []string{"gateway", "router-bench", "--n", "1", "--gateway-url", gwSrv.URL},
 		getenv, &humanOut, &humanErr)
 	assert.Equal(t, 0, code, "stderr=%s", humanErr.String())
+	require.Equal(t, int32(1), upstreamHits.Load(),
+		"human CLI run must reach the fake Jev decision upstream")
 	assert.NotContains(t, humanOut.String(), marker)
 	assert.NotContains(t, humanErr.String(), marker)
 	assert.Empty(t, humanErr.String())
@@ -91,6 +112,8 @@ func TestRouterBenchCLIProcessPrivacy(t *testing.T) {
 	code = runMain(ctx, []string{"gateway", "router-bench", "--n", "1", "--json", "--gateway-url", gwSrv.URL},
 		getenv, &jsonOut, &jsonErr)
 	assert.Equal(t, 0, code, "stderr=%s", jsonErr.String())
+	require.Equal(t, int32(2), upstreamHits.Load(),
+		"both CLI runs (human + json) must reach the fake Jev decision upstream")
 	assert.NotContains(t, jsonOut.String(), marker)
 	assert.NotContains(t, jsonErr.String(), marker)
 	assert.Empty(t, jsonErr.String())
