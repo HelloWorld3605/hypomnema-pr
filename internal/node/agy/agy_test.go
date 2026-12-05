@@ -431,8 +431,58 @@ func TestServeEndsATurnWithAToolCall(t *testing.T) {
 	assert.JSONEq(t, `{"city":"Hanoi"}`, events[0].ToolCall.Arguments)
 	assert.True(t, strings.HasPrefix(events[0].ToolCall.ID, "call_"))
 	assert.Equal(t, nodeproto.AgyDone, events[1].Kind)
+	assert.Nil(t, events[1].Tokens, "the canceled prompt's answer reports no usage")
 	assert.Eventually(t, func() bool { return strings.Contains(readLog(t, log), "cancel s-1") }, 3*time.Second,
 		10*time.Millisecond)
+}
+
+func toolBody(t *testing.T) json.RawMessage {
+	t.Helper()
+
+	body, err := json.Marshal(map[string]any{
+		"model":    "gemini-3.8-flash-high",
+		"messages": []map[string]any{{"role": "user", "content": "weather?"}},
+		"tools": []map[string]any{{"type": "function", "function": map[string]any{
+			"name": "get_weather", "parameters": map[string]any{"type": "object"},
+		}}},
+	})
+	require.NoError(t, err)
+
+	return body
+}
+
+// Issue #2106: the prompt canceled after a tool call is handed to the client answers with what it consumed; that
+// usage is the turn's, on its done event.
+func TestServeSendsTheUsageOfThePromptCanceledForAToolCall(t *testing.T) {
+	t.Setenv("FAKE_AGY_TURN_USAGE",
+		`{"inputTokens":100,"outputTokens":20,"cachedReadTokens":30,"cachedWriteTokens":5,"thoughtTokens":8}`)
+
+	s, _ := newTestService(t, "tool")
+	events := serve(t, s, t.Context(), turnRequest(toolBody(t)))
+
+	require.Len(t, events, 2, "%+v", events)
+	require.Equal(t, nodeproto.AgyToolCall, events[0].Kind)
+	require.Equal(t, nodeproto.AgyDone, events[1].Kind)
+	assert.Equal(t, &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8},
+		events[1].Tokens)
+}
+
+// Issue #2106: an agy that never answers the canceled prompt does not hold the tool call's turn open; it ends,
+// untokened, within the bound.
+func TestServeEndsAToolCallsTurnWhenTheCancelIsNotAnswered(t *testing.T) {
+	t.Setenv("FAKE_AGY_TURN_USAGE", `{"inputTokens":100,"outputTokens":20}`)
+	t.Setenv("FAKE_AGY_IGNORE_CANCEL", "1")
+
+	s, _ := newTestService(t, "tool")
+
+	start := time.Now()
+	events := serve(t, s, t.Context(), turnRequest(toolBody(t)))
+
+	require.Len(t, events, 2, "%+v", events)
+	require.Equal(t, nodeproto.AgyToolCall, events[0].Kind)
+	require.Equal(t, nodeproto.AgyDone, events[1].Kind)
+	assert.Nil(t, events[1].Tokens)
+	assert.Less(t, time.Since(start), 10*time.Second)
 }
 
 // A tool called again with other arguments in a later round is a new call to the client, not the earlier result
