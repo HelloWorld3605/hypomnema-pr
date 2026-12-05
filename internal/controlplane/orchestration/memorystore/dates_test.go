@@ -109,7 +109,8 @@ func TestAnEntryReplacedWithAnotherEntrysTextIsDatedByThatWrite(t *testing.T) {
 	require.NoError(t, err)
 
 	clock.now = day(6)
-	_, err = s.ChangeOwnerMemory(ctx, memorystore.Op{Kind: memorystore.Replace, Match: "UTC+7", Text: "Reviews on Fridays."})
+	_, err = s.ChangeOwnerMemory(ctx,
+		memorystore.Op{Kind: memorystore.Replace, Match: "UTC+7", Text: "Reviews on Fridays."})
 	require.NoError(t, err)
 	_, err = svc.ChangeBotMemory(ctx, orchestration.DefaultBotID,
 		orchestration.MemoryOp{Kind: memorystore.Replace, Match: "Kim", Text: "Deploys on Tuesdays."})
