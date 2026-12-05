@@ -59,6 +59,7 @@ import { formatAccountLabel } from "@/lib/privacy"
 import { said } from "@/lib/said"
 
 import { PrivacyToggle } from "./privacy-toggle"
+import { UsageByTask } from "./usage-by-task"
 import {
   buildRequestCopyText,
   computeRequestsSignature,
@@ -482,11 +483,31 @@ const statusFilterOptions: { value: RequestStatusFilter; label: string }[] = [
   { value: "retried", label: "Retried" },
 ]
 
-// RequestsOf lists the requests of a period they are still kept for, and says why a longer one has none.
+// RequestsOf lists the requests and By Task view of a period they are still kept for, and says why a longer one has none.
 function RequestsOf({ period, usage }: { period: Period; usage: GatewayUsage }) {
   const kept = requestPeriod(period)
 
-  if (kept) return <Requests period={kept} usage={usage} />
+  if (kept) {
+    return (
+      <section aria-labelledby="usage-activity" className="flex min-w-0 flex-col gap-3">
+        <h2 id="usage-activity" className="text-base font-semibold">
+          Activity
+        </h2>
+        <Tabs defaultValue="requests">
+          <TabsList aria-label="Activity view">
+            <TabsTrigger value="requests">Requests</TabsTrigger>
+            <TabsTrigger value="tasks">By Task</TabsTrigger>
+          </TabsList>
+          <TabsContent value="requests">
+            <Requests period={kept} usage={usage} />
+          </TabsContent>
+          <TabsContent value="tasks">
+            <UsageByTask period={kept} usage={usage} />
+          </TabsContent>
+        </Tabs>
+      </section>
+    )
+  }
 
   return (
     <section aria-labelledby="usage-requests" className="flex flex-col gap-2">
@@ -494,7 +515,8 @@ function RequestsOf({ period, usage }: { period: Period; usage: GatewayUsage }) 
         Requests
       </h2>
       <p className="text-sm text-muted-foreground">
-        Each request is kept 31 days. Choose 30 days or less to see them.
+        Each request is kept 31 days. Choose 30 days or less to see individual requests and the By
+        Task view.
       </p>
     </section>
   )

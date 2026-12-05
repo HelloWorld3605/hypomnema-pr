@@ -47,8 +47,9 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 
 ## Usage ledger and pricing
 
-- **Per-key metering.** Every attempt and completed call (chat, responses, messages, images, audio, web search) is
-  recorded in the usage ledger (`usage.go`, `usage_ledger.go`, `metered_*.go`) against the calling key, Dispatch, or
-  chat.
+- **Per-key metering and By Task aggregation.** Every attempt and completed call (chat, responses, messages, images,
+  audio, web search) is recorded in the usage ledger (`usage.go`, `usage_ledger.go`, `metered_*.go`) against the calling
+  key, Dispatch, or chat. The By Task view (`usage_tasks.go`, `ListUsageByTask`) aggregates both `gateway` and `worker`
+  sources per Dispatch or Bot chat over the retained 31-day window using the `gateway_usage_created` index.
 - **Generated price book (`modelgateway/prices`).** Model pricing, context windows, output limits, and capabilities come
   from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables.

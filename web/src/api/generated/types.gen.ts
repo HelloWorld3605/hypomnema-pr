@@ -4697,6 +4697,98 @@ export type GatewayRequestList = {
   has_more: boolean;
 };
 
+export type GatewayTaskUsageKind = 'dispatch' | 'chat';
+
+export type GatewayTaskUsage = {
+  /**
+   * Opaque stable row key for this Dispatch or chat group.
+   */
+  id: string;
+  kind: GatewayTaskUsageKind;
+  /**
+   * The Task ID for linking when kind is dispatch and the Task still exists.
+   */
+  task_id?: string;
+  /**
+   * First line of the Task spec when kind is dispatch, or a fallback label if removed.
+   */
+  task_title?: string;
+  /**
+   * The Run's repository when kind is dispatch and the Run names one.
+   */
+  repository?: string;
+  /**
+   * The chat ID for linking when kind is chat and the chat still exists.
+   */
+  chat_id?: string;
+  /**
+   * The chat's title when kind is chat, or a fallback label if removed.
+   */
+  chat_title?: string;
+  /**
+   * The Bot's name when kind is chat.
+   */
+  bot_name?: string;
+  /**
+   * Worker runtime (claude, codex, omp, opencode, agy) or pi for a Bot chat.
+   */
+  runtime?: string;
+  /**
+   * Most frequent requested model in the group.
+   */
+  model: string;
+  /**
+   * Number of distinct models used in the group.
+   */
+  model_count: number;
+  /**
+   * Most frequent provider in the group.
+   */
+  provider: string;
+  /**
+   * Most frequent subscription account ID in the group, when one served it.
+   */
+  account_id?: string;
+  /**
+   * Label of the most frequent subscription account.
+   */
+  account_label?: string;
+  /**
+   * Runtime of the most frequent subscription account.
+   */
+  account_runtime?: string;
+  /**
+   * Number of distinct subscription accounts used in the group.
+   */
+  account_count: number;
+  started_at: string;
+  last_active_at: string;
+  duration_ms: number;
+  requests: number;
+  gateway_requests: number;
+  worker_turns: number;
+  failed: number;
+  prompt_tokens: number;
+  cached_tokens: number;
+  cache_write_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+  cost_micros: number;
+  unpriced: number;
+  /**
+   * True while a Dispatch is still active (queued, starting, running, or stopping).
+   */
+  running: boolean;
+};
+
+export type GatewayTaskUsageList = {
+  data: Array<GatewayTaskUsage>;
+  /**
+   * Older Dispatches or chats of the period follow.
+   */
+  has_more: boolean;
+};
+
 export type GatewayBreaker = {
   provider: string;
   model: string;
@@ -13056,6 +13148,43 @@ export type ListGatewayRequestsResponses = {
 };
 
 export type ListGatewayRequestsResponse = ListGatewayRequestsResponses[keyof ListGatewayRequestsResponses];
+
+export type ListGatewayUsageTasksData = {
+  body?: never;
+  path?: never;
+  query: {
+    period: '24h' | '7d' | '30d';
+    /**
+     * Only rows for this requested model name.
+     */
+    model?: string;
+    /**
+     * Only rows served by this subscription account ID.
+     */
+    account_id?: string;
+    offset?: number;
+    limit?: number;
+  };
+  url: '/gateway/usage/tasks';
+};
+
+export type ListGatewayUsageTasksErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListGatewayUsageTasksError = ListGatewayUsageTasksErrors[keyof ListGatewayUsageTasksErrors];
+
+export type ListGatewayUsageTasksResponses = {
+  /**
+   * A page of per-Dispatch and per-chat usage rows.
+   */
+  200: GatewayTaskUsageList;
+};
+
+export type ListGatewayUsageTasksResponse = ListGatewayUsageTasksResponses[keyof ListGatewayUsageTasksResponses];
 
 export type ListGatewayBreakersData = {
   body?: never;
