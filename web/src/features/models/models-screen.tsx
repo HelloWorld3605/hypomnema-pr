@@ -47,7 +47,6 @@ import {
 } from "./models-state"
 import { PrivacyToggle } from "./privacy-toggle"
 import { modelRowsOf, modelsText } from "./provider-models-state"
-import { QuotaHealthOverview } from "./quota-overview"
 import {
   useAccounts,
   useGatewayEgress,
@@ -84,8 +83,6 @@ export function ModelsScreen() {
         <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
       ) : (
         <>
-          <QuotaHealthOverview subscriptions={subscriptions} />
-
           <SettingsSection
             id="subscriptions"
             icon={Users}

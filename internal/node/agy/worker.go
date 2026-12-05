@@ -124,7 +124,7 @@ func WorkerHome(home string, creds Credentials, now time.Time) (args, env []stri
 		return nil, nil, err
 	}
 
-	return acpArgs(dir.Root, ""), homeEnv(dir.Root), nil
+	return acpArgs(dir.Root, ""), workerHomeEnv(dir.Root), nil
 }
 
 // SkillsDir is where agy on a home reads skills from: the `skills` folder of its .gemini (Orca's

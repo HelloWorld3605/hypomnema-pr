@@ -81,9 +81,9 @@ func deletionIdentities(ctx context.Context, target, home, allowed string, inspe
 		for _, name := range retained {
 			paths = append(paths, filepath.Join(resolved, name))
 		}
-		// A Conversation's regenerable folder is removed with allowed naming it (issue #1472); conversations stays
-		// protected for every other deletion, as repos and run do.
-		for _, name := range []string{"repos", "run", "conversations"} {
+		// A Conversation's regenerable folder (issue #1472) and a node-shared cache under cache/ are trimmed with
+		// allowed naming them; conversations and cache stay protected for every other deletion, as repos and run do.
+		for _, name := range []string{"repos", "run", "conversations", "cache"} {
 			path := filepath.Join(resolved, name)
 			if allowed != "" && containsPath(path, allowed) && containsPath(allowed, target) && target != path && RealDir(path) {
 				info, err := os.Lstat(path)
