@@ -3036,6 +3036,45 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/keys/{key_id}/rotate:
+    parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    post:
+      operationId: RotateGatewayKey
+      summary: Rotate an owner-made key in place and return its new value once; only the owner
+      description: >-
+        Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage
+        history. The previous secret stops working immediately.
+      responses:
+        "200":
+          description: The rotated key and its new value.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+              description: Always `no-store`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedGatewayKey" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/keys/{key_id}/reset-quota:
+    parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    post:
+      operationId: ResetGatewayKeyQuota
+      summary: Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+      responses:
+        "200":
+          description: The updated key with its new quota reset timestamp.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayKey" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/keys/{key_id}/connect/{tool}:
     parameters:
       - name: key_id
@@ -11678,6 +11717,23 @@ components:
           type: string
           format: date-time
           description: When the gateway last served a request with it; absent when never.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the key stops authenticating; absent when it never expires.
+        rpm_limit:
+          type: integer
+          description: Maximum requests per minute; absent when unlimited.
+        tpm_limit:
+          type: integer
+          description: Maximum tokens per minute; absent when unlimited.
+        token_quota:
+          type: integer
+          description: Maximum total tokens since creation or last quota reset; absent when unlimited.
+        quota_reset_at:
+          type: string
+          format: date-time
+          description: When the key's token quota watermark was last reset; absent when never reset.
     GatewayKeyAccount:
       type: object
       required: [id, runtime]
@@ -11730,6 +11786,22 @@ components:
           description: >-
             Its own web search order (issue #1277): these are asked first, the others after in the order of
             Settings; the order of Settings when left out or empty. A provider switched off stays off.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the key expires; never expires when omitted.
+        rpm_limit:
+          type: integer
+          minimum: 1
+          description: Maximum requests per minute; unlimited when omitted.
+        tpm_limit:
+          type: integer
+          minimum: 1
+          description: Maximum tokens per minute; unlimited when omitted.
+        token_quota:
+          type: integer
+          minimum: 1
+          description: Maximum total tokens; unlimited when omitted.
     GatewayKeyUpdate:
       type: object
       minProperties: 1
@@ -11766,6 +11838,21 @@ components:
           description: >-
             Its own web search order (issue #1277); empty means the order of Settings again, omitted means
             unchanged.
+        expires_at:
+          type: string
+          description: RFC3339 date-time when the key expires; empty string clears expiration, omitted leaves it unchanged.
+        rpm_limit:
+          type: integer
+          minimum: 0
+          description: Maximum requests per minute; 0 clears the limit, omitted leaves it unchanged.
+        tpm_limit:
+          type: integer
+          minimum: 0
+          description: Maximum tokens per minute; 0 clears the limit, omitted leaves it unchanged.
+        token_quota:
+          type: integer
+          minimum: 0
+          description: Maximum total tokens; 0 clears the quota, omitted leaves it unchanged.
     GatewayEndpointSelection:
       type: string
       enum: [search, fetch, images, audio, decisions, "*"]

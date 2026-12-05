@@ -173,6 +173,10 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 
 	s.price(ctx, &u)
 
+	if s.limiter != nil {
+		s.limiter.recordTokens(u.KeyID, s.clock.Now(), u.Tokens.Prompt+u.Tokens.Completion)
+	}
+
 	return s.write(ctx, func(q *store.Queries, now int64) error {
 		if err := q.InsertGatewayUsage(ctx, store.InsertGatewayUsageParams{
 			ID: s.newID("gwu"), KeyID: u.KeyID, Model: u.Model, Provider: u.Provider, UpstreamModel: u.UpstreamModel,

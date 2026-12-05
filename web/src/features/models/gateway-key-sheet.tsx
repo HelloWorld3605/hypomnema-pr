@@ -10,6 +10,7 @@ import {
   Copy,
   Pencil,
   Plus,
+  RotateCcw,
   X,
 } from "lucide-react"
 import { useId, useState, type ReactNode } from "react"
@@ -18,6 +19,7 @@ import { z } from "zod"
 import "@/api/client"
 import {
   createGatewayKeyMutation,
+  resetGatewayKeyQuotaMutation,
   updateGatewayKeyMutation,
 } from "@/api/generated/@tanstack/react-query.gen"
 import type { CreatedGatewayKey, GatewayKey, WebSearchProvider } from "@/api/generated/types.gen"
@@ -32,12 +34,15 @@ import {
 } from "@/components/ui/code-block"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
+  Field,
   FieldDescription,
   FieldError,
   FieldGroup,
+  FieldLabel,
   FieldLegend,
   FieldSet,
 } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import {
   InputGroup,
   InputGroupAddon,
@@ -61,15 +66,21 @@ import { SearchProviderMark } from "@/components/icons/provider-marks"
 import { ErrorAlert } from "@/components/error-alert"
 import { TextField } from "@/components/text-field"
 import { said } from "@/lib/said"
+import { since } from "@/lib/time"
 
 import {
   connectSnippet,
   endpointKinds,
+  formatCompactTokens,
   pickGroups,
+  policyBody,
+  policyOf,
+  policySummary,
   routingBody,
   routingOf,
   routingSummary,
   sameAccounts,
+  type Policy,
   type Routing,
 } from "./gateway-keys-state"
 import { GatewayModelPicker } from "./gateway-model-picker"
@@ -96,6 +107,12 @@ const searchProviders = [
   "antigravity",
 ] as const satisfies readonly WebSearchProvider[]
 
+const optionalPositiveInt = z
+  .string()
+  .refine((v) => v.trim() === "" || (/^\d+$/.test(v.trim()) && Number(v.trim()) > 0), {
+    message: "Enter a whole number greater than 0, or leave empty.",
+  })
+
 // keySchema checks the form of a key; a key being edited may keep a limit to accounts that were all removed.
 const keySchema = (key?: GatewayKey) =>
   z
@@ -111,6 +128,12 @@ const keySchema = (key?: GatewayKey) =>
         chosen: z.array(z.string()),
         order: z.enum(["settings", "own"]),
         providers: z.array(z.enum(searchProviders)),
+      }),
+      policy: z.object({
+        expiresAt: z.string(),
+        rpmLimit: optionalPositiveInt,
+        tpmLimit: optionalPositiveInt,
+        tokenQuota: optionalPositiveInt,
       }),
     })
     .refine((value) => value.scope === "every" || value.models.length > 0, {
@@ -171,6 +194,7 @@ export function KeySheet({ gatewayKey }: { gatewayKey?: GatewayKey }) {
   const refresh = useRefreshGatewayKeys()
   const [open, setOpen] = useState(false)
   const [routingOpen, setRoutingOpen] = useState(false)
+  const [policyOpen, setPolicyOpen] = useState(false)
   const [made, setMade] = useState<CreatedGatewayKey | null>(null)
   const formId = useId()
 
@@ -205,12 +229,14 @@ export function KeySheet({ gatewayKey }: { gatewayKey?: GatewayKey }) {
       models: gatewayKey?.models.filter((model) => model !== every) ?? [],
       endpoints: gatewayKey?.endpoints ?? endpointKinds.map((kind) => kind.id),
       routing: routingOf(gatewayKey),
+      policy: policyOf(gatewayKey),
     },
     validators: { onSubmit: keySchema(gatewayKey) },
     onSubmit: ({ value, formApi }) => {
       const access = { name: value.name, models: value.scope === "every" ? [] : value.models }
       const everyEndpoint = value.endpoints.length === endpointKinds.length
       const routing = routingBody(value.routing, gatewayKey)
+      const policy = policyBody(value.policy, gatewayKey)
       if (gatewayKey) {
         const sameEndpoints =
           gatewayKey.endpoints.length === value.endpoints.length &&
@@ -220,6 +246,7 @@ export function KeySheet({ gatewayKey }: { gatewayKey?: GatewayKey }) {
           body: {
             ...access,
             ...routing,
+            ...policy,
             ...((!sameEndpoints ||
               (everyEndpoint && formApi.getFieldMeta("endpoints")?.isDirty)) && {
               endpoints: everyEndpoint ? ["*"] : value.endpoints,
@@ -232,14 +259,23 @@ export function KeySheet({ gatewayKey }: { gatewayKey?: GatewayKey }) {
         body: {
           ...access,
           ...routing,
+          ...policy,
           // Every kind is sent as none named, so that a kind added later is given too.
           ...(!everyEndpoint && { endpoints: value.endpoints }),
         },
       })
     },
     onSubmitInvalid: ({ formApi }) => {
-      // A choice of the Routing section that is not finished opens it, so that its error is seen.
+      // A choice of the Routing or Policy section that is not finished opens it, so that its error is seen.
       if (formApi.getFieldMeta("routing")?.errors.length) setRoutingOpen(true)
+      if (
+        formApi.getFieldMeta("policy.rpmLimit")?.errors.length ||
+        formApi.getFieldMeta("policy.tpmLimit")?.errors.length ||
+        formApi.getFieldMeta("policy.tokenQuota")?.errors.length ||
+        formApi.getFieldMeta("policy.expiresAt")?.errors.length
+      ) {
+        setPolicyOpen(true)
+      }
     },
   })
 
@@ -248,6 +284,7 @@ export function KeySheet({ gatewayKey }: { gatewayKey?: GatewayKey }) {
     if (!next) {
       setMade(null)
       setRoutingOpen(false)
+      setPolicyOpen(false)
       form.reset()
       create.reset()
       update.reset()
@@ -431,6 +468,44 @@ export function KeySheet({ gatewayKey }: { gatewayKey?: GatewayKey }) {
                     </Collapsible>
                   )}
                 </form.Subscribe>
+                <form.Subscribe selector={(state) => state.values.policy}>
+                  {(policy) => (
+                    <Collapsible open={policyOpen} onOpenChange={setPolicyOpen}>
+                      <div className="rounded-lg border">
+                        <CollapsibleTrigger
+                          render={
+                            <button
+                              type="button"
+                              aria-label={`Limits & expiration: ${policySummary(policy)}`}
+                              className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2.5 text-start text-sm font-medium outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+                            />
+                          }
+                        >
+                          <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform [[data-panel-open]_&]:rotate-90" />
+                          Limits &amp; expiration
+                          <span
+                            className="ms-auto truncate text-xs font-normal text-muted-foreground"
+                            data-testid="policy-summary"
+                          >
+                            {policySummary(policy)}
+                          </span>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          <form.Field name="policy">
+                            {(field) => (
+                              <PolicyFields
+                                policy={field.state.value}
+                                gatewayKey={gatewayKey}
+                                onChange={field.handleChange}
+                                errors={field.state.meta.errors}
+                              />
+                            )}
+                          </form.Field>
+                        </CollapsibleContent>
+                      </div>
+                    </Collapsible>
+                  )}
+                </form.Subscribe>
               </FieldGroup>
             </form>
             <SheetFooter>
@@ -452,6 +527,163 @@ export function KeySheet({ gatewayKey }: { gatewayKey?: GatewayKey }) {
         )}
       </SheetContent>
     </Sheet>
+  )
+}
+
+// PolicyFields edits a key's expiration, RPM/TPM rate limits, and token quota (with inline Reset Quota confirm),
+// learned from 9router-go's ApiKeyPolicyModal & ProviderNodeLimitsField.
+function PolicyFields({
+  policy,
+  gatewayKey,
+  onChange,
+  errors,
+}: {
+  policy: Policy
+  gatewayKey?: GatewayKey
+  onChange: (next: Policy) => void
+  errors: unknown[]
+}) {
+  const refresh = useRefreshGatewayKeys()
+  const [confirmReset, setConfirmReset] = useState(false)
+  const resetQuota = useMutation({
+    ...resetGatewayKeyQuotaMutation(),
+    onSuccess: async () => {
+      setConfirmReset(false)
+      await refresh()
+      if (gatewayKey) said(`Quota reset for ${gatewayKey.name}`)
+    },
+  })
+
+  const tpmNum = Number(policy.tpmLimit)
+  const quotaNum = Number(policy.tokenQuota)
+  const tpmHint =
+    tpmNum > 0 ? `${formatCompactTokens(tpmNum)} tokens/min` : "Leave empty for unlimited."
+  const quotaHint =
+    quotaNum > 0
+      ? `${formatCompactTokens(quotaNum)} tokens total (e.g. 500000 = 500K, 2000000 = 2M).`
+      : "Leave empty for unlimited (e.g. 500000 = 500K, 2000000 = 2M)."
+
+  return (
+    <div className="flex flex-col gap-4 border-t px-3 py-4">
+      <Field>
+        <FieldLabel htmlFor="key-policy-expires">Expiration</FieldLabel>
+        <div className="flex items-center gap-2">
+          <Input
+            id="key-policy-expires"
+            type="datetime-local"
+            value={policy.expiresAt}
+            onChange={(event) => onChange({ ...policy, expiresAt: event.target.value })}
+          />
+          {policy.expiresAt && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onChange({ ...policy, expiresAt: "" })}
+            >
+              Clear
+            </Button>
+          )}
+        </div>
+        <FieldDescription>
+          When the key stops authenticating. Leave empty for no expiration.
+        </FieldDescription>
+      </Field>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor="key-policy-rpm">Requests per minute (RPM)</FieldLabel>
+          <Input
+            id="key-policy-rpm"
+            type="number"
+            min={1}
+            step={1}
+            placeholder="Unlimited"
+            value={policy.rpmLimit}
+            onChange={(event) => onChange({ ...policy, rpmLimit: event.target.value })}
+          />
+          <FieldDescription>Sliding 1-minute window.</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="key-policy-tpm">Tokens per minute (TPM)</FieldLabel>
+          <Input
+            id="key-policy-tpm"
+            type="number"
+            min={1}
+            step={1}
+            placeholder="Unlimited"
+            value={policy.tpmLimit}
+            onChange={(event) => onChange({ ...policy, tpmLimit: event.target.value })}
+          />
+          <FieldDescription>{tpmHint}</FieldDescription>
+        </Field>
+      </div>
+
+      <Field>
+        <FieldLabel htmlFor="key-policy-quota">Token quota</FieldLabel>
+        <Input
+          id="key-policy-quota"
+          type="number"
+          min={1}
+          step={1}
+          placeholder="Unlimited"
+          value={policy.tokenQuota}
+          onChange={(event) => onChange({ ...policy, tokenQuota: event.target.value })}
+        />
+        <FieldDescription>{quotaHint}</FieldDescription>
+      </Field>
+
+      {gatewayKey && (
+        <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col">
+              <span className="text-xs font-medium">Quota counter</span>
+              <span className="text-xs text-muted-foreground">
+                {gatewayKey.quota_reset_at
+                  ? `Last reset ${since(gatewayKey.quota_reset_at)}`
+                  : "Counting from key creation; resetting keeps usage history."}
+              </span>
+            </div>
+            {confirmReset ? (
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={resetQuota.isPending}
+                  onClick={() => resetQuota.mutate({ path: { key_id: gatewayKey.id } })}
+                >
+                  {resetQuota.isPending && <Spinner data-icon="inline-start" />}
+                  Confirm reset
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={resetQuota.isPending}
+                  onClick={() => setConfirmReset(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmReset(true)}
+              >
+                <RotateCcw data-icon="inline-start" />
+                Reset quota
+              </Button>
+            )}
+          </div>
+          <ErrorAlert error={resetQuota.error} />
+        </div>
+      )}
+
+      {errors.length > 0 && <FieldError errors={errors as { message?: string }[]} />}
+    </div>
   )
 }
 

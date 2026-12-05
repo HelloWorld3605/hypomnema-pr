@@ -43,8 +43,10 @@ var (
 	ErrConflict = errors.New("conflict")
 	// ErrInvalid: the model's document or the key's request is wrong.
 	ErrInvalid = errors.New("invalid request")
-	// ErrUnauthorized: the key is malformed, unknown or revoked.
+	// ErrUnauthorized: the key is malformed, unknown, revoked or expired.
 	ErrUnauthorized = errors.New("unknown gateway key")
+	// ErrKeyExpired: the key's expires_at timestamp has passed (wrapped with ErrUnauthorized).
+	ErrKeyExpired = errors.New("gateway key has expired")
 	// ErrUnavailable: a gateway operation requires an unavailable service.
 	ErrUnavailable = errors.New("unavailable")
 	// ErrForbidden: the key may not use the model.
@@ -127,6 +129,25 @@ type Key struct {
 	// LastUsedAt is when the key last authenticated, written at most once an hour, or when the gateway last served
 	// a request with it, whichever is later; nil for one never used. ListKeys reads the requests.
 	LastUsedAt *time.Time
+	// ExpiresAt is when the key stops authenticating; nil means never expires.
+	ExpiresAt *time.Time
+	// RPMLimit is the maximum requests per minute; nil means unlimited.
+	RPMLimit *int64
+	// TPMLimit is the maximum tokens per minute; nil means unlimited.
+	TPMLimit *int64
+	// TokenQuota is the maximum total tokens since creation or QuotaResetAt; nil means unlimited.
+	TokenQuota *int64
+	// QuotaResetAt is when the token quota watermark was last reset; nil means never reset.
+	QuotaResetAt *time.Time
+}
+
+// KeyPolicy holds optional expiration, rate limits, and token quota for a gateway key
+// (learned from 9router-go internal/middleware/ratelimit.go & OmniRoute apiKeyPolicy.ts).
+type KeyPolicy struct {
+	ExpiresAt  *time.Time
+	RPMLimit   *int64
+	TPMLimit   *int64
+	TokenQuota *int64
 }
 
 // OwnerMade reports whether this key belongs to the owner rather than a worker.
@@ -210,6 +231,8 @@ type Service struct {
 	servedName func(ctx context.Context, kind, upstream string) (string, bool)
 	// ownerKeyMu serializes first-time creation of owner-scoped gateway keys (issue #1728).
 	ownerKeyMu sync.Mutex
+	// limiter tracks in-memory 1-minute sliding windows for per-key RPM and TPM limits.
+	limiter *keyRateLimiter
 	// allowPrivateProviders permits localhost/private/LAN URLs in compatible-provider validation and discovery
 	// (configured for local/dev or tests). Cloud metadata IPs are always blocked.
 	allowPrivateProviders bool
@@ -220,7 +243,10 @@ type Service struct {
 func New(
 	db *sql.DB, clock platform.Clock, newID func(prefix string) string, providers Providers, secrets Secrets,
 ) *Service {
-	return &Service{db: db, readDB: db, clock: clock, newID: newID, providers: providers, secrets: secrets}
+	return &Service{
+		db: db, readDB: db, clock: clock, newID: newID, providers: providers, secrets: secrets,
+		limiter: newKeyRateLimiter(),
+	}
 }
 
 // WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).
@@ -674,6 +700,13 @@ func (s *Service) AddKey(ctx context.Context, name string, models []string, endp
 func (s *Service) AddRoutedKey(
 	ctx context.Context, name string, models []string, endpoints []Endpoint, routing KeyRouting,
 ) (Key, string, error) {
+	return s.AddOwnerKey(ctx, name, models, endpoints, routing, KeyPolicy{})
+}
+
+// AddOwnerKey makes an owner key with optional routing and policy limits (expiration, RPM, TPM, token quota).
+func (s *Service) AddOwnerKey(
+	ctx context.Context, name string, models []string, endpoints []Endpoint, routing KeyRouting, policy KeyPolicy,
+) (Key, string, error) {
 	if !keyNamePattern.MatchString(name) {
 		return Key{}, "", fmt.Errorf("%w: a key's name is lowercase letters, digits and dashes", ErrInvalid)
 	}
@@ -686,11 +719,31 @@ func (s *Service) AddRoutedKey(
 		return Key{}, "", err
 	}
 
+	if err := validateKeyPolicy(policy); err != nil {
+		return Key{}, "", err
+	}
+
 	if len(models) == 0 {
 		models = []string{AllModels}
 	}
 
-	return s.addKey(ctx, name, models, keyOwner{endpoints: endpoints, keepValue: true, routing: routing})
+	return s.addKey(ctx, name, models, keyOwner{
+		endpoints: endpoints, keepValue: true, routing: routing, policy: policy,
+	})
+}
+
+func validateKeyPolicy(p KeyPolicy) error {
+	if p.RPMLimit != nil && *p.RPMLimit <= 0 {
+		return fmt.Errorf("%w: rpm_limit must be positive", ErrInvalid)
+	}
+	if p.TPMLimit != nil && *p.TPMLimit <= 0 {
+		return fmt.Errorf("%w: tpm_limit must be positive", ErrInvalid)
+	}
+	if p.TokenQuota != nil && *p.TokenQuota <= 0 {
+		return fmt.Errorf("%w: token_quota must be positive", ErrInvalid)
+	}
+
+	return nil
 }
 
 func validateKeyAccess(models []string, endpoints []Endpoint) error {
@@ -952,6 +1005,8 @@ type keyOwner struct {
 	coordinatorTokenID string
 	// routing is an owner's key's own (issue #1277).
 	routing KeyRouting
+	// policy is an owner's key's optional expiration, rate limits, and token quota.
+	policy KeyPolicy
 }
 
 func (s *Service) addKey(ctx context.Context, name string, models []string, owner keyOwner) (Key, string, error) {
@@ -985,7 +1040,7 @@ func (s *Service) addKey(ctx context.Context, name string, models []string, owne
 			switch {
 			case err == nil:
 				secretVersionID = sql.NullString{String: versionID, Valid: true}
-				maskedValue = secret[:6] + strings.Repeat("•", len(secret)-10) + secret[len(secret)-4:]
+				maskedValue = maskSecret(secret)
 			case errors.Is(err, vault.ErrNotConfigured):
 			default:
 				return keyVaultError(err)
@@ -1013,6 +1068,10 @@ func (s *Service) addKey(ctx context.Context, name string, models []string, owne
 			BotID:      sql.NullString{String: owner.botID, Valid: owner.botID != ""}, Now: now,
 			SecretVersionID: secretVersionID, MaskedValue: maskedValue,
 			CoordinatorTokenID: sql.NullString{String: owner.coordinatorTokenID, Valid: owner.coordinatorTokenID != ""},
+			ExpiresAt:          nullTimeMs(owner.policy.ExpiresAt),
+			RpmLimit:           nullInt64(owner.policy.RPMLimit),
+			TpmLimit:           nullInt64(owner.policy.TPMLimit),
+			TokenQuota:         nullInt64(owner.policy.TokenQuota),
 		}); err != nil {
 			return fmt.Errorf("%w: storing key %q: %w", ErrConflict, name, err)
 		}
@@ -1173,6 +1232,10 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (Key, error) 
 		return Key{}, fmt.Errorf("%w: key %s is revoked", ErrUnauthorized, row.ID)
 	}
 
+	if row.ExpiresAt.Valid && s.clock.Now().UnixMilli() >= row.ExpiresAt.Int64 {
+		return Key{}, fmt.Errorf("%w: %w", ErrUnauthorized, ErrKeyExpired)
+	}
+
 	before := s.clock.Now().Add(-bearertoken.TouchEvery).UnixMilli()
 	if !row.LastUsedAt.Valid || row.LastUsedAt.Int64 <= before {
 		err := s.write(ctx, func(q *store.Queries, now int64) error {
@@ -1237,7 +1300,52 @@ func keyFromRow(r store.GatewayKey) (Key, error) {
 		k.LastUsedAt = &t
 	}
 
+	if r.ExpiresAt.Valid {
+		t := time.UnixMilli(r.ExpiresAt.Int64).UTC()
+		k.ExpiresAt = &t
+	}
+
+	if r.RpmLimit.Valid {
+		v := r.RpmLimit.Int64
+		k.RPMLimit = &v
+	}
+
+	if r.TpmLimit.Valid {
+		v := r.TpmLimit.Int64
+		k.TPMLimit = &v
+	}
+
+	if r.TokenQuota.Valid {
+		v := r.TokenQuota.Int64
+		k.TokenQuota = &v
+	}
+
+	if r.QuotaResetAt.Valid {
+		t := time.UnixMilli(r.QuotaResetAt.Int64).UTC()
+		k.QuotaResetAt = &t
+	}
+
 	return k, nil
+}
+
+func maskSecret(secret string) string {
+	return secret[:6] + strings.Repeat("•", len(secret)-10) + secret[len(secret)-4:]
+}
+
+func nullTimeMs(t *time.Time) sql.NullInt64 {
+	if t == nil {
+		return sql.NullInt64{}
+	}
+
+	return sql.NullInt64{Int64: t.UnixMilli(), Valid: true}
+}
+
+func nullInt64(v *int64) sql.NullInt64 {
+	if v == nil {
+		return sql.NullInt64{}
+	}
+
+	return sql.NullInt64{Int64: *v, Valid: true}
 }
 
 // usedLater returns a key's last use as the later of its touch and its newest request.

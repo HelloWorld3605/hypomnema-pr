@@ -288,6 +288,25 @@ func (s *Service) Rotate(ctx context.Context, name string, p Payload) (Secret, e
 	return s.rotate(ctx, name, p, nil)
 }
 
+// RotateTx stores a new value as the secret's next version in the caller's transaction and returns its version id.
+func (s *Service) RotateTx(ctx context.Context, tx *sql.Tx, name string, p Payload, now int64) (string, error) {
+	if s.keyring == nil {
+		return "", ErrNotConfigured
+	}
+
+	q := store.New(tx)
+	if err := s.rotateQ(ctx, q, name, p, nil, 0, now); err != nil {
+		return "", err
+	}
+
+	row, err := q.GetSecretByName(ctx, name)
+	if err != nil {
+		return "", notFound(err, name)
+	}
+
+	return row.CurrentVersionID, nil
+}
+
 // RotateTokenSet records a new login of a token set: its next version, with
 // when the access token ends, and no mark of a login that is required.
 func (s *Service) RotateTokenSet(ctx context.Context, name string, login Refreshed) (Secret, error) {

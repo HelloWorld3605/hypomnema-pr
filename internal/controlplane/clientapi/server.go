@@ -232,9 +232,11 @@ type GatewayModels interface {
 // (modelgateway.Service).
 type GatewayKeys interface {
 	ListKeys(ctx context.Context) ([]modelgateway.Key, error)
-	AddRoutedKey(ctx context.Context, name string, models []string, endpoints []modelgateway.Endpoint,
-		routing modelgateway.KeyRouting) (modelgateway.Key, string, error)
+	AddOwnerKey(ctx context.Context, name string, models []string, endpoints []modelgateway.Endpoint,
+		routing modelgateway.KeyRouting, policy modelgateway.KeyPolicy) (modelgateway.Key, string, error)
 	UpdateKey(ctx context.Context, id string, change modelgateway.KeyUpdate) (modelgateway.Key, error)
+	RotateKey(ctx context.Context, id string) (modelgateway.Key, string, error)
+	ResetKeyQuota(ctx context.Context, id string) (modelgateway.Key, error)
 	KeyValue(ctx context.Context, id string) (string, error)
 	RevokeKey(ctx context.Context, id string) error
 	// ToolConfig writes the file that points a tool at the gateway with a key (issue #907).

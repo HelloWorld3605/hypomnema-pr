@@ -28,9 +28,11 @@ DELETE FROM gateway_models WHERE name = @name;
 
 -- name: InsertGatewayKey :exec
 INSERT INTO gateway_keys (id, name, key_hash, key_prefix, models, endpoints, dispatch_id, chat_id, bot_id, created_at,
-                          secret_version_id, masked_value, coordinator_token_id)
+                          secret_version_id, masked_value, coordinator_token_id,
+                          expires_at, rpm_limit, tpm_limit, token_quota)
 VALUES (@id, @name, @key_hash, @key_prefix, @models, @endpoints, @dispatch_id, @chat_id, @bot_id, @now,
-        @secret_version_id, @masked_value, @coordinator_token_id);
+        @secret_version_id, @masked_value, @coordinator_token_id,
+        @expires_at, @rpm_limit, @tpm_limit, @token_quota);
 
 -- name: RevokeGatewayKeysOfChat :execrows
 UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason WHERE chat_id = @chat_id AND revoked_at IS NULL;
@@ -84,9 +86,27 @@ SELECT * FROM gateway_keys WHERE id = @id AND revoked_at IS NULL
 
 -- name: UpdateGatewayKey :one
 UPDATE OR IGNORE gateway_keys
-SET name = coalesce(sqlc.narg(name), name), models = coalesce(sqlc.narg(models), models),
-    endpoints = CASE WHEN CAST(sqlc.arg(set_endpoints) AS BOOLEAN) THEN sqlc.narg(endpoints) ELSE endpoints END
+SET name = coalesce(sqlc.narg(name), name),
+    models = coalesce(sqlc.narg(models), models),
+    endpoints = CASE WHEN CAST(sqlc.arg(set_endpoints) AS BOOLEAN) THEN sqlc.narg(endpoints) ELSE endpoints END,
+    expires_at = CASE WHEN CAST(sqlc.arg(set_expires_at) AS BOOLEAN) THEN sqlc.narg(expires_at) ELSE expires_at END,
+    rpm_limit = CASE WHEN CAST(sqlc.arg(set_rpm_limit) AS BOOLEAN) THEN sqlc.narg(rpm_limit) ELSE rpm_limit END,
+    tpm_limit = CASE WHEN CAST(sqlc.arg(set_tpm_limit) AS BOOLEAN) THEN sqlc.narg(tpm_limit) ELSE tpm_limit END,
+    token_quota = CASE WHEN CAST(sqlc.arg(set_token_quota) AS BOOLEAN) THEN sqlc.narg(token_quota) ELSE token_quota END
 WHERE id = @id RETURNING *;
+
+-- name: RotateGatewayKey :one
+UPDATE gateway_keys
+SET key_hash = @key_hash, key_prefix = @key_prefix, secret_version_id = @secret_version_id, masked_value = @masked_value
+WHERE id = @id AND revoked_at IS NULL RETURNING *;
+
+-- name: ResetGatewayKeyQuota :one
+UPDATE gateway_keys SET quota_reset_at = @now WHERE id = @id AND revoked_at IS NULL RETURNING *;
+
+-- name: GatewayKeyUsedTokens :one
+SELECT CAST(COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS INTEGER) AS total_tokens
+FROM gateway_usage
+WHERE key_id = @key_id AND created_at >= @since;
 
 -- The newest live key for calls on a Dispatch's behalf (issues #354, #1500).
 -- name: GetLiveGatewayKeyOfDispatch :one
