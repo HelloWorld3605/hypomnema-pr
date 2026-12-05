@@ -108,21 +108,45 @@ func (n namesByRuntime) ServedDisplayName(_ context.Context, runtime, model stri
 	return got, ok
 }
 
-// Scenario (issue #2021, PR #2028 review P1): gatewayServedName returns display names for OpenCode Go as well as
-// Qoder (not Qoder alone).
+type freeNames map[string]string
+
+func (n freeNames) ServedDisplayName(_ context.Context, model string) (string, bool) {
+	got, ok := n[model]
+
+	return got, ok
+}
+
+// Scenario (issue #2021, PR #2028 review P1): gatewayServedName returns display names for Qoder, OpenCode Go, and
+// OpenCode Free, falling back to the embedded models.dev catalog for OpenCode Go/Free when no live list is loaded.
 func TestGatewayServedNameCoversOpenCodeGoAndQoder(t *testing.T) {
 	t.Parallel()
 
-	served := gatewayServedName(namesByRuntime{
-		"qoder/cmodel":                    "Cantus",
-		"opencode_go/deepseek-v4.1-flash": "DeepSeek V4.1 Flash 1017",
-	})
+	served := gatewayServedName(
+		namesByRuntime{
+			"qoder/cmodel":             "Cantus",
+			"opencode_go/custom-model": "Custom Live Model",
+		},
+		freeNames{"big-pickle": "Big Pickle"},
+	)
 
 	name, ok := served(t.Context(), profilestore.ProviderQoder, "cmodel")
 	assert.True(t, ok)
 	assert.Equal(t, "Cantus", name)
 
+	name, ok = served(t.Context(), profilestore.ProviderOpenCodeGo, "custom-model")
+	assert.True(t, ok)
+	assert.Equal(t, "Custom Live Model", name)
+
+	// Catalog fallback when OpenCode Go's live list has not been read or lacks the entry.
 	name, ok = served(t.Context(), profilestore.ProviderOpenCodeGo, "deepseek-v4.1-flash")
 	assert.True(t, ok)
 	assert.Equal(t, "DeepSeek V4.1 Flash 1017", name)
+
+	name, ok = served(t.Context(), profilestore.ProviderOpenCodeFree, "big-pickle")
+	assert.True(t, ok)
+	assert.Equal(t, "Big Pickle", name)
+
+	name, ok = served(t.Context(), profilestore.ProviderOpenCodeFree, "hy4-flash-free")
+	assert.True(t, ok)
+	assert.Equal(t, "Hy4 flash Free", name)
 }

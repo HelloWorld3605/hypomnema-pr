@@ -27,13 +27,14 @@ export function useProfiles() {
   })
 }
 
-// useRoleRoutingChains reads the server's effective worker role routing chains with each entry's live provider state
+// useRoleRoutingChains reads the server's stored worker role routing chains with each entry's live provider state
 // (issue #2021), refreshed on the same interval as useProfiles.
 export function useRoleRoutingChains() {
   return useQuery({
     ...getRoleRoutingChainsOptions(),
     select: (res) => res.roles,
     refetchInterval: whileOpen,
+    retry: false,
   })
 }
 

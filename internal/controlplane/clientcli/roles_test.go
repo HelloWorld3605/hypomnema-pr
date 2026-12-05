@@ -28,6 +28,25 @@ func TestRolesRoutingAndItsOldSpellingFromTheCLI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, out, old, "the old spelling prints the same")
 
+	// Before any mapping is stored in the database, --chains returns empty (never falling back to embedded YAML).
+	emptyChains, err := w.cmd(t, "roles", "routing", "--chains")
+	require.NoError(t, err)
+	assert.Empty(t, emptyChains)
+
+	// Once a mapping is stored via routing-apply, --chains prints the stored chains.
+	storedYAML := `implementer:
+  broad: &chain
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.1-sol}
+  narrow: *chain
+  quick: *chain
+planner: {broad: *chain, narrow: *chain, quick: *chain}
+explorer: {broad: *chain, narrow: *chain, quick: *chain}
+reviewer: {broad: *chain, narrow: *chain, quick: *chain}
+`
+	_, err = w.cmdIn(t, storedYAML, "roles", "routing-apply", "-")
+	require.NoError(t, err)
+
 	chains, err := w.cmd(t, "roles", "routing", "--chains")
 	require.NoError(t, err)
 	assert.Contains(t, chains, "implementer/broad\t#1\t")

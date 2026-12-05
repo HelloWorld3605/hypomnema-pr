@@ -53,6 +53,13 @@ describe("role-routing-state", () => {
     expect(entryModelTitle({ model: "cmodel", display_name: "Cantus" })).toBe("Cantus")
     expect(entryModelIsId({ model: "cmodel", display_name: "Cantus" })).toBe(false)
 
+    expect(
+      entryModelTitle({ model: "deepseek-v4.1-flash", display_name: "DeepSeek V4.1 Flash 1017" }),
+    ).toBe("DeepSeek V4.1 Flash 1017")
+    expect(
+      entryModelIsId({ model: "deepseek-v4.1-flash", display_name: "DeepSeek V4.1 Flash 1017" }),
+    ).toBe(false)
+
     expect(entryModelTitle({ model: "deepseek-v4.1-flash" })).toBe("deepseek-v4.1-flash")
     expect(entryModelIsId({ model: "deepseek-v4.1-flash" })).toBe(true)
   })

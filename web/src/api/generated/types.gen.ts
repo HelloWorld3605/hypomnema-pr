@@ -413,7 +413,7 @@ export type RoleRoutingEntry = {
   provider_kind?: string;
   model: string;
   /**
-   * The model's full name as its vendor lists it, when known (e.g. Qoder's).
+   * The model's full display name from its vendor list or models.dev catalog, when known.
    */
   display_name?: string;
   state: RoleRoutingEntryState;
@@ -15478,7 +15478,7 @@ export type GetRoleRoutingChainsError = GetRoleRoutingChainsErrors[keyof GetRole
 
 export type GetRoleRoutingChainsResponses = {
   /**
-   * Effective chains for implementer, planner, explorer and reviewer.
+   * Stored chains for implementer, planner, explorer and reviewer (empty when none is stored).
    */
   200: RoleRoutingChains;
 };

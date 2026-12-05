@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
@@ -81,6 +82,12 @@ func (s *Server) GetRoleRoutingChains(ctx context.Context, _ openapi.GetRoleRout
 					entry.ProviderKind = ptr(p.Kind)
 					if s.gatewayModels != nil {
 						if name, ok := s.gatewayModels.ServedName(ctx, p.Kind, e.Model); ok {
+							entry.DisplayName = &name
+						}
+					}
+					if entry.DisplayName == nil &&
+						(p.Kind == profilestore.ProviderOpenCodeGo || p.Kind == profilestore.ProviderOpenCodeFree) {
+						if name, ok := prices.DisplayName(p.Kind, e.Model); ok {
 							entry.DisplayName = &name
 						}
 					}
@@ -177,7 +184,9 @@ func roleProviderAvailability(
 		return roleEntryAvailability{state: openapi.RoleRoutingEntryNeedsSignIn}
 	}
 
-	if p.Kind == profilestore.ProviderAnthropic || p.Kind == profilestore.ProviderOpenAICompatible {
+	if p.Kind == profilestore.ProviderAnthropic ||
+		p.Kind == profilestore.ProviderOpenAICompatible ||
+		p.Kind == profilestore.ProviderAnthropicCompatible {
 		if p.APIKeyRef == "" {
 			return roleEntryAvailability{state: openapi.RoleRoutingEntryNoKey}
 		}

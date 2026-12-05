@@ -9090,7 +9090,7 @@ type RoleRoutingEntry struct {
 	// CoolingUntil Earliest time a cooling account of the provider frees up.
 	CoolingUntil *time.Time `json:"cooling_until,omitempty"`
 
-	// DisplayName The model's full name as its vendor lists it, when known (e.g. Qoder's).
+	// DisplayName The model's full display name from its vendor list or models.dev catalog, when known.
 	DisplayName  *string               `json:"display_name,omitempty"`
 	Model        string                `json:"model"`
 	Provider     string                `json:"provider"`
@@ -16277,9 +16277,9 @@ type ClientInterface interface {
 	// Corresponds with PUT /role-routing (the `PutRoleRouting` operationId).
 	PutRoleRouting(ctx context.Context, body PutRoleRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetRoleRoutingChains The effective worker role chains by Task kind, with each entry's live provider state
+	// GetRoleRoutingChains The stored worker role chains by Task kind, with each entry's live provider state
 	//
-	// Decoded from the role routing stored in the control plane's database (the same source `GET /role-routing` prints), enriched with each entry's vendor display name when known and whether its provider has a usable account right now (issue #2021).
+	// Decoded from the role routing stored in the control plane's database (never falling back to the built-in default YAML; returns an empty roles list before `roles routing-apply` has stored one), enriched with each entry's full model display name when known and whether its provider has a usable account right now (issue #2021).
 	//
 	// Corresponds with GET /role-routing/chains (the `GetRoleRoutingChains` operationId).
 	GetRoleRoutingChains(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -24301,9 +24301,9 @@ func (c *Client) PutRoleRouting(ctx context.Context, body PutRoleRoutingJSONRequ
 	return c.Client.Do(req)
 }
 
-// GetRoleRoutingChains The effective worker role chains by Task kind, with each entry's live provider state
+// GetRoleRoutingChains The stored worker role chains by Task kind, with each entry's live provider state
 //
-// Decoded from the role routing stored in the control plane's database (the same source `GET /role-routing` prints), enriched with each entry's vendor display name when known and whether its provider has a usable account right now (issue #2021).
+// Decoded from the role routing stored in the control plane's database (never falling back to the built-in default YAML; returns an empty roles list before `roles routing-apply` has stored one), enriched with each entry's full model display name when known and whether its provider has a usable account right now (issue #2021).
 //
 // Corresponds with GET /role-routing/chains (the `GetRoleRoutingChains` operationId).
 func (c *Client) GetRoleRoutingChains(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -46659,9 +46659,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /role-routing (the `PutRoleRouting` operationId).
 	PutRoleRoutingWithResponse(ctx context.Context, body PutRoleRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*PutRoleRoutingResponse, error)
 
-	// GetRoleRoutingChainsWithResponse The effective worker role chains by Task kind, with each entry's live provider state
+	// GetRoleRoutingChainsWithResponse The stored worker role chains by Task kind, with each entry's live provider state
 	//
-	// Decoded from the role routing stored in the control plane's database (the same source `GET /role-routing` prints), enriched with each entry's vendor display name when known and whether its provider has a usable account right now (issue #2021).
+	// Decoded from the role routing stored in the control plane's database (never falling back to the built-in default YAML; returns an empty roles list before `roles routing-apply` has stored one), enriched with each entry's full model display name when known and whether its provider has a usable account right now (issue #2021).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -71027,9 +71027,9 @@ func (c *ClientWithResponses) PutRoleRoutingWithResponse(ctx context.Context, bo
 	return ParsePutRoleRoutingResponse(rsp)
 }
 
-// GetRoleRoutingChainsWithResponse The effective worker role chains by Task kind, with each entry's live provider state
+// GetRoleRoutingChainsWithResponse The stored worker role chains by Task kind, with each entry's live provider state
 //
-// Decoded from the role routing stored in the control plane's database (the same source `GET /role-routing` prints), enriched with each entry's vendor display name when known and whether its provider has a usable account right now (issue #2021).
+// Decoded from the role routing stored in the control plane's database (never falling back to the built-in default YAML; returns an empty roles list before `roles routing-apply` has stored one), enriched with each entry's full model display name when known and whether its provider has a usable account right now (issue #2021).
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -85471,7 +85471,7 @@ type ServerInterface interface {
 	// PutRoleRouting Validate and replace the worker role and kind mapping; only the owner
 	// (PUT /role-routing)
 	PutRoleRouting(w http.ResponseWriter, r *http.Request)
-	// GetRoleRoutingChains The effective worker role chains by Task kind, with each entry's live provider state
+	// GetRoleRoutingChains The stored worker role chains by Task kind, with each entry's live provider state
 	// (GET /role-routing/chains)
 	GetRoleRoutingChains(w http.ResponseWriter, r *http.Request)
 	// GetRoleMetrics Settled worker attempts and their recorded cost by role, kind and chain entry; only the owner
@@ -113389,7 +113389,7 @@ type StrictServerInterface interface {
 	// PutRoleRouting Validate and replace the worker role and kind mapping; only the owner
 	// (PUT /role-routing)
 	PutRoleRouting(ctx context.Context, request PutRoleRoutingRequestObject) (PutRoleRoutingResponseObject, error)
-	// GetRoleRoutingChains The effective worker role chains by Task kind, with each entry's live provider state
+	// GetRoleRoutingChains The stored worker role chains by Task kind, with each entry's live provider state
 	// (GET /role-routing/chains)
 	GetRoleRoutingChains(ctx context.Context, request GetRoleRoutingChainsRequestObject) (GetRoleRoutingChainsResponseObject, error)
 	// GetRoleMetrics Settled worker attempts and their recorded cost by role, kind and chain entry; only the owner

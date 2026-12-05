@@ -763,6 +763,7 @@ test("role-routed cards and detail show each Task kind's chain and unavailable p
               runtime: "omp",
               provider: "opencode-go",
               model: "deepseek-v4.1-flash",
+              display_name: "DeepSeek V4.1 Flash 1017",
               state: "disabled",
             },
           ],
@@ -802,7 +803,8 @@ test("role-routed cards and detail show each Task kind's chain and unavailable p
   expect(narrow).toHaveTextContent(/Usage limit, resets /)
 
   const quick = within(card).getByRole("region", { name: "Quick chain" })
-  expect(quick).toHaveTextContent("deepseek-v4.1-flash")
+  expect(quick).toHaveTextContent("DeepSeek V4.1 Flash 1017")
+  expect(quick).not.toHaveTextContent("deepseek-v4.1-flash")
   expect(quick).toHaveTextContent("Off")
 
   expect(card).not.toHaveTextContent("Role routing")
@@ -812,7 +814,7 @@ test("role-routed cards and detail show each Task kind's chain and unavailable p
   const row = screen.getByTestId("agent")
   expect(row).toHaveTextContent("Broad:Claude Opus 5.5+1")
   expect(row).toHaveTextContent("Narrow:Cantus")
-  expect(row).toHaveTextContent("Quick:deepseek-v4.1-flash")
+  expect(row).toHaveTextContent("Quick:DeepSeek V4.1 Flash 1017")
   expect(row).not.toHaveTextContent("Role routing")
 
   // Detail page shows the same three chains read-only with the CLI hint.

@@ -106,10 +106,18 @@ func TestOpenCodeFreeKeepsDisplayNamesFromPublicList(t *testing.T) {
 		 "limit":{"context":200000,"output":32000},"cost":{"text":{"input":{"price":0},"output":{"price":0}}}}
 	]}`
 	free := NewOpenCodeFree((&publicList{body: namedList}).serve(t))
+
+	_, ok := free.ServedDisplayName(t.Context(), "big-pickle")
+	assert.False(t, ok, "nothing is known before the list is read")
+
 	models, err := free.Models(t.Context())
 	require.NoError(t, err)
 	require.Len(t, models, 1)
 	assert.Equal(t, "Big Pickle", models[0].DisplayName)
+
+	got, ok := free.ServedDisplayName(t.Context(), "big-pickle")
+	assert.True(t, ok)
+	assert.Equal(t, "Big Pickle", got)
 }
 
 // Scenario: issue #1764. The window and largest output OpenCode's public list gives a free model are what the gateway

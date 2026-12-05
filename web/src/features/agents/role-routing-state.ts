@@ -30,10 +30,10 @@ export function roleChainsOf(
   return roles?.find((r) => r.role === role)?.chains
 }
 
-// entryModelTitle is a chain entry's model as people read it: the full name its vendor lists it by (Qoder's
-// display_name, issue #1750), else its id formatted by modelName.
+// entryModelTitle is a chain entry's model as people read it: the full name its vendor or catalog lists it by
+// (display_name, issues #1750 and #2021), else its id formatted by modelName.
 export function entryModelTitle(entry: Pick<RoleRoutingEntry, "model" | "display_name">) {
-  return entry.display_name ?? modelName(entry.model)
+  return entry.display_name || modelName(entry.model)
 }
 
 // entryModelIsId reports whether the model is shown as its raw id (so it uses the code font).

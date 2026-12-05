@@ -158,6 +158,7 @@ const roleRoutingChains = [
             provider: "opencode-go",
             provider_kind: "opencode_go",
             model: "deepseek-v4.1-flash",
+            display_name: "DeepSeek V4.1 Flash 1017",
             state: "disabled",
           },
           {
@@ -243,6 +244,7 @@ const roleRoutingChains = [
             provider: "opencode-go",
             provider_kind: "opencode_go",
             model: "deepseek-v4.1-flash",
+            display_name: "DeepSeek V4.1 Flash 1017",
             state: "disabled",
           },
         ],
@@ -269,6 +271,7 @@ const roleRoutingChains = [
             provider: "opencode-free",
             provider_kind: "opencode_free",
             model: "big-pickle",
+            display_name: "Big Pickle",
             state: "ready",
           },
         ],
@@ -863,6 +866,12 @@ for (const theme of ["light", "dark"] as const) {
       /Usage limit, resets /,
     )
     await expect(implCard.getByRole("region", { name: "Narrow chain" })).toContainText("Cantus")
+    await expect(implCard.getByRole("region", { name: "Quick chain" })).toContainText(
+      "DeepSeek V4.1 Flash 1017",
+    )
+    await expect(implCard.getByRole("region", { name: "Quick chain" })).not.toContainText(
+      "deepseek-v4.1-flash",
+    )
     await expect(implCard.getByRole("region", { name: "Quick chain" })).toContainText("Off")
     await expect(implCard.getByRole("region", { name: "Quick chain" })).toContainText("No account")
     await expect(implCard).not.toContainText("Role routing")
@@ -898,8 +907,108 @@ for (const theme of ["light", "dark"] as const) {
       "claude-subscription",
     )
     await expect(detail.getByRole("region", { name: "Narrow chain" })).toContainText("Cantus")
+    await expect(detail.getByRole("region", { name: "Quick chain" })).toContainText(
+      "DeepSeek V4.1 Flash 1017",
+    )
+    await expect(detail.getByRole("region", { name: "Quick chain" })).not.toContainText(
+      "deepseek-v4.1-flash",
+    )
     await expect(detail.getByRole("region", { name: "Quick chain" })).toContainText("No account")
     await expect(page.getByText(/hypomnema roles routing-apply/)).toBeVisible()
+    expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+      true,
+    )
+  })
+
+  test(`role routing detail loading, error, empty and new-agent By Task kind states in ${theme}`, async ({
+    page,
+  }) => {
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    const implProfile = profile("implementer", {
+      description: "Implements an assigned change, verifies it and opens its pull request.",
+      runtime: "",
+      model: undefined,
+      provider: undefined,
+      available: undefined,
+      version: 2,
+      source: "name: implementer\ndescription: Implements an assigned change.\n",
+    })
+    await fakeServer(page)
+    await page.route("**/api/v1/profiles/implementer", (route) =>
+      route.fulfill({ json: implProfile }),
+    )
+
+    // Loading state: /role-routing/chains stays in flight while the profile page is open.
+    let releaseLoading: (() => void) | undefined
+    const loadingDone = new Promise<void>((resolve) => {
+      releaseLoading = resolve
+    })
+    await page.route("**/api/v1/role-routing/chains", async (route) => {
+      await loadingDone
+      await route.fulfill({ json: { roles: roleRoutingChains } })
+    })
+    await page.goto("/settings/agents/implementer")
+    await expect(page.getByRole("heading", { name: "implementer", level: 2 })).toBeVisible()
+    await expect(page.getByText("Loading role routing…")).toBeVisible()
+    await page
+      .getByLabel("Runs on")
+      .evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }))
+    await shot(page, `agents-2021-detail-loading-${theme}`)
+    expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+      true,
+    )
+    releaseLoading?.()
+    await expect(page.getByTestId("role-routing-chains")).toBeVisible()
+
+    // Error state: /role-routing/chains fails with 500.
+    await page.unroute("**/api/v1/role-routing/chains")
+    await page.route("**/api/v1/role-routing/chains", (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "internal", message: "database unavailable" }),
+      }),
+    )
+    await page.goto("/settings/agents/implementer")
+    await expect(page.getByText("Couldn't load role routing.")).toBeVisible()
+    await page
+      .getByLabel("Runs on")
+      .evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }))
+    await shot(page, `agents-2021-detail-error-${theme}`)
+    expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+      true,
+    )
+
+    // Empty state: DB has no stored role routing yet (returns roles: []).
+    await page.unroute("**/api/v1/role-routing/chains")
+    await page.route("**/api/v1/role-routing/chains", (route) =>
+      route.fulfill({ json: { roles: [] } }),
+    )
+    await page.goto("/settings/agents/implementer")
+    await expect(page.getByText("No routing chains found for this role.")).toBeVisible()
+    await page
+      .getByLabel("Runs on")
+      .evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }))
+    await shot(page, `agents-2021-detail-empty-${theme}`)
+    expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+      true,
+    )
+
+    // New agent form when choosing a role name and "By Task kind".
+    await page.unroute("**/api/v1/role-routing/chains")
+    await page.route("**/api/v1/role-routing/chains", (route) =>
+      route.fulfill({ json: { roles: roleRoutingChains } }),
+    )
+    await page.goto("/settings/agents/new")
+    await expect(page.getByRole("heading", { name: "New agent", level: 2 })).toBeVisible()
+    await page.getByLabel("Name").fill("implementer")
+    await choose(page, page.getByLabel("Runs on"), "By Task kind")
+    await expect(page.getByTestId("role-routing-chains")).toContainText("Claude Opus 5.5")
+    await expect(page.getByTestId("role-routing-chains")).toContainText("DeepSeek V4.1 Flash 1017")
+    await page
+      .getByLabel("Runs on")
+      .evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }))
+    await shot(page, `agents-2021-new-by-kind-${theme}`)
     expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
       true,
     )
