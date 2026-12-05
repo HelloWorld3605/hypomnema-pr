@@ -1,7 +1,13 @@
 package modelgateway_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"slices"
@@ -545,4 +551,180 @@ func TestAnAgyStreamCutShortEndsWithoutDone(t *testing.T) {
 
 		return nodes.closed >= 1
 	}, 2*time.Second, 10*time.Millisecond, "the node's stream is closed")
+}
+
+func testTinyPNG(t *testing.T, c color.RGBA) string {
+	t.Helper()
+
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for y := range 2 {
+		for x := range 2 {
+			img.SetRGBA(x, y, c)
+		}
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// Review of PR #2069 (issue #2056, P1): through POST /v1/messages on Antigravity's agy mode, two tool_results in one
+// turn where the first carries a PNG must keep the image inside the first tool's own message before the second tool's
+// result, never lifted into a trailing role=user message after both results. Non-agy chat targets still receive the
+// standard lifted user image on failover.
+func TestReview2069MessagesToolImageOrder(t *testing.T) {
+	t.Parallel()
+
+	pngB64 := testTinyPNG(t, color.RGBA{R: 200, G: 80, A: 255})
+	dataURL := "data:image/png;base64," + pngB64
+
+	reqBody, err := json.Marshal(map[string]any{
+		"model":      "flash",
+		"max_tokens": 100,
+		"messages": []map[string]any{
+			{"role": "user", "content": "check screen and file"},
+			{
+				"role": "assistant",
+				"content": []map[string]any{
+					{"type": "tool_use", "id": "toolu_1", "name": "screenshot", "input": map[string]any{}},
+					{"type": "tool_use", "id": "toolu_2", "name": "read_file", "input": map[string]any{"path": "a.txt"}},
+				},
+			},
+			{
+				"role": "user",
+				"content": []map[string]any{
+					{
+						"type":        "tool_result",
+						"tool_use_id": "toolu_1",
+						"content": []map[string]any{
+							{"type": "text", "text": "captured screen"},
+							{"type": "image", "source": map[string]any{
+								"type": "base64", "media_type": "image/png", "data": pngB64,
+							}},
+						},
+					},
+					{
+						"type":        "tool_result",
+						"tool_use_id": "toolu_2",
+						"content":     "second tool result",
+					},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	t.Run("agy keeps image on first tool result in order", func(t *testing.T) {
+		t.Parallel()
+
+		nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(helloTurn...)}
+		g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+		status, _, body := g.send(t, "/v1/messages", string(reqBody), "Authorization", "Bearer "+g.key)
+		require.Equal(t, http.StatusOK, status, body)
+
+		var sent struct {
+			Messages []struct {
+				Role       string          `json:"role"`
+				ToolCallID string          `json:"tool_call_id"`
+				Content    json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		require.NoError(t, json.Unmarshal(nodes.lastRequest(t).Body, &sent))
+
+		// Expected order: user, assistant(tool_calls), tool(toolu_1 with image), tool(toolu_2 text only).
+		require.Len(t, sent.Messages, 4, "no synthetic trailing user message: %s", string(nodes.lastRequest(t).Body))
+		assert.Equal(t, "tool", sent.Messages[2].Role)
+		assert.Equal(t, "toolu_1", sent.Messages[2].ToolCallID)
+		assert.Equal(t, "tool", sent.Messages[3].Role)
+		assert.Equal(t, "toolu_2", sent.Messages[3].ToolCallID)
+
+		var firstParts []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			ImageURL struct {
+				URL string `json:"url"`
+			} `json:"image_url"`
+		}
+		require.NoError(t, json.Unmarshal(sent.Messages[2].Content, &firstParts),
+			"first tool message must carry inline content blocks: %s", string(sent.Messages[2].Content))
+		require.Len(t, firstParts, 2)
+		assert.Equal(t, "text", firstParts[0].Type)
+		assert.Equal(t, "captured screen", firstParts[0].Text)
+		assert.Equal(t, "image_url", firstParts[1].Type)
+		assert.Equal(t, dataURL, firstParts[1].ImageURL.URL)
+
+		var secondText string
+		require.NoError(t, json.Unmarshal(sent.Messages[3].Content, &secondText))
+		assert.Equal(t, "second tool result", secondText)
+	})
+
+	t.Run("non-agy failover still lifts tool image to trailing user message", func(t *testing.T) {
+		t.Parallel()
+
+		backend, _ := cloudCode(t, stream(geminiEvents...))
+		second, got := provider(t, plain(http.StatusOK, answer))
+		g := newAntigravityGatewayWithConfig(t, backend,
+			modelgateway.Config{Subscriptions: &agyAccount{}, Agy: &agyNodes{}}, second)
+
+		status, _, body := g.send(t, "/v1/messages", string(reqBody), "Authorization", "Bearer "+g.key)
+		require.Equal(t, http.StatusOK, status, body)
+
+		_, forwarded := got.last(t)
+		assert.Contains(t, string(forwarded), "[Image from tool result toolu_1]")
+	})
+}
+
+// Review of PR #2069 (issue #2056, P1): on POST /v1/chat/completions to agy, two tool messages in one turn with a
+// PNG on the first preserve that PNG on the first tool message in order (/v1/responses does not serve Antigravity).
+func TestReview2069ChatCompletionsToolImageOrder(t *testing.T) {
+	t.Parallel()
+
+	pngB64 := testTinyPNG(t, color.RGBA{B: 220, A: 255})
+	dataURL := "data:image/png;base64," + pngB64
+
+	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(helloTurn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+	reqBody, err := json.Marshal(map[string]any{
+		"model": "flash",
+		"messages": []map[string]any{
+			{"role": "user", "content": "check screen and file"},
+			{
+				"role":    "assistant",
+				"content": nil,
+				"tool_calls": []map[string]any{
+					{"id": "call_1", "type": "function", "function": map[string]any{"name": "screenshot", "arguments": `{}`}},
+					{"id": "call_2", "type": "function", "function": map[string]any{"name": "read_file", "arguments": `{"path":"a.txt"}`}},
+				},
+			},
+			{
+				"role":         "tool",
+				"tool_call_id": "call_1",
+				"content": []map[string]any{
+					{"type": "text", "text": "captured screen"},
+					{"type": "image_url", "image_url": map[string]any{"url": dataURL}},
+				},
+			},
+			{"role": "tool", "tool_call_id": "call_2", "content": "second tool result"},
+		},
+	})
+	require.NoError(t, err)
+
+	status, _, body := g.call(t, g.key, string(reqBody))
+	require.Equal(t, http.StatusOK, status, body)
+
+	var sent struct {
+		Messages []struct {
+			Role       string          `json:"role"`
+			ToolCallID string          `json:"tool_call_id"`
+			Content    json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(nodes.lastRequest(t).Body, &sent))
+	require.Len(t, sent.Messages, 4)
+	assert.Equal(t, "call_1", sent.Messages[2].ToolCallID)
+	assert.Contains(t, string(sent.Messages[2].Content), dataURL)
+	assert.Equal(t, "call_2", sent.Messages[3].ToolCallID)
 }
