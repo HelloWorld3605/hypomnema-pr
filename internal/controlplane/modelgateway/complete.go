@@ -140,7 +140,7 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 
 			s.logger.WarnContext(ctx, "a gateway target gave no answer",
 				slog.String("event", "modelgateway.target_failed"), slog.String("provider", target.Provider),
-				slog.String("model", model.Name), slog.String("error", err.Error()))
+				slog.String("model", model.Name), slog.String("error", persistedUpstreamText(ctx, err.Error())))
 
 			continue
 		}

@@ -3,7 +3,6 @@ package controlplane
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -386,7 +385,8 @@ func TestRouterBenchCodexCooldownPrivacy(t *testing.T) {
 	fakeCodex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = io.WriteString(w, `{"error":{"type":"usage_limit_reached","message":"Quota reached for prompt: `+marker+`","resets_in_seconds":1800}}`)
+		_, _ = io.WriteString(w, `{"error":{"type":"usage_limit_reached",`+
+			`"message":"Quota reached for prompt: `+marker+`","resets_in_seconds":1800}}`)
 	}))
 	t.Cleanup(fakeCodex.Close)
 
@@ -407,7 +407,8 @@ func TestRouterBenchCodexCooldownPrivacy(t *testing.T) {
 	require.NoError(t, err)
 
 	before := clock.Now()
-	reqBody := `{"model":"` + routerbench.DefaultJudgeModel + `","messages":[{"role":"user","content":"judge ` + marker + `"}]}`
+	reqBody := `{"model":"` + routerbench.DefaultJudgeModel +
+		`","messages":[{"role":"user","content":"judge ` + marker + `"}]}`
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gwSrv.URL+"/v1/chat/completions",
 		strings.NewReader(reqBody))
 	require.NoError(t, err)
@@ -436,14 +437,6 @@ func TestRouterBenchCodexCooldownPrivacy(t *testing.T) {
 	assert.Empty(t, coolReason)
 
 	// Every table in SQLite must be free of the marker after revoke.
-	assertNoMarkerInSQLite(t, db, marker)
-	assert.NotContains(t, gwLogs.String(), marker, "gateway logs must not contain marker")
-}
-
-func assertNoMarkerInSQLite(t *testing.T, db *sql.DB, marker string) {
-	t.Helper()
-
-	ctx := t.Context()
 	tableRows, err := db.QueryContext(ctx,
 		`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
 	require.NoError(t, err)
@@ -459,33 +452,39 @@ func assertNoMarkerInSQLite(t *testing.T, db *sql.DB, marker string) {
 	require.NotEmpty(t, tables)
 
 	for _, table := range tables {
-		rows, qerr := db.QueryContext(ctx, `SELECT * FROM "`+strings.ReplaceAll(table, `"`, `""`)+`"`)
-		require.NoError(t, qerr)
-		cols, cerr := rows.Columns()
-		require.NoError(t, cerr)
+		func() {
+			//nolint:gosec // table names come from sqlite_master in this test database
+			rows, qerr := db.QueryContext(ctx, `SELECT * FROM "`+strings.ReplaceAll(table, `"`, `""`)+`"`)
+			require.NoError(t, qerr)
+			defer func() { _ = rows.Close() }()
 
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
+			cols, cerr := rows.Columns()
+			require.NoError(t, cerr)
 
-		for rows.Next() {
-			require.NoError(t, rows.Scan(ptrs...))
-			for i, v := range vals {
-				var s string
-				switch x := v.(type) {
-				case string:
-					s = x
-				case []byte:
-					s = string(x)
-				default:
-					continue
-				}
-				assert.NotContains(t, s, marker, "SQLite table %s column %s leaked marker", table, cols[i])
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
 			}
-		}
-		require.NoError(t, rows.Err())
-		_ = rows.Close()
+
+			for rows.Next() {
+				require.NoError(t, rows.Scan(ptrs...))
+				for i, v := range vals {
+					var s string
+					switch x := v.(type) {
+					case string:
+						s = x
+					case []byte:
+						s = string(x)
+					default:
+						continue
+					}
+					assert.NotContains(t, s, marker, "SQLite table %s column %s leaked marker", table, cols[i])
+				}
+			}
+			require.NoError(t, rows.Err())
+		}()
 	}
+
+	assert.NotContains(t, gwLogs.String(), marker, "gateway logs must not contain marker")
 }

@@ -554,7 +554,9 @@ func (s *Server) coolingUntil(
 func (s *Server) park(
 	ctx context.Context, runtime string, token AccountToken, until time.Time, code CoolingCode, reason string,
 ) {
-	err := s.accounts.CoolDown(context.WithoutCancel(ctx), runtime, token.AccountID, until, code, reason)
+	err := s.accounts.CoolDown(
+		context.WithoutCancel(ctx), runtime, token.AccountID, until, code, persistedUpstreamText(ctx, reason),
+	)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "cooling an account down",
 			slog.String("event", "modelgateway.cooldown_failed"), slog.String("account_id", token.AccountID),

@@ -1026,8 +1026,10 @@ func FormatReport(w io.Writer, rep Report) error {
 		rep.DecisionP50MS, rep.DecisionP95MS)
 	fmt.Fprintf(&b, "cheap & judge: cheap_answered=%d, cheap_errors=%d, judged=%d, judge_errors=%d\n",
 		rep.CheapAnswered, rep.CheapErrors, rep.Judged, rep.JudgeErrors)
-	fmt.Fprintf(&b, "verdicts: same=%d, slightly_worse=%d, clearly_worse=%d (%.1f%% of evaluated); agreement=%.1f%%\n",
-		rep.VerdictSame, rep.VerdictSlightly, rep.VerdictClearly, rep.ClearlyWorseShare*100, rep.AgreementRate*100)
+	qualityDenom := rep.TurnsEvaluated - (rep.DecisionEasy - rep.Judged)
+	fmt.Fprintf(&b, "verdicts: same=%d, slightly_worse=%d, clearly_worse=%d (%.1f%% of %d scored); agreement=%.1f%%\n",
+		rep.VerdictSame, rep.VerdictSlightly, rep.VerdictClearly,
+		rep.ClearlyWorseShare*100, qualityDenom, rep.AgreementRate*100)
 	fmt.Fprintf(&b, "gateway: requests=%d (decision=%d, cheap=%d, judge=%d), cost=$%.6f "+
 		"(decision=$%.6f, cheap=$%.6f, judge=$%.6f)\n",
 		rep.TotalRequests, rep.DecisionRequests, rep.CheapRequests, rep.JudgeRequests,

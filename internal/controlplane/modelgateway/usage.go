@@ -176,9 +176,12 @@ func refusedForPolicy(body []byte) bool {
 // recordUsage stores one request's record.
 func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 	if u.omitErrorText {
-		u.Error = ""
-		u.MovedOnReason = ""
-	} else if u.Error == "" {
+		ctx = context.WithValue(ctx, omitErrorTextKey{}, true)
+	}
+
+	u.Error = persistedUpstreamText(ctx, u.Error)
+	u.MovedOnReason = persistedUpstreamText(ctx, u.MovedOnReason)
+	if !omitUpstreamText(ctx) && u.Error == "" {
 		u.Error = defaultError(u.Outcome)
 	}
 

@@ -129,7 +129,7 @@ func (s *Server) qoderAttempt(ctx context.Context, call chatCall, token AccountT
 		s.logger.WarnContext(ctx, "an image's upload to Qoder failed; the chat goes on without it uploaded",
 			slog.String("event", "modelgateway.qoder_image_upload_failed"),
 			slog.String("account_id", token.AccountID), slog.String("model", model),
-			slog.String("error", words))
+			slog.String("error", persistedUpstreamText(ctx, words)))
 	}
 
 	if report, ok := chat.ImageReport(); ok {
@@ -230,7 +230,7 @@ func (s *Server) qoderCool(ctx context.Context, token AccountToken, model string
 	switch {
 	case r.Busy:
 		until := s.svc.clock.Now().Add(r.RetryAfter)
-		s.accountState.rest(token.AccountID, model, until, CoolingOverloaded, r.Message)
+		s.accountState.rest(token.AccountID, model, until, CoolingOverloaded, persistedUpstreamText(ctx, r.Message))
 		s.logger.WarnContext(ctx, "a Qoder model rests on an account while Qoder queues it",
 			slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
 			slog.String("model", model), slog.Time("until", until), slog.String("code", string(CoolingOverloaded)))

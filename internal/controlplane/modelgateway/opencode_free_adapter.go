@@ -203,7 +203,7 @@ func (s *Server) openCodeFreeRefused(ctx context.Context, model string, resp *ht
 	}
 
 	code := classifyFailure(resp.StatusCode, providerCodes(body), string(body))
-	s.freeRests.rest(model, Rest{Until: until, Code: code, Reason: providerMessage(body)})
+	s.freeRests.rest(model, Rest{Until: until, Code: code, Reason: persistedUpstreamText(ctx, providerMessage(body))})
 	s.logger.WarnContext(ctx, "a free model rests after OpenCode refused it",
 		slog.String("event", "modelgateway.free_model_rests"), slog.String("model", model),
 		slog.Int("status", resp.StatusCode), slog.Time("until", until), slog.String("code", string(code)))
