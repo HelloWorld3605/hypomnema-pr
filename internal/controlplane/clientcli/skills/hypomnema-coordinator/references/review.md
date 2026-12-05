@@ -94,8 +94,12 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    `--interval` and waits for every check and workflow run of the head.
    For an unmet policy or permission the author cannot fix, tell the owner what is blocking the PR and
    leave the Run open. If auto-merge is already armed, leave it armed and wait for the merge wake.
-   With a correct verdict and green CI on a mergeable PR, tell the author that review passed. Ask it
-   to turn on auto-merge if the spec permits it:
+   With a correct verdict and green CI on a mergeable PR with auto-merge off, the control plane tells the author
+   that review passed and asks it to turn on auto-merge if the spec permits it, as a follow-up on its Task, once
+   per head, and wakes you with a `review_round` escalation that names the follow-up (issue #2091). Do not send it
+   again. Only when that wake says the follow-up was refused, create the Task with `"continues"` it names, whose
+   spec asks for the same; for a pull request the control plane does not follow (a wake said "not followed"),
+   send the follow-up yourself:
    ```text
    hypomnema tasks follow-up <task_id> --note-file <file> --json
    ```
@@ -107,15 +111,21 @@ wait at least one minute before resuming. Report the limit and the wait in your 
 6. Findings that make the change incorrect: if `review_stall.waiting_for_owner` is true, use the stop rule below.
    Only a finding that blocks by the reviewer profile's rule makes it incorrect; an `incorrect` verdict where
    none does is handled as `blocked` (below), never as a pass.
-   Otherwise send the proven ones to the worker that made the change at once, without asking
-   the owner (owner, 2026-11-18, issue #871), as a follow-up on that Task, the findings pasted word for word:
+   Otherwise the control plane sends the fix round itself, at once, without asking the owner (owner, 2026-11-18,
+   issue #871; issue #2091): on its next read of the pull request it creates one Task with
+   `"continues": "<task_id>"`, the author's profile, kind and routing, whose spec is the findings word for word, the
+   head they are of and the standing rules (fix every P1, test first, merge the base on a conflict, regenerate
+   generated files, do not merge). It pushes into the same branch and pull request (issue #690), and its new head
+   gets its review once green (step 7). You are woken with a `review_round` escalation naming the fix Task, to know,
+   not to act: do not send the findings again. It does nothing while a Task of an open Run already works on the
+   pull request, so a fix you sent first is never doubled. Send the proven findings yourself only when that wake
+   says the fix round could not be created, or for a pull request the control plane does not follow (a wake said
+   "not followed"): as a follow-up on the author's Task, the findings pasted word for word,
    ```text
    hypomnema tasks follow-up <task_id> --note-file <file> --json
    ```
-   The worker fixes them on its own branch and pull request, which keeps what it knew of the change. On GitHub it
-   uses `publish_branch` so the node records the updated head for the Run. When the
-   follow-up is refused, create a fix Task with `"continues": "<task_id>"` whose spec lists them: it pushes into the
-   same branch and pull request (issue #690).
+   and, when the follow-up is refused, as a fix Task with `"continues": "<task_id>"` whose spec lists them. On
+   GitHub the worker uses `publish_branch` so the node records the updated head for the Run.
    An `evidence missing` finding is fixed by running what is missing and putting what it showed into the pull
    request's Verification section (`gh pr edit <url> --body-file <file>`), with a commit when it needs a test.
    When the author's answer leaves the pull request's head at the verdict's `Head:` (only the body changed), a new

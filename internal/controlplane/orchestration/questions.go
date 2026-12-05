@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -353,11 +354,9 @@ func (s *Service) AnswerQuestionFrom(ctx context.Context, id string, by Addresse
 // owner (Orca sends questions to the Run, where the coordinator decides).
 func (s *Service) ForwardQuestion(ctx context.Context, id string) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
-		n, err := q.ForwardQuestion(ctx, store.ForwardQuestionParams{
-			Now: now, RemindAt: sql.NullInt64{Int64: now + ReminderFirst.Milliseconds(), Valid: true}, ID: id,
-		})
-		if err != nil {
-			return fmt.Errorf("forwarding %s: %w", id, err)
+		forwarded, err := forwardQuestion(ctx, q, now, id, nil)
+		if err != nil || forwarded {
+			return err
 		}
 
 		row, err := q.GetQuestion(ctx, id)
@@ -365,19 +364,41 @@ func (s *Service) ForwardQuestion(ctx context.Context, id string) error {
 			return notFound(err, "question", id)
 		}
 
-		if n == 1 {
-			if err := emitQuestion(ctx, q, now, EventQuestionForwarded,
-				questionRef{id: id, task: row.TaskID, run: row.RunID, dispatch: row.DispatchID},
-				map[string]any{"mode": row.Mode, "addressed_to": string(AddressOwner)}); err != nil {
-				return err
-			}
-
-			// The question forwarded reaches the owner's browsers once it is committed (issue #1047).
-			return queuePush(ctx, q, now, PushQuestion, id)
-		}
-
 		return fmt.Errorf("%w: question %s is %s and addressed to the %s", ErrConflict, id, row.Status, row.AddressedTo)
 	})
+}
+
+// forwardQuestion addresses the open question id, asked of the coordinator, to the owner, in the transaction of q:
+// its question.forwarded event, with extra in its payload, and its push to the owner's browsers. It says whether the
+// question was forwarded; one no longer open or no longer the coordinator's is left as it is.
+func forwardQuestion(ctx context.Context, q *store.Queries, now int64, id string, extra map[string]any,
+) (bool, error) {
+	n, err := q.ForwardQuestion(ctx, store.ForwardQuestionParams{
+		Now: now, RemindAt: sql.NullInt64{Int64: now + ReminderFirst.Milliseconds(), Valid: true}, ID: id,
+	})
+	if err != nil {
+		return false, fmt.Errorf("forwarding %s: %w", id, err)
+	}
+
+	if n != 1 {
+		return false, nil
+	}
+
+	row, err := q.GetQuestion(ctx, id)
+	if err != nil {
+		return false, notFound(err, "question", id)
+	}
+
+	payload := map[string]any{"mode": row.Mode, "addressed_to": string(AddressOwner)}
+	maps.Copy(payload, extra)
+
+	if err := emitQuestion(ctx, q, now, EventQuestionForwarded,
+		questionRef{id: id, task: row.TaskID, run: row.RunID, dispatch: row.DispatchID}, payload); err != nil {
+		return false, err
+	}
+
+	// The question forwarded reaches the owner's browsers once it is committed (issue #1047).
+	return true, queuePush(ctx, q, now, PushQuestion, id)
 }
 
 // GetQuestion returns one question.
@@ -634,4 +655,55 @@ func questionFromRow(r store.Question) (Question, error) {
 	}
 
 	return out, nil
+}
+
+// remindCoordinatorQuestions follows the questions asked of the coordinator that stay open (issue #2091): a question
+// open for CoordinatorQuestionWait wakes the coordinator once more, with an escalation of kind question_reminder; one
+// still open CoordinatorQuestionWait after that wake is forwarded to the owner, whose Inbox then holds it (InboxNeedsYou
+// counts the owner's open questions). Each happens once per question, kept in question_reminders and in the
+// question's addressee, so a restart repeats neither (oh-my-opencode re-injects an idle session's prompt a capped
+// number of times, docs/guide/orchestration.md:178). A question of a Run that ended is left alone.
+func remindCoordinatorQuestions(ctx context.Context, q *store.Queries, now int64, out *Reaped) error {
+	cutoff := now - CoordinatorQuestionWait.Milliseconds()
+
+	forward, err := q.CoordinatorQuestionsToForward(ctx, cutoff)
+	if err != nil {
+		return fmt.Errorf("listing the questions to forward to the owner: %w", err)
+	}
+
+	for _, r := range forward {
+		if _, err := forwardQuestion(ctx, q, now, r.ID, map[string]any{"by": "control_plane"}); err != nil {
+			return err
+		}
+	}
+
+	remind, err := q.CoordinatorQuestionsToRemind(ctx, cutoff)
+	if err != nil {
+		return fmt.Errorf("listing the questions to remind the coordinator of: %w", err)
+	}
+
+	for _, r := range remind {
+		if err := q.RecordQuestionReminder(ctx, store.RecordQuestionReminderParams{QuestionID: r.ID, At: now}); err != nil {
+			return fmt.Errorf("recording the reminder of %s: %w", r.ID, err)
+		}
+
+		// Reap writes its event with the other escalations of the pass.
+		out.Escalations = append(out.Escalations, Escalation{
+			Kind: EscalationQuestionReminder, DispatchID: r.DispatchID, QuestionID: r.ID, Reason: questionUnanswered,
+		})
+	}
+
+	return nil
+}
+
+// questionUnanswered is the reason of the question_reminder escalation that wakes the coordinator about its own
+// question again (issue #2091).
+const questionUnanswered = "unanswered_by_coordinator"
+
+// unansweredQuestionWakeText is what the question_reminder escalation of a question to the coordinator asks of it.
+func unansweredQuestionWakeText(e store.Event) string {
+	return fmt.Sprintf("A worker on task %s has waited an hour for your answer to question %s. Answer it, or forward "+
+		"it to the owner as the guide's Questions say; if it is still open an hour from now, the control plane forwards "+
+		"it to the owner's Inbox: hypomnema questions show %s --json", e.TaskID.String, e.QuestionID.String,
+		e.QuestionID.String)
 }

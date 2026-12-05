@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,7 +100,10 @@ func TestWaitingPausesTheStallAndDurationTimers(t *testing.T) {
 		w.heartbeat(c)
 	}
 
-	assert.Empty(t, w.reap().Escalations)
+	// Neither stalled nor over its time: only the coordinator is woken again about its open question (issue #2091).
+	assert.Equal(t, []Escalation{{
+		Kind: EscalationQuestionReminder, DispatchID: d.ID, QuestionID: id, Reason: questionUnanswered,
+	}}, w.reap().Escalations)
 
 	_, err := w.s.AnswerQuestion(t.Context(), id, AddressCoordinator, Answer{Option: choice(0)})
 	require.NoError(t, err)
@@ -367,7 +371,7 @@ func TestOwnerIsRemindedAfterAnHourThenDaily(t *testing.T) {
 	w := newWorld(t)
 	tasks := w.tasks(NewTask{Ref: "a", Spec: "a"}, NewTask{Ref: "b", Spec: "b"})
 	da, ca := w.start(tasks[0].ID)
-	_, cb := w.start(tasks[1].ID)
+	db, cb := w.start(tasks[1].ID)
 	gate := mergeGate()
 	toCoordinator := mergeGate()
 	toCoordinator.To = AddressCoordinator
@@ -377,11 +381,17 @@ func TestOwnerIsRemindedAfterAnHourThenDaily(t *testing.T) {
 	qs, err := w.s.ListQuestions(t.Context(), QuestionFilter{TaskID: tasks[0].ID})
 	require.NoError(t, err)
 	reminder := []Escalation{{Kind: EscalationQuestionReminder, DispatchID: da.ID, QuestionID: qs[0].ID}}
+	qb, err := w.s.ListQuestions(t.Context(), QuestionFilter{TaskID: tasks[1].ID})
+	require.NoError(t, err)
+	// The coordinator's question wakes it once more after an hour, and is the owner's an hour later (issue #2091).
+	rewake := Escalation{
+		Kind: EscalationQuestionReminder, DispatchID: db.ID, QuestionID: qb[0].ID, Reason: questionUnanswered,
+	}
 
 	w.advance(ReminderFirst - time.Minute)
 	assert.Empty(t, w.reap().Escalations)
 	w.advance(time.Minute)
-	assert.Equal(t, reminder, w.reap().Escalations)
+	assert.Equal(t, append(slices.Clone(reminder), rewake), w.reap().Escalations)
 	assert.Empty(t, w.reap().Escalations, "once")
 
 	w.advance(ReminderEvery - time.Minute)

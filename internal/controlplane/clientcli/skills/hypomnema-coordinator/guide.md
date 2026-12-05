@@ -182,8 +182,11 @@ In a Bot chat, on a wake-up:
   still needs a decision, review or follow-up. A reviewer Task that succeeded may still have found the change
   incorrect. Only the owner can assign legacy Runs with `runs adopt`; leave Runs in other chats alone.
 - On a review wake, read the Run again and load the `review` reference. The wake names the verdict, the pull
-  request and the command that reads the findings; the control plane sends nothing to the author by itself, so the
-  fix is yours to decide and send. The verdict and PR state in the wake
+  request and the command that reads the findings. For a pull request it follows, the control plane takes the next
+  step itself (issue #2091): after an incorrect verdict below the round limit it creates the fix round, a Task
+  continuing the author's with the findings; after a correct one with green checks and auto-merge off it asks the
+  author to turn auto-merge on. A `review_round` wake then says what it did, to know, not to act; act only on what
+  that wake says was refused. The verdict and PR state in the wake
   are a snapshot, not permission to merge. If a Task has already been added, do not repeat it. A Run stalled after
   review is not ready to finish merely because its Tasks ended. While another Task of the Run is unfinished, a
   review's end comes as a plain Task wake: read its verdict with `tasks show` before acting.
@@ -228,6 +231,9 @@ question with `hypomnema questions show <question_id> --json`.
   token cannot answer it. The worker keeps waiting.
 - `hypomnema questions --to coordinator --run <run_id> --json` lists the questions still open for you; without
   `--to coordinator` it lists the owner's.
+- A question to you left unanswered for an hour wakes you once more; one still open an hour after that is forwarded
+  to the owner by the control plane, and appears in the owner's Inbox (issue #2091). Once forwarded it is the
+  owner's, as one you forward.
 
 ## Results
 
@@ -251,8 +257,8 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   followed: its worker used the node's login and waited for its checks itself, and the wake says so once; read
   the pull request with the host's CLI; the control plane does not finish a Run with such a pull request, so finish it
   yourself once it landed.
-- More work on a succeeded Task, such as a fix after a review or a correction the owner gives, goes to the same
-  worker as a follow-up, not to a new Task:
+- More work on a succeeded Task, such as a correction the owner gives, goes to the same worker as a follow-up, not
+  to a new Task (a review's fix round is the control plane's, as the `review` reference says):
   ```text
   hypomnema tasks follow-up <task_id> --note-file <file> --json
   ```
