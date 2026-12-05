@@ -183,6 +183,25 @@ func TestAnAdoptedAgyTurnKeepsDeferredStatusNudgeState(t *testing.T) {
 	assert.Equal(t, idNudgeBase, after.activePromptID())
 }
 
+// Scenario: the daemon restarts while a native agy worker is waiting on its single-shot NOT_FOUND (code 404)
+// auto-continue prompt or after a user interrupt. The adopted turn preserves both fields so the 1-retry cap and
+// stop guard hold across restarts.
+func TestAnAdoptedAgyTurnKeepsNotFoundContinueState(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt: rt, signsIn: true, session: "s-1",
+		notFoundContinues: 1, interrupted: true, promptID: idNudgeBase,
+	}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	assert.Equal(t, 1, after.notFoundContinues)
+	assert.True(t, after.interrupted)
+	assert.Equal(t, idNudgeBase, after.activePromptID())
+}
+
 // Scenario: the daemon restarts while a native agy worker is parked between prompts waiting for a late ask answer.
 // The adopted turn preserves its prompt id and idle state so Poll delivers the late answer on the next prompt id
 // (issue #2058).

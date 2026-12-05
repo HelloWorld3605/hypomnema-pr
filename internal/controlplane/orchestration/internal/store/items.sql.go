@@ -23,6 +23,20 @@ func (q *Queries) DeleteDispatchItemsSettledBefore(ctx context.Context, settledB
 	return result.RowsAffected()
 }
 
+const dispatchHasToolCalls = `-- name: DispatchHasToolCalls :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM dispatch_items
+    WHERE dispatch_id = ?1 AND kind IN ('tool_call', 'tool_result')
+) AS INTEGER) AS has_tools
+`
+
+func (q *Queries) DispatchHasToolCalls(ctx context.Context, dispatchID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, dispatchHasToolCalls, dispatchID)
+	var has_tools int64
+	err := row.Scan(&has_tools)
+	return has_tools, err
+}
+
 const insertDispatchItem = `-- name: InsertDispatchItem :execrows
 INSERT INTO dispatch_items (dispatch_id, seq, kind, data, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5)

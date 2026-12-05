@@ -225,7 +225,8 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.steeringSupported = s.SteeringSupported
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
-		t.nudges, t.turnWorked = s.Nudges, s.TurnWorked
+		t.nudges, t.notFoundContinues, t.turnWorked = s.Nudges, s.NotFoundContinues, s.TurnWorked
+		t.interrupted = s.Interrupted
 		t.promptID, t.promptIdle, t.lateAskBy, t.turnID = s.PromptID, s.PromptIdle, s.LateAskBy, s.TurnID
 		t.cancelBy = s.CancelBy
 		t.executeCalls = maps.Clone(s.ExecuteCalls)
@@ -265,6 +266,8 @@ type saved struct {
 	StartupFailure     string              `json:"startup_failure,omitempty"`
 	PendingPermissions []pendingPermission `json:"pending_permissions,omitempty"`
 	Nudges             int                 `json:"nudges,omitempty"`
+	NotFoundContinues  int                 `json:"not_found_continues,omitempty"`
+	Interrupted        bool                `json:"interrupted,omitempty"`
 	TurnWorked         bool                `json:"turn_worked,omitempty"`
 	PromptID           int                 `json:"prompt_id,omitempty"`
 	PromptIdle         bool                `json:"prompt_idle,omitempty"`
@@ -408,11 +411,13 @@ type turn struct {
 	// #2057; agy 1.5.10+ keeps session/prompt open while a backgrounded run_command runs, Orca
 	// antigravity-dialect.ts:253-254, acp-tool-timeline.ts:245-246): keyed by toolCallId, true once in_progress,
 	// false while pending approval.
-	nudges     int
-	turnWorked bool
-	promptID   int
-	promptIdle bool
-	lateAskBy  time.Time
+	nudges            int
+	notFoundContinues int
+	interrupted       bool
+	turnWorked        bool
+	promptID          int
+	promptIdle        bool
+	lateAskBy         time.Time
 	// lateAskDeadline overrides agyLateAskDeadline in tests.
 	lateAskDeadline time.Duration
 	// turnID names a native agy turn in the late ask markers it writes; adopted says a restarted daemon adopted the
@@ -523,6 +528,7 @@ func (t *turn) nextPromptIDLocked() int {
 func (t *turn) Interrupt() []byte {
 	t.mu.Lock()
 	session := t.session
+	t.interrupted = true
 	t.mu.Unlock()
 
 	//nolint:errchkjson // A map of strings.
@@ -642,7 +648,8 @@ func (t *turn) State() []byte {
 		ReplyNotice: t.replyNotice, NoticeLine: t.noticeLine, NoticeLineDead: t.noticeLineDead,
 		Fault: t.fault, SteeringSupported: t.steeringSupported,
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
-		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
+		PendingPermissions: t.pendingPermissions, Nudges: t.nudges,
+		NotFoundContinues: t.notFoundContinues, Interrupted: t.interrupted, TurnWorked: t.turnWorked,
 		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy, CancelBy: t.cancelBy,
 		ExecuteCalls: maps.Clone(t.executeCalls), TurnID: t.turnID,
 	})
@@ -908,6 +915,43 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	t.mu.Lock()
+	// Auto-continue once on agy's transient mid-turn "⚠ NOT_FOUND (code 404): Requested entity was not found."
+	// notice (From: Orca 97b8a7b3318, chat-worker-not-found-continue.ts:38-100): exact notice match only,
+	// respecting context cancel and user stop, capped at agy.MaxNotFoundContinues (1) so it never loops.
+	if t.signsIn && ended.StopReason == "end_turn" && ctx.Err() == nil && !t.interrupted && t.failure == "" &&
+		!finished && (t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed) && len(t.executeCalls) == 0 &&
+		t.notFoundContinues < agy.MaxNotFoundContinues && t.session != "" {
+		notice := t.replyNotice
+		if notice == "" {
+			notice = strings.TrimSpace(t.text.String() + finalText)
+		}
+		if agy.IsNotFoundNotice(notice) {
+			t.notFoundContinues++
+			attempt := t.notFoundContinues
+			reqID := t.nextPromptIDLocked()
+			session := t.session
+			t.promptIdle = false
+			t.text.Reset()
+			t.fault = nil
+			t.replyNotice = ""
+			t.turnWorked = false
+			t.executeCalls = nil
+			t.mu.Unlock()
+
+			if w != nil {
+				w.Logger().InfoContext(ctx, "agy returned NOT_FOUND (code 404); auto-continuing once on the same session",
+					slog.String("event", "node.agy_not_found_continue"), slog.String("dispatch_id", w.ID()),
+					slog.String("session", session), slog.Int("attempt", attempt))
+				w.Report(ctx, w.Send(ctx, request(reqID, "session/prompt", map[string]any{
+					"sessionId": session,
+					"prompt":    []any{map[string]any{"type": "text", "text": agy.NotFoundContinuePrompt}},
+				})))
+			}
+
+			return
+		}
+	}
+
 	if t.signsIn && ended.StopReason == "end_turn" && t.failure == "" && t.fault == nil && !finished && !t.turnWorked &&
 		len(t.executeCalls) == 0 {
 		whole := strings.TrimSpace(t.text.String() + finalText)
@@ -963,7 +1007,9 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 		bridge.WithdrawOpen(bridge.Dir(w.Dir()))
 	}
 
-	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
+	if w != nil {
+		w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
+	}
 }
 
 // addTurn adds an ended session/prompt's usage as the Dispatch's next turn, and to its sum, and returns the turn.
