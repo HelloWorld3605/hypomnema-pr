@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router"
 import {
   Clapperboard,
   FileDiff,
@@ -11,7 +10,7 @@ import {
   Smartphone,
   X,
 } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { Suspense, lazy, useRef, useState, type ReactNode } from "react"
 
 import "@/api/client"
 import type { BrowserTab } from "@/api/generated/types.gen"
@@ -39,6 +38,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { AgentAvatar } from "@/components/agent-avatar"
+import { PanelErrorBoundary } from "@/components/panel-error-boundary"
 import { mainBotOf } from "@/features/bots/bots-state"
 import { useBotName, useBotNames, useBots } from "@/features/bots/use-bots"
 import { chatTabs, ownerTab, tabName, useBrowser, whose } from "@/features/browser/browser-state"
@@ -525,27 +525,53 @@ type TabProps = {
   onClose?: () => void
 }
 
-// ActiveBotLink is the clickable Bot chip in the chat header that jumps to that Bot's profile and settings
-// (Rakazo apps/web/src/pages/shell/chat/chat-header.tsx:70-99).
+const BotDrawer = lazy(() =>
+  import("@/features/bots/bot-drawer").then((module) => ({ default: module.BotDrawer })),
+)
+
+// ActiveBotLink is the clickable Bot chip in the chat header that toggles the inline Bot inspector drawer beside
+// the conversation (issue #2180; Rakazo apps/web/src/pages/shell/chat/chat-header.tsx:70-99,
+// side-panel.tsx:18-88; OpenMausBot src/components/bot-panel/PanelShell.tsx:24-100).
 function ActiveBotLink({ chatId }: { chatId: string }) {
   const chat = useChat(chatId).data
   const main = mainBotOf(useBots().data ?? [])
   const botId = chat?.bot || main
   const name = useBotName(botId)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const [mounted, setMounted] = useState(false)
   if (!chat || !botId) return null
 
   return (
     <div className="flex shrink-0 items-center ps-1.5">
-      <Link
-        to="/bots/$id"
-        params={{ id: botId }}
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={open}
         aria-label={`${name} settings`}
-        title={`Open ${name} profile and settings`}
+        title={`Inspect ${name} profile and settings`}
+        onClick={() => {
+          setMounted(true)
+          setOpen((was) => !was)
+        }}
         className="flex h-7 max-w-36 items-center gap-1.5 rounded-full px-1.5 pe-2.5 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
       >
         <AgentAvatar name={name} working={chat.working} className="size-5 shrink-0" />
         <span className="truncate max-sm:hidden">{name}</span>
-      </Link>
+      </button>
+      {mounted && (
+        <PanelErrorBoundary name="Bot inspector" resetKey={botId}>
+          <Suspense fallback={null}>
+            <BotDrawer
+              botId={botId}
+              botName={name}
+              open={open}
+              onOpenChange={setOpen}
+              finalFocus={triggerRef}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
+      )}
     </div>
   )
 }

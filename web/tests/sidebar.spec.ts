@@ -106,6 +106,7 @@ async function fakeServer(page: Page, list = chats, approvals = [held]) {
       return json({ bot_ids: byPlace.map((b) => b.id) })
     }
     const patched = listed.find((b) => path === `/bots/${b.id}`)
+    if (patched && request.method() === "GET") return json(patched)
     if (patched && request.method() === "PATCH") {
       const department: string = request.postDataJSON().department
       if (department) patched.department = department
@@ -249,8 +250,13 @@ test("the sidebar lists the Bots, each opening its main chat", async ({ page }) 
   await botRow(page, "coordinator").click()
   await expect(page).toHaveURL(/\/chats\/cht_2$/)
   await expect(page.getByText("about Fix the header layout")).toBeVisible()
-  // Clicking the active Bot's header chip jumps to its profile/settings page (Rakazo chat-header.tsx:70-99).
-  await page.getByRole("link", { name: "coordinator settings" }).click()
+  // Clicking the active Bot's header chip opens its inline inspector drawer, with a link to the full page
+  // (issue #2180; Rakazo chat-header.tsx:70-99).
+  await page.getByRole("button", { name: "coordinator settings" }).click()
+  const botDrawer = page.getByRole("dialog", { name: "coordinator" })
+  await expect(botDrawer).toBeVisible()
+  await expect(page).toHaveURL(/\/chats\/cht_2$/)
+  await botDrawer.getByRole("link", { name: /open full page/i }).click()
   await expect(page).toHaveURL(/\/bots\/coordinator$/)
   await page.goBack()
   await expect(page).toHaveURL(/\/chats\/cht_2$/)
