@@ -296,6 +296,8 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		// #1827), advance down the chain before retrying it again, unless a new
 		// account for its runtime was freed since (#1424).
 		exhausted := r.rateLimitExhausted && !(r.gateway && p.freedSince(r.accounts, r.gatewayObserved))
+		// An entry whose Dispatch ended worker_error lately is skipped by the Tasks of its role and kind (issue #1997).
+		exhausted = exhausted || p.failedEntryUntil(r) != 0
 		triedBackup := false
 		if exhausted && len(r.chain) > 0 {
 			triedBackup = true
@@ -306,9 +308,14 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		}
 
 		if spec == nil {
-			spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), recentExpiries)
-			if err != nil {
-				return err
+			// An entry whose Dispatch failed lately is not placed again by a Task no backup took: it waits there, as it
+			// does for a cooling account (issue #1997).
+			pinned := task.Runtime.Valid || task.Model.Valid
+			if pinned || p.failedEntryUntil(r) == 0 {
+				spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), recentExpiries)
+				if err != nil {
+					return err
+				}
 			}
 			// Its entry's accounts only run as many other workers as they may (issue #2067): it says so, and goes down
 			// its chain once it has waited EntryFullWait (placeRoleBackup), whether or not its hosts are full or low

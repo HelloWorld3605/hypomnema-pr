@@ -36,6 +36,9 @@ type placement struct {
 	// held counts the unsettled workers that sign in themselves under each account (issue #1956): an Antigravity
 	// account runs at most agyWorkersPerAccount agy workers at once, on any node.
 	held map[string]int
+	// failed are the chain entries whose Dispatch ended worker_error lately, with until when the Tasks of their role
+	// and kind skip them (issue #1997).
+	failed map[entryCooling]int64
 }
 
 type nodeLoad struct {
@@ -113,7 +116,12 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		return nil, fmt.Errorf("listing the gateway's unanswered dispatches: %w", err)
 	}
 
-	p := &placement{
+	failed, err := loadFailedEntries(ctx, q, now)
+	if err != nil {
+		return nil, err
+	}
+
+	p := &placement{failed: failed,
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
 		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},

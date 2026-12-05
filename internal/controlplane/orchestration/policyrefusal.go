@@ -175,19 +175,29 @@ func resolveRefusalFallback(ctx context.Context, q *store.Queries, task store.Ta
 		return resolved{}, false, nil
 	}
 
-	may, err := handoffWithoutApprovedWrites(ctx, q, task.ID)
-	if err != nil || !may {
-		return resolved{}, false, err
-	}
-
 	refused, err := refusedVendors(ctx, q, last)
 	if err != nil {
 		return resolved{}, false, err
 	}
 
+	return resolveNextEntry(ctx, q, task, stored, current, version, at, open, func(e profilestore.RoleEntry) bool {
+		vendor := profilestore.ModelVendor(e.Runtime, e.Model)
+		return vendor == "" || refused[vendor]
+	})
+}
+
+// resolveNextEntry resolves the first entry of current after at that skip does not rule out and the node can run, for
+// a Task a hand-off may move (no approved external write). ok is false when none is left.
+func resolveNextEntry(ctx context.Context, q *store.Queries, task store.Task, stored, current []profilestore.RoleEntry,
+	version store.ProfileVersion, at int, open bool, skip func(profilestore.RoleEntry) bool,
+) (resolved, bool, error) {
+	may, err := handoffWithoutApprovedWrites(ctx, q, task.ID)
+	if err != nil || !may {
+		return resolved{}, false, err
+	}
+
 	for index := max(at+1, 0); index < len(current); index++ {
-		vendor := profilestore.ModelVendor(current[index].Runtime, current[index].Model)
-		if vendor == "" || refused[vendor] {
+		if skip(current[index]) {
 			continue
 		}
 
