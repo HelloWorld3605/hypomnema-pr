@@ -538,6 +538,36 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 			env:             []string{"FAKE_AGY_BANNER=" + overflowBanner},
 			wantContextOver: true,
 		},
+		"context overflow reply with 429 in token count does not rest account": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=⚠ agent executor error: generating and executing: Error 400, " +
+					"Message: The input token count (4291234) exceeds the maximum number of tokens allowed (1048576)., " +
+					"Status: INVALID_ARGUMENT",
+			},
+			wantContextOver: true,
+		},
+		"context overflow reply with 401 in token count does not need auth": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=⚠ agent executor error: generating and executing: Error 400, " +
+					"Message: The input token count (401234) exceeds the maximum number of tokens allowed (1048576)., " +
+					"Status: INVALID_ARGUMENT",
+			},
+			wantContextOver: true,
+		},
+		"context overflow reply with 403 in token count does not rest account": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=⚠ agent executor error: generating and executing: Error 400, " +
+					"Message: The input token count (1403000) exceeds the maximum number of tokens allowed (1048576)., " +
+					"Status: INVALID_ARGUMENT",
+			},
+			wantContextOver: true,
+		},
 		"ordinary tool error rpc sets neither": {
 			mode:    "prompt-error",
 			session: "s-7",
@@ -612,6 +642,7 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 			require.Len(t, r.finished, 1)
 			f := r.finished[0]
 			assert.Equal(t, "worker_error", f.Class, f.Summary)
+			assert.Empty(t, f.CoolingCode, f.Summary)
 			assert.Equal(t, c.wantResume, f.ResumeFailed, f.Summary)
 			assert.Equal(t, c.wantContextOver, f.ContextOverflow, f.Summary)
 		})

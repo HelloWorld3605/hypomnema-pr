@@ -475,7 +475,7 @@ var diagnosticMarkers = []string{
 	"needs sign-in", "needs sign in", "needs setup",
 	"quota", "rate limit", "rate_limit",
 	"unauthorized", "invalid_grant", "authentication",
-	"permission denied", "403",
+	"permission denied",
 	// Google's ban of the account (live capture 2026-12-03, agy 1.5.23).
 	"disabled in this account", "violation of terms of service",
 	"not have a valid license",
@@ -529,6 +529,10 @@ func isAgentDiagnostic(text string) bool {
 	}
 
 	lower := strings.ToLower(t)
+	if httpStatus403.MatchString(lower) {
+		return true
+	}
+
 	for _, marker := range diagnosticMarkers {
 		if strings.Contains(lower, marker) {
 			return true
@@ -653,8 +657,15 @@ func stopReasonError(stop string) error {
 }
 
 // quotaWords are the words of a used-up Antigravity quota (Orca's ANTIGRAVITY_QUOTA_WORDS).
-var quotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted your (?:quota|capacity) on this model|` +
-	`RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached`)
+var (
+	quotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted your (?:quota|capacity) on this model|` +
+		`RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached`)
+	// Word-bounded HTTP status codes so digits inside token counts or request IDs (e.g. 4291234, 401234, 1403000)
+	// are not misread as HTTP 401/403/429 (issue #2049).
+	httpStatus401 = regexp.MustCompile(`\b401\b`)
+	httpStatus403 = regexp.MustCompile(`\b403\b`)
+	httpStatus429 = regexp.MustCompile(`\b429\b`)
+)
 
 // classifyError gives a failure its kind by its words (9router-go's classifyError; Orca's quota words first).
 func classifyError(err error) error {
@@ -674,14 +685,14 @@ func classifyError(err error) error {
 	case quotaWords.MatchString(msg):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
 	case strings.Contains(msg, "invalid_grant"), strings.Contains(msg, "unauthorized"),
-		strings.Contains(msg, "401"), strings.Contains(msg, "oauth-personal"), strings.Contains(msg, "login"),
+		httpStatus401.MatchString(msg), strings.Contains(msg, "oauth-personal"), strings.Contains(msg, "login"),
 		strings.Contains(msg, "sign-in"), strings.Contains(msg, "sign in"), strings.Contains(msg, "authentication"),
 		strings.Contains(msg, "unauthenticated"):
 		return fmt.Errorf("%w: %w", ErrAuth, err)
-	case strings.Contains(msg, "quota"), strings.Contains(msg, "429"), strings.Contains(msg, "rate_limit"),
+	case strings.Contains(msg, "quota"), httpStatus429.MatchString(msg), strings.Contains(msg, "rate_limit"),
 		strings.Contains(msg, "rate limit"):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
-	case strings.Contains(msg, "403"), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"),
+	case httpStatus403.MatchString(msg), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"),
 		strings.Contains(msg, "tos"), strings.Contains(msg, "not have a valid license"),
 		strings.Contains(msg, "terms of service"):
 		return fmt.Errorf("%w: %w", ErrPolicy, err)
