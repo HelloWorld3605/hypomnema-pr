@@ -86,4 +86,9 @@ func TestTasksCreatePlannerErrorsNamingArchitect(t *testing.T) {
 	_, err := w.cmd(t, "tasks", "create", run.Id, "--profile", "planner", "--spec", "Design the module")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "architect")
+
+	_, err = w.cmdIn(t, "name: planner\ndescription: Old pinned planner.\nruntime: claude\n",
+		"profiles", "apply", "-")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "architect")
 }

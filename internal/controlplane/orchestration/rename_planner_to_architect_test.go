@@ -369,3 +369,197 @@ func TestPlannerCallersGetClearErrorNamingArchitect(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 	assert.Contains(t, err.Error(), "architect")
 }
+
+// Scenario (PR #2075 review round 1, P1): restoring a migrated profile version by its old name "planner"
+// returns a clear error naming "architect" (no alias), while restoring it under "architect" succeeds.
+func TestReview2065Upgrade(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	version := migrationVersion(t, "_rename_planner_to_architect.sql")
+	db, p := databaseAt(t, version-1)
+
+	v1Source := "name: planner\ndescription: Old description.\npreset: report\n"
+	for _, st := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO role_routing (id, source) VALUES (1, ?)`, []any{zmRoleRoutingBefore}},
+		{
+			`INSERT INTO profiles (name, current_version_id, created_at, updated_at)
+			 VALUES ('planner', 'pfv_plan_1', 100, 100)`,
+			nil,
+		},
+		{
+			`INSERT INTO profile_versions (id, profile, version, source, digest, description, runtime, preset, created_at)
+			 VALUES ('pfv_plan_1', 'planner', 1, ?, 'd1', 'Old description.', '@role', 'report', 100)`,
+			[]any{v1Source},
+		},
+	} {
+		_, err := db.ExecContext(ctx, st.query, st.args...)
+		require.NoError(t, err, st.query)
+	}
+
+	_, err := p.Up(ctx)
+	require.NoError(t, err)
+
+	svc := New(db, &fakeClock{now: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)}, platform.NewID)
+
+	// Calling Restore with the old profile name must error naming architect.
+	_, _, err = svc.RestoreProfileVersion(ctx, "", "planner", "pfv_plan_1")
+	require.ErrorIs(t, err, ErrNotFound)
+	assert.Contains(t, err.Error(), "architect")
+
+	// Calling Restore with the renamed profile name succeeds on the preserved version ID.
+	restored, created, err := svc.RestoreProfileVersion(ctx, "", "architect", "pfv_plan_1")
+	require.NoError(t, err)
+	assert.False(t, created, "restoring the current migrated version is idempotent")
+	assert.Equal(t, "architect", restored.Name)
+}
+
+// Scenario (PR #2075 review round 1, P1): re-applying the old "planner" profile YAML with a pinned runtime
+// (e.g. runtime: claude) must still be refused with a clear error naming "architect", and creating a Task
+// with profile "planner" must never succeed.
+func TestReview2065OldNameWithPinnedRuntime(t *testing.T) {
+	t.Parallel()
+
+	w := roleWorld(t)
+	ctx := t.Context()
+
+	pinnedYAML := "name: planner\ndescription: Old pinned planner.\nruntime: claude\n"
+	_, created, err := w.s.Profiles().ApplyProfile(ctx, "planner", pinnedYAML)
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.False(t, created)
+	assert.Contains(t, err.Error(), "architect")
+
+	_, created, err = w.s.Profiles().ApplyProfile(ctx, "", pinnedYAML)
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.False(t, created)
+	assert.Contains(t, err.Error(), "architect")
+
+	_, err = w.s.CreateTasks(ctx, w.run.ID, []NewTask{{Ref: "old", Profile: "planner", Spec: "design"}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "architect")
+
+	restricted := Bot{Name: "restricted", Workers: AllowList{Limited: true, Names: []string{"implementer"}}}
+	err = restricted.MayGive("planner")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "architect")
+}
+
+// Scenario (PR #2075 review round 1, P2): if a server already had a custom "architect" profile before
+// migration 00256, Up must not collide with it or hijack planner Tasks onto it, and Down must only rename
+// profiles and tasks that Up actually migrated.
+func TestReview2065DownOnlyRenamesMigratedProfiles(t *testing.T) {
+	t.Parallel()
+
+	version := migrationVersion(t, "_rename_planner_to_architect.sql")
+
+	t.Run("custom architect without planner stays architect after Up and Down", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		db, p := databaseAt(t, version-1)
+
+		customSrc := "name: architect\ndescription: Custom architect.\nruntime: claude\n"
+		for _, st := range []struct {
+			query string
+			args  []any
+		}{
+			{
+				`INSERT INTO profiles (name, current_version_id, created_at, updated_at)
+				 VALUES ('architect', 'pfv_custom_1', 100, 100)`,
+				nil,
+			},
+			{
+				`INSERT INTO profile_versions (id, profile, version, source, digest, description, runtime, preset, created_at)
+				 VALUES ('pfv_custom_1', 'architect', 1, ?, 'dc', 'Custom architect.', 'claude', 'full', 100)`,
+				[]any{customSrc},
+			},
+			{
+				`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at)
+				 VALUES ('run_custom', 'Custom', 'open', 'owner', 100, 100)`,
+				nil,
+			},
+			{
+				`INSERT INTO tasks (id, run_id, position, profile, spec, status, kind, created_at, updated_at)
+				 VALUES ('tsk_custom', 'run_custom', 1, 'architect', 'Custom task', 'ready', 'broad', 100, 100)`,
+				nil,
+			},
+		} {
+			_, err := db.ExecContext(ctx, st.query, st.args...)
+			require.NoError(t, err, st.query)
+		}
+
+		_, err := p.UpTo(ctx, version)
+		require.NoError(t, err)
+		_, err = p.DownTo(ctx, version-1)
+		require.NoError(t, err)
+
+		var name, pvProfile, pvSource, taskProfile string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT name FROM profiles WHERE name = 'architect'`).Scan(&name))
+		assert.Equal(t, "architect", name)
+		require.NoError(t, db.QueryRowContext(ctx,
+			`SELECT profile, source FROM profile_versions WHERE id = 'pfv_custom_1'`).Scan(&pvProfile, &pvSource))
+		assert.Equal(t, "architect", pvProfile)
+		assert.Equal(t, customSrc, pvSource)
+		require.NoError(t, db.QueryRowContext(ctx,
+			`SELECT profile FROM tasks WHERE id = 'tsk_custom'`).Scan(&taskProfile))
+		assert.Equal(t, "architect", taskProfile)
+	})
+
+	t.Run("custom architect alongside planner does not hijack planner tasks", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		db, p := databaseAt(t, version-1)
+
+		customSrc := "name: architect\ndescription: Custom architect.\nruntime: claude\n"
+		plannerSrc := "name: planner\ndescription: Old planner.\npreset: report\n"
+		for _, st := range []struct {
+			query string
+			args  []any
+		}{
+			{
+				`INSERT INTO profiles (name, current_version_id, created_at, updated_at)
+				 VALUES ('architect', 'pfv_custom_1', 100, 100), ('planner', 'pfv_plan_1', 100, 100)`,
+				nil,
+			},
+			{
+				`INSERT INTO profile_versions (id, profile, version, source, digest, description, runtime, preset, created_at)
+				 VALUES ('pfv_custom_1', 'architect', 1, ?, 'dc', 'Custom architect.', 'claude', 'full', 100),
+				        ('pfv_plan_1', 'planner', 1, ?, 'dp', 'Old planner.', '@role', 'report', 100)`,
+				[]any{customSrc, plannerSrc},
+			},
+			{
+				`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at)
+				 VALUES ('run_both', 'Both', 'open', 'owner', 100, 100)`,
+				nil,
+			},
+			{
+				`INSERT INTO tasks (id, run_id, position, profile, spec, status, kind, created_at, updated_at)
+				 VALUES ('tsk_plan_col', 'run_both', 1, 'planner', 'Planner task', 'ready', 'broad', 100, 100)`,
+				nil,
+			},
+		} {
+			_, err := db.ExecContext(ctx, st.query, st.args...)
+			require.NoError(t, err, st.query)
+		}
+
+		_, err := p.UpTo(ctx, version)
+		require.NoError(t, err)
+
+		var taskProfile string
+		require.NoError(t, db.QueryRowContext(ctx,
+			`SELECT profile FROM tasks WHERE id = 'tsk_plan_col'`).Scan(&taskProfile))
+		assert.Equal(t, "planner", taskProfile, "planner task must not be hijacked onto custom architect")
+
+		_, err = p.DownTo(ctx, version-1)
+		require.NoError(t, err)
+
+		var customName string
+		require.NoError(t, db.QueryRowContext(ctx,
+			`SELECT name FROM profiles WHERE name = 'architect'`).Scan(&customName))
+		assert.Equal(t, "architect", customName)
+	})
+}
