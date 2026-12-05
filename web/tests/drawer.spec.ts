@@ -138,6 +138,9 @@ test("≡ opens the app's sidebar from Settings", async ({ page, isMobile }) => 
 
   await menu(page).click()
   await expect(drawer(page).getByRole("navigation", { name: "Bots" })).toBeVisible()
+  await drawer(page)
+    .getByRole("button", { name: /^More(\s+\d+)?$/ })
+    .click()
   await drawer(page).getByRole("link", { name: "Routines" }).click()
   await expect(drawer(page)).toHaveCount(0)
   await expect(page).toHaveURL(/\/routines$/)

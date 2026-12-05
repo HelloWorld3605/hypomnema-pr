@@ -221,7 +221,8 @@ test("the sidebar lists the Bots, each opening its main chat", async ({ page }) 
   await expect(page.getByRole("navigation", { name: "Places" }).getByRole("link")).toHaveText([
     "Inbox",
   ])
-  await page.getByRole("button", { name: /^More/ }).click()
+  const moreToggle = page.getByRole("button", { name: /^More(\s+\d+)?$/ })
+  await moreToggle.click()
   await expect(page.getByRole("navigation", { name: "More" }).getByRole("link")).toHaveText([
     "Team",
     "Routines",
@@ -229,7 +230,7 @@ test("the sidebar lists the Bots, each opening its main chat", async ({ page }) 
     "Studio",
     "Bots",
   ])
-  await page.getByRole("button", { name: /^More/ }).click()
+  await moreToggle.click()
 
   await expect(botRow(page, "coordinator")).toContainText("Working…")
   await expect(bots(page).getByTestId("working-ring")).toHaveCount(1)

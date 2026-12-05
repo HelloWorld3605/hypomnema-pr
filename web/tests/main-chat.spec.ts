@@ -154,6 +154,8 @@ async function fakeServer(page: Page, net: Network = {}) {
 
       return json(open)
     }
+    const singleBot = bots.find((b) => call === `GET /bots/${b.id}`)
+    if (singleBot) return json(singleBot)
 
     switch (path) {
       case "/me":
@@ -556,10 +558,14 @@ test("New chat starts only from a Bot and keeps the main chat unchanged", async 
   const nav = page.getByRole("navigation", { name: "Bots" })
   await nav.getByRole("link", { name: /coordinator/ }).hover()
   await nav.getByRole("button", { name: "Actions for coordinator" }).click()
-  await page.getByRole("menuitem", { name: "New chat" }).click()
+  const newChatItem = page.getByRole("menuitem", { name: "New chat" })
+  await expect(newChatItem).toBeVisible()
+  await shot(page, "bot-menu-new-chat")
+  await newChatItem.click()
 
   await expect(page).toHaveURL(/\/\?bot=coordinator$/)
   await expect(page.getByText("Chat with coordinator")).toBeVisible()
+  await shot(page, "bot-scoped-composer")
   const box = page.getByRole("textbox", { name: "Message" })
   await box.fill("side task")
   await box.press("Enter")
@@ -573,8 +579,23 @@ test("New chat starts only from a Bot and keeps the main chat unchanged", async 
   await expect(page).toHaveURL(/\/chats\/cht_1$/)
 })
 
+// Scenario (issue #2156, row 4): the Bot page's New chat link opens the Bot-scoped composer (/?bot=<id>).
+test("Bot page offers a Bot-scoped New chat link", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/bots/coordinator")
+
+  const newChat = page.getByRole("link", { name: "New chat" })
+  await expect(newChat).toBeVisible()
+  await newChat.scrollIntoViewIfNeeded()
+  await shot(page, "bot-page-new-chat")
+  await newChat.click()
+  await expect(page).toHaveURL(/\/\?bot=coordinator$/)
+  await expect(page.getByText("Chat with coordinator")).toBeVisible()
+})
+
 // Scenario (issue #2156, rows 3 & 5): moved-Runs notices render as small, muted system lines with no internal ids
-// and no message bubble, while pi's text still names the Runs.
+// and no message bubble, both in the new main chat and in the former chat (including pre-migration rows without
+// display_text), while pi's text still names the Runs.
 test("moved-Runs notice renders as a muted system line without internal ids", async ({ page }) => {
   await fakeServer(page)
   await page.route("**/api/v1/chats/cht_1/messages**", (route) =>
@@ -605,6 +626,57 @@ test("moved-Runs notice renders as a muted system line without internal ids", as
       }),
     }),
   )
+  await page.route("**/api/v1/chats/cht_old", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: "cht_old",
+        bot: "coordinator",
+        title: "Earlier release work",
+        updated_at: ago(180),
+      }),
+    }),
+  )
+  await page.route("**/api/v1/chats/cht_old/stream**", (route) =>
+    route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" }),
+  )
+  await page.route("**/api/v1/chats/cht_old/messages**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: [
+          {
+            seq: 1,
+            chat_id: "cht_old",
+            role: "owner",
+            text: "Start the release checks.",
+            created_at: ago(240),
+          },
+          {
+            seq: 2,
+            chat_id: "cht_old",
+            role: "system",
+            kind: "wake",
+            text: "Runs run_aaa, run_bbb moved to chat cht_1, the Bot's main chat now; their events wake that chat.",
+            display_text: "2 Runs moved to the main chat",
+            created_at: ago(180),
+          },
+          {
+            seq: 3,
+            chat_id: "cht_old",
+            role: "system",
+            kind: "wake",
+            text: "Run run_ccc moved to chat cht_1, the Bot's main chat now; their events wake that chat.",
+            created_at: ago(120),
+          },
+        ],
+        next_after: 3,
+        has_more: false,
+      }),
+    }),
+  )
   await page.goto("/chats/cht_1")
 
   const note = page.getByRole("note", { name: "Update from the control plane" })
@@ -612,4 +684,13 @@ test("moved-Runs notice renders as a muted system line without internal ids", as
   await expect(note).toHaveText("2 Runs moved to this chat")
   await expect(note).not.toContainText(/run_|cht_/)
   await shot(page, "moved-runs-notice")
+
+  await page.goto("/chats/cht_old")
+  const notes = page.getByRole("note", { name: "Update from the control plane" })
+  await expect(notes).toHaveCount(2)
+  await expect(notes.nth(0)).toHaveText("2 Runs moved to the main chat")
+  await expect(notes.nth(1)).toHaveText("1 run moved to this bot's main chat")
+  await expect(notes.nth(0)).not.toContainText(/run_|cht_/)
+  await expect(notes.nth(1)).not.toContainText(/run_|cht_/)
+  await shot(page, "moved-runs-notice-former")
 })
