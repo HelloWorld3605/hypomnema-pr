@@ -8978,8 +8978,19 @@ Node (`internal/node`):
   identity. Any remaining children and the Dispatch's temp may therefore remain
   until those children exit. The shim socket uses the configured home
   path so a short symlink alias remains usable even when the resolved path is too long for Unix sockets. Disk
-  maintenance never removes state or its sidecars, accounts, shim records and journals,
-  Conversations (but for the folder below), Transcripts, Git mirrors and branches, the binary and configuration, or system logs.
+  maintenance never removes state or its sidecars, accounts, shim records and journals (but for settled Dispatches'
+  run directories, below), Conversations (but for the folder below), Transcripts, Git mirrors and branches, the binary
+  and configuration, or system logs.
+- Each pass frees the run directories (`run/<dispatch>`) of settled Dispatches: those older than 7 days, then the
+  oldest whose journal was sent until the rest fit in 1 GiB (`daemon/run_gc.go`, act_runner's retention and size cap;
+  issue #2082). One the node's state holds and has not ended is skipped, and one goes only once its worker is proven
+  stopped, as a temp directory's removal proves it (`runner.Supervisor.CleanRunDir`). Freeing keeps the directory
+  with two marks: `sent.done`, the forwarder's, written when it had not been, and `trimmed`, written synced right
+  after the proof and before anything else goes (`diskguard.RemoveManagedChildren`); later passes skip a directory
+  that holds only those. `trimmed` stands for the proof the removed files held: a worktree's removal checks the stop
+  of every Dispatch the control plane accepted there and takes a missing run directory for one not proven stopped,
+  so a run directory removed whole kept its worktree forever (issue #2099). A live process with the Dispatch's tag
+  still keeps it.
 - Below the trim threshold, with protected paths confirmed, the node trims standard Go build cache entries, and
   golangci-lint's, which keeps Go's layout and trim rule, on the affected mount, each only at its tool's default
   place for the worker's user: `os.UserCacheDir()/go-build` (`cmd/go/internal/cache/default.go:80-88`) and
@@ -9035,7 +9046,7 @@ Node (`internal/node`):
   folder it removes, an accepted cost (issue #1555). The rest
   of a Conversation, its CLI's sessions and databases, stays (issue #1472).
 - Each pass writes one record, `cleanup-report.json` in the node home: per class (`dispatch-temp`, `worktree`,
-  `conversation-temp`, `go-cache`, and `pnpm-store` for a prune an unproven stop held back), what it removed (count
+  `conversation-temp`, `dispatch-run`, `go-cache`, and `pnpm-store` for a prune an unproven stop held back), what it removed (count
   and bytes), what it kept and why (`in-use`, `open-run`, `dirty`, the words of Hermes' `keep-*`,
   `hermes_cli/worktree_sweep.py:213,290`, and `stop-unproven: <why>`, issue #1705), what failed and
   what it did not look at, by ids, never file names. A failed folder is also logged once a pass

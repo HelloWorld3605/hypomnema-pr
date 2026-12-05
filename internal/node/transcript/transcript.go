@@ -46,7 +46,7 @@ const (
 	// sentFile holds the cursor: the journal offset and the last seq acknowledged.
 	sentFile = "sent"
 	// sentDone marks a transcript the control plane has whole, or refused.
-	sentDone = "sent.done"
+	sentDone = SentFile
 	// formatFile names the journal's format.
 	formatFile = "format"
 )
@@ -77,6 +77,16 @@ func SetFormat(dir, format string) error {
 	}
 
 	return nil
+}
+
+// SentFile is the name of the mark the forwarder writes beside a journal it sent whole, or the control plane refused,
+// and no longer reads (Sent).
+const SentFile = "sent.done"
+
+// Sent says the journal under dir, a Dispatch's run directory, is marked sent: the forwarder no longer reads it.
+func Sent(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, sentDone))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // FormatOf is the format the journal under dir names; "" when it names none.

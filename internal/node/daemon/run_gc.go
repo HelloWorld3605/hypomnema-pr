@@ -13,6 +13,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+	"github.com/kl3inIT/hypomnema/internal/node/transcript"
 )
 
 const (
@@ -22,10 +23,32 @@ const (
 	// defaultRunDirMaxBytes is the total size budget for settled Dispatch run directories before oldest-first
 	// eviction (act_runner config.example.yaml:12-18; issue #2082).
 	defaultRunDirMaxBytes int64 = 1 << 30
-	// transcriptSentDone matches internal/node/transcript's completion marker so size-cap eviction does not
+	// transcriptSentDone is internal/node/transcript's completion marker, so size-cap eviction does not
 	// delete a recent Dispatch's journal before the forwarder finishes sending it.
-	transcriptSentDone = "sent.done"
+	transcriptSentDone = transcript.SentFile
 )
+
+// FreedRunEntries are what a run directory the GC freed keeps (runner's CleanRunDir; issue #2099): its trim mark,
+// which stands for its stop proof, and the journal's sent mark, which keeps the transcript forwarder away.
+func FreedRunEntries() []string { return []string{shim.TrimmedFile, transcriptSentDone} }
+
+// freedRun says the run directory dir was freed already: it holds its trim mark and nothing but FreedRunEntries. One
+// whose freeing stopped half-way still holds more, and a later pass finishes it.
+func freedRun(dir string) bool {
+	if info, err := os.Lstat(filepath.Join(dir, shim.TrimmedFile)); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !slices.Contains(FreedRunEntries(), entry.Name()) {
+			return false
+		}
+	}
+	return true
+}
 
 type runDirCandidate struct {
 	id         string
@@ -72,6 +95,9 @@ func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport) {
 			continue
 		}
 		dir := filepath.Join(d.cfg.Maintenance.ShimRoot, id)
+		if freedRun(dir) {
+			continue
+		}
 		modTime, ok := runDirModTime(dir)
 		if !ok {
 			continue
