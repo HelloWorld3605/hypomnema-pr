@@ -1,9 +1,12 @@
 package agy
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
 // Ported from 9router-go's internal/acp/agy/translate.go and the tool helpers of internal/acp/agy/mcp_bridge.go and
@@ -37,38 +40,212 @@ type ChatMessage struct {
 	Name       string          `json:"name,omitempty"`
 }
 
-// messageText is a message's text: a string, or the text blocks of an array. Other blocks are left out: the turn
-// is text only.
-func messageText(raw json.RawMessage) string {
+// nonVisionImageMarker is omp's placeholder when the target does not accept images
+// (packages/ai/src/providers/vision-guard.ts:4).
+const nonVisionImageMarker = "[image omitted: model does not support vision]"
+
+type partKind int
+
+const (
+	partText partKind = iota
+	partImage
+)
+
+type contentPart struct {
+	kind     partKind
+	text     string
+	mimeType string
+	data     string
+	hasData  bool
+}
+
+// messageParts reads a message's content into ordered text and image parts: a string becomes one text part; an array
+// preserves text blocks, OpenAI image_url / input_image data URLs, MCP/omp image blocks, and Anthropic base64 image
+// blocks.
+func messageParts(raw json.RawMessage) []contentPart {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		return s
+		return []contentPart{{kind: partText, text: s}}
 	}
 
 	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type     string          `json:"type"`
+		Text     string          `json:"text"`
+		ImageURL json.RawMessage `json:"image_url"`
+		Data     string          `json:"data"`
+		MimeType string          `json:"mimeType"`
+		MIME     string          `json:"mime_type"`
+		Source   *struct {
+			Type      string `json:"type"`
+			MediaType string `json:"media_type"`
+			Data      string `json:"data"`
+		} `json:"source"`
 	}
 
-	if json.Unmarshal(raw, &blocks) == nil {
-		var out strings.Builder
+	if json.Unmarshal(raw, &blocks) != nil {
+		return nil
+	}
 
-		for _, b := range blocks {
-			if b.Type == "text" {
-				out.WriteString(b.Text)
-			}
+	out := make([]contentPart, 0, len(blocks))
+
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			out = append(out, contentPart{kind: partText, text: b.Text})
+		case "image_url", "input_image":
+			out = append(out, parseImageURLPart(b.ImageURL))
+		case "image":
+			out = append(out, parseImageBlockPart(b.MimeType, b.MIME, b.Data, b.Source))
 		}
+	}
 
-		return out.String()
+	return out
+}
+
+func parseImageURLPart(raw json.RawMessage) contentPart {
+	url := extractImageURL(raw)
+	if mime, data, ok := parseBase64DataURL(url); ok {
+		return contentPart{kind: partImage, mimeType: mime, data: data, hasData: true}
+	}
+
+	return contentPart{kind: partImage}
+}
+
+func extractImageURL(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+
+	var obj struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		return strings.TrimSpace(obj.URL)
 	}
 
 	return ""
 }
 
-// PromptBlock is one ACP content block.
+func parseImageBlockPart(mimeType, mimeSnake, data string, source *struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+},
+) contentPart {
+	if source != nil {
+		if source.Type == "base64" && strings.TrimSpace(source.Data) != "" {
+			return contentPart{
+				kind:     partImage,
+				mimeType: strings.ToLower(strings.TrimSpace(source.MediaType)),
+				data:     strings.TrimSpace(source.Data),
+				hasData:  true,
+			}
+		}
+
+		return contentPart{kind: partImage}
+	}
+
+	mime := mimeType
+	if mime == "" {
+		mime = mimeSnake
+	}
+
+	if strings.TrimSpace(data) != "" {
+		return contentPart{
+			kind:     partImage,
+			mimeType: strings.ToLower(strings.TrimSpace(mime)),
+			data:     strings.TrimSpace(data),
+			hasData:  true,
+		}
+	}
+
+	return contentPart{kind: partImage}
+}
+
+// parseBase64DataURL splits a base64 data URL (data:<mime>[;...];base64,<data>) into its lowercase MIME type and
+// base64 payload.
+func parseBase64DataURL(url string) (mime, data string, ok bool) {
+	rest, isData := strings.CutPrefix(url, "data:")
+	if !isData {
+		return "", "", false
+	}
+
+	head, payload, found := strings.Cut(rest, ",")
+	if !found {
+		return "", "", false
+	}
+
+	meta, isBase64 := strings.CutSuffix(strings.ToLower(strings.TrimSpace(head)), ";base64")
+	if !isBase64 {
+		return "", "", false
+	}
+
+	mime, _, _ = strings.Cut(meta, ";")
+	mime = strings.TrimSpace(mime)
+	payload = strings.TrimSpace(payload)
+
+	return mime, payload, mime != "" && payload != ""
+}
+
+// supportedInlineImageMIME matches the raster types ACP agents and providers accept inline
+// (Orca agent-inline-image-types.ts:4-10, omp anthropic.ts:587, agentapi/messaging_tools.go:473-478).
+func supportedInlineImageMIME(mime string) bool {
+	switch mime {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
+// resolveImage turns an image part into an ACP image PromptBlock when agy declared promptCapabilities.image and the
+// image is valid and within agenttool.MaxInlineImage; otherwise it returns a short text marker so no image is ever
+// dropped silently.
+func resolveImage(p contentPart, acceptsImages bool) (PromptBlock, string) {
+	if !acceptsImages {
+		return PromptBlock{}, nonVisionImageMarker
+	}
+
+	if !p.hasData {
+		return PromptBlock{}, "[image omitted: inline base64 data URL required]"
+	}
+
+	if !supportedInlineImageMIME(p.mimeType) {
+		if p.mimeType == "" {
+			return PromptBlock{}, "[image omitted: missing image media type]"
+		}
+
+		// omp packages/ai/src/providers/anthropic.ts:590.
+		return PromptBlock{}, fmt.Sprintf("[unsupported image: %s]", p.mimeType)
+	}
+
+	if len(p.data) > base64.StdEncoding.EncodedLen(agenttool.MaxInlineImage) {
+		return PromptBlock{}, fmt.Sprintf("[image omitted: larger than %d MiB]", agenttool.MaxInlineImage>>20)
+	}
+
+	raw, err := base64.StdEncoding.DecodeString(p.data)
+	if err != nil || len(raw) == 0 {
+		return PromptBlock{}, "[image omitted: invalid base64 image data]"
+	}
+
+	if len(raw) > agenttool.MaxInlineImage {
+		return PromptBlock{}, fmt.Sprintf("[image omitted: larger than %d MiB]", agenttool.MaxInlineImage>>20)
+	}
+
+	return PromptBlock{Type: "image", Data: p.data, MimeType: p.mimeType}, ""
+}
+
+// PromptBlock is one ACP content block: text, or an inline base64 image (ACP ImageContent).
 type PromptBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
 }
 
 // continuationInstruction ends every folded prompt: the history is a transcript, and agy answers from its end
@@ -76,20 +253,72 @@ type PromptBlock struct {
 const continuationInstruction = "Continue from its end: respond to the latest user message, " +
 	"or use the latest tool results."
 
-// BuildPrompt folds the chat's messages into one labeled ACP prompt, after the gateway's preamble. Earlier tool
+type promptBuilder struct {
+	blocks []PromptBlock
+	text   strings.Builder
+}
+
+func (b *promptBuilder) writeText(s string) {
+	b.text.WriteString(s)
+}
+
+func (b *promptBuilder) endsWithNewline() bool {
+	s := b.text.String()
+
+	return len(s) > 0 && s[len(s)-1] == '\n'
+}
+
+func (b *promptBuilder) addImage(img PromptBlock) {
+	if b.text.Len() > 0 {
+		b.blocks = append(b.blocks, PromptBlock{Type: "text", Text: b.text.String()})
+		b.text.Reset()
+	}
+
+	b.blocks = append(b.blocks, img)
+}
+
+func (b *promptBuilder) finish() []PromptBlock {
+	if b.text.Len() > 0 || len(b.blocks) == 0 {
+		b.blocks = append(b.blocks, PromptBlock{Type: "text", Text: b.text.String()})
+		b.text.Reset()
+	}
+
+	return b.blocks
+}
+
+// appendMarker appends a placeholder line to sb, separating it with a newline when preceding text does not end in one
+// (omp packages/ai/src/providers/vision-guard.ts:22-31, joinTextWithImagePlaceholder).
+func appendMarker(sb *strings.Builder, marker string) {
+	if sb.Len() > 0 {
+		s := sb.String()
+		if s[len(s)-1] != '\n' {
+			sb.WriteByte('\n')
+		}
+	}
+
+	sb.WriteString(marker)
+}
+
+// BuildPrompt folds the chat's messages into labeled ACP prompt blocks, after the gateway's preamble. Earlier tool
 // rounds are history only: an assistant's calls are <tool_call id name>{json}</tool_call>, a result is <message
 // role="tool" tool_call_id name>, so agy reads a result as data and makes any further call as a new one that goes
 // to the client (Hermes plugin design.md 3.5, transport.py:155-184).
-func BuildPrompt(req *ChatRequest) []PromptBlock {
-	var out strings.Builder
+//
+// When acceptsImages is true (agy declared agentCapabilities.promptCapabilities.image), valid inline images within
+// agenttool.MaxInlineImage become ACP image blocks at their place in the transcript, with tool-result images framed
+// using omp's tool-result-image-reference.md and tool-result-images.md wording (can1357/oh-my-pi@142a6b6). When
+// acceptsImages is false or an image is invalid or oversized, a short text marker is emitted instead. Text-only chats
+// produce a single text block byte-identical to before image support (issue #2056).
+func BuildPrompt(req *ChatRequest, acceptsImages bool) []PromptBlock {
+	var pb promptBuilder
 
-	out.WriteString(gatewayPreamble)
-	out.WriteString("\n\n")
+	pb.writeText(gatewayPreamble)
+	pb.writeText("\n\n")
 
 	names := toolCallNames(req.Messages)
 
 	for _, m := range req.Messages {
-		text := messageText(m.Content)
+		parts := messageParts(m.Content)
 
 		if m.Role == "tool" {
 			name := m.Name
@@ -97,12 +326,62 @@ func BuildPrompt(req *ChatRequest) []PromptBlock {
 				name = names[m.ToolCallID]
 			}
 
-			out.WriteString(fmt.Sprintf("\n\n<message role=\"tool\" tool_call_id=%q name=%q>\n%s\n</message>",
-				m.ToolCallID, name, text))
+			var (
+				body          strings.Builder
+				images        []PromptBlock
+				lastWasMarker bool
+			)
+
+			for _, part := range parts {
+				if part.kind == partText {
+					if part.text == "" {
+						continue
+					}
+
+					if lastWasMarker && !strings.HasPrefix(part.text, "\n") {
+						body.WriteByte('\n')
+					}
+
+					body.WriteString(part.text)
+					lastWasMarker = false
+
+					continue
+				}
+
+				blk, marker := resolveImage(part, acceptsImages)
+				if marker != "" {
+					appendMarker(&body, marker)
+					lastWasMarker = true
+
+					continue
+				}
+
+				images = append(images, blk)
+			}
+
+			if len(images) > 0 {
+				// omp packages/ai/src/providers/antigravity-cli/tool-result-image-reference.md:1.
+				ref := fmt.Sprintf("[Images delivered in the matching <tool_result id=%q name=%q> prompt block]",
+					m.ToolCallID, name)
+				appendMarker(&body, ref)
+			}
+
+			pb.writeText(fmt.Sprintf("\n\n<message role=\"tool\" tool_call_id=%q name=%q>\n%s\n</message>",
+				m.ToolCallID, name, body.String()))
+
+			if len(images) > 0 {
+				// omp packages/ai/src/providers/antigravity-cli/tool-result-images.md:1 and reconcile.ts:171-187.
+				pb.writeText(fmt.Sprintf("\n\n<tool_result id=%q name=%q>", m.ToolCallID, name))
+				for _, img := range images {
+					pb.addImage(img)
+				}
+				pb.writeText("</tool_result>")
+			}
 
 			continue
 		}
 
+		var toolCallSuffix strings.Builder
 		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
 			var calls []struct {
 				ID       string `json:"id"`
@@ -114,13 +393,22 @@ func BuildPrompt(req *ChatRequest) []PromptBlock {
 
 			if json.Unmarshal(m.ToolCalls, &calls) == nil {
 				for _, c := range calls {
-					text += fmt.Sprintf("\n<tool_call id=%q name=%q>%s</tool_call>", c.ID, c.Function.Name,
+					fmt.Fprintf(&toolCallSuffix, "\n<tool_call id=%q name=%q>%s</tool_call>", c.ID, c.Function.Name,
 						c.Function.Arguments)
 				}
 			}
 		}
 
-		if strings.TrimSpace(text) == "" {
+		hasContent := toolCallSuffix.Len() > 0
+		for _, part := range parts {
+			if part.kind == partImage || strings.TrimSpace(part.text) != "" {
+				hasContent = true
+
+				break
+			}
+		}
+
+		if !hasContent {
 			continue
 		}
 
@@ -133,12 +421,54 @@ func BuildPrompt(req *ChatRequest) []PromptBlock {
 			label = "Assistant"
 		}
 
-		out.WriteString("\n\n[" + label + "]\n" + text)
+		pb.writeText("\n\n[" + label + "]\n")
+
+		wroteInMessage := false
+		lastWasMarker := false
+
+		for _, part := range parts {
+			if part.kind == partText {
+				if part.text == "" {
+					continue
+				}
+
+				if lastWasMarker && !strings.HasPrefix(part.text, "\n") {
+					pb.writeText("\n")
+				}
+
+				pb.writeText(part.text)
+				wroteInMessage = true
+				lastWasMarker = false
+
+				continue
+			}
+
+			blk, marker := resolveImage(part, acceptsImages)
+			if marker != "" {
+				if wroteInMessage && !pb.endsWithNewline() {
+					pb.writeText("\n")
+				}
+
+				pb.writeText(marker)
+				wroteInMessage = true
+				lastWasMarker = true
+
+				continue
+			}
+
+			pb.addImage(blk)
+			wroteInMessage = false
+			lastWasMarker = false
+		}
+
+		if toolCallSuffix.Len() > 0 {
+			pb.writeText(toolCallSuffix.String())
+		}
 	}
 
-	out.WriteString("\n\n" + continuationInstruction)
+	pb.writeText("\n\n" + continuationInstruction)
 
-	return []PromptBlock{{Type: "text", Text: out.String()}}
+	return pb.finish()
 }
 
 // toolCallNames maps each tool call's id to its tool's name, for a result that does not carry the name.

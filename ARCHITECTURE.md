@@ -4969,8 +4969,12 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   a ban takes the account out of use for 24 hours, a refused token is refreshed once and the turn sent again, then the
   account rests for a new sign-in; a refusal and an unknown model rest nothing. A failure before the first event is a
   status the gateway fails over on, never a 200. A node without agy is left out for 10 minutes; with no node the answer
-  is a 503 and nothing rests. agy reports no token usage: the request is recorded without token counts or a cost, not with the gateway's estimate. Text
-  only: images are not sent. On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
+  is a 503 and nothing rests. agy reports no token usage: the request is recorded without token counts or a cost, not with the gateway's estimate. When
+  agy declares `agentCapabilities.promptCapabilities.image` (verified offline on agy 1.5.24), user and tool-result
+  inline base64 images up to `agenttool.MaxInlineImage` (5 MiB) are sent as ACP `image` prompt blocks in transcript
+  order (with tool-result images kept on their own tool result through `/v1/messages` and framed with omp's
+  `<tool_result>` reference); otherwise, or for oversized or unsupported images, a short text marker is sent instead,
+  and text-only chats stay unchanged (issue #2056). On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
   on a node (never `--disable-slash-commands`), its groups' 5-hour and weekly buckets read as the direct summary's.
   The control plane still logs accounts in, refreshes them and reads their model lists through Cloud Code. `agy` is one
   of the fleet's agent CLIs (below); `hypomnema gateway antigravity-mode` and the Antigravity card's "Served by" set
