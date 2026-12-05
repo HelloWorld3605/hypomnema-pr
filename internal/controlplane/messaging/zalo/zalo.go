@@ -2,7 +2,7 @@
 // the control plane runs with the machine's Node (bridge.go), one per account: zca-js is the library OpenClaw's
 // zalouser, Hermes's Zalo sidecar and zlog use, and Go has none kept up with Zalo (docs/research,
 // 2026-11-16-messaging-accounts-as-the-owner.md). It is a messaging.Service as WhatsApp's is; its session and every
-// chat are kept in zalo.db (store.go). The past of chats, files, the Bot's tools and sending are steps 2 and 3.
+// chat are kept in zalo.db (store.go).
 package zalo
 
 import (

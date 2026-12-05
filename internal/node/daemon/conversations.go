@@ -28,7 +28,8 @@ const (
 // workers (internal/node/codex/runner.go, features.plugins=false). Legacy per-Conversation build/package caches
 // under agy/ and opencode/ (accumulated before shared caches) are also regenerable (issue #2082). A CLI's auth
 // and session history (.gemini, .config, .local/state, opencode/config, opencode/state, codex/sessions), which
-// resuming needs, are never removed (issue #1472, section 3).
+// resuming needs, are never removed by cleanConversationTemps (issue #1472, section 3); whole inactive cnv_*
+// directories are evicted later by cleanConversationDirs under retention/budget limits (#2119).
 var regenerableConversationDirs = []string{
 	filepath.Join("codex", ".tmp"),
 	filepath.Join("agy", ".cache", "go-build"),

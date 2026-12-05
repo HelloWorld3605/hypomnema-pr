@@ -5,7 +5,7 @@
 // as every database is, since a copy of it can take over the number (ADR 0031).
 //
 // The client's settings and the session's states are MemoryOS's (memoryos-integration-whatsapp/bridge/bots.go:
-// open, pair, handle). No message is kept yet: step 2 of #612 does.
+// open, pair, handle).
 package whatsapp
 
 import (
