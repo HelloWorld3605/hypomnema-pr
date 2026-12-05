@@ -152,3 +152,19 @@ func TestAnAdoptedAgyTurnKeepsDeferredStatusNudgeState(t *testing.T) {
 	assert.True(t, after.turnWorked)
 	assert.Equal(t, idNudgeBase, after.activePromptID())
 }
+
+// Scenario: the daemon restarts while a native agy worker is parked between prompts waiting for a late ask answer.
+// The adopted turn preserves its prompt id and idle state so Poll delivers the late answer on the next prompt id
+// (issue #2058).
+func TestAnAdoptedAgyTurnKeepsLateAskIdleState(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{rt: rt, signsIn: true, session: "s-1", promptID: idNudgeBase, promptIdle: true}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	assert.True(t, after.isPromptIdle())
+	assert.Equal(t, idNudgeBase, after.activePromptID())
+	assert.Equal(t, idNudgeBase+1, after.nextPromptIDLocked())
+}

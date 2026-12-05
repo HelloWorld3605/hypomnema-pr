@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
+	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/node/workertools"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
@@ -32,7 +33,7 @@ func prepareBridge(t *testing.T, runtime string) string {
 
 	var (
 		rt *ACPRuntime
-		d  = newRig(t, "success").dispatch(runtime, "")
+		d  statedb.Dispatch
 	)
 
 	if runtime == "agy" {
@@ -172,7 +173,7 @@ func (c *mcpPipeClient) waitAskResult(t *testing.T, id float64) (mcpAskReply, bo
 //   - an answer within 165 s returns directly in the call;
 //   - an answer at 10 min sees the call return at 165 s with omp's early wording while keeping the question open
 //     (not withdrawn);
-//   - agy cancelling the call itself keeps the question open (not withdrawn);
+//   - agy canceling the call itself keeps the question open (not withdrawn);
 //   - a refused question still ends with its reason;
 //   - a non-agy runtime (omp) keeps today's blocking ask and withdraws on cancel.
 func TestAnAgyWorkerAskHoldSimulatedClock(t *testing.T) {
@@ -269,10 +270,15 @@ func TestAnAgyWorkerAskHoldSimulatedClock(t *testing.T) {
 		})
 	})
 
-	t.Run("agy cancels call itself keeps question open", func(t *testing.T) {
+	t.Run("agy cancels call at 180s keeps question open", func(t *testing.T) {
 		t.Parallel()
 
+		assert.Less(t, agyAskHold+agyAskCancelMargin, agyMCPCallTimeout,
+			"hold plus 5 s cancel margin must finish before agy's 180 s MCP deadline")
+
 		dir := prepareBridge(t, "agy")
+		// Simulate clock drift where agy's 180 s MCP cancellation arrives before the local hold timer fires.
+		require.NoError(t, bridge.SetAskHold(dir, agyMCPCallTimeout+agyAskCancelMargin))
 
 		synctest.Test(t, func(t *testing.T) {
 			c := startMCPPipe(t, dir)
@@ -286,21 +292,24 @@ func TestAnAgyWorkerAskHoldSimulatedClock(t *testing.T) {
 				},
 			})
 
-			time.Sleep(100 * time.Second)
+			time.Sleep(agyMCPCallTimeout)
 			synctest.Wait()
 
 			qs, err := bridge.Questions(dir)
 			require.NoError(t, err)
 			require.Len(t, qs, 1)
 
-			// Simulate agy cancelling the MCP call before our hold fires.
-			//nolint:misspell // the MCP method is spelled this way
-			c.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": map[string]any{"requestId": 9}})
+			// Simulate agy canceling the MCP call at 180 s before our hold fires.
+			c.send(map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "notifications/cancelled", //nolint:misspell // the MCP method is spelled this way
+				"params":  map[string]any{"requestId": 9},
+			})
 
 			reply, ok := c.waitAskResult(t, 9)
 			require.True(t, ok)
 			assert.False(t, reply.isError)
-			assert.False(t, bridge.Withdrawn(dir, qs[0].Seq), "an agy-cancelled ask must stay open")
+			assert.False(t, bridge.Withdrawn(dir, qs[0].Seq), "an agy-canceled ask must stay open")
 		})
 	})
 
@@ -374,9 +383,12 @@ func TestAnAgyWorkerAskHoldSimulatedClock(t *testing.T) {
 			require.Len(t, qs, 1)
 			assert.False(t, bridge.Withdrawn(dir, qs[0].Seq))
 
-			// Cancelling a non-agy ask still withdraws it, byte-identical to before.
-			//nolint:misspell // the MCP method is spelled this way
-			c.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": map[string]any{"requestId": 12}})
+			// Canceling a non-agy ask still withdraws it, byte-identical to before.
+			c.send(map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "notifications/cancelled", //nolint:misspell // the MCP method is spelled this way
+				"params":  map[string]any{"requestId": 12},
+			})
 
 			reply := <-replyCh
 			assert.True(t, reply.isError)
@@ -388,7 +400,7 @@ func TestAnAgyWorkerAskHoldSimulatedClock(t *testing.T) {
 
 // Scenario (issue #2058): end-to-end fake agy worker with real MCP workertools and Supervisor.
 //   - answer within hold returns in the MCP call and finishes in one prompt;
-//   - agy cancelling the MCP call at its timeout keeps the question open (not withdrawn), parks the session when
+//   - agy canceling the MCP call at its timeout keeps the question open (not withdrawn), parks the session when
 //     turn 1 ends, delivers the late answer in the next session/prompt with omp's late-tool-result wording, and
 //     finishes the Task;
 //   - a refused question ends with its reason;
@@ -445,7 +457,7 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 		// Wait for fake agy to cancel the MCP call and end turn 1.
 		require.Eventually(t, func() bool {
 			raw, _ := os.ReadFile(g.log)
-			return strings.Contains(string(raw), "ask cancelled")
+			return strings.Contains(string(raw), "ask canceled")
 		}, agyPermissionWait, 20*time.Millisecond)
 
 		bridgeDir := bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1"))
@@ -506,6 +518,103 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 		assert.Contains(t, r.finished[0].Summary, "only one open question allowed")
 	})
 
+	t.Run("hold expires keeps question open skips gap 9 nudge and delivers late answer", func(t *testing.T) {
+		t.Parallel()
+
+		// Even if agy emits deferred-status text without a tool_call update after the hold result, the open
+		// detached ask must park the session without triggering a gap 9 nudge.
+		g := newAgyRig(t, "worker-ask",
+			"FAKE_AGY_EMIT_TOOL_CALL=0",
+			"FAKE_AGY_DEFER_TEXT=Checking model and configuration in the background...",
+		)
+		g.rt.askHold = 200 * time.Millisecond
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("worker ended before asking; agy log:\n%s", g.said())
+		case <-time.After(agyPermissionWait):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for ask question")
+		}
+
+		// Wait for workertools to return the early hold result and agy to finish turn 1.
+		require.Eventually(t, func() bool {
+			raw, _ := os.ReadFile(g.log)
+			return strings.Contains(string(raw), "ask result error=false")
+		}, agyPermissionWait, 20*time.Millisecond)
+
+		bridgeDir := bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1"))
+		time.Sleep(350 * time.Millisecond)
+
+		assert.False(t, bridge.Withdrawn(bridgeDir, asked.seq), "question must stay open after hold expires")
+		assert.Equal(t, 1, strings.Count(g.said(), "prompt s-1 "),
+			"gap 9 nudge must not fire while parked waiting for a late ask answer")
+
+		select {
+		case <-r.done:
+			t.Fatalf("worker exited instead of waiting for late answer; finished=%+v\nagy log:\n%s",
+				r.finished, g.said())
+		default:
+		}
+
+		answerAgy(g, r, asked.reportID, "q_hold_1", nodeproto.Question{
+			ID: "q_hold_1", Text: asked.ask.Text,
+			Answer: &nodeproto.Answer{Text: "ship the omp design"},
+		})
+
+		waitForAgy(t, r)
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Contains(t, r.finished[0].Summary, `<tool_result id="q_hold_1" name="ask">`)
+		assert.Contains(t, r.finished[0].Summary, "The answer: ship the omp design")
+		assert.Contains(t, r.finished[0].Summary, "</tool_result>")
+
+		said := g.said()
+		assert.Equal(t, 1, strings.Count(said, "session/new "), "late answer stays on the same session")
+		assert.Equal(t, 2, strings.Count(said, "prompt s-1 "), "initial prompt plus late-answer prompt")
+		assert.Contains(t, said, "late prompt 2 ")
+		assert.NotContains(t, said, "Continue and finish the previous request now")
+	})
+
+	t.Run("late refusal after detach is delivered as error tool result", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker-ask")
+		g.rt.askHold = 200 * time.Millisecond
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("worker ended before asking; agy log:\n%s", g.said())
+		case <-time.After(agyPermissionWait):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for ask question")
+		}
+
+		require.Eventually(t, func() bool {
+			raw, _ := os.ReadFile(g.log)
+			return strings.Contains(string(raw), "ask result error=false")
+		}, agyPermissionWait, 20*time.Millisecond)
+
+		time.Sleep(350 * time.Millisecond)
+		g.sup.Refused("dsp_1", asked.reportID, "question text too long")
+
+		waitForAgy(t, r)
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Contains(t, r.finished[0].Summary, `name="ask" error="true">`)
+		assert.Contains(t, r.finished[0].Summary, "question text too long")
+	})
+
 	t.Run("withdrawn dispatch withdraws open question", func(t *testing.T) {
 		t.Parallel()
 
@@ -525,7 +634,7 @@ func TestAnAgyWorkerAskDeliversLateAnswerOnNextPrompt(t *testing.T) {
 
 		require.Eventually(t, func() bool {
 			raw, _ := os.ReadFile(g.log)
-			return strings.Contains(string(raw), "ask cancelled")
+			return strings.Contains(string(raw), "ask canceled")
 		}, agyPermissionWait, 20*time.Millisecond)
 
 		bridgeDir := bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1"))

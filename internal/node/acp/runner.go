@@ -93,6 +93,8 @@ type ACPRuntime struct {
 	startupDeadline time.Duration
 	// permissionDeadline overrides agyPermissionDeadline in tests; zero uses agyPermissionDeadline.
 	permissionDeadline time.Duration
+	// askHold overrides agyAskHold in tests; zero uses agyAskHold (issue #2058).
+	askHold time.Duration
 
 	mu sync.Mutex
 }
@@ -159,7 +161,14 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 		agentEnv = append(agentEnv, "OPENCODE_DISABLE_AUTOUPDATE=true")
 	}
 
-	write := func(_ string, hostEnv []string) (shim.Spec, error) {
+	write := func(dir string, hostEnv []string) (shim.Spec, error) {
+		if a.signsIn {
+			hold := cmp.Or(rt.askHold, agyAskHold)
+			if err := bridge.SetAskHold(bridge.Dir(dir), hold); err != nil {
+				return shim.Spec{}, fmt.Errorf("enabling agy ask hold: %w", err)
+			}
+		}
+
 		return shim.Spec{
 			Argv: append([]string{path}, args...), Env: append(append(rt.env(o.ModelKey), agentEnv...), hostEnv...),
 		}, nil
@@ -204,6 +213,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
 		t.nudges, t.turnWorked = s.Nudges, s.TurnWorked
+		t.promptID, t.promptIdle = s.PromptID, s.PromptIdle
 		if t.signsIn {
 			t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
 			t.permissionDeadline = cmp.Or(rt.permissionDeadline, agyPermissionDeadline)
@@ -235,6 +245,8 @@ type saved struct {
 	PendingPermissions []pendingPermission `json:"pending_permissions,omitempty"`
 	Nudges             int                 `json:"nudges,omitempty"`
 	TurnWorked         bool                `json:"turn_worked,omitempty"`
+	PromptID           int                 `json:"prompt_id,omitempty"`
+	PromptIdle         bool                `json:"prompt_idle,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -351,9 +363,13 @@ type turn struct {
 	startupFailure     string
 	pendingPermissions []pendingPermission
 	// nudges counts deferred-status nudges already sent on this agy session; turnWorked says the current prompt
-	// attempt invoked a tool or requested permission (issue #2023, gap 9).
+	// attempt invoked a tool or requested permission (issue #2023, gap 9). promptID is the JSON-RPC request id of
+	// the active (or last) session/prompt; promptIdle says the previous prompt ended while waiting for a late ask
+	// answer (issue #2058).
 	nudges       int
 	turnWorked   bool
+	promptID     int
+	promptIdle   bool
 	nextSteerID  int
 	steerWaiters map[int]chan steerReply
 }
@@ -402,7 +418,7 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 		t.openSession(ctx, w, m.Result)
 	case id == idSession || id == idNewSession:
 		t.sessionOpened(ctx, w, m.Result)
-	case id == t.activePromptID():
+	case id == t.activePromptID() && !t.isPromptIdle():
 		t.turnEnded(ctx, w, m.Result)
 	}
 }
@@ -414,12 +430,34 @@ func (t *turn) activePromptID() int {
 	return t.activePromptIDLocked()
 }
 
+func (t *turn) isPromptIdle() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.promptIdle
+}
+
 func (t *turn) activePromptIDLocked() int {
+	if t.promptID != 0 {
+		return t.promptID
+	}
+
 	if t.nudges == 0 {
 		return idPrompt
 	}
 
 	return idNudgeBase + t.nudges - 1
+}
+
+func (t *turn) nextPromptIDLocked() int {
+	cur := t.activePromptIDLocked()
+	if cur < idNudgeBase {
+		t.promptID = idNudgeBase
+	} else {
+		t.promptID = cur + 1
+	}
+
+	return t.promptID
 }
 
 // Interrupt cancels the turn.
@@ -544,6 +582,7 @@ func (t *turn) State() []byte {
 		ReplyNotice: t.replyNotice, Fault: t.fault, SteeringSupported: t.steeringSupported,
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
+		PromptID: t.promptID, PromptIdle: t.promptIdle,
 	})
 
 	return raw
@@ -564,16 +603,18 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 	}
 
 	permChanged := t.pollPermissions(ctx, w)
+	lateChanged := t.pollLateAsks(ctx, w)
+	changed := permChanged || lateChanged
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	if t.startupFailure != "" {
-		return permChanged, t.startupFailure
+		return changed, t.startupFailure
 	}
 
 	if t.startupStep == "" {
-		return permChanged, ""
+		return changed, ""
 	}
 
 	now := time.Now()
@@ -584,7 +625,7 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 	}
 
 	if !caughtUp || now.Before(t.startupBy) {
-		return permChanged, ""
+		return changed, ""
 	}
 
 	reason := fmt.Sprintf("agy startup timed out waiting for %s", t.startupStep)
@@ -700,6 +741,8 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	// Discard any updates replayed during session/load so prior turns' text or tool calls do not taint this turn.
 	t.text.Reset()
 	t.turnWorked = false
+	t.promptID = idPrompt
+	t.promptIdle = false
 	t.mu.Unlock()
 
 	w.Started(ctx, session)
@@ -741,6 +784,15 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 		_, finished, _ = bridge.Finished(bridge.Dir(w.Dir()))
 	}
 
+	// Issue #2058: when a native agy worker has a detached (or still-open) ask question and has not finished,
+	// park the session (or immediately deliver a ready answer) instead of closing the worker or nudging.
+	//nolint:misspell // ACP's stopReason is spelled "cancelled"
+	if t.signsIn && w != nil && (ended.StopReason == "end_turn" || ended.StopReason == "cancelled") && !finished {
+		if t.parkOrDeliverLateAsk(ctx, w) {
+			return
+		}
+	}
+
 	t.mu.Lock()
 	if t.signsIn && ended.StopReason == "end_turn" && t.failure == "" && t.fault == nil && !finished && !t.turnWorked {
 		whole := strings.TrimSpace(t.text.String() + finalText)
@@ -748,8 +800,9 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 			if t.nudges < agy.MaxDeferredStatusNudges && t.session != "" {
 				t.nudges++
 				nudge := t.nudges
-				reqID := t.activePromptIDLocked()
+				reqID := t.nextPromptIDLocked()
 				session := t.session
+				t.promptIdle = false
 				t.text.Reset()
 				t.replyNotice = ""
 				t.turnWorked = false
@@ -775,6 +828,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	t.done = true
+	t.promptIdle = false
 	t.clearStartupLocked()
 
 	if ended.StopReason != "end_turn" && t.failure == "" {
@@ -786,6 +840,10 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
+
+	if t.signsIn && w != nil {
+		bridge.WithdrawOpen(bridge.Dir(w.Dir()))
+	}
 
 	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
 }
@@ -828,12 +886,16 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 	}
 
 	t.withdrawPendingPermissions(w)
+	if t.signsIn && w != nil {
+		bridge.WithdrawOpen(bridge.Dir(w.Dir()))
+	}
 
 	t.mu.Lock()
 	if t.failure == "" {
 		t.failure = strings.TrimSpace(text)
 	}
 	t.answered = strings.TrimSpace(text)
+	t.promptIdle = false
 	t.clearStartupLocked()
 	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()

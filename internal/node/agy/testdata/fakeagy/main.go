@@ -717,7 +717,7 @@ func promptWorkerAsk(id, sid, text string, n int, toolsDir string, srv mcpServer
 
 		end(id, "end_turn")
 	case <-cancelC:
-		logLine("ask cancelled")
+		logLine("ask canceled")
 		//nolint:misspell // the MCP method is spelled this way
 		sendMCP(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": map[string]any{"requestId": 10}})
 
