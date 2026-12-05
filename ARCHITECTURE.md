@@ -8601,8 +8601,10 @@ Node (`internal/node`):
   URL/network target, and `think`) are auto-answered with `allow_once` alone (never `allow_always`). Every other
   permission or choice is raised through the worker's bridge question path to the coordinator (or owner) and canceled
   with `session/cancel` and a recorded failure reason if refused or unanswered within 165 s (`agyPermissionDeadline`,
-  omp). The Finished usage is the `usage` of agy's `session/prompt` result, thought tokens as reasoning (issue #1996);
-  none from an agy that sends no `usage`. Each `agent_message_chunk` is classified on its own as it
+  omp). An agy that has not answered `session/prompt` within 5 s of that `session/cancel` (`agyCancelDeadline`, omp's
+  `CANCEL_TIMEOUT_MS`) is stopped and the turn ends `worker_error` with the cancel reason (issue #2042). The Finished
+  usage is the `usage` of agy's `session/prompt` result, thought tokens as reasoning (issue #1996); none from an agy
+  that sends no `usage`. Each `agent_message_chunk` is classified on its own as it
   arrives (`agy.ChunkFailure`, reusing the gateway's quota/provider-failure `"⚠"` rules, anchored single-line `"⚠"`
   account/auth/ban banners, plus Orca's and Hermes's anchored non-`"⚠"` vendor notices, bounded by 2048-byte and
   whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`

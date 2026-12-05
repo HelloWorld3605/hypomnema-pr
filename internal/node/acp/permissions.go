@@ -22,6 +22,14 @@ const (
 	// session/request_permission before canceling it (issue #2023, gap 8; omp host.ts:56-58 holds 165 s ahead of
 	// agy's 180 s interaction timeout).
 	agyPermissionDeadline = 165 * time.Second
+	// agyCancelDeadline bounds how long a native agy turn waits, after the session/cancel that follows a canceled
+	// permission, for agy to answer session/prompt; an agy that keeps its process alive without answering is then
+	// stopped and the turn fails with the cancel reason (issue #2042). omp pairs its 165 s hold with this cancel
+	// timeout: host.ts:56-58 CANCEL_TIMEOUT_MS = 5_000, :637-658 waits that long for the canceled prompt response
+	// ("Antigravity CLI did not confirm cancellation") and :861-869 #fail stops the process; Orca's grace after a
+	// cancel is close (ACP_STOP_GRACE_MS = 4_000, acp-structured-session-adapter-deps.ts:18-19, recycled by
+	// acp-steer-cancel.ts:44-55).
+	agyCancelDeadline = 5 * time.Second
 	// permissionWarningMaxRunes caps an agy.security.warning message copied into a question (Orca
 	// antigravity-dialect.ts:94 WARNING_MAX_CHARS = 512).
 	permissionWarningMaxRunes = 512
@@ -512,9 +520,15 @@ func (t *turn) recordPermissionFailure(reason string) {
 	}
 }
 
+// cancelTurn sends session/cancel after a canceled permission and arms agyCancelDeadline, which Poll enforces
+// (issue #2042). An earlier cancel's deadline is kept rather than pushed back (Orca acp-steer-cancel.ts:46 arms its
+// timer only when none runs).
 func (t *turn) cancelTurn(ctx context.Context, w *runner.Worker) {
 	t.mu.Lock()
 	session := t.session
+	if session != "" && t.cancelBy.IsZero() {
+		t.cancelBy = time.Now().Add(agyCancelDeadline)
+	}
 	t.mu.Unlock()
 
 	if session == "" {
@@ -522,6 +536,24 @@ func (t *turn) cancelTurn(ctx context.Context, w *runner.Worker) {
 	}
 
 	w.Report(ctx, w.Send(ctx, t.Interrupt()))
+}
+
+// expireCancelLocked reports the stop reason of a turn whose agy has not answered session/prompt within
+// agyCancelDeadline of the cancel that followed a canceled permission (issue #2042): the cancel reason the
+// permission recorded, and that agy did not end the turn. It fires once, only with the journal read to its end, so a
+// session/prompt answer already written is handled first, as Poll's startup deadline does.
+func (t *turn) expireCancelLocked(now time.Time, caughtUp bool) string {
+	if t.cancelBy.IsZero() || t.done || !caughtUp || now.Before(t.cancelBy) {
+		return ""
+	}
+
+	t.cancelBy = time.Time{}
+	t.failure = fmt.Sprintf("%s; agy did not end the turn within %s of session/cancel",
+		cmp.Or(t.failure, "agy permission request was canceled"), agyCancelDeadline)
+	t.executeCalls = nil
+	t.failSteerWaitersLocked("acp turn ended")
+
+	return t.failure
 }
 
 func (t *turn) permDeadline() time.Duration {
