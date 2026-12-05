@@ -105,6 +105,37 @@ func requireSymlinkSupport(t *testing.T) {
 
 // Scenario: a changed launcher or extension is rewritten atomically on sync; an unchanged file is untouched
 // (mtime preserved).
+// Scenario (issue #2176): each extension hypomnema-pi gives pi from /usr/local/lib/hypomnema is one the update
+// installs there from the binary, so a chat's pi never stops on an extension that is missing; the compaction
+// extension, which writes Hypomnema's summary, is one of them.
+func TestEveryExtensionTheLauncherGivesPiIsInstalled(t *testing.T) {
+	t.Parallel()
+
+	o := testOptions(t)
+
+	installed := map[string]bool{}
+	for _, mf := range coordinatorsync.Manifest(o) {
+		installed[mf.Dest] = true
+	}
+
+	raw, err := coordinator.Files.ReadFile("hypomnema-pi")
+	require.NoError(t, err)
+
+	var named []string
+
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		_, path, ok := strings.Cut(line, "=/usr/local/lib/hypomnema/")
+		if !ok || strings.ContainsAny(path, " $\"") {
+			continue
+		}
+
+		named = append(named, path)
+		assert.True(t, installed[filepath.Join(o.LibDir, path)], "the update installs %s", path)
+	}
+
+	assert.Contains(t, named, "pi-compaction.mts")
+}
+
 func TestSyncFilesRewritesChangedAndSkipsUnchanged(t *testing.T) {
 	t.Parallel()
 
@@ -112,7 +143,7 @@ func TestSyncFilesRewritesChangedAndSkipsUnchanged(t *testing.T) {
 
 	res, err := coordinatorsync.SyncFiles(t.Context(), o)
 	require.NoError(t, err)
-	assert.Len(t, res.Updated, 9)
+	assert.Len(t, res.Updated, 10)
 	assert.Empty(t, res.Unchanged)
 	assert.Empty(t, res.OutOfDate)
 
@@ -130,7 +161,7 @@ func TestSyncFilesRewritesChangedAndSkipsUnchanged(t *testing.T) {
 	res2, err := coordinatorsync.SyncFiles(t.Context(), o)
 	require.NoError(t, err)
 	assert.Equal(t, []string{routine}, res2.Updated)
-	assert.Len(t, res2.Unchanged, 8)
+	assert.Len(t, res2.Unchanged, 9)
 	assert.Empty(t, res2.OutOfDate)
 
 	launcherInfo, err := os.Stat(launcher)
