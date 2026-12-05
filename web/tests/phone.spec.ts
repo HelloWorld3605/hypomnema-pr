@@ -279,7 +279,7 @@ test("the owner opens the phone beside a chat, takes control, and uses it", asyn
   await expect(page.getByText("sign in to the shop app on the phone")).toBeVisible()
 
   await page.getByRole("button", { name: "Open new" }).click()
-  await expect(page.getByRole("menuitem")).toHaveText(["New chat", "Phone"])
+  await expect(page.getByRole("menuitem")).toHaveText(["Phone"])
   await shot(page, "phone-open-new")
   await page.getByRole("menuitem", { name: "Phone" }).click()
 
@@ -505,8 +505,7 @@ test("a control plane without a phone offers none", async ({ page }) => {
   await fakeServer(page, { noPhone: true })
   await page.goto("/chats/cht_1")
 
-  await page.getByRole("button", { name: "Open new" }).click()
-  await expect(page.getByRole("menuitem")).toHaveText(["New chat"])
+  await expect(page.getByRole("button", { name: "Open new" })).toHaveCount(0)
   await shot(page, "phone-none")
 })
 

@@ -53,11 +53,7 @@ export function BotChats({ bot }: { bot: Bot }) {
             Open the main chat
           </Link>
         )}
-        <Link
-          to="/"
-          search={{ bot: bot.id }}
-          className="text-xs text-link hover:underline"
-        >
+        <Link to="/" search={{ bot: bot.id }} className="text-xs text-link hover:underline">
           New chat
         </Link>
       </div>

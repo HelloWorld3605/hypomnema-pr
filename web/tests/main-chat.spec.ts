@@ -331,7 +331,10 @@ test("/new in a chat starts a separate chat without changing the Bot's main chat
   await expect(page.getByRole("button", { name: "Back to main chat" })).toBeVisible()
 
   await openMenu(page)
-  await page.getByRole("navigation", { name: "Bots" }).getByRole("link", { name: /writer/ }).click()
+  await page
+    .getByRole("navigation", { name: "Bots" })
+    .getByRole("link", { name: /writer/ })
+    .click()
   await expect(page).toHaveURL(/\/chats\/cht_writer$/)
 })
 
@@ -546,6 +549,7 @@ test("New chat starts only from a Bot and keeps the main chat unchanged", async 
 
   await openMenu(page)
   const places = page.getByRole("navigation", { name: "Places" })
+  await expect(places.getByRole("link", { name: "Inbox" })).toBeVisible()
   await expect(places.getByRole("link", { name: "New chat" })).toHaveCount(0)
   await shot(page, "sidebar-no-new-chat")
 

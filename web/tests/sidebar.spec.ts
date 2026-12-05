@@ -302,9 +302,11 @@ test("Bots are sorted into departments from their row's menu", async ({ page }) 
   )
   await page.getByRole("button", { name: "Cancel" }).click()
 
-  // The main Bot's menu holds its main chat's Delete, and no Move.
+  // The main Bot's menu holds New chat, Set as main chat, and Delete chat, and no Move.
   await actionsOf(page, "coordinator")
-  await expect(page.getByRole("menuitem")).toHaveText(["Delete"])
+  await expect(page.getByRole("menuitem", { name: "Move to department" })).toHaveCount(0)
+  await expect(page.getByRole("menuitem", { name: "New chat" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Delete chat" })).toBeVisible()
   await page.keyboard.press("Escape")
 
   await bots(page).getByRole("button", { name: "Collapse VMAP" }).click()

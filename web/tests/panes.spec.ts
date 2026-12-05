@@ -99,7 +99,7 @@ test("closing pane tabs advances to the remaining tab and + offers no New chat",
 }) => {
   await fakeServer(page, ["coordinator"])
   await page.addInitScript({
-    content: `localStorage.setItem('hypomnema.panes', ${JSON.stringify(
+    content: `if (!localStorage.getItem('hypomnema.panes')) localStorage.setItem('hypomnema.panes', ${JSON.stringify(
       JSON.stringify({
         "chat-cht_1": {
           tabs: [

@@ -6,6 +6,7 @@ import type { ReactNode } from "react"
 import "@/api/client"
 import { listChatsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import { Button } from "@/components/ui/button"
+import { useSidebar } from "@/components/ui/sidebar"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -104,9 +105,15 @@ export function SetMainItem({ bot, chat, isMain }: { bot: string; chat: string; 
 // untouched.
 export function NewChatItem({ bot }: { bot: string }) {
   const navigate = useNavigate()
+  const { setOpenMobile } = useSidebar()
 
   return (
-    <DropdownMenuItem onClick={() => void navigate({ to: "/", search: { bot } })}>
+    <DropdownMenuItem
+      onClick={() => {
+        setOpenMobile(false)
+        void navigate({ to: "/", search: { bot } })
+      }}
+    >
       <SquarePen /> New chat
     </DropdownMenuItem>
   )
