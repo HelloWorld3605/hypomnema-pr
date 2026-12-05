@@ -153,3 +153,19 @@ func whoami(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, me.JSON200, func() { e.printf("%s (%s, %s)\n", me.JSON200.Name, me.JSON200.Kind, me.JSON200.Id) })
 }
+
+func loginCommands() []command {
+	return []command{
+		{
+			name: "login", summary: "check a client token and keep it with the control plane's URL", offline: true,
+			flags: func(fs *flag.FlagSet) {
+				fs.String("url", "", "the control plane, http(s)://host[:port]")
+				fs.String("token-file", "", "a file holding the token from `hypomnema tokens add`")
+			},
+			run: login,
+		},
+		{
+			name: "whoami", summary: "the token this machine is logged in with", flags: jsonFlag, run: whoami,
+		},
+	}
+}

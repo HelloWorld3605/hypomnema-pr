@@ -74,3 +74,35 @@ func secretReads(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		}
 	})
 }
+
+func secretCommands() []command {
+	return []command{
+		{
+			name: "secret list", offline: true, literalArgs: true,
+			summary: "the names of the vault's secrets, never a value (a Bot's pi, a worker and the owner)",
+			run:     secretCommand("list"),
+		},
+		{
+			name: "secret get", args: "<name> [--key KEY]", min: 1, max: 3, offline: true, literalArgs: true,
+			summary: "print one secret's value for a pipe; the read is recorded and the value masked in what " +
+				"Hypomnema keeps",
+			run: secretCommand("get"),
+		},
+		{
+			name: "secret run", args: "<name> --env VAR [--key KEY] -- <command> [args...]", min: 5, max: -1,
+			offline: true, literalArgs: true,
+			summary: "run one command with a secret's value in its environment as VAR, never in its arguments",
+			run:     secretCommand("run"),
+		},
+		{
+			name: "secret reads", summary: "who read the vault's values, newest first: the owner, the host, a Bot or " +
+				"a worker, with the chat, Run or Dispatch (owner only)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("secret", "", "only the reads of this secret")
+				fs.Int("limit", 100, "how many reads, at most 500")
+				jsonFlag(fs)
+			},
+			run: secretReads,
+		},
+	}
+}

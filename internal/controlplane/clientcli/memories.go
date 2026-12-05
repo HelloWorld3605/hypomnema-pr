@@ -309,3 +309,31 @@ func changeKept(ctx context.Context, e *env, target memoryOf, change openapi.Mem
 		return keptBotMemory(resp.JSON200, target.label), nil
 	}
 }
+
+func memoryCommands() []command {
+	return []command{
+		{
+			name: "memory show", summary: "a memory: a bot's, a profile's (--profile) or the one about the owner (--owner)",
+			flags: memoryFlags, run: memoryShow,
+		},
+		{
+			name: "memory set", args: "<file>", min: 1, max: 1,
+			summary: "replace a whole memory with a file's lines, or - for standard input (owner)",
+			flags:   memoryFlags, run: memorySet,
+		},
+		{
+			name: "memory add", args: "<entry>", min: 1, max: 1, summary: "add one line to a memory",
+			flags: memoryFlags, run: memoryChange(memoryAdd),
+		},
+		{
+			name: "memory replace", args: "<part of an entry> <the new line>", min: 2, max: 2,
+			summary: "replace the one entry of a memory that has the text",
+			flags:   memoryFlags, run: memoryChange(memoryReplace),
+		},
+		{
+			name: "memory remove", args: "<part of an entry>", min: 1, max: 1,
+			summary: "remove the one entry of a memory that has the text",
+			flags:   memoryFlags, run: memoryChange(memoryRemove),
+		},
+	}
+}

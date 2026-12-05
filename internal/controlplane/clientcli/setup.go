@@ -62,3 +62,22 @@ func setupUndo(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, resp.JSON200, func() { printSetupChange(e, *resp.JSON200) })
 }
+
+func setupCommands() []command {
+	return []command{
+		{
+			name:    "setup list",
+			summary: "what the main bot made, changed or removed of bots and profiles in a chat (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("chat", "", "the chat")
+				jsonFlag(fs)
+			},
+			run: setupList,
+		},
+		{
+			name: "setup undo", args: "<change_id>", min: 1, max: 1,
+			summary: "undo a change of the bot coordinator, unless what it changed was changed or used since (owner)",
+			flags:   jsonFlag, run: setupUndo,
+		},
+	}
+}

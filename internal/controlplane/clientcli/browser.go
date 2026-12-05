@@ -51,3 +51,12 @@ func browserStatus(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		}
 	})
 }
+
+func browserCommands() []command {
+	return []command{
+		{
+			name: "browser status", summary: "the browser every agent shares: its state and its tabs (owner)",
+			flags: jsonFlag, run: browserStatus,
+		},
+	}
+}

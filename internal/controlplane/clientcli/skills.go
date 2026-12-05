@@ -378,3 +378,28 @@ func BuiltinSkills() ([]BuiltinSkill, error) {
 
 	return out, nil
 }
+
+func skillsCommands() []command {
+	return []command{
+		{
+			name: "skills get", args: "[skill]", max: 1, offline: true,
+			summary: "print a skill's guide, as this binary ships it",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("reference", "", "print one of its references instead")
+				fs.Bool("references", false, "list its references")
+				fs.Bool("full", false, "print the guide and every reference")
+			},
+			run: skillsGet,
+		},
+		{
+			name: "skills install", offline: true,
+			summary: "install the skills for Claude Code (~/.claude/skills) and for pi and Codex (~/.agents/skills)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("agent", "all", "claude, agents (pi, Codex) or all")
+				fs.Bool("dry-run", false, "print what would change and change nothing")
+				fs.Bool("force", false, "replace copies that were edited, keeping a backup")
+			},
+			run: skillsInstall,
+		},
+	}
+}

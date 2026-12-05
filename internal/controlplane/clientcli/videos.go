@@ -772,3 +772,124 @@ func audioVoice(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		e.printf("audio provider %s speaks videos with %s\n", provider, voice)
 	})
 }
+
+func videosCommands() []command {
+	return []command{
+		{
+			name: "videos list", summary: "the videos made of takes, the newest first, with their revisions (owner)",
+			flags: jsonFlag, run: videosList,
+		},
+		{
+			name: "videos get", args: "<video_id>", min: 1, max: 1,
+			summary: "a video with each revision's state, voice and note, and the latest one's lines (owner)",
+			flags:   jsonFlag, run: videosGet,
+		},
+		{
+			name: "videos make", args: "<take_id>", min: 1, max: 1,
+			summary: "make an available take into a video, or a new revision of its video, made in the background (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("title", "", "the video's title on its first make (default the take's)")
+				fs.String("template", "", "a template from `videos templates`: its aspect, captions, look and cards")
+				fs.String("aspect", "", "9:16, 16:9 or 886x1920 (default the template's first, else 9:16)")
+				fs.Bool("no-captions", false, "make it without captions")
+				fs.String("voice", "", "the voice to speak with (default each provider's, from `audio voice`)")
+				fs.Float64("speed", 0, "the speed every line is spoken at, 0.7 to 1.3 (left out: the provider's own)")
+				lookFlags(fs)
+				musicFlags(fs)
+				fs.String("key", "", "idempotency key; repeat a make whose result was lost with the same key")
+				jsonFlag(fs)
+			},
+			run: videosMake,
+		},
+		{
+			name: "videos look", args: "<video_id> <rev>", min: 2, max: 2,
+			summary: "make a made revision again in another look, with its voice; only the flagged parts change (owner)",
+			flags: func(fs *flag.FlagSet) {
+				lookFlags(fs)
+				musicFlags(fs)
+				fs.String("key", "", "idempotency key; repeat a request whose result was lost with the same key")
+				jsonFlag(fs)
+			},
+			run: videosLook,
+		},
+		{
+			name: "videos retry", args: "<video_id> <rev>", min: 2, max: 2,
+			summary: "make a failed revision again as it was asked: its lines, look and voice (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("key", "", "idempotency key; repeat a request whose result was lost with the same key")
+				jsonFlag(fs)
+			},
+			run: videosRetry,
+		},
+		{
+			name:    "videos looks",
+			summary: "the caption presets, backgrounds and chromes a look is chosen from, and the default look (owner)",
+			flags:   jsonFlag, run: videosLooks,
+		},
+		{
+			name:    "videos templates",
+			summary: "the templates a video is made from: length, aspects, cards and the sections' words (owner)",
+			flags:   jsonFlag, run: videosTemplates,
+		},
+		{
+			name: "videos preview", args: "<take_id>", min: 1, max: 1,
+			summary: "save a look sample of a take as a JPEG: the look over its picture at the first step (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("template", "", "a template from `videos templates`, the look resolved as a make with it")
+				fs.String("aspect", "", "9:16, 16:9 or 886x1920 (default the template's first, else 9:16)")
+				fs.Bool("no-captions", false, "without captions")
+				fs.Int("rev", 0, "start from this revision's look and line, as `videos look` does")
+				fs.String("card", "", "draw the look's title or end card in place of the picture: title or end")
+				lookFlags(fs)
+				fs.String("out", "", "the file to write (default <take_id>-look.jpg)")
+				jsonFlag(fs)
+			},
+			run: videosPreview,
+		},
+		{
+			name: "videos request-changes", args: "<video_id> <rev>", min: 2, max: 2,
+			summary: "ask for changes to a revision in review: a note for the agent, edited lines queue a new revision (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("note", "", "what to change, for the agent")
+				fs.String("lines-file", "", "each scene's line, one a line, from this file or - for standard input")
+				fs.String("key", "", "idempotency key; repeat a request whose result was lost with the same key")
+				jsonFlag(fs)
+			},
+			run: videosRequestChanges,
+		},
+		{
+			name: "videos approve", args: "<video_id> <rev>", min: 2, max: 2,
+			summary: "approve a revision in review; the one approved before goes back to review (owner)",
+			flags:   jsonFlag, run: videosApprove,
+		},
+		{
+			name: "videos delete", args: "<video_id>", min: 1, max: 1,
+			summary: "delete a video, its revisions and their files; refused while one is being made (owner)",
+			flags:   jsonFlag, run: videosDelete,
+		},
+	}
+}
+
+func videosDownloadCommands() []command {
+	return []command{
+		{
+			name: "videos download", args: "<video_id> <rev>", min: 2, max: 2,
+			summary: "save a made revision's MP4 (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("out", "", "the file to write (default <video_id>-r<rev>.mp4)")
+				jsonFlag(fs)
+			},
+			run: videosDownload,
+		},
+	}
+}
+
+func audioVoiceCommands() []command {
+	return []command{
+		{
+			name: "audio voice", args: "<provider> [voice]", min: 1, max: 2,
+			summary: "the voice a provider speaks videos with when none is asked; none: its own default (owner)",
+			flags:   jsonFlag, run: audioVoice,
+		},
+	}
+}

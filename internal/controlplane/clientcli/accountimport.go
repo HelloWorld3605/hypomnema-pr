@@ -239,3 +239,14 @@ func claudeEmail(dir string) string {
 
 	return ""
 }
+
+func accountImportCommands() []command {
+	return []command{
+		{
+			name: "accounts import", args: "claude", min: 1, max: 1,
+			summary: "keep a Claude account on the control plane from the session Claude Code saved: " +
+				"--file, or --detect (owner)",
+			flags: accountsImportFlags, run: accountsImport,
+		},
+	}
+}

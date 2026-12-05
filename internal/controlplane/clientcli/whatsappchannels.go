@@ -392,3 +392,68 @@ func whatsAppChannelFlags(fs *flag.FlagSet) {
 	fs.Bool("web-link", false, "end a direct chat's reply with a link to the chat in the web client; "+
 		"-web-link=false takes it off")
 }
+
+func whatsAppChannelsCommands() []command {
+	return []command{
+		{
+			name: "channels whatsapp list", summary: "the WhatsApp channels: each a number of the bot's own, the bot it " +
+				"talks to and whether it is connected (owner)",
+			flags: jsonFlag, run: whatsAppChannelsList,
+		},
+		{
+			name: "channels whatsapp show", args: "<channel>", min: 1, max: 1,
+			summary: "a WhatsApp channel, who may talk through it, its groups and whether it is connected (owner)",
+			flags:   jsonFlag, run: whatsAppChannelShow,
+		},
+		{
+			name: "channels whatsapp link", args: "<channel>", min: 1, max: 1, long: true,
+			summary: "link a WhatsApp channel's number, the bot's own and never yours, by scanning the QR code drawn " +
+				"here with the bot's phone; a new channel needs your own number. Linking a channel again replaces " +
+				"its device (owner)",
+			flags: func(fs *flag.FlagSet) {
+				whatsAppChannelFlags(fs)
+				jsonFlag(fs)
+			},
+			run: whatsAppChannelLinkCmd,
+		},
+		{
+			name: "channels whatsapp set", args: "<channel>", min: 1, max: 1,
+			summary: "change a linked WhatsApp channel: the bot it talks to, your own number, who may talk through it, " +
+				"whether it is on, and whether a reply ends with a link to the web client (owner)",
+			flags: func(fs *flag.FlagSet) {
+				whatsAppChannelFlags(fs)
+				jsonFlag(fs)
+			},
+			run: whatsAppChannelSet,
+		},
+		{
+			name: "channels whatsapp rm", args: "<channel>", min: 1, max: 1,
+			summary: "forget a WhatsApp channel and its people, and log its number out (owner)",
+			flags:   jsonFlag, run: whatsAppChannelRemove,
+		},
+		{
+			name: "channels whatsapp allow", args: "<channel> <number>", min: 2, max: 2,
+			summary: "add someone, by their WhatsApp number with its country code, who may talk through a WhatsApp " +
+				"channel when its mode is allowlist (owner)",
+			flags: jsonFlag, run: whatsAppChannelPersonAdd,
+		},
+		{
+			name: "channels whatsapp disallow", args: "<channel> <number>", min: 2, max: 2,
+			summary: "take someone off a WhatsApp channel's list (owner)",
+			flags:   jsonFlag, run: whatsAppChannelPersonRemove,
+		},
+		{
+			name: "channels whatsapp group", args: "<channel> <group>", min: 2, max: 2,
+			summary: "switch a WhatsApp group on or off, and set whether the bot answers there every message or only a " +
+				"mention of it or a reply to it, which is the default (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("on", false, "answer in the group")
+				fs.Bool("off", false, "say nothing in the group")
+				fs.Bool("always", false, "answer every message in the group")
+				fs.Bool("mention", false, "answer only a mention of the bot or a reply to it")
+				jsonFlag(fs)
+			},
+			run: whatsAppChannelGroup,
+		},
+	}
+}

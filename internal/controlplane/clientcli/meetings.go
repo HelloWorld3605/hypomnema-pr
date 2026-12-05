@@ -580,3 +580,110 @@ func isSet(fs *flag.FlagSet, name string) bool {
 
 	return set
 }
+
+func meetingsCommands() []command {
+	return []command{
+		{
+			name: "meetings list", summary: "the meetings, the newest first, with where each stands",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("q", "", "only those whose title or transcript holds this")
+				fs.Int("limit", 0, "how many (default 200)")
+				jsonFlag(fs)
+			},
+			run: meetingsList,
+		},
+		{
+			name: "meetings show", args: "<meeting_id>", min: 1, max: 1,
+			summary: "a meeting: where it stands, its speakers, notes, decisions and actions",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("transcript", false, "print its transcript too")
+				jsonFlag(fs)
+			},
+			run: meetingsShow,
+		},
+		{
+			name: "meetings upload", args: "<file>", min: 1, max: 1, long: true,
+			summary: "upload a meeting's recording (at most 128 MB); it is heard and written up in the background (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("language", "", "the meeting's language, an ISO-639-1 code such as vi (default: found)")
+				fs.String("title", "", "the meeting's title (default: written from the meeting)")
+				fs.String("people", "", "who was there, separated by commas; they help name the speakers")
+				jsonFlag(fs)
+			},
+			run: meetingsUpload,
+		},
+		{
+			name: "meetings rm", args: "<meeting_id>", min: 1, max: 1,
+			summary: "delete a meeting with its recording, transcript and notes (owner)", flags: jsonFlag,
+			run: meetingsRemove,
+		},
+		{
+			name: "meetings notes", args: "<meeting_id>", min: 1, max: 1,
+			summary: "write a meeting's notes again (owner)", flags: jsonFlag,
+			run: meetingsNotes,
+		},
+		{
+			name: "meetings speaker", args: "<meeting_id> <label> <name>", min: 3, max: 3,
+			summary: "name a voice for the whole meeting; another voice's name merges the two, \"\" unnames it (owner)",
+			flags:   jsonFlag, run: meetingsSpeaker,
+		},
+		{
+			name: "meetings line", args: "<meeting_id> <n> <name>", min: 3, max: 3,
+			summary: "say who spoke one line of a meeting (owner)", flags: jsonFlag, run: meetingsLine,
+		},
+		{
+			name: "meetings done", args: "<meeting_id> <action_id>", min: 2, max: 2,
+			summary: "mark an action of a meeting done (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("undo", false, "mark it not done")
+				jsonFlag(fs)
+			},
+			run: meetingsDone,
+		},
+		{
+			name: "meetings actions", summary: "the actions of every meeting, the newest meeting first",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("who", "", "only this person's, by the name shown")
+				fs.String("state", "", "open, done or all (default all)")
+				jsonFlag(fs)
+			},
+			run: meetingsActions,
+		},
+		{
+			name: "meetings recording", args: "<meeting_id>", min: 1, max: 1, long: true,
+			summary: "save a meeting's recording",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("out", "", "the file to write (default its own name)")
+				jsonFlag(fs)
+			},
+			run: meetingsRecording,
+		},
+		{
+			name: "meetings settings", summary: "the model that writes notes; --notes-model sets it",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("notes-model", "", "the gateway chat model that writes notes; \"\" for none (owner)")
+				jsonFlag(fs)
+			},
+			run: meetingsSettings,
+		},
+		{
+			name:    "meetings words",
+			summary: "the words to hear right every transcription is given; --add and --remove change yours",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("add", "", "words to add, separated by commas (owner)")
+				fs.String("remove", "", "words to remove, separated by commas (owner)")
+				jsonFlag(fs)
+			},
+			run: meetingsWords,
+		},
+		{
+			name: "meetings fix", args: "<meeting_id> <heard> <said>", min: 3, max: 3,
+			summary: "replace a word heard wrong in a meeting's transcript; the right word joins your words (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.Int("line", 0, "only this line (default: the whole meeting)")
+				jsonFlag(fs)
+			},
+			run: meetingsFix,
+		},
+	}
+}

@@ -111,3 +111,23 @@ func printToolResult(env *env, fs *flag.FlagSet, result any) error {
 
 	return nil
 }
+
+func toolsCommands() []command {
+	return []command{
+		{
+			name: "tools list", offline: true,
+			summary: "List the tools the control plane gives this login",
+			flags:   jsonFlag,
+			run:     toolsList,
+		},
+		{
+			name: "tools call", args: "<tool>", min: 1, max: 1, offline: true,
+			summary: "Call a tool with a JSON object from a file or standard input",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("args-file", "", "read arguments from a JSON file (- for standard input); defaults to {}")
+				jsonFlag(fs)
+			},
+			run: toolsCall,
+		},
+	}
+}

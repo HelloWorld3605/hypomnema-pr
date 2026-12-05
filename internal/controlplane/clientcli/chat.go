@@ -397,3 +397,43 @@ func durationFlag(fs *flag.FlagSet, name string) time.Duration {
 
 	return d
 }
+
+func chatCommands() []command {
+	return []command{
+		{
+			name: "chat", args: "[message]", max: -1,
+			summary: "write to a Bot's main chat on the server (the main Bot unless --bot) and print its replies; " +
+				"without a message, show the chat",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("chat", "", "the chat to use (default the Bot's main chat)")
+				fs.String("bot", "", "the Bot to write to, by its id from bots list (default the main Bot)")
+				fs.Bool("new", false, "start a new chat, which becomes the Bot's main chat (as the message /new)")
+				fs.String("text-file", "", "read the message from this file, or - for standard input")
+				fs.String("timeout", "10m", "stop printing replies after this long")
+				fs.Int("last", 20, "without a message, how many messages to show")
+			},
+			run: chat,
+		},
+		{
+			name: "chats", summary: "the chats with the coordinator, the most recently active first",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("bot", "", "only the chats of this Bot, by its id from bots list")
+				fs.Int("offset", 0, "skip this many chats, for the next page; the first page also lists every Bot's "+
+					"main chat and every chat an approval waits in")
+				jsonFlag(fs)
+			},
+			run: chatsList,
+		},
+		{
+			name: "chats rm", args: "<chat>", min: 1, max: 1,
+			summary: "delete a chat for good, with its messages and its files; runs started in it stay (owner)",
+			flags:   jsonFlag, run: chatsRemove,
+		},
+		{
+			name: "chats main", args: "<chat>", min: 1, max: 1,
+			summary: "make a chat its Bot's main chat, the one `hypomnema chat` and a click on the Bot open; " +
+				"not a Routine's or a Lark chat (owner)",
+			flags: jsonFlag, run: chatsMain,
+		},
+	}
+}

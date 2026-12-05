@@ -252,3 +252,31 @@ func inboxChatsMove(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 // errNotMoved is a move of dropChats that left an id unstored.
 var errNotMoved = errors.New("not every chat id of dropChats was moved")
+
+func inboxChatsCommands() []command {
+	return []command{
+		{
+			name: "inbox chats", args: "[<integration>:<label>]", max: 1,
+			summary: "the owner's accounts whose chats the secretary reads, or one's chats with whether it reads each (owner)",
+			flags:   inboxChatFilterFlags, run: inboxChats,
+		},
+		{
+			name: "inbox chats set", args: "<integration>:<label> [<chat_id>[,<chat_id>...]] on|off", min: 2, max: 3,
+			summary: "set whether the secretary reads one chat, a list of chat IDs, or the filtered list (owner)",
+			flags: func(fs *flag.FlagSet) {
+				inboxChatFilterFlags(fs)
+				fs.Bool("shown", false, "set the first 500 shown chats, even without search or filters")
+			},
+			run: inboxChatsSet,
+		},
+		{
+			name:    "inbox chats move",
+			summary: "move the chat ids of a Bot's thu-ky/filters.json dropChats into the owner's choices, once (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("bot", "", "the Bot whose folder holds thu-ky/filters.json, by name or id (default the main Bot)")
+				jsonFlag(fs)
+			},
+			run: inboxChatsMove,
+		},
+	}
+}

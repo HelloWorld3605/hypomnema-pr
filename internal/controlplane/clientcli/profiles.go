@@ -339,3 +339,68 @@ func modelsList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		}
 	})
 }
+
+func profilesCommands() []command {
+	return []command{
+		{
+			name: "roles routing", aliases: []string{"profiles routing"},
+			summary: "show the effective role and Task-kind mapping as YAML (or --chains with live provider states)",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("chains", false, "show parsed chains with each entry's live provider state")
+				jsonFlag(fs)
+			},
+			run: profilesRouting,
+		},
+		{
+			name: "roles routing-apply", aliases: []string{"profiles routing-apply"}, args: "<file>", min: 1, max: 1,
+			summary: "validate and replace the role routing YAML (owner)", run: profilesRoutingApply,
+		},
+		{
+			name: "roles metrics", aliases: []string{"profiles metrics"},
+			summary: "settled attempts and cost by role, kind and chain entry (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("since", "", "start of the period in RFC3339 (default: 14 days ago)")
+				jsonFlag(fs)
+			},
+			run: profilesMetrics,
+		},
+		{
+			name: "profiles list", summary: "the profiles Tasks can name, at their current versions",
+			flags: jsonFlag, run: profilesList,
+		},
+		{
+			name: "profiles show", args: "<profile>", min: 1, max: 1, summary: "a profile's current version and source",
+			flags: jsonFlag, run: profilesShow,
+		},
+		{
+			name: "profiles versions", args: "<profile>", min: 1, max: 1, summary: "a profile's versions, newest first",
+			flags: jsonFlag, run: profilesVersions,
+		},
+		{
+			name: "profiles apply", args: "<file>", min: 1, max: 1,
+			summary: "store a profile's YAML (owner, or the bot coordinator); a changed source makes a new version",
+			flags:   jsonFlag, run: profilesApply,
+		},
+		{
+			name: "profiles rm", args: "<profile>", min: 1, max: 1,
+			summary: "delete a profile no unfinished task or bot's workers list names; one used before is " +
+				"hidden and kept for its runs, and applying it again brings it back (owner)",
+			flags: jsonFlag, run: profilesRemove,
+		},
+		{
+			name: "providers list", summary: "the sources of models, with the models each offers",
+			flags: jsonFlag, run: providersList,
+		},
+		{
+			name: "providers apply", args: "<file>", min: 1, max: 1,
+			summary: "store a provider's YAML and its models (owner)", flags: jsonFlag, run: providersApply,
+		},
+		{
+			name: "providers rm", args: "<name>", min: 1, max: 1,
+			summary: "remove a provider and its models, when nothing names it (owner)", flags: jsonFlag, run: providersRemove,
+		},
+		{
+			name: "models list", summary: "every model, with its provider", flags: jsonFlag, run: modelsList,
+		},
+	}
+}

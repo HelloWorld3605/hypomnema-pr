@@ -129,3 +129,19 @@ func piMCP(_ context.Context, e *env, fs *flag.FlagSet) error {
 
 	return nil
 }
+
+func mcpCommands() []command {
+	return []command{
+		{
+			name: "pi-mcp", args: "<hypomnema>", min: 1, max: 1, offline: true,
+			summary: "pi's mcp.json: Hypomnema's tools server, `<hypomnema> mcp`, every tool declared to the model; " +
+				"the launcher writes it",
+			run: piMCP,
+		},
+		{
+			name: "mcp", offline: true,
+			summary: "Hypomnema's tools for the login in client.json, as an MCP server on standard input and output",
+			run:     mcpServe,
+		},
+	}
+}

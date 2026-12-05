@@ -154,3 +154,27 @@ func val[T any](p *T) T {
 
 	return *p
 }
+
+func runCommands() []command {
+	return []command{
+		{
+			name: "run", args: "<objective>", min: 1, max: -1,
+			summary: "create a Run with one Task and follow it until the Task ends; from a bot's chat, a Run that goes " +
+				"to another bot's chat (routed_by) takes no Task from this one: use runs create and hand it off",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("repo", "", "repository the work happens in: a registered name, owner/name, or its URL")
+				fs.String("base", "", "branch the worktree starts from (default main)")
+				fs.String("chat", "", "the chat to wake, kept whatever bot owns the repository (default: in a bot's "+
+					"chat, that chat when its bot owns the repository, or owns none and no bot owns it; else the main "+
+					"chat of the bot that owns the repository; else the main bot's main chat)")
+				fs.String("profile", "", "profile of the Task (default implementer)")
+				fs.String("runtime", "", "runtime, instead of the profile's")
+				fs.String("model", "", "model as <provider>/<model>, such as opencode-go/deepseek-v4-pro, instead of "+
+					"the profile's")
+				fs.Bool("detach", false, "create the Run and return without following it")
+				fs.String("use", "", "accounts the workers may use, as integration:label separated by commas, such as google:work")
+			},
+			run: ownerRun,
+		},
+	}
+}

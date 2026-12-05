@@ -206,3 +206,51 @@ func larkChannelPersonRemove(ctx context.Context, e *env, fs *flag.FlagSet) erro
 		e.printf("%s is off the list of Lark channel %s\n", who, channel)
 	})
 }
+
+func larkChannelsCommands() []command {
+	return []command{
+		{
+			name: "channels lark list", summary: "the Lark channels: each a Lark app, the bot it talks to and whether " +
+				"it is connected (owner)",
+			flags: jsonFlag, run: larkChannelsList,
+		},
+		{
+			name: "channels lark show", args: "<channel>", min: 1, max: 1,
+			summary: "a Lark channel, who may talk through it and whether it is connected (owner)",
+			flags:   jsonFlag, run: larkChannelShow,
+		},
+		{
+			name: "channels lark set", args: "<channel>", min: 1, max: 1,
+			summary: "set a Lark channel up or change it: the bot it talks to, its app from a JSON file with app_id " +
+				"and app_secret, the owner's email at Lark, who may talk through it, whether it is on, and whether " +
+				"a reply ends with a link to the web client (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("bot", "", "the bot the channel talks to, by id or name; the main bot for a new channel")
+				fs.String("app-file", "", "a JSON file with the app's app_id and app_secret, or - for standard input")
+				fs.String("owner", "", "the owner's email in the app's Lark organization, or his open_id")
+				fs.String("mode", "", "who may talk through the channel: owner, allowlist or everyone")
+				fs.Bool("on", false, "switch the channel on")
+				fs.Bool("off", false, "switch the channel off")
+				fs.Bool("web-link", false, "end a direct chat's reply with a link to the chat in the web client; "+
+					"-web-link=false takes it off. On for the first channel, off for the next")
+				jsonFlag(fs)
+			},
+			run: larkChannelSet,
+		},
+		{
+			name: "channels lark rm", args: "<channel>", min: 1, max: 1,
+			summary: "forget a Lark channel, its people and its app's secret (owner)",
+			flags:   jsonFlag, run: larkChannelRemove,
+		},
+		{
+			name: "channels lark allow", args: "<channel> <email or open_id>", min: 2, max: 2,
+			summary: "add someone who may talk through a Lark channel when its mode is allowlist (owner)",
+			flags:   jsonFlag, run: larkChannelPersonAdd,
+		},
+		{
+			name: "channels lark disallow", args: "<channel> <email or open_id>", min: 2, max: 2,
+			summary: "take someone off a Lark channel's list (owner)",
+			flags:   jsonFlag, run: larkChannelPersonRemove,
+		},
+	}
+}

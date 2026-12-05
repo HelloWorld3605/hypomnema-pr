@@ -74,3 +74,18 @@ func decisionsOrder(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, resp.JSON200, func() { e.printDecisions(resp.JSON200) })
 }
+
+func decisionsCommands() []command {
+	return []command{
+		{
+			name:    "decisions",
+			summary: "the decision models in the order a decision without a model asks them, with each one's state",
+			flags:   jsonFlag, run: decisions,
+		},
+		{
+			name: "decisions order", args: "<provider>/<model>...", min: 1, max: 20,
+			summary: "the order a decision without a model asks the decision models in, each named once (owner)",
+			flags:   jsonFlag, run: decisionsOrder,
+		},
+	}
+}

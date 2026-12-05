@@ -399,3 +399,80 @@ func integrationsMCPRemove(ctx context.Context, e *env, fs *flag.FlagSet) error 
 
 	return e.print(fs, resp.JSON200, func() { e.printf("mcp:%s and its headers are forgotten\n", name) })
 }
+
+func mcpServersCommands() []command {
+	return []command{
+		{
+			name: "integrations mcp add", args: "<name>", min: 1, max: 1,
+			summary: "add a remote MCP server as mcp:<name>, or change it: its https address, the headers it is sent " +
+				"with and its timeouts; it is spoken to at once and its status printed (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("url", "", "the server's https address, such as https://mcp.context7.com/mcp")
+				fs.String("headers-file", "", "a file of the headers it is sent with, one \"Name: value\" a line, such "+
+					"as \"Authorization: Bearer KEY\", or - for standard input; kept in the vault and never printed "+
+					"(default: the ones the name has, or none)")
+				fs.String("auth", "", "how it is signed in to: none (no credential; clears the headers), headers (the "+
+					"headers file's), or oauth (your sign-in at its authorization server: `integrations mcp signin "+
+					"<name>`) (default: the one the name has; a new server is headers when given some, else none)")
+				fs.String("connect-timeout", "", "how long a connect with its tool listing may take, 1s to 20s "+
+					"(default: the one the name has, or 10s)")
+				fs.String("call-timeout", "", "how long one tool call may take, 1s to 5m (default: the one the name "+
+					"has, or 60s)")
+				fs.String("chats", "", "on or off: whether your Bots may use the server in chats, as `integrations "+
+					"chats` sets it (default: a new server starts off; one added again keeps its own)")
+				fs.String("include", "", "the server's tools agents are given, comma-separated, and no other; empty "+
+					"gives every tool (default: the ones the name has, or every tool)")
+				fs.String("exclude", "", "the server's tools agents are not given, comma-separated; empty takes none "+
+					"away (default: the ones the name has, or none). Each tool given is an action of mcp:<name>, which "+
+					"asks you until `integrations actions set` sets it")
+				fs.String("events", "", "on or off: whether the server's events wake the Bots given it in their main "+
+					"chats, at most 20 times an hour (default: a new server starts off; one added again keeps its own)")
+				fs.String("workers", "", "on or off: whether every worker is given the server, beside its Run's "+
+					"accounts, its tools as `integrations actions set` sets them (default: a new server starts off; "+
+					"one added again keeps its own)")
+				jsonFlag(fs)
+			},
+			run: integrationsMCPAdd,
+		},
+		{
+			name: "integrations mcp set", args: "<name>", min: 1, max: 1,
+			summary: "change a remote MCP server's switches, keeping its address and headers: --workers gives it to " +
+				"every worker (from the next Dispatch), --chats lets your Bots use it in chats (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("workers", "", "on or off: whether every worker is given the server, beside its Run's "+
+					"accounts, its tools as `integrations actions set` sets them")
+				fs.String("chats", "", "on or off: whether your Bots may use the server in chats, as `integrations "+
+					"chats` sets it")
+				jsonFlag(fs)
+			},
+			run: integrationsMCPSet,
+		},
+		{
+			name: "integrations mcp signin", args: "<name>", min: 1, max: 1, long: true,
+			summary: "sign in to a remote MCP server whose auth is oauth: prints the link to open in a browser signed " +
+				"in to Hypomnema, and waits for it, ten minutes at most; one sign-in serves every server of the same " +
+				"authorization server (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("client-id", "", "the id of a client you registered at the authorization server, for one "+
+					"that takes no Client ID Metadata Document; its redirect URI is the one the sign-in says, the control "+
+					"plane's /api/v1/integrations/mcp/oauth/callback, with the server's own id after it when the "+
+					"authorization server does not send its issuer back (default: Hypomnema's metadata document, the "+
+					"client given at an earlier sign-in there, or one registered there when it has a registration "+
+					"endpoint)")
+				fs.String("client-secret-file", "", "a file holding that client's secret, or - for standard input, "+
+					"for a confidential client; kept in the vault and never printed")
+				jsonFlag(fs)
+			},
+			run: integrationsMCPSignIn,
+		},
+		{
+			name: "integrations mcp list", summary: "the remote MCP servers, each with its address, its status (connected, " +
+				"needs sign-in, fetching tools or error with its reason), its tools, timeouts and the names of its headers",
+			flags: jsonFlag, run: integrationsMCPList,
+		},
+		{
+			name: "integrations mcp rm", args: "<name>", min: 1, max: 1,
+			summary: "forget a remote MCP server and its headers (owner)", flags: jsonFlag, run: integrationsMCPRemove,
+		},
+	}
+}

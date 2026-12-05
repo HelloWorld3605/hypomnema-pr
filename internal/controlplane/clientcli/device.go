@@ -122,3 +122,23 @@ func deviceNodeID(ctx context.Context, e *env, node string) (string, error) {
 
 	return node, nil
 }
+
+func deviceCommands() []command {
+	return []command{
+		{
+			name:    "device status",
+			summary: "the nodes that hold an Android phone: each phone's state and what is installed (owner)",
+			flags:   jsonFlag, run: deviceStatus,
+		},
+		{
+			name: "device start", args: "<node>", min: 1, max: 1,
+			summary: "ask a node to start its phone, installing it at the first start (owner)",
+			flags:   jsonFlag, run: deviceStart,
+		},
+		{
+			name: "device stop", args: "<node>", min: 1, max: 1,
+			summary: "ask a node to stop its phone; what is signed in on it stays (owner)",
+			flags:   jsonFlag, run: deviceStop,
+		},
+	}
+}

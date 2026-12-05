@@ -73,3 +73,24 @@ func removeExecCA(ctx context.Context, env *env, _ *flag.FlagSet) error {
 
 	return err
 }
+
+func execCommands() []command {
+	return []command{
+		{
+			name: "exec", args: "<integration>:<label> -- <command> [args...]", min: 3, max: -1, offline: true,
+			literalArgs: true,
+			summary:     "Run a local service CLI through a Connection's proxy with no service credentials on this machine",
+			run:         execService,
+		},
+	}
+}
+
+func execRemoveCACommands() []command {
+	return []command{
+		{
+			name: "exec remove-ca", offline: true,
+			summary: "Remove the local service proxy CA from your trust store and CLI home",
+			run:     removeExecCA,
+		},
+	}
+}

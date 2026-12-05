@@ -158,3 +158,31 @@ func takesDelete(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, map[string]any{"deleted": id}, func() { e.printf("deleted take %s\n", id) })
 }
+
+func takesCommands() []command {
+	return []command{
+		{
+			name: "takes list", summary: "the takes agents filmed of the phone or the browser, the newest first (owner)",
+			flags: jsonFlag, run: takesList,
+		},
+		{
+			name: "takes get", args: "<take_id>", min: 1, max: 1,
+			summary: "a take with its segments, its steps and where the owner paused it (owner)",
+			flags:   jsonFlag, run: takesGet,
+		},
+		{
+			name: "takes download", args: "<take_id>", min: 1, max: 1,
+			summary: "save an available take's segments and take.json as a zip (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("out", "", "the file to write (default <take_id>.zip)")
+				jsonFlag(fs)
+			},
+			run: takesDownload,
+		},
+		{
+			name: "takes delete", args: "<take_id>", min: 1, max: 1,
+			summary: "delete a take and its files; one still filmed is ended first (owner)",
+			flags:   jsonFlag, run: takesDelete,
+		},
+	}
+}
