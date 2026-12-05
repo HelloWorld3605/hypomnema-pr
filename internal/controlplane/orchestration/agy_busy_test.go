@@ -20,7 +20,8 @@ func newAgyChainWorld(t *testing.T, accounts int, nodes ...string) (*world, []Ac
 	w := roleWorld(t)
 	ctx := t.Context()
 
-	_, err := w.s.Profiles().ApplyProvider(ctx, "", "name: ag\nkind: antigravity_subscription\nmodels: [gemini-4-neon-high]\n")
+	_, err := w.s.Profiles().ApplyProvider(ctx, "",
+		"name: ag\nkind: antigravity_subscription\nmodels: [gemini-4-neon-high]\n")
 	require.NoError(t, err)
 
 	narrow := "  narrow:\n" +
@@ -49,7 +50,7 @@ func newAgyChainWorld(t *testing.T, accounts int, nodes ...string) (*world, []Ac
 	return w, out, agy
 }
 
-// alive heartbeats every node of the world.
+// aliveAll heartbeats the world's node and the given ones.
 func (w *world) aliveAll(nodes ...Node) {
 	w.t.Helper()
 	w.alive(w.node)

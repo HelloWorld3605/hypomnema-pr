@@ -33,9 +33,9 @@ type placement struct {
 	// reasons says why each cooling account cools, and codes in which of the closed set (issue #1305).
 	reasons map[[2]string]string
 	codes   map[[2]string]string
-	// held are the accounts an unsettled worker that signs in itself runs under (issue #1956): an Antigravity account
-	// runs one agy worker at a time, on any node.
-	held map[string]bool
+	// held counts the unsettled workers that sign in themselves under each account (issue #1956): an Antigravity
+	// account runs up to AntigravityWorkersPerAccount agy workers at once, on any node (issue #2067).
+	held map[string]int
 }
 
 type nodeLoad struct {
@@ -117,17 +117,17 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
 		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
-		answered: map[string]int64{}, held: map[string]bool{},
+		answered: map[string]int64{}, held: map[string]int{},
 	}
 	for _, runtime := range profilestore.SigningIn() {
-		held, err := q.ListAccountsInWorkers(ctx, store.ListAccountsInWorkersParams{
+		held, err := q.CountWorkersPerAccount(ctx, store.CountWorkersPerAccountParams{
 			Runtime: runtime, Statuses: activeDispatchStatuses(),
 		})
 		if err != nil {
-			return nil, fmt.Errorf("listing the accounts %s workers run under: %w", runtime, err)
+			return nil, fmt.Errorf("counting the %s workers each account runs: %w", runtime, err)
 		}
-		for _, id := range held {
-			p.held[id] = true
+		for _, row := range held {
+			p.held[row.AccountRef] += int(row.N)
 		}
 	}
 	for _, fact := range gatewayCooldowns {
@@ -402,9 +402,10 @@ func (p *placement) checkAccount(runtime, id string) error {
 		return fmt.Errorf("%w: %s/%s until %s", ErrCoolingDown, accounts, id, millis(until))
 	}
 
-	// It waits for the other worker as it would for a cooldown, which ends by itself (issue #1956).
-	if kept && p.held[id] {
-		return fmt.Errorf("%w: account %s runs another %s worker", ErrCoolingDown, id, runtime)
+	// It waits for another worker to end as it would for a cooldown, which ends by itself (issues #1956, #2067).
+	if kept && p.atWorkerLimit(id) {
+		return fmt.Errorf("%w: account %s runs %d of %d %s workers", ErrCoolingDown, id, p.held[id],
+			AntigravityWorkersPerAccount, runtime)
 	}
 
 	return nil
@@ -430,11 +431,49 @@ func workerAccount(runtime string, a store.Account) bool {
 }
 
 // hold counts an account as running a new worker of the runtime, for one that signs in itself, so that the same pass
-// gives it no other (issue #1956).
+// gives it no more than its limit (issues #1956, #2067).
 func (p *placement) hold(runtime, id string) {
 	if _, kept := accountsOf(runtime); kept {
-		p.held[id] = true
+		p.held[id]++
 	}
+}
+
+// atWorkerLimit reports whether an account runs as many workers that sign in themselves as it may at once, on all
+// nodes together (issue #2067).
+func (p *placement) atWorkerLimit(id string) bool {
+	return p.held[id] >= AntigravityWorkersPerAccount
+}
+
+// full reports whether a worker of the runtime, one that signs in itself, finds no account only because each one it
+// may run under that does not cool already runs as many workers as it may (issue #2067): it is busy, which ends when
+// one of those workers ends, at no time known. Being full is not a cooldown: nothing of it is recorded, as 9router-go
+// marks its own refusal of a full Antigravity queue Local (internal/handlers/chat/antigravity_connlimit.go:108-112)
+// and does not lock the account for it (internal/handlers/chat/fallback.go:441-449).
+func (p *placement) full(runtime string) bool {
+	accounts, kept := accountsOf(runtime)
+	if !kept {
+		return false
+	}
+
+	busy := false
+
+	for _, a := range p.accounts {
+		if !workerAccount(runtime, a) {
+			continue
+		}
+
+		if _, ok := p.cooling[[2]string{accounts, a.ID}]; ok {
+			continue
+		}
+
+		if !p.atWorkerLimit(a.ID) {
+			return false
+		}
+
+		busy = true
+	}
+
+	return busy
 }
 
 // serves says why a node runs no worker of the runtime, whatever its load
@@ -500,7 +539,8 @@ func (p *placement) availability(runtime string, gateway bool, accounts string) 
 		}
 	}
 
-	// Accounts that only run other workers free up when those end, at no time known (issue #1956).
+	// Accounts that only run as many other workers as they may free up when one ends, at no time known (issues #1956,
+	// #2067).
 	if first == 0 {
 		return profilestore.Availability{Reason: ReasonAccountsCooling}
 	}
@@ -802,8 +842,8 @@ func (p *placement) gatewayHasAccount(runtime string) bool {
 // pickAccount is the first active account of the runtime a node holds, by
 // position, that is not cooling down. cooling reports whether one exists but cools.
 // A worker that signs in itself takes the first of the control plane's accounts
-// it runs under, by position, that cools not and runs no other such worker (agy,
-// issue #1956): one that does waits as a cooling one does.
+// it runs under, by position, that cools not and runs fewer such workers than its
+// limit (agy, issues #1956, #2067): one at its limit waits as a cooling one does.
 func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 	if profilestore.GatewayOnly(runtime) {
 		return "", false
@@ -822,7 +862,7 @@ func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 			continue
 		}
 
-		if kept && p.held[a.ID] {
+		if kept && p.atWorkerLimit(a.ID) {
 			cooling = true
 
 			continue

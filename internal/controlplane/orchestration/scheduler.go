@@ -303,6 +303,9 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			if err != nil {
 				return err
 			}
+			// Its entry's accounts only run as many other workers as they may (issue #2067): it says so, and goes down
+			// its chain once it has waited EntryFullWait (placeRoleBackup).
+			full := spec == nil && reason == "" && !r.gateway && p.full(r.runtime)
 
 			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
 			// (issue #1336).
@@ -316,7 +319,14 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 			if spec == nil {
 				cooling := p.gatewayCoolingUntil(r) != 0
+				if full {
+					// Its own entry frees when one of its workers ends, whatever its chain found.
+					reason = fullReason(r)
+				}
 				shown := or(reason, ReasonAccountsCooling)
+				if full {
+					reason = ""
+				}
 				if cooling {
 					shown = ReasonAccountsCooling
 					if wait := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; wait.until > now {
@@ -725,15 +735,42 @@ func resolvesByItself(reason string) bool {
 	return reason == "" || reason == ReasonAccountsCooling || reason == ReasonNodesFull || reason == ReasonNodesLowDisk
 }
 
+// fullReason is why a Task waits on an entry that is full (placement.full): "<entry>: 3 of 3 busy on each account",
+// named as the chain's other lines name their entries (entryName), or by its model off a chain (issue #2067).
+func fullReason(r resolved) string {
+	name := r.model
+	if r.chainIndex < len(r.chain) {
+		name = entryName(r.chain[r.chainIndex])
+	}
+
+	return fmt.Sprintf("%s: %d of %d busy on each account", name, AntigravityWorkersPerAccount,
+		AntigravityWorkersPerAccount)
+}
+
+// waitingSince is when a ready Task began to wait, from what the store keeps, so that a restart of the control plane
+// does not start it again: when it became ready (tasks.updated_at, which recording why it waits leaves alone), or
+// when its not_before ended, if later.
+func waitingSince(task store.Task) int64 {
+	since := task.UpdatedAt
+	if task.NotBefore.Valid {
+		since = max(since, task.NotBefore.Int64)
+	}
+
+	return since
+}
+
+// fullTooLong reports whether a Task has waited EntryFullWait since it began to wait (waitingSince) on an entry that is
+// full (placement.full): it then goes down its chain as a rate-limited entry does (issue #2067).
+func (p *placement) fullTooLong(task store.Task, r resolved) bool {
+	return !r.gateway && p.full(r.runtime) && p.now-waitingSince(task) >= EntryFullWait.Milliseconds()
+}
+
 // unplaceable escalates a Task that has waited UnplaceableAfter for a node or
 // an account, once each time it becomes ready.
 func (s *Service) unplaceable(ctx context.Context, q *store.Queries, now int64, task store.Task, reason string,
 	out *Scheduled,
 ) error {
-	since := task.UpdatedAt
-	if task.NotBefore.Valid {
-		since = max(since, task.NotBefore.Int64)
-	}
+	since := waitingSince(task)
 
 	if now-since < UnplaceableAfter.Milliseconds() {
 		return nil

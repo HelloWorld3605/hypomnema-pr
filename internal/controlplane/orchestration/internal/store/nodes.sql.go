@@ -287,6 +287,61 @@ func (q *Queries) CountTaskEscalationsSince(ctx context.Context, arg CountTaskEs
 	return count, err
 }
 
+const countWorkersPerAccount = `-- name: CountWorkersPerAccount :many
+SELECT c.account_ref, count(*) AS n
+FROM dispatches d
+JOIN conversations c ON c.id = d.conversation_id
+WHERE c.runtime = ?1 AND d.status IN (/*SLICE:statuses*/?)
+GROUP BY c.account_ref
+ORDER BY c.account_ref
+`
+
+type CountWorkersPerAccountParams struct {
+	Runtime  string
+	Statuses []string
+}
+
+type CountWorkersPerAccountRow struct {
+	AccountRef string
+	N          int64
+}
+
+// How many unsettled Dispatches of a runtime's Conversations run under each account, on any node (issue #2067): an
+// Antigravity account runs up to AntigravityWorkersPerAccount agy workers at once.
+func (q *Queries) CountWorkersPerAccount(ctx context.Context, arg CountWorkersPerAccountParams) ([]CountWorkersPerAccountRow, error) {
+	query := countWorkersPerAccount
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Runtime)
+	if len(arg.Statuses) > 0 {
+		for _, v := range arg.Statuses {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:statuses*/?", strings.Repeat(",?", len(arg.Statuses))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:statuses*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountWorkersPerAccountRow{}
+	for rows.Next() {
+		var i CountWorkersPerAccountRow
+		if err := rows.Scan(&i.AccountRef, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteLoginAccount = `-- name: DeleteLoginAccount :execrows
 DELETE FROM accounts WHERE id = ?1 AND secret_ref IS NOT NULL
 `
@@ -743,8 +798,8 @@ type ListAccountsInWorkersParams struct {
 	Statuses []string
 }
 
-// The accounts the unsettled Dispatches of a runtime's Conversations run under (issue #1956): an Antigravity account
-// runs one agy worker at a time, on any node, and the model gateway counts it busy meanwhile.
+// The accounts the unsettled Dispatches of a runtime's Conversations run under (issue #1956): the model gateway counts
+// an Antigravity account that runs an agy worker busy meanwhile.
 func (q *Queries) ListAccountsInWorkers(ctx context.Context, arg ListAccountsInWorkersParams) ([]string, error) {
 	query := listAccountsInWorkers
 	var queryParams []interface{}

@@ -55,7 +55,8 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	if until == 0 && task.NotBefore.Int64 > p.now {
 		until = task.NotBefore.Int64 // a rate limit's not_before holds it on its entry (issue #1446)
 	}
-	if until == 0 && !(open && reason == ReasonNoAccount) && !current.rateLimitExhausted {
+	// An entry that is only full waits EntryFullWait for a slot, then is left as a rate-limited one is (issue #2067).
+	if until == 0 && !(open && reason == ReasonNoAccount) && !current.rateLimitExhausted && !p.fullTooLong(task, current) {
 		return nil, current, reason, nil
 	}
 	if started {
