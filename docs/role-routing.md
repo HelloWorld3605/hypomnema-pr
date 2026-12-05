@@ -46,13 +46,18 @@ own.
 
 ## Owner-confirmed cutover
 
-Apart from that conversion of the profiles' fallbacks (issue #1336), no migration modifies the existing worker
-profiles, Bots or stored memories. Legacy profiles with a runtime
-continue to use that configuration. In a separate owner-approved step, check active Tasks and the model catalog,
-export and reconcile the old profiles' memories into the corresponding roles, and apply the four YAML files in
-[`deploy/profiles`](../deploy/profiles). These new versions omit runtime, model and profile fallbacks. The role's
-memory is shared across its chain; previously started Dispatches keep their original profile versions. Update the
-Bots' worker lists before retiring the old profiles. Keep the old profile versions for their historical Tasks.
+Apart from the conversion of the profiles' fallbacks (issue #1336) and the rename of `planner` to `architect` (issue
+#2065, migration `00256`), no migration modifies the existing worker profiles, Bots or stored memories. Migration
+`00256` renames an existing `planner` profile, its version history, role routing key, Tasks, memories and Bot
+allow-lists to `architect` while keeping its stored description and instructions verbatim; apply
+[`deploy/profiles/architect.yaml`](../deploy/profiles/architect.yaml) (`hypomnema profiles apply
+deploy/profiles/architect.yaml`) to replace the old `planner.yaml` prompt with the new whole-system architecture
+prompt. Legacy profiles with a runtime continue to use that configuration. In a separate owner-approved step, check
+active Tasks and the model catalog, export and reconcile the old profiles' memories into the corresponding roles, and
+apply the four YAML files in [`deploy/profiles`](../deploy/profiles). These new versions omit runtime, model and
+profile fallbacks. The role's memory is shared across its chain; previously started Dispatches keep their original
+profile versions. Update the Bots' worker lists before retiring the old profiles. Keep the old profile versions for
+their historical Tasks.
 
 The Bot model changes also belong to that step. Use the existing `hypomnema bots set <bot> --provider <provider>
 --model <model> --fallbacks <provider/model,...>` from #877, not the worker map:

@@ -116,6 +116,10 @@ func (b Bot) MayGive(profile string) error {
 		profile = profilestore.DefaultProfile
 	}
 
+	if profile == "planner" {
+		return fmt.Errorf("%w: profile planner was renamed to architect; use architect instead", ErrInvalid)
+	}
+
 	if b.Workers.Allows(profile) {
 		return nil
 	}

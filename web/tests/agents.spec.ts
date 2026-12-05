@@ -318,6 +318,23 @@ test("a role profile shows routing by Task kind instead of a fixed model", async
   await shot(page, "role-routing-profile")
 })
 
+// Scenario (issue #2065): New agent offers "By Task kind" in Runs on for architect, and not for planner.
+test("new agent offers By Task kind for architect and not planner", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/agents/new")
+
+  await page.getByLabel("Name").fill("planner")
+  await page.getByLabel("Runs on").click()
+  await expect(page.getByRole("option", { name: "Claude Code" })).toBeVisible()
+  await expect(page.getByRole("option", { name: "By Task kind" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+
+  await page.getByLabel("Name").fill("architect")
+  await page.getByLabel("Runs on").click()
+  await expect(page.getByRole("option", { name: "By Task kind" })).toBeVisible()
+  await shot(page, "new-agent-architect-runs-on")
+})
+
 test("an agent opens to its builder, its YAML and its versions", async ({ page }) => {
   await fakeServer(page)
   await page.goto("/settings/agents")
