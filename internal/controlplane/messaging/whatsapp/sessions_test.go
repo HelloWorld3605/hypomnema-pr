@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -72,4 +73,27 @@ func TestAChannelNeverOpensTheOwnersSession(t *testing.T) {
 	client, err := sessions.Client(t.Context(), botDevice)
 	require.NoError(t, err, "the Channel's own device is opened")
 	assert.Equal(t, botDevice, client.Store.ID.String())
+}
+
+// Scenario (issue #2153, review of PR #2184): the Channels' sessions file is a hard link to the owner's whatsapp.db,
+// as an operator could make it in the data directory. Its name is the Channels', but it is the owner's file: it is
+// refused, as a symlink to it is, and the owner's device is not read through it.
+func TestAHardLinkToTheOwnersSessionIsNotTheChannels(t *testing.T) {
+	t.Parallel()
+
+	dir, logger := t.TempDir(), slog.New(slog.DiscardHandler)
+
+	owner, err := Open(t.Context(), filepath.Join(dir, OwnerSessionsFile), logger)
+	require.NoError(t, err)
+	putDevice(t, owner.container, "15550100001")
+	require.NoError(t, owner.Close())
+
+	require.NoError(t, os.Link(filepath.Join(dir, OwnerSessionsFile), filepath.Join(dir, ChannelSessionsFile)))
+
+	sessions, err := OpenSessions(t.Context(), filepath.Join(dir, ChannelSessionsFile), logger)
+	if err == nil {
+		_ = sessions.Close()
+	}
+
+	require.Error(t, err, "a hard link to the owner's file is never the Channels'")
 }
