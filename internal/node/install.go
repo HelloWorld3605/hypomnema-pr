@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -143,17 +142,26 @@ func sameFile(a, b string) (bool, error) {
 	return os.SameFile(ai, bi), nil
 }
 
-// startService installs the systemd user unit and (re)starts it. Where there
-// is no systemd user manager it says how to run the node by hand.
+// startService installs the platform service (systemd user unit on Linux,
+// launchd LaunchAgent on macOS) and starts it. Where no service manager is
+// available it says how to run the node by hand.
 func startService(ctx context.Context, exe, home string, stdout io.Writer) error {
-	systemctl, lookErr := exec.LookPath("systemctl")
-	if runtime.GOOS != "linux" || lookErr != nil {
+	return startServiceWithEnv(ctx, defaultServiceEnv(), exe, home, stdout)
+}
+
+func startServiceWithEnv(ctx context.Context, env serviceEnv, exe, home string, stdout io.Writer) error {
+	if env.goos == "darwin" {
+		return startLaunchdService(ctx, env, exe, home, stdout)
+	}
+
+	systemctl, lookErr := env.lookPath("systemctl")
+	if env.goos != "linux" || lookErr != nil {
 		_, _ = fmt.Fprintf(stdout, "no systemd here: run the node with `%s run --home %s`\n", exe, home)
 
 		return nil //nolint:nilerr // no systemctl is not a failure: the owner runs the node by hand
 	}
 
-	config, err := os.UserConfigDir()
+	config, err := env.userConfigDir()
 	if err != nil {
 		return fmt.Errorf("finding the user's configuration directory: %w", err)
 	}
@@ -169,46 +177,39 @@ func startService(ctx context.Context, exe, home string, stdout io.Writer) error
 	}
 
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", unitName}, {"restart", unitName}} {
-		if out, err := command(ctx, systemctl, append([]string{"--user"}, args...)...); err != nil {
-			return fmt.Errorf("systemctl --user %s: %w: %s", strings.Join(args, " "), err, out)
+		if res := env.runCmd(ctx, serviceTimeout, systemctl, append([]string{"--user"}, args...)...); res.err != nil {
+			out := strings.TrimSpace(res.stdout + "\n" + res.stderr)
+
+			return fmt.Errorf("systemctl --user %s: %w: %s", strings.Join(args, " "), res.err, out)
 		}
 	}
 
 	_, _ = fmt.Fprintf(stdout, "service %s started (%s)\n", unitName, unit)
-	warnWithoutLinger(ctx, stdout)
+	warnWithoutLinger(ctx, env, stdout)
 
 	return nil
 }
 
 // warnWithoutLinger says what to run when the user's services stop at logout
 // (Omnara's ensureSystemdLinger warns the same way).
-func warnWithoutLinger(ctx context.Context, stdout io.Writer) {
-	user := os.Getenv("USER")
+func warnWithoutLinger(ctx context.Context, env serviceEnv, stdout io.Writer) {
+	user := env.getenv("USER")
 	if user == "" {
 		return
 	}
 
-	loginctl, err := exec.LookPath("loginctl")
+	loginctl, err := env.lookPath("loginctl")
 	if err != nil {
 		return
 	}
 
-	out, err := command(ctx, loginctl, "show-user", user, "--property=Linger", "--value")
-	if err == nil && strings.TrimSpace(out) == "yes" {
+	res := env.runCmd(ctx, serviceTimeout, loginctl, "show-user", user, "--property=Linger", "--value")
+	if res.err == nil && strings.TrimSpace(res.stdout) == "yes" {
 		return
 	}
 
 	_, _ = fmt.Fprintf(stdout, "warning: this user's services stop when it logs out; run "+
 		"`sudo loginctl enable-linger %s` to keep the node running and start it at boot\n", user)
-}
-
-func command(ctx context.Context, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, serviceTimeout)
-	defer cancel()
-
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput() //nolint:gosec // fixed commands of this file
-
-	return strings.TrimSpace(string(out)), err
 }
 
 // promptToken asks for the node token on the terminal without echoing it. The

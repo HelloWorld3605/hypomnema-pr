@@ -52,7 +52,7 @@ flowchart TB
 | Binary | Commands | What it does today |
 |---|---|---|
 | `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `doctor`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci`, `secret` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; `doctor [--json]` (`internal/controlplane/doctor`, issue #511) inspects the running install read-only (control plane readiness, `control.sock`, disk, SQLite/vault, coordinator sync/sudoers, pinned tools, nodes/CLIs, connections, open alerts); the other commands are the owner's and the coordinators' (below) |
-| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
+| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit (Linux) or launchd LaunchAgent plist (macOS); `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
 
 Configuration comes from the environment: `HYPOMNEMA_HTTP_ADDR` (default `127.0.0.1:8080`),
 `HYPOMNEMA_DATABASE_PATH` (required, absolute), `HYPOMNEMA_LOG_LEVEL`, `HYPOMNEMA_LOG_FORMAT` (`json` or `text`),
@@ -691,7 +691,8 @@ sequenceDiagram
 - A node updates itself (issue #69, after Nezha's agent, `cmd/agent/main.go`): the control plane names where
   the node's releases are at each hello (`HYPOMNEMA_NODE_RELEASE_URL`, the latest GitHub release by default), and
   its own version (issue #783, [research](docs/research/2026-11-17-node-update-interval.md), after Tailscale's
-  `ClientVersion` and Coder's version header). A node of a released version that systemd runs looks there 30 s
+  `ClientVersion` and Coder's version header). A node of a released version run by systemd (`INVOCATION_ID`) on Linux
+  or by launchd (`XPC_SERVICE_NAME=com.hypomnema.node`) on macOS (issue #2154) looks there 30 s
   after it starts, then at a random interval of one to two days (`update_every_minutes` in its configuration sets
   another), and at once after a hello whose control plane runs a newer release than the node: the control plane
   restarts when it updates itself, so its nodes say hello again and take the release within minutes. While the
@@ -699,11 +700,12 @@ sequenceDiagram
   for, as at each reconnect of a failing link, waits for that, and only a newer one looks at once. When the
   release is newer it
   downloads it, requires the SHA-256 its manifest names and the version the binary itself reports, as the install
-  script does, renames it over its own binary and ends with a failure, which makes systemd start the new one.
+  script does, renames it over its own binary and ends with a failure, which makes systemd or launchd start the new
+  one.
   It does not end while a terminal is open, nor while a start of its phone is asked or under way, which it looks at
   again after the download and waits for (issue #545); workers are kept across the restart by their shims. A node
-  built from a commit, a node not run by systemd, and one with `disable_auto_update` in its configuration keep
-  their version.
+  built from a commit, a node not run by systemd or launchd, and one with `disable_auto_update` in its configuration
+  keep their version.
 - A terminal on a node, from the web (issue #116, [research](docs/research/2026-11-10-web-terminal.md); after
   Coder's reconnecting PTY, read for behaviour and not copied since it is AGPL, and Nezha's IOStream):
   - The node keeps shells by session id (`internal/node/terminal`): the node user's own shell on a pseudo-terminal
@@ -7961,7 +7963,11 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
   then the binary, refuses one whose SHA-256 or version differs from the manifest or whose URL is not https, and
   runs `hypomnema-node install`. That copies the binary into the node's home, takes the token from
   `HYPOMNEMA_NODE_TOKEN` or asks for it on the terminal, writes the configuration, says hello once, and on Linux
-  installs and starts a systemd user unit. Linux and macOS, amd64 and arm64.
+  installs and starts a systemd user unit, or on macOS installs and starts a per-user launchd LaunchAgent
+  (`~/Library/LaunchAgents/com.hypomnema.node.plist`, validated with `plutil -lint`, bootstrapped into `gui/<uid>`,
+  logging to `<home>/logs/node.log`; issue #2154). On macOS the LaunchAgent runs only while its user is logged in
+  (automatic login after a reboot is blocked while FileVault is on), and macOS local-network privacy may block a
+  LaunchAgent from hosts on the local network. Linux and macOS, amd64 and arm64.
 - Releases: a tag `v*` runs `.github/workflows/release.yml`, which builds the node for those four platforms with
   their manifests (`make release-node`), and the control plane, with the web client in it, for linux-amd64 and
   linux-arm64 with manifests `controlplane-<platform>.txt` in the same format (`make release-controlplane`), and
@@ -10158,7 +10164,7 @@ internal/controlplane/videos/compose  a take made into one MP4: scenes, dead tim
 internal/controlplane/webui    serves the embedded web client
 internal/controlplane/webpush  Web Push: the VAPID key pair in the vault, and the sender that pushes what waits on the owner to his devices
 internal/e2e               tests only: the control plane's node API with the node daemon
-internal/node             package node: configuration, CLI detection, init, check, run with the registry of runtimes, and the systemd unit
+internal/node             package node: configuration, CLI detection, init, check, run with the registry of runtimes, systemd unit and macOS launchd plist
 internal/node/bridge      the mailbox between a worker's tools and the Supervisor: questions, answers, the final report
 internal/node/runner      the Supervisor: every worker's shim, journal and offset, bridge, stop and release, over a Runtime per CLI; the worker's prompt
 internal/node/claude      the Claude Code runtime: credentials, worker environment, stream-JSON, permission replies, outcome, and its transcript decoder
