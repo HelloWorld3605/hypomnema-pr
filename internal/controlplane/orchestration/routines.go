@@ -30,10 +30,15 @@ import (
 // catches up a run a restart cut, resumes, is told so after the prompt, as
 // OpenClaw tells the run after a gateway restart (src/cron/run-prompt.ts
 // L30-33, L84-87; issue #1170).
-func promptNotice(r routinestore.Routine, by, ownerContext, topics, scriptOutput, resumes string) string {
+func promptNotice(r routinestore.Routine, by, ownerContext, topics, scriptOutput, resumes string,
+	event *routinestore.IncomingEvent,
+) string {
 	how := "by its schedule"
-	if by == routinestore.StartedByHand {
+	switch by {
+	case routinestore.StartedByHand:
 		how = "by hand, now"
+	case routinestore.StartedByEvent:
+		how = "from an event"
 	}
 
 	prompt := r.Prompt
@@ -41,6 +46,10 @@ func promptNotice(r routinestore.Routine, by, ownerContext, topics, scriptOutput
 		prompt += fmt.Sprintf("\n\nThe previous run of this routine (%s) was cut off by a restart of the control "+
 			"plane before it ended. Check what it already did before you do any of it again: do not repeat work or "+
 			"deliveries that already completed.", resumes)
+	}
+
+	if notice := eventNotice(event); notice != "" {
+		prompt = prompt + "\n\n" + notice
 	}
 
 	if scriptOutput != "" {
@@ -81,6 +90,12 @@ func promptNotice(r routinestore.Routine, by, ownerContext, topics, scriptOutput
 // (WakeRoutineRun).
 func (s *Service) startRun(ctx context.Context, q *store.Queries, now int64, r routinestore.Routine, by string,
 ) (routinestore.StartedRun, error) {
+	return s.startEventRun(ctx, q, now, r, by, nil, nil)
+}
+
+func (s *Service) startEventRun(ctx context.Context, q *store.Queries, now int64, r routinestore.Routine, by string,
+	ev *routinestore.IncomingEvent, eventKeys []string,
+) (routinestore.StartedRun, error) {
 	id := s.newID("rrn")
 
 	var chatID string
@@ -88,19 +103,19 @@ func (s *Service) startRun(ctx context.Context, q *store.Queries, now int64, r r
 	if r.Kind == routinestore.RoutinePrompt && r.Script == "" && r.BuiltinCheck == "" {
 		var err error
 
-		chatID, err = s.openRunChat(ctx, q, now, r, by, "", r.ResumeRunID)
+		chatID, err = s.openRunChat(ctx, q, now, r, by, "", r.ResumeRunID, ev)
 		if err != nil {
 			return routinestore.StartedRun{}, err
 		}
 	}
 
-	return routinestore.StartRunTx(ctx, q, now, r, id, by, chatID)
+	return routinestore.StartEventRunTx(ctx, q, now, r, id, by, chatID, ev, eventKeys)
 }
 
 // openRunChat opens a prompt run's chat with the prompt waiting in it;
 // resumes is the run a restart cut that this one catches up, if any.
 func (s *Service) openRunChat(ctx context.Context, q *store.Queries, now int64, r routinestore.Routine,
-	by, scriptOutput, resumes string,
+	by, scriptOutput, resumes string, ev *routinestore.IncomingEvent,
 ) (string, error) {
 	chatID := s.newID("cht")
 	if err := q.InsertChat(ctx, store.InsertChatParams{
@@ -125,7 +140,10 @@ func (s *Service) openRunChat(ctx context.Context, q *store.Queries, now int64, 
 	}
 
 	if err := q.InsertRoutinePrompt(ctx, store.InsertRoutinePromptParams{
-		ChatID: chatID, Text: promptNotice(r, by, ownerContext, topics, scriptOutput, resumes), Now: now, ReadRun: readRun,
+		ChatID:  chatID,
+		Text:    promptNotice(r, by, ownerContext, topics, scriptOutput, resumes, ev),
+		Now:     now,
+		ReadRun: readRun,
 	}); err != nil {
 		return "", fmt.Errorf("giving the prompt of routine %s: %w", r.ID, err)
 	}
@@ -160,8 +178,16 @@ func (s *Service) WakeRoutineRun(ctx context.Context, runID, scriptOutput string
 			return fmt.Errorf("%w: run %s of routine %s runs a script alone and wakes no bot", ErrInvalid, runID, r.ID)
 		}
 
+		var ev *routinestore.IncomingEvent
+		if run.EventPayloadJson != "" {
+			var parsed routinestore.IncomingEvent
+			if err := json.Unmarshal([]byte(run.EventPayloadJson), &parsed); err == nil {
+				ev = &parsed
+			}
+		}
+
 		chatID, err := s.openRunChat(ctx, q, now, r, run.StartedBy, routinestore.KeptOutput(scriptOutput),
-			run.ResumesRunID.String)
+			run.ResumesRunID.String, ev)
 		if err != nil {
 			return err
 		}
