@@ -694,3 +694,139 @@ func TestGateFailsWhenClearlyWorseExceedsBar(t *testing.T) {
 	assert.InDelta(t, 0.90, rep.Gate.ChosenThreshold, 1e-9)
 	assert.Greater(t, rep.Gate.HeldOutClearlyWorseShare, routerbench.DefaultMaxClearlyWorseShare)
 }
+
+// TestDecisionBodyTimeoutMeasuredInLatency verifies that decision latency includes the full body read
+// (and timeout wait) when headers arrive immediately but the body stalls (PR #2177 review P1 #4).
+func TestDecisionBodyTimeoutMeasuredInLatency(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return syntheticTurns(2), nil
+		},
+		GatewayURL:      srv.URL,
+		GatewayKey:      "gw_fake",
+		N:               2,
+		DecisionTimeout: 200 * time.Millisecond,
+		Seed:            1,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, rep.DecisionFallbacks)
+	assert.GreaterOrEqual(t, rep.DecisionP95MS, 150.0,
+		"decision latency must include body timeout wait, not stop at response headers")
+	assert.False(t, rep.Gate.Passed)
+}
+
+// TestRepeatedCheapOrJudgeErrorsStopAndNeverPassGate verifies that consecutive cheap-target or judge
+// failures trigger early stop and that unjudged easy turns never produce a PASS gate (PR #2177 review P1 #3).
+func TestRepeatedCheapOrJudgeErrorsStopAndNeverPassGate(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		failStage string
+	}{
+		{name: "cheap_fails_repeatedly", failStage: "cheap"},
+		{name: "judge_fails_repeatedly", failStage: "judge"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/systemone":
+					writeJSON(w, http.StatusOK, systemOneResp("easy", 0.95, 0.0))
+				case "/v1/chat/completions":
+					var req struct {
+						Model string `json:"model"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&req)
+
+					if req.Model == "judge-m" {
+						if tc.failStage == "judge" {
+							w.WriteHeader(http.StatusBadGateway)
+							return
+						}
+
+						writeJSON(w, http.StatusOK, chatResp(req.Model, "[[SAME]]", 0.001))
+						return
+					}
+
+					if tc.failStage == "cheap" {
+						w.WriteHeader(http.StatusBadGateway)
+						return
+					}
+
+					writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap answer", 0.001))
+				}
+			}))
+			defer srv.Close()
+
+			rep, err := routerbench.Run(t.Context(), routerbench.Config{
+				Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+					return syntheticTurns(12), nil
+				},
+				GatewayURL:           srv.URL,
+				GatewayKey:           "gw_fake",
+				N:                    12,
+				CheapModels:          []string{"cheap-m"},
+				JudgeModel:           "judge-m",
+				MaxConsecutiveErrors: 5,
+				Seed:                 1,
+			})
+			require.NoError(t, err)
+			assert.True(t, rep.StoppedEarly, "repeated %s failures must stop the run early", tc.failStage)
+			assert.Equal(t, 5, rep.TurnsEvaluated)
+			assert.Equal(t, 0, rep.Judged)
+			assert.False(t, rep.Gate.Passed, "gate must never PASS with zero judged verdicts")
+
+			var human bytes.Buffer
+			require.NoError(t, routerbench.FormatReport(&human, rep))
+			assert.NotContains(t, human.String(), "gate: PASS")
+		})
+	}
+}
+
+// TestPercentileNearestRank verifies that latency percentiles use nearest-rank indexing matching
+// modelgateway/performance.go (for N=2, p50 is the first element, not the second).
+func TestPercentileNearestRank(t *testing.T) {
+	t.Parallel()
+
+	var callNum atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/systemone" {
+			if callNum.Add(1) == 2 {
+				time.Sleep(100 * time.Millisecond)
+			}
+
+			writeJSON(w, http.StatusOK, systemOneResp("hard", 0.90, 0.0))
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return syntheticTurns(2), nil
+		},
+		GatewayURL: srv.URL,
+		GatewayKey: "gw_fake",
+		N:          2,
+		Seed:       1,
+	})
+	require.NoError(t, err)
+	assert.Less(t, rep.DecisionP50MS, 50.0,
+		"nearest-rank p50 of [fast, 100ms] must pick the fast latency, not the slow one")
+}
