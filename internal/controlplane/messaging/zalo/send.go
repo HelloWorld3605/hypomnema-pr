@@ -104,6 +104,10 @@ func (a *account) Send(ctx context.Context, out messaging.Outgoing) (messaging.M
 		params["quote"] = q
 	}
 
+	if out.FileName != "" && len(out.File) == 0 {
+		return messaging.Message{}, fmt.Errorf("zalo: the file %s is empty", out.FileName)
+	}
+
 	if len(out.File) > 0 {
 		path, err := a.svc.outgoing(out.FileName, out.File)
 		if err != nil {

@@ -115,6 +115,11 @@ func TestARunsFileIsReadOnlyFromItsOutputDirectory(t *testing.T) {
 		{"a folder", func(t *testing.T) string {
 			return dir(t, func(d string) { require.NoError(t, os.Mkdir(filepath.Join(d, "reports"), 0o700)) })
 		}, "reports in the run's output directory is not a file"},
+		{"an empty file", func(t *testing.T) string {
+			return dir(t, func(d string) {
+				require.NoError(t, os.WriteFile(filepath.Join(d, "empty.csv"), nil, 0o600))
+			})
+		}, "the file empty.csv is empty"},
 		{"over the bound", func(t *testing.T) string {
 			return dir(t, func(d string) {
 				f, err := os.Create(filepath.Join(d, "big.xlsx")) //nolint:gosec // The test's own directory.

@@ -552,6 +552,9 @@ func TestTheAccountSendsAsTheOwnerAndKeepsIt(t *testing.T) {
 
 	_, err = acc.Send(ctx, messaging.Outgoing{Chat: "nobody", Text: "hi"})
 	require.ErrorIs(t, err, orchestration.ErrNotFound, "a chat not kept is said so")
+
+	_, err = acc.Send(ctx, messaging.Outgoing{Chat: "g1", Text: "Hôm qua: 12 đơn", File: []byte{}, FileName: "empty.csv"})
+	require.ErrorContains(t, err, "the file empty.csv is empty", "a 0-byte attachment is refused rather than dropped")
 }
 
 // Scenario: issue #1200. A text the owner sends in a group tags the members it names: each goes to zca-js where
