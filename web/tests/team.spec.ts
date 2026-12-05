@@ -802,6 +802,196 @@ test("the owner inspects checkpoints, previews diff, rewinds and undoes", async 
   )
 })
 
+// Scenario (issue #2027): with two failed Tasks and one open question to the owner, the Team sidebar badge reads 1
+// (not 3), the Bot with only failed Tasks shows its red Failed state (not Waiting for you), and both failed Tasks
+// remain visible with their red Failed badge under Who hands work to whom.
+test("failed Tasks stay visible in red without inflating Team's needs-you badge", async ({
+  page,
+}) => {
+  const fakeBots = [bot("pilot", "gpt-6.1-sol"), bot("scribe", "claude-sonnet-5-5")]
+  const fakeChats = [
+    chat("cht_p1", "pilot", "Ship telemetry fix"),
+    chat("cht_s1", "scribe", "Clarify API contract"),
+  ]
+  const fakeRuns = [
+    run("run_fail", "Ship telemetry fix", {
+      bot: "pilot",
+      chat_id: "cht_p1",
+      repo: "acme/widget",
+      created_at: ago(1200),
+    }),
+    run("run_ask", "Clarify API contract", {
+      bot: "scribe",
+      chat_id: "cht_s1",
+      repo: "acme/widget",
+      created_at: ago(600),
+    }),
+  ]
+  const fakeTasks = [
+    task("tsk_fail_1", "run_fail", "Parse batch metrics payload", {
+      profile: "implementer",
+      runtime: "claude",
+      status: "failed",
+      result: "3 failed attempts; the last: worker_error",
+      finished_at: ago(180),
+      updated_at: ago(180),
+      latest_dispatch: dispatch("dsp_fail_1", "tsk_fail_1", "nod_lab", {
+        status: "failed",
+        failure_class: "worker_error",
+        result: { summary: "Parser panicked on empty header", evidence: [] },
+      }),
+    }),
+    task("tsk_fail_2", "run_fail", "Verify batch retry backoff", {
+      profile: "implementer",
+      runtime: "codex",
+      status: "failed",
+      result: "3 failed attempts; the last: worker_error",
+      finished_at: ago(60),
+      updated_at: ago(60),
+      latest_dispatch: dispatch("dsp_fail_2", "tsk_fail_2", "nod_lab", {
+        status: "failed",
+        failure_class: "worker_error",
+        result: { summary: "Timeout waiting for test harness", evidence: [] },
+      }),
+    }),
+    task("tsk_busy", "run_fail", "Wait for a free agy account", {
+      profile: "reviewer",
+      runtime: "agy",
+      status: "ready",
+      waiting_reason: "accounts_cooling",
+      updated_at: ago(30),
+    }),
+    task("tsk_ask", "run_ask", "Pick default retention window", {
+      profile: "architect",
+      runtime: "claude",
+      status: "running",
+      latest_dispatch: dispatch("dsp_ask", "tsk_ask", "nod_lab", { waiting_since: ago(120) }),
+    }),
+  ]
+  const fakeQuestion = {
+    id: "qst_ask",
+    dispatch_id: "dsp_ask",
+    task_id: "tsk_ask",
+    run_id: "run_ask",
+    mode: "wait",
+    addressed_to: "owner",
+    text: "Keep telemetry logs for 7 or 30 days?",
+    options: [{ label: "7 days" }, { label: "30 days" }],
+    status: "open",
+    created_at: ago(120),
+  }
+  const fakeNodes = [node("nod_lab", "lab-box", { active: 1 })]
+
+  await page.route("**/api/v1/**", async (route) => {
+    const url = new URL(route.request().url())
+    const path = url.pathname.replace("/api/v1", "")
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
+
+    switch (path) {
+      case "/me":
+        return json({ id: "tok_fake", name: "web", kind: "owner" })
+      case "/bots":
+        return json({ data: fakeBots })
+      case "/chats":
+        return json({ data: fakeChats })
+      case "/approvals":
+        return json({ data: [] })
+      case "/tasks":
+        return json({ data: fakeTasks, runs: fakeRuns, after: 10 })
+      case "/questions":
+        return json({ data: [fakeQuestion] })
+      case "/nodes":
+        return json({ data: fakeNodes })
+      case "/profiles":
+        return json({ data: [] })
+      case "/runs":
+        return json({ data: fakeRuns })
+      case "/inbox/needs-you":
+        return json({ count: 0 })
+      case "/events/stream":
+        return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
+      default:
+        return json({ data: [] })
+    }
+  })
+
+  await page.goto("/team")
+  await expect(page.getByRole("heading", { name: "Team", level: 1 })).toBeVisible()
+  await expect(page.getByText("Something went wrong!")).toHaveCount(0)
+
+  const failedList = page.getByRole("list", { name: "Failed Tasks" })
+  await expect(failedList).toBeVisible()
+
+  const summary = page.locator("details summary", { hasText: "Who hands work to whom" })
+  await expect(summary).toBeVisible()
+  await summary.click()
+  const list = page.getByRole("list", { name: "Who hands work to whom" })
+  await expect(list).toBeVisible()
+
+  await shot(page, "team-failed-needs-you-dark")
+
+  const menuButton = page.getByRole("button", { name: "Menu" })
+  const isPhone = await menuButton.isVisible()
+  if (isPhone) {
+    await menuButton.click()
+    await expect(page.getByRole("navigation", { name: "Places" })).toBeVisible()
+    await shot(page, "team-failed-needs-you-drawer-dark")
+  }
+
+  const teamLink = page.getByRole("navigation", { name: "Places" }).getByRole("link", {
+    name: /^Team/,
+  })
+  await expect(teamLink.getByLabel("1 need you")).toHaveText("1")
+  if (isPhone) {
+    await page.keyboard.press("Escape")
+  }
+
+  const map = page.getByRole("application", { name: "Team map" })
+  const pilotCard = map.getByTestId("team-bot").filter({ hasText: "pilot" })
+  await expect(pilotCard).toContainText("Failed")
+  await expect(pilotCard).toContainText("2 Tasks failed")
+  await expect(pilotCard).not.toContainText("Waiting for you")
+
+  const scribeCard = map.getByTestId("team-bot").filter({ hasText: "scribe" })
+  await expect(scribeCard).toContainText("Waiting for you")
+
+  const failedRows = failedList.getByTestId("team-failed")
+  await expect(failedRows).toHaveCount(2)
+  const failedRow1 = failedRows.filter({ hasText: "Parse batch metrics payload" })
+  const failedRow2 = failedRows.filter({ hasText: "Verify batch retry backoff" })
+  await expect(failedRow1).toContainText("Failed")
+  await expect(failedRow2).toContainText("Failed")
+  await expect(failedRow1.locator('[data-slot="badge"][data-variant="destructive"]')).toHaveText(
+    "Failed",
+  )
+  await expect(failedRow2.locator('[data-slot="badge"][data-variant="destructive"]')).toHaveText(
+    "Failed",
+  )
+
+  const rows = list.getByTestId("team-handoff")
+  await expect(rows.nth(0)).toContainText("Needs you")
+  await expect(rows.nth(0)).toContainText("Keep telemetry logs for 7 or 30 days?")
+  await expect(rows.filter({ hasText: "reviewer" })).toContainText("Queued")
+  expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+    true,
+  )
+
+  // Light theme check for both desktop and phone (issue #2027).
+  await page.evaluate(`localStorage.setItem("theme", "light")`)
+  await page.reload()
+  await expect(page.locator("html")).not.toHaveClass(/dark/)
+  await expect(page.getByRole("list", { name: "Failed Tasks" })).toBeVisible()
+  await page.locator("details summary", { hasText: "Who hands work to whom" }).click()
+  await expect(page.getByRole("list", { name: "Who hands work to whom" })).toBeVisible()
+  await shot(page, "team-failed-needs-you-light")
+  if (isPhone) {
+    await menuButton.click()
+    await expect(page.getByRole("navigation", { name: "Places" })).toBeVisible()
+    await shot(page, "team-failed-needs-you-drawer-light")
+  }
+})
+
 // Scenario (issue #1981): on desktop and phone, the owner opens the Changes tab of a repo-backed Task,
 // views its inline @pierre/diffs diff, clicks a line number to attach an inline review comment, and sends
 // the formatted comment to the worker via POST /tasks/{task_id}/messages.

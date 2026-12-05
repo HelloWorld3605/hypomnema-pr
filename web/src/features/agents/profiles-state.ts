@@ -20,7 +20,7 @@ export function runtimeName(runtime: string) {
 // workers' CLIs, agy among them under an Antigravity subscription (issue #1956). pi runs a Bot on the server and is
 // not a profile's (issue #169).
 export const runtimes = ["claude", "codex", "omp", "opencode", "agy"] as const
-export const routingRoles = ["implementer", "planner", "explorer", "reviewer"]
+export const routingRoles = ["implementer", "architect", "explorer", "reviewer"]
 
 // savedAgo says how long ago a version was saved, or nothing for one with no time: the starting profiles were
 // inserted by migrations at time 0.
@@ -256,7 +256,7 @@ export function problem(draft: Draft): string | null {
   }
   if (!draft.description.trim()) return "Say what the agent is for: the coordinator chooses by it."
   if (!draft.runtime && !routingRoles.includes(draft.name.trim())) {
-    return "Only implementer, planner, explorer and reviewer can use role routing."
+    return "Only implementer, architect, explorer and reviewer can use role routing."
   }
 
   return null

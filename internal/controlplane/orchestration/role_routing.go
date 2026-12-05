@@ -191,6 +191,7 @@ func resolveRoleEntry(ctx context.Context, q *store.Queries, version store.Profi
 	r, err := resolveVersion(ctx, q, store.Task{}, version)
 	r.chain, r.chainIndex = chain, index
 	r.routing, r.routingAt = chain, index
+	r.role, r.kind = task.Profile, task.Kind
 	return r, err
 }
 
@@ -296,6 +297,15 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 	at := entryIndex(current, stored[index])
 	if FailureClass(last.FailureClass.String) == FailurePolicyRefusal {
 		r, ok, err := resolveRefusalFallback(ctx, q, task, last, stored, current, currentVersion, at, open)
+		if err != nil {
+			return resolved{}, err
+		}
+		if ok {
+			return r, nil
+		}
+	}
+	if FailureClass(last.FailureClass.String) == FailureWorkerError {
+		r, ok, _, err := resolveWorkerErrorFallback(ctx, q, task, last, stored, current, currentVersion, at, open)
 		if err != nil {
 			return resolved{}, err
 		}

@@ -232,6 +232,10 @@ func (m *maskedAnswer) WriteHeader(status int) { m.status = status }
 
 func (m *maskedAnswer) Write(b []byte) (int, error) { return m.body.Write(b) }
 
+// Unwrap exposes the underlying ResponseWriter so http.ResponseController (e.g. SetWriteDeadline on long-running
+// tools) reaches it while masking is active (issue #2020).
+func (m *maskedAnswer) Unwrap() http.ResponseWriter { return m.ResponseWriter }
+
 // flush sends the masked answer.
 func (m *maskedAnswer) flush(ctx context.Context, mask *secretmask.Masker, logger *slog.Logger) {
 	status := m.status

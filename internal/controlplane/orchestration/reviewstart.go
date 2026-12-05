@@ -314,12 +314,12 @@ func pushedSinceRead(ctx context.Context, q *store.Queries, author store.Task, r
 	return pushed > 0, nil
 }
 
-// readOnlyProfile reports whether profile is a read-only role (reviewer, planner, explorer) that never pushes
-// commits or opens a pull request: a planner or explorer given `continues` on a branch with a pull request is not
+// readOnlyProfile reports whether profile is a read-only role (reviewer, architect, explorer) that never pushes
+// commits or opens a pull request: an architect or explorer given `continues` on a branch with a pull request is not
 // its author and does not push to it (issue #1820).
 func readOnlyProfile(profile string) bool {
 	return reviewerProfile(profile) ||
-		profile == "planner" || strings.HasPrefix(profile, "planner-") ||
+		profile == "architect" || strings.HasPrefix(profile, "architect-") ||
 		profile == "explorer" || strings.HasPrefix(profile, "explorer-")
 }
 

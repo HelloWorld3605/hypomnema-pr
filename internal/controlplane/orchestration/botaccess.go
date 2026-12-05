@@ -116,6 +116,10 @@ func (b Bot) MayGive(profile string) error {
 		profile = profilestore.DefaultProfile
 	}
 
+	if profile == "planner" {
+		return fmt.Errorf("%w: profile planner was renamed to architect; use architect instead", ErrInvalid)
+	}
+
 	if b.Workers.Allows(profile) {
 		return nil
 	}
@@ -156,7 +160,7 @@ func checkAllowLists(ctx context.Context, q *store.Queries, b Bot, had *Bot) err
 
 	if err := checkNames(b.Workers, before.Workers, func(profile string) error {
 		if _, err := q.GetProfile(ctx, profile); err != nil {
-			return notFound(err, "profile", profile)
+			return profilestore.MissingProfileTx(ctx, q, err, profile)
 		}
 
 		return nil

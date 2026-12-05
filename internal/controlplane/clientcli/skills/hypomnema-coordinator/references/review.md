@@ -9,10 +9,10 @@ review is pending. A correct verdict passes it, an incorrect verdict fails it, a
 leaves it pending. A verified quick head passes without review. Read CI separately from this
 status when deciding whether the author's CI passed.
 
-Review a plan before showing it to the owner: use `profile: reviewer`, `kind: broad` and `review_of` set to the
-succeeded planner Task's id. For example, "Check whether this retry design is executable; verify the cited paths
-and the acceptance checks", followed by the plan verbatim. Ask the planner to address blockers. Once the owner
-approves, put the plan on the issue and pass it verbatim to the implementer.
+Review a design before showing it to the owner: use `profile: reviewer`, `kind: broad` and `review_of` set to the
+succeeded architect Task's id. For example, "Check whether this retry design is executable; verify the cited paths
+and the acceptance checks", followed by the design verbatim. Ask the architect to address blockers. Once the owner
+approves, put the design on the issue and pass it verbatim to the implementer.
 
 If GitHub reports a rate limit, run `gh api rate_limit` on the affected host.
 This call does not count against the primary limit.

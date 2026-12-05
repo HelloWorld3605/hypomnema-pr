@@ -30,6 +30,11 @@ func (s *Service) Profiles() *profilestore.Store { return s.profiles }
 // applyProfile's.
 func (s *Service) RestoreProfileVersion(ctx context.Context, chat, name, versionID string,
 ) (profilestore.Profile, bool, error) {
+	if name == "planner" {
+		return profilestore.Profile{}, false, fmt.Errorf(
+			"%w: profile planner was renamed to architect; use architect instead", ErrNotFound)
+	}
+
 	row, err := s.read().GetProfileVersion(ctx, versionID)
 	if err != nil || row.Profile != name {
 		return profilestore.Profile{}, false, fmt.Errorf("%w: version %s of profile %s", ErrNotFound, versionID,
@@ -147,6 +152,11 @@ func (s *Service) PiModel(ctx context.Context, m ChatModel) (ChatModel, error) {
 
 // checkTaskProfile checks a new Task's profile and its overrides together.
 func checkTaskProfile(ctx context.Context, q *store.Queries, nt NewTask, vendor string) error {
+	if nt.Profile == "planner" {
+		return fmt.Errorf("task %q: %w: profile planner was renamed to architect; use architect instead",
+			nt.Ref, ErrNotFound)
+	}
+
 	v, err := q.CurrentProfileVersion(ctx, nt.Profile)
 	if err != nil {
 		return fmt.Errorf("task %q: %w", nt.Ref, profilestore.MissingProfileTx(ctx, q, err, nt.Profile))
@@ -212,6 +222,9 @@ type resolved struct {
 	fallbackUntil int64
 	// handoff says the backup takes over work another worker began.
 	handoff bool
+	// role and kind are the Task's, for the chain entries that failed lately (issue #1997); handoffFrom and
+	// handoffReason say from which entry the Task moved and why, when it moved because its Dispatch failed.
+	role, kind, handoffFrom, handoffReason string
 	// req is what a worker of the profile version asks of a node (issue #731).
 	req request
 	// chain is the chain the Dispatch records it ran with, and chainIndex its entry there.

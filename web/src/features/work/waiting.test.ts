@@ -20,6 +20,9 @@ test("why a queued Task waits is said in one sentence", () => {
   expect(waitingText("accounts_cooling")).toBe(
     "Waiting: every account of its agent waits for its limit to reset",
   )
+  expect(waitingText("usage_limit")).toBe(
+    "Waiting: every account of its agent reached its usage limit",
+  )
   expect(waitingText(undefined)).toBeUndefined()
   expect(waitingText("something_new")).toBe("Waiting: something_new")
 })

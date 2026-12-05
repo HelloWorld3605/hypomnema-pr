@@ -1171,6 +1171,11 @@ type NodeToken struct {
 	RevokeReason sql.NullString
 }
 
+type PlannerToArchitectMigration struct {
+	Kind string
+	ID   string
+}
+
 type Profile struct {
 	Name             string
 	CurrentVersionID string

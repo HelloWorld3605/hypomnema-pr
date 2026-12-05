@@ -149,12 +149,18 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		}
 	}
 
+	created := map[string]any{
+		"conversation_id": conv, "recovery": recovery, "gate_question_id": gate, "fallback_for": r.fallbackFor,
+		"handoff": r.handoff, "follow_up_id": followUp,
+	}
+	if r.handoffReason != "" && len(r.chain) > 0 {
+		created["chain_handoff"] = map[string]any{
+			"from": r.handoffFrom, "to": entryName(r.chain[r.chainIndex]), "reason": r.handoffReason,
+		}
+	}
 	if err := emit(ctx, q, now, event{
 		kind: EventDispatchCreated, run: task.RunID, task: task.ID, dispatch: id, node: node,
-		payload: map[string]any{
-			"conversation_id": conv, "recovery": recovery, "gate_question_id": gate, "fallback_for": r.fallbackFor,
-			"handoff": r.handoff, "follow_up_id": followUp,
-		},
+		payload: created,
 	}); err != nil {
 		return err
 	}
@@ -1112,19 +1118,42 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 		}
 
 		return transitionTask(ctx, q, now, d.TaskID, TaskReady, BlockedNone, "")
-	default:
-		stalled, err := stalledAttempts(ctx, q, d.TaskID)
+	case FailureWorkerError:
+		// The process ended without finish, or the model's run failed: the Task goes on to the next entry of its
+		// chain without counting a failure, at most WorkerErrorFallbacks times, then fails (issue #1997).
+		d.FailureClass = nullString(string(FailureWorkerError))
+		next, exhausted, err := workerErrorFallbackAtSettle(ctx, q, d)
 		if err != nil {
 			return err
 		}
-
-		if stalled {
-			return failTask(ctx, q, now, d.TaskID,
-				fmt.Sprintf("Stopped after %d attempts without a successful tool call", StalledAttempts))
+		if next {
+			return transitionTask(ctx, q, now, d.TaskID, TaskReady, BlockedNone, "")
 		}
-
-		return s.countFailure(ctx, q, now, d.TaskID, class)
+		if exhausted {
+			return failTask(ctx, q, now, d.TaskID,
+				fmt.Sprintf("%d fallbacks to another model failed; the last: %s", WorkerErrorFallbacks, class))
+		}
+		return s.countStalledFailure(ctx, q, now, d.TaskID, class)
+	default:
+		return s.countStalledFailure(ctx, q, now, d.TaskID, class)
 	}
+}
+
+// countStalledFailure counts a failure of the Task, or fails it when its last attempts made no successful tool call.
+func (s *Service) countStalledFailure(ctx context.Context, q *store.Queries, now int64, taskID string,
+	class FailureClass,
+) error {
+	stalled, err := stalledAttempts(ctx, q, taskID)
+	if err != nil {
+		return err
+	}
+
+	if stalled {
+		return failTask(ctx, q, now, taskID,
+			fmt.Sprintf("Stopped after %d attempts without a successful tool call", StalledAttempts))
+	}
+
+	return s.countFailure(ctx, q, now, taskID, class)
 }
 
 // stalledAttempts reports whether the Task's last StalledAttempts Dispatches
@@ -1335,15 +1364,17 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'unknown' AND updated_at <= ?9)
 		OR EXISTS (SELECT 1 FROM dispatches
 			WHERE status = 'running' AND waiting_since IS NULL AND progress_at <= ?10)
+		OR EXISTS (SELECT 1 FROM dispatches WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> ''
+			AND progress_at = started_at AND started_at <= ?11)
 		OR EXISTS (SELECT 1 FROM dispatches
 			WHERE status = 'running' AND stalled_at IS NULL AND waiting_since IS NULL AND progress_at <= ?4)
 		OR EXISTS (SELECT 1 FROM dispatches
 			WHERE status = 'running' AND overrun_at IS NULL AND started_at + waited_ms + ?5 <= coalesce(waiting_since, ?2))
 		OR EXISTS (SELECT 1 FROM questions WHERE status = 'open' AND addressed_to = 'owner' AND remind_at <= ?2)
 		OR EXISTS (SELECT 1 FROM questions q WHERE q.status = 'open' AND q.addressed_to = 'coordinator'
-			AND q.created_at <= ?11 AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id))
+			AND q.created_at <= ?12 AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id))
 		OR EXISTS (SELECT 1 FROM question_reminders m JOIN questions q ON q.id = m.question_id
-			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= ?11)
+			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= ?12)
 		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
 		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
 		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
@@ -1364,6 +1395,7 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		now-ItemRetention.Milliseconds(),
 		now-UnknownTimeout.Milliseconds(),
 		now-ZombieNoProgressAfter.Milliseconds(),
+		now-WorkerErrorFirstProgress.Milliseconds(),
 		now-CoordinatorQuestionWait.Milliseconds(),
 	).Scan(&work)
 
@@ -1479,6 +1511,25 @@ func (s *Service) reapZombies(ctx context.Context, q *store.Queries, now int64, 
 
 		if err := s.settle(ctx, q, now, d, DispatchFailed, FailureLost,
 			&Result{Summary: summaryUnknownTimeout}, nil, false); err != nil {
+			return err
+		}
+
+		out.Lost = append(out.Lost, id)
+	}
+
+	silentIDs, err := q.ListFirstPromptTimedOut(ctx, now-WorkerErrorFirstProgress.Milliseconds())
+	if err != nil {
+		return fmt.Errorf("listing dispatches silent since they started: %w", err)
+	}
+
+	for _, id := range silentIDs {
+		d, err := q.GetDispatch(ctx, id)
+		if err != nil {
+			return notFound(err, "dispatch", id)
+		}
+
+		if err := s.settle(ctx, q, now, d, DispatchFailed, FailureWorkerError,
+			&Result{Summary: summaryFirstPromptTimeout}, nil, false); err != nil {
 			return err
 		}
 

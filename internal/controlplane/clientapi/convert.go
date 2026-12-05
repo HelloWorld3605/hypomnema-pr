@@ -242,7 +242,13 @@ func toDispatch(d orchestration.Dispatch) openapi.Dispatch {
 			evidence = append(evidence, openapi.Evidence{Kind: e.Kind, Ref: e.Ref})
 		}
 
-		out.Result = &openapi.DispatchResult{Summary: d.Result.Summary, Evidence: evidence}
+		res := &openapi.DispatchResult{Summary: d.Result.Summary, Evidence: evidence}
+		if d.Result.CoolingCode != "" {
+			code := openapi.CoolingCode(d.Result.CoolingCode)
+			res.CoolingCode = &code
+		}
+
+		out.Result = res
 	}
 
 	return out

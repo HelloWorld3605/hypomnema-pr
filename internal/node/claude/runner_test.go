@@ -266,7 +266,7 @@ func emitNotice(out *json.Encoder, mode string) bool {
 func emitInterimResult(out *json.Encoder, mode string) {
 	queued := mode == "queued"
 	result := map[string]any{"type": "result", "subtype": "success", "result": "waiting"}
-	// A planner's Agent and a workflow run in the background as Bash does, with no queued turn.
+	// An architect's Agent and a workflow run in the background as Bash does, with no queued turn.
 	taskType := map[string]string{"agent": "local_agent", "workflow": "local_workflow"}[mode]
 	if taskType == "" {
 		taskType = "local_bash"

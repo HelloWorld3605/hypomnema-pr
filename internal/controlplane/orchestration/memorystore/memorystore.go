@@ -110,6 +110,11 @@ func (s *Store) AgentMemory(ctx context.Context, agent string) (Memory, error) {
 	q := s.read()
 
 	if _, err := q.GetProfile(ctx, agent); err != nil {
+		if errors.Is(err, sql.ErrNoRows) && agent == "planner" {
+			return Memory{}, fmt.Errorf("%w: profile planner was renamed to architect; use architect instead",
+				storeerr.ErrNotFound)
+		}
+
 		return Memory{}, storeutil.NotFound(err, "agent", agent)
 	}
 
@@ -217,6 +222,11 @@ func (s *Store) setMemory(ctx context.Context, kind, name, text string) (Memory,
 func readMemoryIn(ctx context.Context, q *store.Queries, kind, name string) (Memory, error) {
 	if kind == ofAgent {
 		if _, err := q.GetProfile(ctx, name); err != nil {
+			if errors.Is(err, sql.ErrNoRows) && name == "planner" {
+				return Memory{}, fmt.Errorf("%w: profile planner was renamed to architect; use architect instead",
+					storeerr.ErrNotFound)
+			}
+
 			return Memory{}, storeutil.NotFound(err, "agent", name)
 		}
 	}

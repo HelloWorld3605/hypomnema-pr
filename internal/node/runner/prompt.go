@@ -195,7 +195,7 @@ func Prompt(d statedb.Dispatch) string {
 	} else {
 		b.WriteString(writeRules)
 	}
-	if o.RoleRouted && o.Profile == "planner" {
+	if o.RoleRouted && o.Profile == "architect" {
 		// Codex codex-rs/core/src/tools/handlers/multi_agents_spec.rs:738-745; owner, 2026-11-18.
 		b.WriteString("- Keep analysis and blocking work here. You may use this CLI's subagents for independent " +
 			"read-only lookups. Do not dispatch separate Hypomnema Tasks or work outside " + here + ".\n")
