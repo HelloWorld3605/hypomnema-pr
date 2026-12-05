@@ -22,6 +22,8 @@ import {
   listAudioVoicesQueryKey,
   listAccountsOptions,
   listAccountsQueryKey,
+  listGatewayBreakersOptions,
+  listGatewayBreakersQueryKey,
   listGatewayKeysOptions,
   listGatewayKeysQueryKey,
   listGatewayModelsOptions,
@@ -36,6 +38,7 @@ import {
   bindAccountEgress,
   getAccountLimits,
   hideProviderModel,
+  resetGatewayBreakers,
   setGatewayEgressNode,
   setGatewayAntigravityMode,
   setGatewayEgressProvider,
@@ -353,5 +356,27 @@ export function useBindAccountEgress() {
 export function useTestAccountEgress() {
   return useMutation({
     mutationFn: (accountId: string) => testAccountEgress({ path: { account_id: accountId } }),
+  })
+}
+
+// Active per-model circuit breakers in the model gateway; polled so tripped/recovered pairs stay live.
+export function useGatewayBreakers() {
+  return useQuery({
+    ...listGatewayBreakersOptions(),
+    select: (page) => page.data,
+    refetchInterval: 10_000,
+  })
+}
+
+// useResetGatewayBreakers resets one (provider, model) breaker or all of them when omitted.
+export function useResetGatewayBreakers() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (body: { provider?: string; model?: string }) =>
+      (await resetGatewayBreakers({ body, throwOnError: true })).data,
+    onSuccess: (answer) => {
+      queryClient.setQueryData(listGatewayBreakersQueryKey(), { data: answer.data })
+    },
   })
 }

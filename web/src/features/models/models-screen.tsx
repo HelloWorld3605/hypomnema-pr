@@ -28,6 +28,7 @@ import { SettingsPage, SettingsSection } from "@/components/settings-page"
 import { said } from "@/lib/said"
 import { cn } from "@/lib/utils"
 
+import { CircuitBreakers } from "./circuit-breakers"
 import {
   apiProviderState,
   apiProvidersOf,
@@ -127,6 +128,8 @@ export function ModelsScreen() {
               </ProviderGrid>
             </SettingsSection>
           )}
+
+          <CircuitBreakers />
 
           <EgressPool />
         </>

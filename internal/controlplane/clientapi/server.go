@@ -158,8 +158,9 @@ type Server struct {
 	// wired none, and then an account shows what orchestration knows of it.
 	accounts Accounts
 	// gatewayKeys manages the gateway's keys; nil when the control plane wired none.
-	gatewayKeys  GatewayKeys
-	gatewayUsage GatewayUsage
+	gatewayKeys     GatewayKeys
+	gatewayUsage    GatewayUsage
+	gatewayBreakers GatewayBreakers
 	// tokenAccounts keeps an account from a pasted token; nil when the vault has no key.
 	tokenAccounts TokenAccounts
 	// gatewayModels lists what the model gateway serves; nil when the control plane wired none.

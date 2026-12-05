@@ -258,6 +258,8 @@ var policies = map[string]policy{
 	"ListGatewayKeys":           {scope: scopeOwner},
 	"GetGatewayUsage":           {scope: scopeOwner},
 	"ListGatewayRequests":       {scope: scopeOwner},
+	"ListGatewayBreakers":       {scope: scopeOwner},
+	"ResetGatewayBreakers":      {scope: scopeOwner},
 	"CreateGatewayKey":          {scope: scopeOwner},
 	"UpdateGatewayKey":          {scope: scopeOwner},
 	"GetGatewayKeyValue":        {scope: scopeOwner},
