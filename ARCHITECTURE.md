@@ -2792,7 +2792,7 @@ flowchart LR
     [--open|--all] [--source <source>] [--json]` (`GET /alerting/findings`) lists the open findings, the oldest first,
     or with `--all` the resolved ones too, the newest first, up to 500: fingerprint, severity, state, title, start
     and end, and the last notice; `--json` adds labels and blocks. No web page shows findings yet.
-- Role routing (issue #661): the `implementer`, `planner`, `explorer` and `reviewer` profiles can omit runtime and
+- Role routing (issue #661): the `implementer`, `architect`, `explorer` and `reviewer` profiles can omit runtime and
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
   keep their entry; cooling accounts can trigger a handoff to a later entry on the same node and worktree.
@@ -8157,7 +8157,7 @@ The owner's commands:
   and "lone subagent lossy handoff", Coder's subagent catalog); a question that changes nothing goes to a profile
   that reads and reports; a Task that needs an earlier one's findings gets that Task's report pasted word for word
   under a heading naming its id (pi's chain passes the previous output whole); more work on a succeeded Task is a
-  follow-up to its worker, not a new Task. The `planner` researches in one session; the `reviewer` checks plans
+  follow-up to its worker, not a new Task. The `architect` researches in one session; the `reviewer` checks plans
   before owner approval and `broad` or `narrow` changes from another vendor. A `quick` change needs green CI only.
   A first PR review receives the pull request and spec, not the report or transcript; an owner's acceptance
   condition goes into the spec word for word, as one line, never restated as a property to hunt, and the spec does
@@ -8687,7 +8687,7 @@ Node (`internal/node`):
   - Reported:
     - the session id from `system/init`, as started;
     - a Dispatch can include a follow-up turn from background work. A successful `result` while Claude reports
-      a background Bash, Agent (`local_agent`, as a planner runs) or workflow (`local_workflow`), or queued turns,
+      a background Bash, Agent (`local_agent`, as an architect runs) or workflow (`local_workflow`), or queued turns,
       does not close stdin; permission replies still go over the same pipe.
       If the background work settles without another result, the node closes stdin after 2 s with no pending
       background work, queued turn, tool call, or active turn, and uses the most recent result. An explicit
@@ -8813,7 +8813,7 @@ Node (`internal/node`):
         opens or comments on without asking; and that a bug fix commits a test failing without the fix before the
         fix, unless the test would be expensive or unclear, as pstack's playbook itself allows (issue #952, after pstack's `babysit.md:8`,
         `autonomous-run.md:9`, `bug-fix.md:11` and `tdd/SKILL.md`);
-      - for a routed `planner`, `explorer` or `reviewer`, which changes no project file, that it may run code to
+      - for a routed `architect`, `explorer` or `reviewer`, which changes no project file, that it may run code to
         check a claim (the tests, a repro script) in a scratch copy of its worktree under its `$TMPDIR`, leaving
         tracked files unchanged, and its "only here" lines name that copy too (issue #952, after orchestrate's
         `verifier.md:23` and pstack's `interrogate/SKILL.md:19`);

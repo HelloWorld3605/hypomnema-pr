@@ -201,7 +201,7 @@ func serveClaudeMessage(w http.ResponseWriter, index int32, name, args, text str
 	frame("message_stop", "")
 }
 
-// A planner hands work to an Agent in the background, as Bash is: its result comes with no queued turn, and the
+// An architect hands work to an Agent in the background, as Bash is: its result comes with no queued turn, and the
 // Agent's end starts the follow-up that still needs the permission stream.
 func TestRealClaudeBackgroundAgent(t *testing.T) {
 	t.Parallel()
@@ -225,8 +225,8 @@ func TestRealClaudeBackgroundAgent(t *testing.T) {
 	r := newReporter("dsp_1")
 	dispatch := g.dispatch(r.ID())
 	dispatch.Offer.Model, dispatch.Offer.Effort = "claude-sonnet-4-6", ""
-	// A role-routed planner is the worker that may use Agent.
-	dispatch.Offer.RoleRouted, dispatch.Offer.Profile = true, "planner"
+	// A role-routed architect is the worker that may use Agent.
+	dispatch.Offer.RoleRouted, dispatch.Offer.Profile = true, "architect"
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, dispatch, r))
 	t.Cleanup(func() { g.sup.Stop(r.ID()) })
 	runDir := filepath.Join(g.rt.Home, "run", r.ID())
@@ -249,11 +249,11 @@ func TestRealClaudeBackgroundAgent(t *testing.T) {
 
 const agentTask = "AGENT_TASK: wait, then report"
 
-// agentModel answers the planner's conversation and its Agent's apart: an Agent's conversation opens with its
+// agentModel answers the architect's conversation and its Agent's apart: an Agent's conversation opens with its
 // prompt.
 func agentModel(t *testing.T) *httptest.Server {
 	t.Helper()
-	planner, agent := atomic.Int32{}, atomic.Int32{}
+	architect, agent := atomic.Int32{}, atomic.Int32{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/messages" {
 			w.Header().Set("Content-Type", "application/json")
@@ -279,7 +279,7 @@ func agentModel(t *testing.T) *httptest.Server {
 			return
 		}
 
-		index := planner.Add(1)
+		index := architect.Add(1)
 		name, args, text := "", "", "done"
 		switch index {
 		case 1:

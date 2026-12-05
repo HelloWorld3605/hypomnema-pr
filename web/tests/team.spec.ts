@@ -862,7 +862,7 @@ test("failed Tasks stay visible in red without inflating Team's needs-you badge"
       updated_at: ago(30),
     }),
     task("tsk_ask", "run_ask", "Pick default retention window", {
-      profile: "planner",
+      profile: "architect",
       runtime: "claude",
       status: "running",
       latest_dispatch: dispatch("dsp_ask", "tsk_ask", "nod_lab", { waiting_since: ago(120) }),

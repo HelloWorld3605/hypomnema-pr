@@ -21,7 +21,7 @@ implementer:
     - {runtime: omp, provider: opencode-go, model: hy4-flash-free}
   narrow: [{runtime: claude, provider: claude-subscription, model: claude-opus-5-5}]
   quick: [{runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}]
-planner:
+architect:
   broad: [{runtime: claude, provider: claude-subscription, model: claude-opus-5-5}]
   narrow: [{runtime: claude, provider: claude-subscription, model: claude-opus-5-5}]
   quick: [{runtime: claude, provider: claude-subscription, model: claude-opus-5-5}]
