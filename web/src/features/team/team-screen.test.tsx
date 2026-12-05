@@ -15,8 +15,10 @@ const usePendingMock = vi.fn<() => { data: Approval[] }>()
 const useMachinesMock = vi.fn<() => { data: Node[] }>()
 const useWorkMock = vi.fn<() => { cards: Card[] }>()
 
+const navigateMock = vi.fn<(opts: unknown) => void>()
+
 vi.mock("@tanstack/react-router", () => ({
-  useNavigate: () => vi.fn<() => void>(),
+  useNavigate: () => navigateMock,
 }))
 
 vi.mock("@/components/page-header", () => ({
@@ -244,4 +246,37 @@ test("keeps Queued handoff rows visible when 12 Tasks have failed", () => {
 
   const failedList = screen.getByRole("list", { name: "Failed Tasks" })
   expect(within(failedList).getAllByTestId("team-failed")).toHaveLength(12)
+})
+
+test("TeamScreen renders layout-matched Skeletons while loading and an actionable New Bot CTA when empty", () => {
+  navigateMock.mockReset()
+  useChatsMock.mockReturnValue({ data: [] })
+  usePendingMock.mockReturnValue({ data: [] })
+  useMachinesMock.mockReturnValue({ data: [] })
+  useWorkMock.mockReturnValue({ cards: [] })
+
+  useBotsMock.mockReturnValue({
+    data: [],
+    isPending: true,
+    error: null,
+    refetch: vi.fn<() => Promise<void>>(),
+  })
+  const { container, rerender } = render(
+    <TeamScreen onOpenTask={vi.fn<(taskId: string) => void>()} />,
+  )
+  const skeletons = container.querySelectorAll('[data-slot="skeleton"]')
+  expect(skeletons.length).toBeGreaterThan(0)
+  expect(skeletons[0]?.className).toContain("motion-reduce:animate-none")
+
+  useBotsMock.mockReturnValue({
+    data: [],
+    isPending: false,
+    error: null,
+    refetch: vi.fn<() => Promise<void>>(),
+  })
+  rerender(<TeamScreen onOpenTask={vi.fn<(taskId: string) => void>()} />)
+
+  const cta = screen.getByRole("button", { name: "New Bot" })
+  cta.click()
+  expect(navigateMock).toHaveBeenCalledWith({ to: "/bots/new" })
 })

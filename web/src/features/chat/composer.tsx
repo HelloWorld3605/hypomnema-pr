@@ -95,6 +95,8 @@ export function Composer({
   const [error, setError] = useState<string | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
+  const actionFocused = useRef(false)
+  const prevStop = useRef<boolean | null>(null)
   const walk = useRef<Walk>(null)
   // caret is where the caret goes once a message brought back is in the box.
   const caret = useRef<number | null>(null)
@@ -149,6 +151,12 @@ export function Composer({
     const message = text.trim()
     if ((!message && files === 0) || sending) return
 
+    // If Send held focus when activated, move focus back to the box before the button disables or swaps to Stop.
+    if (actionFocused.current) {
+      actionFocused.current = false
+      box.current?.focus()
+    }
+
     setSending(true)
     setError(null)
     if (ready) {
@@ -197,6 +205,23 @@ export function Composer({
   }
 
   const stop = working && !text.trim() && files === 0
+
+  // When Stop swaps to Send (e.g. the agent finished while Stop held focus), never drop focus to document.body
+  // or leave it stranded on a newly-disabled button (OpenMausBot PanelShell.tsx:59-63).
+  useLayoutEffect(() => {
+    const wasStop = prevStop.current
+    prevStop.current = stop
+    if (wasStop === null || wasStop === stop) return
+    const active = document.activeElement
+    const droppedOrDisabled =
+      active === document.body ||
+      active === null ||
+      (active instanceof HTMLButtonElement && active.disabled)
+    if (actionFocused.current && droppedOrDisabled) {
+      actionFocused.current = false
+      box.current?.focus()
+    }
+  }, [stop])
   // What is said above the box: a send that failed, else a file that was not taken.
   const problem = error ?? attachments?.problem ?? null
 
@@ -332,8 +357,18 @@ export function Composer({
             <button
               type="button"
               aria-label="Stop"
-              onClick={onStop}
-              className="relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs inset-shadow-control-highlight shadow-destructive/24 transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:bg-destructive active:shadow-none active:inset-shadow-control-pressed"
+              onFocus={() => {
+                actionFocused.current = true
+              }}
+              onBlur={(event) => {
+                if (event.relatedTarget !== null) actionFocused.current = false
+              }}
+              onClick={() => {
+                actionFocused.current = false
+                onStop()
+                box.current?.focus()
+              }}
+              className="relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs inset-shadow-control-highlight shadow-destructive/24 transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:bg-destructive active:shadow-none active:inset-shadow-control-pressed motion-reduce:transition-none"
             >
               <svg
                 width="12"
@@ -350,6 +385,12 @@ export function Composer({
               type="submit"
               size="sm"
               disabled={disabled || sending || (!text.trim() && files === 0)}
+              onFocus={() => {
+                actionFocused.current = true
+              }}
+              onBlur={(event) => {
+                if (event.relatedTarget !== null) actionFocused.current = false
+              }}
             >
               {sending && <Spinner data-icon="inline-start" />}
               {submit}
@@ -359,7 +400,13 @@ export function Composer({
               type="submit"
               aria-label="Send"
               disabled={disabled || sending || (!text.trim() && files === 0)}
-              className="relative isolate flex size-9 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:scale-105 hover:bg-message-action-hover active:shadow-none active:inset-shadow-control-pressed enabled:cursor-pointer enabled:inset-shadow-control-highlight enabled:shadow-message-action/24 disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none disabled:hover:scale-100 sm:size-8"
+              onFocus={() => {
+                actionFocused.current = true
+              }}
+              onBlur={(event) => {
+                if (event.relatedTarget !== null) actionFocused.current = false
+              }}
+              className="relative isolate flex size-9 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:scale-105 hover:bg-message-action-hover active:shadow-none active:inset-shadow-control-pressed enabled:cursor-pointer enabled:inset-shadow-control-highlight enabled:shadow-message-action/24 disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none disabled:hover:scale-100 motion-reduce:transition-none sm:size-8"
             >
               <svg
                 width="14"
