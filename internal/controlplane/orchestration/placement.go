@@ -839,8 +839,9 @@ func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 	return "", cooling
 }
 
-// accountOnUsageLimit reports whether one worker account rests on CoolingUsageLimit beyond a short retry
-// (RateLimitCooldown), so it will not recover on its own shortly (issue #2027).
+// accountOnUsageLimit reports whether one worker account currently rests on CoolingUsageLimit (issue #2027, #2040).
+// Distinguished from a transient throttle by its cooldown code rather than remaining time, so a genuine quota stays
+// counted until its reset passes.
 func (p *placement) accountOnUsageLimit(runtime, accountRef string) bool {
 	if profilestore.GatewayOnly(runtime) || accountRef == "" || accountRef == profilestore.GatewayAccountRef {
 		return false
@@ -848,17 +849,17 @@ func (p *placement) accountOnUsageLimit(runtime, accountRef string) bool {
 
 	accounts, _ := accountsOf(runtime)
 	key := [2]string{accounts, accountRef}
-	until, ok := p.cooling[key]
-	if !ok || until-p.now <= RateLimitCooldown.Milliseconds() {
+	if _, ok := p.cooling[key]; !ok {
 		return false
 	}
 
 	return p.codes[key] == CoolingUsageLimit
 }
 
-// allCoolingOnUsageLimit reports whether every active worker account of runtime rests in account_cooldowns
-// beyond a short retry (none is free, occupied by an active native worker, or cooling on a short retry or
-// ordinary throttle) and at least one rests on CoolingUsageLimit (issue #2027).
+// allCoolingOnUsageLimit reports whether every active worker account of runtime currently rests in account_cooldowns
+// on a non-transient account block (usage_limit, auth or billing — none is free, occupied by an active native worker,
+// or resting on an ordinary rate_limit/overloaded/unknown throttle) and at least one rests on CoolingUsageLimit
+// (issue #2027, #2040).
 func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
 	if profilestore.GatewayOnly(runtime) {
 		return false
@@ -875,9 +876,8 @@ func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
 
 		found = true
 		key := [2]string{accounts, a.ID}
-		until, ok := p.cooling[key]
-		if !ok || until-p.now <= RateLimitCooldown.Milliseconds() {
-			// Free, merely occupied by an active native worker, or recovers within a short retry.
+		if _, ok := p.cooling[key]; !ok {
+			// Free, or merely occupied by an active native worker: frees on its own.
 			return false
 		}
 
@@ -895,8 +895,8 @@ func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
 	return found && usageLimit
 }
 
-// coolingWaitReason is ReasonUsageLimit when every active worker account of r's runtime rests beyond a short
-// retry with at least one on CoolingUsageLimit, else ReasonAccountsCooling (issue #2027).
+// coolingWaitReason is ReasonUsageLimit when every active worker account of r's runtime rests on a non-transient
+// account block with at least one on CoolingUsageLimit, else ReasonAccountsCooling (issue #2027, #2040).
 func (p *placement) coolingWaitReason(r resolved) string {
 	if !r.gateway && p.allCoolingOnUsageLimit(r.runtime) {
 		return ReasonUsageLimit

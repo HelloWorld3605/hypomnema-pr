@@ -9400,7 +9400,8 @@ Node (`internal/node`):
   (one CSS transform, no library).
   - A Bot's card: its avatar, name and model with its maker's mark, and its status in words, chosen in
     OpenMausBot's order: Waiting for you (a pending Approval in one of its chats, or a Task of one of its Runs in
-    Needs you), No signal (its newest chat has no pi to answer), Working (a chat working, or a Dispatch of its
+    Needs you), Failed (failed Tasks in an open Run, shown in red without incrementing Needs you; issue #2027),
+    No signal (its newest chat has no pi to answer), Working (a chat working, or a Dispatch of its
     Runs live); idle says nothing. A line under the status says why. The card opens the chat the Bot opens to:
     its main chat (issue #471), else its latest chat that is not a Routine's run (issue #923), else
     a new chat with that Bot (`/?bot=`).
@@ -9410,7 +9411,9 @@ Node (`internal/node`):
     every other card fades.
   - A dashed link flows from a Bot to each machine where a Dispatch of one of its Runs (`Run.bot`, or the Bot of
     `Run.chat_id`) is live; it stands still under `prefers-reduced-motion`.
-  - Under the map, "Who hands work to whom", up to twelve rows: the open questions to the owner first, then one
+  - Under the map, a collapsible "Failed" section shows failed Tasks of open Runs in red (separate from handoffs so
+    failures never crowd out Queued/Running rows; issue #2027), followed by "Who hands work to whom", up to twelve
+    rows: the open questions to the owner first, then one
     row a Bot and agent pair, Running (with how long), Queued, or Done within the last 24 hours, with the newest
     Run's objective. A row opens the Run's chat, or the Task when the Run has no chat.
   - Live: the Tasks, Runs and questions by the event stream; the chats every 3 s and the machines every 5 s while
@@ -9418,8 +9421,12 @@ Node (`internal/node`):
 - The work in flight (issue #41 PR 5; [research](docs/research/2026-11-09-board-and-questions-ui.md)): there is no
   page of its own for the Tasks or the Runs; the Board and Run pages were removed (issue #327). The Team page shows
   who works where, and a chat shows its Runs docked above the composer with their Tasks, questions, Finish and
-  Cancel. Every Task falls in Needs you, Working or Done (the last 24 h), after Orca's agent dashboard (MIT): Needs
-  you holds an open question to the owner, a failure in an open Run, a stop for a decision and a missing login.
+  Cancel. Every Task falls in Needs you, Failed, Working or Done (the last 24 h), after Orca's agent dashboard
+  (MIT; issue #2027): Needs you holds an open question to the owner, a review stall waiting for the owner, an
+  owner-only block (other than `dependency_failed`), a usage limit (`waiting_reason: "usage_limit"`, gateway
+  `"no account free for ..."`, or `cooling_code: "usage_limit"`) and an account needing sign-in again; an ordinary
+  failed Task in an open Run goes to Failed (visible in red on the Team page and sent to its coordinator) without
+  incrementing Needs you.
   - A Task opens over the page it came from (the Team page or a chat), as Omnigent opens a session over its canvas
     (`?task=` in the URL; Escape closes it): the question to answer, start again or cancel, the result, the Task
     and the worker's transcript. Its chips name the status, the Run (a link to the Run's chat when it has one),

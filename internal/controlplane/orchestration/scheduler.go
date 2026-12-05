@@ -853,14 +853,14 @@ func heldByRateLimit(ctx context.Context, q *store.Queries, p *placement, task s
 	}
 	since := last.SettledAt.Int64
 	stale = r.gateway && p.freedSince(r.accounts, since) && p.mayAsk(r.model, since)
-	if !stale && !r.gateway && task.NotBefore.Int64-p.now > RateLimitCooldown.Milliseconds() {
+	if !stale && !r.gateway {
 		usageLimit = heldOnUsageLimit(ctx, q, p, last)
 	}
 	return true, stale, usageLimit, nil
 }
 
 // heldOnUsageLimit reports whether the rate-limited Dispatch holding a Task via not_before hit a usage limit on its
-// own account and that account still rests on CoolingUsageLimit beyond a short retry (issue #2027).
+// own account and that account still rests on CoolingUsageLimit (issue #2027, #2040).
 func heldOnUsageLimit(ctx context.Context, q *store.Queries, p *placement, last store.Dispatch) bool {
 	res, ok := dispatchResult(last)
 	if !ok || res.CoolingCode != CoolingUsageLimit {
