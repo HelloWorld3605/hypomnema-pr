@@ -37,25 +37,20 @@ func TestAnUnprovenStopKeepsItsWorktreeWithTheReason(t *testing.T) {
 	})
 }
 
-// Scenario (issue #1705, D3, the users of Stopped): no Dispatch is live, but one's stop is not proven. The pnpm prune,
-// which waits for no worker to run, does not run, and the report says which Dispatch kept it and why; the Go and
-// golangci-lint cache trims, which do not wait for that, still run.
-func TestAnUnprovenStopBlocksThePnpmPruneButNotTheGoTrim(t *testing.T) {
+// Scenario: no Dispatch is live, and a legacy/ended dsp_* reports ErrStopUnproven. The pnpm prune is not wedged
+// by historical stop-unproven directories, while an actively running worker (ErrInUse without ErrStopUnproven)
+// still blocks pnpm prune and records ClassPnpmStore as kept (act_runner runner.go:207-225,254-289).
+func TestUnprovenStopDoesNotBlockPnpmPruneWhileActiveInUseDoes(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	run := filepath.Join(home, "run")
 	kept := platform.NewID("dsp")
 	require.NoError(t, os.MkdirAll(filepath.Join(run, kept), 0o700))
-	stopped := false
+	stopErr := fmt.Errorf("%w: %s", diskguard.ErrStopUnproven, unproven)
 	goTrimmed, pruned := false, false
 	d := New(Config{Maintenance: &Maintenance{
 		NodeHome: home, ShimRoot: run,
-		Stopped: func(id string, _ bool) error {
-			if stopped {
-				return nil
-			}
-			return fmt.Errorf("%w: %s", diskguard.ErrStopUnproven, unproven)
-		},
+		Stopped: func(string, bool) error { return stopErr },
 		TrimCaches: func(_ context.Context, whileIdle func(func())) bool {
 			goTrimmed = true
 			whileIdle(func() { pruned = true })
@@ -67,13 +62,15 @@ func TestAnUnprovenStopBlocksThePnpmPruneButNotTheGoTrim(t *testing.T) {
 	d.trimCaches(t.Context(), &r)
 
 	assert.True(t, goTrimmed, "the Go cache trim runs")
-	assert.False(t, pruned, "the pnpm prune waits for the stop's proof")
-	assert.Equal(t, []ReportItem{{Class: ClassPnpmStore, ID: kept, Reason: KeepStopUnproven + ": " + unproven}}, r.Kept)
+	assert.True(t, pruned, "stop-unproven legacy dsp_* does not wedge pnpm prune")
+	assert.Empty(t, r.Kept)
 
-	stopped = true
+	// An actively running worker (ErrInUse without ErrStopUnproven) still blocks pnpm prune.
+	pruned = false
+	stopErr = diskguard.ErrInUse
 	r = CleanupReport{}
 	d.trimCaches(t.Context(), &r)
 
-	assert.True(t, pruned, "once the stop is proven the prune runs")
-	assert.Empty(t, r.Kept)
+	assert.False(t, pruned, "an active worker blocks pnpm prune")
+	assert.Equal(t, []ReportItem{{Class: ClassPnpmStore, ID: kept, Reason: KeepInUse}}, r.Kept)
 }

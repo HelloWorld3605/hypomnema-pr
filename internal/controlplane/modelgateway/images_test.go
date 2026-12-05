@@ -681,3 +681,58 @@ func TestReviewLegacyImage403StopsOnTheFirstAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rests["antigravity"], "no account's image quota rests")
 }
+
+// Scenario (review of PR #1978): an image is refused for a used-up quota while another waits behind it on the same
+// account. The waiting one reads the account's rest once it has its place, so it goes to the next account and
+// never to the one that rests.
+func TestAnImageWaitingBehindAQuotaRefusalGoesToTheNextAccount(t *testing.T) {
+	t.Parallel()
+
+	var (
+		first   atomic.Int32
+		arrived = make(chan struct{}, 4)
+		release = make(chan struct{})
+	)
+
+	reset := time.Now().Add(47 * time.Minute).UTC().Truncate(time.Second)
+	quota := answerWith(http.StatusTooManyRequests, `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED",`+
+		`"message":"You have exhausted your capacity on this model.","details":[{"@type":`+
+		`"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","metadata":`+
+		`{"quotaResetTimeStamp":"`+reset.Format(time.RFC3339)+`"}}]}}`)
+	ok := answerWith(http.StatusOK, antigravityImageAnswer)
+
+	backend, _ := imageBackend(t, "/v1internal:generateContent", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer fake-token-g_1" {
+			first.Add(1)
+			arrived <- struct{}{}
+			<-release
+			quota(w, r)
+
+			return
+		}
+
+		ok(w, r)
+	})
+	subs := &imageAccounts{all: []imageAccount{
+		{id: "g_1", runtime: "antigravity", project: "p"}, {id: "g_2", runtime: "antigravity", project: "p"},
+	}}
+	g := newImageGateway(t, subs, "", backend.URL)
+
+	var wg sync.WaitGroup
+
+	post := func() {
+		wg.Go(func() {
+			status, _, body := g.post(t, "/v1/images/generations", g.key, `{"prompt":"a fox","provider":"antigravity"}`)
+			assert.Equal(t, http.StatusOK, status, body)
+		})
+	}
+
+	post()
+	<-arrived
+	post()
+	waitForQueued(t, g.server, "g_1", 1)
+	close(release)
+	wg.Wait()
+
+	assert.Equal(t, int32(1), first.Load(), "the waiting image does not go to the account that rests")
+}

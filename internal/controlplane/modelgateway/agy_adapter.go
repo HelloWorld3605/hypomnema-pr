@@ -179,18 +179,11 @@ func (s *Server) agyAttempt(ctx context.Context, call chatCall, token AccountTok
 	// (issue #1867).
 	noteUntokened(ctx)
 
-	now := s.svc.clock.Now()
 	model := call.upstream.Model
 	accountID := token.AccountID
 
-	until, entered := s.antigravityEnter(ctx, accountID, model, now)
-	if !entered {
-		message, wait := "the Antigravity account is at its limit of requests in flight", time.Second
-		if !until.IsZero() {
-			message, wait = "the Antigravity account's quota for this model is used up", until.Sub(now)
-		}
-
-		return openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded", message, wait), nil
+	if entered, resp, err := s.antigravityEnter(ctx, accountID, model); !entered {
+		return resp, err
 	}
 
 	release := sync.OnceFunc(func() { s.antigravity.leave(accountID) })
@@ -215,12 +208,13 @@ func (s *Server) agyAttempt(ctx context.Context, call chatCall, token AccountTok
 			// Refused again, or not renewed: what an auth failure calls for.
 			drain(resp)
 
-			release()
+			// The place is kept until the refusal is recorded, so the request next in line sees the account rest.
+			defer release()
 
 			return s.agyRefused(ctx, token, model, failure), nil
 		}
 	} else if err == nil && failure != nil {
-		release()
+		defer release()
 
 		return s.agyRefused(ctx, token, model, failure), nil
 	}

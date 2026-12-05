@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/codex"
@@ -148,7 +149,7 @@ func (openAICompatible) do(ctx context.Context, s *Server, call chatCall) (*http
 		req.Header.Set("Accept", "application/json")
 	}
 
-	resp, err := doChatHTTP(s.chatClient(call.req.stream), req)
+	resp, err := doChatHTTP(s.compatibleChatClient(call.req.stream), req)
 	if err != nil {
 		return nil, fmt.Errorf("calling provider %q: %w", u.Provider, err)
 	}
@@ -183,7 +184,7 @@ func openAICompatibleResponses(ctx context.Context, s *Server, call chatCall) (*
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := doChatHTTP(s.client, req)
+	resp, err := doChatHTTP(s.compatibleClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling provider %q: %w", u.Provider, err)
 	}
@@ -219,6 +220,15 @@ func (s *Server) chatClient(upstreamStream bool) *http.Client {
 	}
 
 	return s.wholeChatClient
+}
+
+// compatibleChatClient chooses the SSRF-hardened client by the stream sent to a compatible provider.
+func (s *Server) compatibleChatClient(upstreamStream bool) *http.Client {
+	if upstreamStream {
+		return s.compatibleClient
+	}
+
+	return s.compatibleWholeChatClient
 }
 
 // chatRequest is a chat completions body as the client sent it.
@@ -443,7 +453,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record := Usage{KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started}
+	record := Usage{KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started, trackTPM: key.hasTPMLimit()}
 	serving, served := withServed(withKey(r, key))
 	s.serveChat(w, serving, req, model, key, &record, served)
 	served.fill(&record)
@@ -679,8 +689,12 @@ func (s *Server) tryChat(
 			attempt, first = awaitFirstEvent(ctx, firstEventTimeout)
 		}
 
+		held := &slotsHeld{}
+		attempt = context.WithValue(attempt, slotsHeldKey{}, held)
+
 		resp, err := s.send(attempt, chatCall{req: req, keyID: keyID, model: model.Name}, target)
 		if ctx.Err() != nil {
+			held.flush()
 			if probe {
 				s.modelBreakers.releaseProbe(target.Provider, target.UpstreamModel)
 			}
@@ -697,6 +711,7 @@ func (s *Server) tryChat(
 		}
 		if err != nil {
 			s.noteBreakerOutcome(target.Provider, target.UpstreamModel, probe, nil, "", err)
+			held.flush()
 			if cooling.add(err) {
 				// Every account of the target rests, or none serves the model: the next target is tried, as before.
 				// A skip that names no code keeps the code of the move before it (review of PR #1342).
@@ -738,6 +753,7 @@ func (s *Server) tryChat(
 		var moves bool
 		code, moves = targetMovesOn(resp)
 		s.noteBreakerOutcome(target.Provider, target.UpstreamModel, probe, resp, code, nil)
+		held.flush()
 		reply.keep(*record, resp, true)
 		if moves && !last {
 			record.movedOn(code)
@@ -753,6 +769,51 @@ func (s *Server) tryChat(
 	reply.keep(*record, resp, false)
 
 	return exhausted, code
+}
+
+// slotsHeld holds the account places a failed attempt would free, until tryChat has told the model's circuit
+// breaker how the attempt ended: a request waiting for the place then reads the breaker as that outcome left it,
+// not as it was before (review of PR #1978). An attempt that must wait for another account's place frees them first
+// (freeHeldSlots).
+type slotsHeld struct {
+	mu  sync.Mutex
+	fns []func()
+}
+
+type slotsHeldKey struct{}
+
+func (h *slotsHeld) flush() {
+	h.mu.Lock()
+	fns := h.fns
+	h.fns = nil
+	h.mu.Unlock()
+
+	for _, fn := range fns {
+		fn()
+	}
+}
+
+// slotsAfterOutcome frees a place once the attempt's breaker outcome is noted, or at once when no attempt waits
+// for one.
+func slotsAfterOutcome(ctx context.Context, release func()) {
+	held, ok := ctx.Value(slotsHeldKey{}).(*slotsHeld)
+	if !ok {
+		release()
+
+		return
+	}
+
+	held.mu.Lock()
+	held.fns = append(held.fns, release)
+	held.mu.Unlock()
+}
+
+// freeHeldSlots frees the places an attempt holds before its breaker outcome is noted. A request calls it before it
+// waits for another account's place: a held place it waits beside could be the one the other request waits for.
+func freeHeldSlots(ctx context.Context) {
+	if held, ok := ctx.Value(slotsHeldKey{}).(*slotsHeld); ok {
+		held.flush()
+	}
 }
 
 // movedOn keeps in the record the code the request moved on for (issue #1335, row 6); a move that names none, such

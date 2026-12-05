@@ -19,7 +19,7 @@ var ProviderReset = providerReset
 func (s *Server) DialProviders(t testing.TB, dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
 	t.Helper()
 
-	for _, client := range []*http.Client{s.client, s.wholeChatClient} {
+	for _, client := range []*http.Client{s.client, s.wholeChatClient, s.compatibleClient, s.compatibleWholeChatClient} {
 		transport := client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
 		transport.DialContext = dial
 		t.Cleanup(transport.CloseIdleConnections)
@@ -40,8 +40,40 @@ func (s *Server) TokenWithoutModel(ctx context.Context, runtime string) error {
 
 // ShortenProviderHeaderTimeouts uses short deadlines with an in-memory fake provider.
 func (s *Server) ShortenProviderHeaderTimeouts(stream, whole time.Duration) {
-	transport := s.client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
-	transport.ResponseHeaderTimeout = stream
-	wholeTransport := s.wholeChatClient.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
-	wholeTransport.ResponseHeaderTimeout = whole
+	for _, client := range []*http.Client{s.client, s.compatibleClient} {
+		transport := client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
+		transport.ResponseHeaderTimeout = stream
+	}
+	for _, client := range []*http.Client{s.wholeChatClient, s.compatibleWholeChatClient} {
+		wholeTransport := client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
+		wholeTransport.ResponseHeaderTimeout = whole
+	}
+}
+
+// SetAntigravityQueueWait shortens how long a request waits its turn on an Antigravity account, for tests.
+func (s *Server) SetAntigravityQueueWait(d time.Duration) {
+	s.antigravity.mu.Lock()
+	defer s.antigravity.mu.Unlock()
+
+	s.antigravity.queueWait = d
+}
+
+// AntigravityQueued is how many requests wait their turn on an Antigravity account, for tests.
+func (s *Server) AntigravityQueued(account string) int {
+	s.antigravity.mu.Lock()
+	defer s.antigravity.mu.Unlock()
+
+	if slot := s.antigravity.slots[account]; slot != nil {
+		return len(slot.queue)
+	}
+
+	return 0
+}
+
+// AntigravityHeld says whether a request holds an Antigravity account's place, for tests.
+func (s *Server) AntigravityHeld(account string) bool {
+	s.antigravity.mu.Lock()
+	defer s.antigravity.mu.Unlock()
+
+	return s.antigravity.slots[account] != nil
 }

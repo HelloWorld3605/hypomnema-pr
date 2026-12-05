@@ -93,11 +93,13 @@ func (d *AccountDir) WriteCredentials(creds Credentials, now time.Time) error {
 	return nil
 }
 
-// Clear removes the credential files once the account's worker is gone; the folder stays for the next spawn.
+// Clear removes the credential files and the ACP log once the account's worker is gone; the folder stays for the
+// next spawn.
 func (d *AccountDir) Clear() error {
 	for _, p := range []string{
 		filepath.Join(d.appDataDir(), "antigravity-oauth-token"),
 		filepath.Join(d.appDataDir(), "cache", "acp-auth-state.json"),
+		d.logFile(),
 	} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("clear credential: %w", err)
@@ -106,6 +108,9 @@ func (d *AccountDir) Clear() error {
 
 	return nil
 }
+
+// logFile is where the account's relay agy writes its ACP log, checked after session/new for agent-fallback lines.
+func (d *AccountDir) logFile() string { return filepath.Join(d.Root, "acp.log") }
 
 // writeFileAtomic replaces path through a synced temp file in its folder, so a failure leaves the previous content
 // whole; an existing file keeps its mode (9router-go's atomicfile.WriteFile).
@@ -154,28 +159,36 @@ func writeFileAtomic(path string, content []byte, perm os.FileMode) error {
 	return os.Rename(tmp, path)
 }
 
-// relayAgentName is the custom agent every gateway pool worker runs as.
+// relayAgentName is the custom agent every gateway relay worker runs as.
 const relayAgentName = "hypomnema-relay"
 
-// relayAgent drops agy's default prompt sections and built-in tools, so only the client's tools (through the MCP
-// bridge) can act; mainAgent is required for --agent to find it (Hermes plugin design.md 3.1, measured on agy
-// 1.2.10; the same fields are read by agy 1.5.24's `agents` listing).
+// relayAgent drops agy's default prompt sections and built-in tools, so only the client's tools (served over
+// --ide-mcp-port) can act. Follows oh-my-pi (MIT) packages/ai/src/providers/antigravity-cli/agent.md (checked
+// against agy 1.5.24).
 const relayAgent = `---
 name: hypomnema-relay
 description: Model relay; the client runs every tool.
-excludeDefaultComponents: true
-inheritMcp: false
 mainAgent: true
+subagent: false
+tools: []
+inheritCustomizations: false
+excludeDefaultComponents: true
 ---
 You are a model behind a gateway. Use only the tools you are offered; the client runs them.
 `
 
-// WriteRelayAgent writes the custom agent into the account's home, where agy reads agents.
+// WriteRelayAgent writes the flat custom agent file under the account's --gemini-dir (<home>/.gemini/config/agents/
+// <name>.md), as oh-my-pi does (packages/ai/src/providers/antigravity-cli/host.ts:939-943). Any legacy directory-form
+// agent from an earlier release is removed so agy never loads a stale copy.
 func (d *AccountDir) WriteRelayAgent() error {
-	dir := filepath.Join(d.Root, ".gemini", "config", "agents", relayAgentName)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create relay agent dir: %w", err)
+	agentsDir := filepath.Join(d.Root, ".gemini", "config", "agents")
+	if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+		return fmt.Errorf("create relay agents dir: %w", err)
 	}
 
-	return writeFileAtomic(filepath.Join(dir, "agent.md"), []byte(relayAgent), 0o600)
+	if err := os.RemoveAll(filepath.Join(agentsDir, relayAgentName)); err != nil {
+		return fmt.Errorf("remove legacy relay agent dir: %w", err)
+	}
+
+	return writeFileAtomic(filepath.Join(agentsDir, relayAgentName+".md"), []byte(relayAgent), 0o600)
 }

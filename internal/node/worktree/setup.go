@@ -100,6 +100,7 @@ func (m Maker) setup(ctx context.Context, path string, lock *mirrorLock, commitE
 
 	// Git must not wait for a person (Orca: promptGuardShellEnv).
 	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", worktreePathEnv+"="+path)
+	env = append(env, m.CacheEnv...)
 	env = append(env, commitEnv...)
 	if m.TempDir != "" {
 		env = append(env, "TMPDIR="+m.TempDir, "TEMP="+m.TempDir, "TMP="+m.TempDir, "GOTMPDIR="+m.TempDir)

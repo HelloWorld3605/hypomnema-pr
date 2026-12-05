@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,7 +108,8 @@ func newAntigravityGatewayWithConfig(
 				Admits: func(model string) bool { return !p.BelowFloor(model) },
 			}, nil
 		},
-		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).WithKeyVault(testKeyVault(t, db))
+		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).
+		WithKeyVault(testKeyVault(t, db)).WithAllowPrivateProviders(true)
 
 	for _, model := range []string{
 		flash, "name: pro\ntargets: [{provider: antigravity-subscription, model: gemini-3.1-pro-high}]\n",
@@ -441,10 +443,9 @@ func TestTwoUpstream429sEndTheRequestsFailover(t *testing.T) {
 	assert.Equal(t, 2, got.calls(), "the third account is not tried")
 }
 
-// Scenario: an agent fires many requests at once. Three run under the
-// account; the fourth is refused at once with a 429 instead of being sent,
-// and is accepted again once one of the three has ended.
-func TestAnAccountRunsThreeRequestsAtOnce(t *testing.T) {
+// Scenario (issue #1959): an agent fires several requests at once. The account runs one; the others wait their
+// turn and are answered after it, none refused (9router-go antigravity_connlimit.go).
+func TestAnAccountRunsOneRequestAtATimeAndTheRestWait(t *testing.T) {
 	t.Parallel()
 
 	arrived, release := make(chan struct{}, 8), make(chan struct{})
@@ -470,21 +471,16 @@ func TestAnAccountRunsThreeRequestsAtOnce(t *testing.T) {
 		})
 	}
 
+	<-arrived
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, 1, got.calls(), "the others wait, they are not sent")
+
 	for range 3 {
-		<-arrived
+		release <- struct{}{}
 	}
 
-	status, headers, body := g.call(t, g.key, askFlash+`}`)
-	assert.Equal(t, http.StatusTooManyRequests, status)
-	assert.Contains(t, body, "requests in flight")
-	assert.NotEmpty(t, headers.Get("Retry-After"))
-	assert.Equal(t, 3, got.calls())
-
-	close(release)
 	running.Wait()
-
-	status, _, body = g.call(t, g.key, askFlash+`}`)
-	assert.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 3, got.calls())
 }
 
 // Scenario: two Antigravity accounts, the first with a twentieth of its
@@ -568,4 +564,259 @@ func TestTheOwnersRewritesAreAppliedToTheSentSystemPrompt(t *testing.T) {
 
 	require.ErrorIs(t, g.svc.SetAntigravityRewrites(t.Context(), []modelgateway.Rewrite{{Find: "  "}}),
 		modelgateway.ErrInvalid)
+}
+
+// slowUsedUp is a pair of accounts whose limits are read slowly: the read of the first account's group says it is
+// used up, but only once the test lets it.
+type slowUsedUp struct {
+	googleAccount
+
+	asked   chan struct{}
+	proceed chan struct{}
+}
+
+func (a *slowUsedUp) UsedUpUntil(_ context.Context, _, _ string) time.Time {
+	a.asked <- struct{}{}
+	<-a.proceed
+
+	return time.Now().Add(3 * time.Hour)
+}
+
+// Scenario (review of PR #1978): the first request is refused for a used-up quota while the account's limits are
+// still being read. The request waiting behind it takes the account's place only once the model's wait is recorded,
+// so it goes to the second account, not again to the one that is used up.
+func TestAWaitingRequestSeesTheQuotaWaitTheRefusedOneRecords(t *testing.T) {
+	t.Parallel()
+
+	var first atomic.Int32
+
+	backend, _ := cloudCode(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer access-0" {
+			first.Add(1)
+			plain(http.StatusTooManyRequests,
+				`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Resource has been exhausted (e.g. check quota)."}}`)(w, r)
+
+			return
+		}
+
+		stream(geminiEvents...)(w, r)
+	})
+	account := &slowUsedUp{
+		googleAccount: googleAccount{accounts: accounts{ids: []string{"acc_1", "acc_2"}}},
+		asked:         make(chan struct{}, 4), proceed: make(chan struct{}),
+	}
+	g := newAntigravityGateway(t, backend, account)
+
+	var wg sync.WaitGroup
+
+	call := func() {
+		wg.Go(func() {
+			status, _, body := g.call(t, g.key, askFlash+`}`)
+			assert.Equal(t, http.StatusOK, status, body)
+		})
+	}
+
+	call()
+	<-account.asked
+	call()
+	waitForQueued(t, g.server, "acc_1", 1)
+	close(account.proceed)
+	wg.Wait()
+
+	assert.Equal(t, int32(1), first.Load(), "the waiting request does not go to the account that is used up")
+}
+
+// waitForQueued waits until n requests wait their turn on the account.
+func waitForQueued(t *testing.T, server *modelgateway.Server, account string, n int) {
+	t.Helper()
+
+	require.Eventually(t, func() bool { return server.AntigravityQueued(account) == n },
+		10*time.Second, time.Millisecond, "requests never queued on %s", account)
+}
+
+// Scenario (review of PR #1978): the queue of an account is full, and a request that waited its whole time is not
+// the same answer: the first is queue_full, the second queue_timeout.
+func TestAFullQueueAndAWaitTooLongAreAnsweredApart(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	backend, _ := cloudCode(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+
+		stream(geminiEvents...)(w, r)
+	})
+	g := newAntigravityGateway(t, backend, &googleAccount{})
+
+	var wg sync.WaitGroup
+
+	// Registered before any wait that can stop the test, so no request outlives the database.
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+
+		wg.Wait()
+	})
+
+	// One runs and eight wait; the tenth is refused at once.
+	wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
+
+	for range 8 {
+		wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
+	}
+
+	waitForQueued(t, g.server, "acc_1", 8)
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	assert.Equal(t, http.StatusTooManyRequests, status)
+	assert.Contains(t, body, `"code":"queue_full"`)
+
+}
+
+// Scenario (review of PR #1978): a request that waits its whole time for the account's place is answered 429
+// queue_timeout, which is not a full queue.
+func TestAWaitTooLongIsAnsweredQueueTimeout(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	backend, _ := cloudCode(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+
+		stream(geminiEvents...)(w, r)
+	})
+	g := newAntigravityGateway(t, backend, &googleAccount{})
+	g.server.SetAntigravityQueueWait(50 * time.Millisecond)
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
+	// The first holds the place: it is in the backend when the second asks.
+	require.Eventually(t, func() bool { return g.server.AntigravityHeld("acc_1") }, 10*time.Second, time.Millisecond)
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	assert.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Contains(t, body, `"code":"queue_timeout"`)
+	assert.NotContains(t, body, "queue_full")
+
+	close(release)
+	wg.Wait()
+}
+
+// Scenario (review of PR #1978): seven requests share one account; the first five end in the model's 503 "no
+// capacity" and open the model's circuit breaker. The two still waiting for the account's place are refused by the
+// open breaker, not sent to Google.
+func TestQueuedAntigravityHonorsOpenModelBreaker(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	backend, got := cloudCode(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+
+		plain(http.StatusServiceUnavailable, `{"error":{"code":503,"status":"UNAVAILABLE",
+		  "message":"No capacity available for model","details":[{"reason":"MODEL_CAPACITY_EXHAUSTED"}]}}`)(w, r)
+	})
+	g := newAntigravityGateway(t, backend, &googleAccount{})
+
+	var wg sync.WaitGroup
+
+	t.Cleanup(wg.Wait)
+
+	wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
+	require.Eventually(t, func() bool { return g.server.AntigravityHeld("acc_1") }, 10*time.Second, time.Millisecond)
+
+	for range 6 {
+		wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
+	}
+
+	waitForQueued(t, g.server, "acc_1", 6)
+	close(release)
+	wg.Wait()
+
+	assert.Equal(t, 5, got.calls(), "a queued request must see the open breaker before it goes to Google")
+}
+
+// crossedAccounts starts the first request on acc_1 and the second on acc_2; each moves on to the other account.
+type crossedAccounts struct {
+	googleAccount
+
+	starts atomic.Int32
+}
+
+func (a *crossedAccounts) Token(
+	ctx context.Context, runtime, session string, skip ...string,
+) (modelgateway.AccountToken, error) {
+	if len(skip) == 0 && a.starts.Add(1) == 2 {
+		skip = []string{"acc_1"}
+	}
+
+	return a.googleAccount.Token(ctx, runtime, session, skip...)
+}
+
+// Scenario (review of PR #1978, P1): two requests start at once on two accounts, and Google answers both 503 "no
+// capacity". Each moves on to the other account while the other request still holds it: neither waits for the other
+// to its queue timeout, and both are served by the second account they try.
+func TestTwoRequestsMovingOnToEachOthersAccountDoNotWaitForEachOther(t *testing.T) {
+	t.Parallel()
+
+	var (
+		firsts sync.Map // the account's Authorization to whether its first request was answered
+		count  atomic.Int32
+		both   = make(chan struct{})
+	)
+
+	backend, got := cloudCode(t, func(w http.ResponseWriter, r *http.Request) {
+		if _, seen := firsts.LoadOrStore(r.Header.Get("Authorization"), true); !seen {
+			// Each account's first request is answered once both are in the backend, so each holds its account.
+			if count.Add(1) == 2 {
+				close(both)
+			}
+
+			select {
+			case <-both:
+			case <-r.Context().Done():
+			}
+
+			plain(http.StatusServiceUnavailable, `{"error":{"code":503,"status":"UNAVAILABLE",
+			  "message":"No capacity available for model","details":[{"reason":"MODEL_CAPACITY_EXHAUSTED"}]}}`)(w, r)
+
+			return
+		}
+
+		stream(geminiEvents...)(w, r)
+	})
+	account := &crossedAccounts{googleAccount: googleAccount{accounts: accounts{ids: []string{"acc_1", "acc_2"}}}}
+	g := newAntigravityGateway(t, backend, account)
+
+	const wait = 3 * time.Second
+
+	g.server.SetAntigravityQueueWait(wait)
+
+	var wg sync.WaitGroup
+
+	started := time.Now()
+
+	for range 2 {
+		wg.Go(func() {
+			status, _, body := g.call(t, g.key, askFlash+`}`)
+			assert.Equal(t, http.StatusOK, status, body)
+		})
+	}
+
+	wg.Wait()
+
+	assert.Less(t, time.Since(started), wait, "neither request waited for the other's account to its timeout")
+	assert.Equal(t, 4, got.calls(), "each request tried both accounts")
+	assert.False(t, g.server.AntigravityHeld("acc_1"), "acc_1's place is free")
+	assert.False(t, g.server.AntigravityHeld("acc_2"), "acc_2's place is free")
 }

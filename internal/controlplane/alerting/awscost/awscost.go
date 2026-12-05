@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer/types"
 	"github.com/aws/smithy-go"
@@ -92,8 +93,12 @@ type Client interface {
 // retries: a retry would be another paid request, and a failed read waits for the next day's (Versus,
 // aws-finops-agent.md:235-237).
 func CostExplorer(endpoint string) func(aws.CredentialsProvider) Client {
+	httpClient := awshttp.NewBuildableClient()
+
 	return func(creds aws.CredentialsProvider) Client {
-		options := costexplorer.Options{Region: region, Credentials: creds, Retryer: aws.NopRetryer{}}
+		options := costexplorer.Options{
+			Region: region, Credentials: creds, Retryer: aws.NopRetryer{}, HTTPClient: httpClient,
+		}
 		if endpoint != "" {
 			options.BaseEndpoint = aws.String(endpoint)
 		}

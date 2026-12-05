@@ -12,11 +12,12 @@ import (
 	"image/color"
 	"image/png"
 	"io"
-	"net/http"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -489,6 +490,7 @@ func TestNativeToolStarted(t *testing.T) {
 		"flat native execute":                 {`{"sessionUpdate":"tool_call","kind":"execute","title":"Run command: ls"}`, true},
 		"mcp call_mcp_tool":                   {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"call_mcp_tool"}}`, false},
 		"mcp ide-tools title":                 {`{"update":{"sessionUpdate":"tool_call","kind":"execute","title":"mcp_ide-tools_bash"}}`, false},
+		"mcp ide-tools Run title":             {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"Run mcp_ide-tools_read"}}`, false},
 		"title is the client tool":            {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"read"}}`, false},
 		"kind other":                          {`{"update":{"sessionUpdate":"tool_call","kind":"other","title":"x"}}`, false},
 		"payload names a tool, title not":     {`{"update":{"kind":"execute","title":"Run: bash -c ls","rawInput":{"name":"bash"}}}`, true},
@@ -598,7 +600,8 @@ func TestLaunchIsolatesTheAccountsHome(t *testing.T) {
 	line := readLog(t, log)
 	home := filepath.Join(s.Home, "acc_1")
 	assert.Contains(t, line, "start acp --gemini-dir "+filepath.Join(home, ".gemini")+
-		" --app-data-dir antigravity-cli --agent hypomnema-relay --dangerously-skip-permissions HOME="+home)
+		" --app-data-dir antigravity-cli --agent hypomnema-relay --dangerously-skip-permissions --log-file "+
+		filepath.Join(home, "acp.log")+" HOME="+home)
 	assert.Contains(t, line, "GEMINI_API_KEY= ")
 	assert.Contains(t, line, "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22")
 
@@ -996,25 +999,58 @@ func TestMCPBridgeCapturesEveryCall(t *testing.T) {
 
 	defer bridge.Close() //nolint:errcheck // test
 
-	call := func(method string, params any) map[string]any {
-		body, _ := json.Marshal( //nolint:errchkjson // test values
-			map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	var dialer net.Dialer
 
-		resp, err := http.Post(bridge.URL(), "application/json", bytes.NewReader(body)) //nolint:noctx // test
+	conn, err := dialer.DialContext(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(bridge.Port())))
+	require.NoError(t, err)
+
+	defer conn.Close() //nolint:errcheck // test
+
+	reader := bufio.NewReader(conn)
+	nextID := 0
+
+	call := func(method string, params any) map[string]any {
+		t.Helper()
+
+		nextID++
+		body, _ := json.Marshal( //nolint:errchkjson // test values
+			map[string]any{"jsonrpc": "2.0", "id": nextID, "method": method, "params": params})
+
+		_, err := conn.Write(append(body, '\n'))
 		require.NoError(t, err)
 
-		defer resp.Body.Close() //nolint:errcheck // test
+		line, err := reader.ReadBytes('\n')
+		require.NoError(t, err)
 
 		var out map[string]any
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+		require.NoError(t, json.Unmarshal(line, &out))
 
 		return out
 	}
 
+	initRes := call("initialize", map[string]any{"protocolVersion": "2025-11-25"})
+	assert.Equal(t, "2025-11-25", initRes["result"].(map[string]any)["protocolVersion"]) //nolint:forcetypeassert // test
+
+	// Notifications have no id and produce no reply; the next request's response still aligns.
+	_, err = conn.Write([]byte(`{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}` + "\n"))
+	require.NoError(t, err)
+
+	unknown := call("server/discover", map[string]any{})
+	assert.EqualValues(t, jsonRPCMethodNotFound,
+		unknown["error"].(map[string]any)["code"]) //nolint:forcetypeassert // test
+
+	assert.False(t, bridge.Listed())
 	listed := call("tools/list", map[string]any{})
+	assert.True(t, bridge.Listed())
 	assert.Len(t, listed["result"].(map[string]any)["tools"], 2) //nolint:forcetypeassert // test
 
-	call("tools/call", map[string]any{"name": "lookup", "arguments": map[string]any{"q": "x"}})
+	bridge.beginTurn("s-1")
+
+	call("tools/call", map[string]any{
+		"name":      "lookup",
+		"arguments": map[string]any{"q": "x"},
+		"_meta":     map[string]any{"antigravity.google/conversation_id": "s-1"},
+	})
 
 	select {
 	case c := <-bridge.Calls():
@@ -1032,6 +1068,20 @@ func TestMCPBridgeCapturesEveryCall(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the repeated call was not captured")
 	}
+
+	// A call from another session or after endTurn is rejected and not queued.
+	wrongSession := call("tools/call", map[string]any{
+		"name":      "lookup",
+		"arguments": map[string]any{"q": "stale"},
+		"_meta":     map[string]any{"antigravity.google/conversation_id": "s-other"},
+	})
+	assert.Equal(t, true, wrongSession["result"].(map[string]any)["isError"]) //nolint:forcetypeassert // test
+
+	bridge.endTurn()
+
+	afterTurn := call("tools/call", map[string]any{"name": "lookup", "arguments": map[string]any{"q": "late"}})
+	assert.Equal(t, true, afterTurn["result"].(map[string]any)["isError"]) //nolint:forcetypeassert // test
+	assert.Empty(t, bridge.Calls())
 }
 
 const usageOK = `{"status":"SUCCESS","conversation_id":"","num_turns":0,"command":{"name":"usage","data":` +
@@ -1433,4 +1483,159 @@ func TestReviewDefaultWaiterCapIncludesAccountQueue(t *testing.T) {
 	require.NoError(t, os.WriteFile(gate, nil, 0o600))
 	assert.Equal(t, "working", texts(waitTurn(t, running)))
 	assert.Equal(t, "working", texts(waitTurn(t, waiting)))
+}
+
+// Regression for issue #2026: agy 1.5.24 loads custom agents from a flat <geminiDir>/config/agents/<name>.md file
+// (omp host.ts:939-943) and strips session/new mcpServers tools whenever a custom --agent is active, exposing only
+// tools served over --ide-mcp-port (omp host.ts:885-894, mcp-bridge.ts). Any stale directory-form agent from an
+// earlier release is removed on spawn.
+func TestServeFlatRelayAgentAndIDEMCPBridge(t *testing.T) {
+	s, log := newTestService(t, "flat-only")
+
+	legacyDir := filepath.Join(s.Home, "acc_1", ".gemini", "config", "agents", relayAgentName)
+	require.NoError(t, os.MkdirAll(legacyDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "agent.md"), []byte("stale"), 0o600))
+
+	body, err := json.Marshal(map[string]any{
+		"model":    "gemini-3.8-flash-high",
+		"messages": []map[string]any{{"role": "user", "content": "weather?"}},
+		"tools": []map[string]any{{"type": "function", "function": map[string]any{
+			"name": "get_weather", "parameters": map[string]any{"type": "object"},
+		}}},
+	})
+	require.NoError(t, err)
+
+	events := serve(t, s, t.Context(), turnRequest(body))
+
+	require.Len(t, events, 2, "%+v", events)
+	require.Equal(t, nodeproto.AgyToolCall, events[0].Kind)
+	assert.Equal(t, "get_weather", events[0].ToolCall.Name)
+	assert.JSONEq(t, `{"city":"Hanoi"}`, events[0].ToolCall.Arguments)
+	assert.Equal(t, nodeproto.AgyDone, events[1].Kind)
+
+	flatPath := filepath.Join(s.Home, "acc_1", ".gemini", "config", "agents", relayAgentName+".md")
+	//nolint:gosec // The test's own temp folder.
+	raw, err := os.ReadFile(flatPath)
+	require.NoError(t, err)
+
+	for _, want := range []string{
+		"name: " + relayAgentName,
+		"mainAgent: true",
+		"subagent: false",
+		"tools: []",
+		"inheritCustomizations: false",
+		"excludeDefaultComponents: true",
+	} {
+		assert.Contains(t, string(raw), want)
+	}
+
+	assert.NotContains(t, string(raw), "inheritMcp: false")
+
+	_, err = os.Stat(legacyDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "stale directory-form relay agent should be removed")
+
+	said := readLog(t, log)
+	assert.Contains(t, said, "--ide-mcp-port ")
+	assert.Contains(t, said, "mcp=0")
+}
+
+// Regression for issue #2026: when agy reports that the relay agent was not found and fell back to the default
+// agent, the turn must fail as a setup error before any prompt runs, and the worker is dropped.
+func TestServeFailsWhenAgyFallsBackFromRelayAgent(t *testing.T) {
+	s, log := newTestService(t, "missing-agent")
+
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	require.Len(t, events, 1, "%+v", events)
+	require.Equal(t, nodeproto.AgyFailed, events[0].Kind)
+	require.NotNil(t, events[0].Error)
+	assert.Contains(t, events[0].Error.Message, relayAgentName)
+	assert.NotContains(t, readLog(t, log), "prompt s-1", "must not run a prompt on the default agent")
+
+	s.pool.mu.Lock()
+	workers := len(s.pool.entries)
+	s.pool.mu.Unlock()
+	assert.Equal(t, 0, workers, "a worker that fell back to default must not stay in the pool")
+}
+
+// A warm worker with --ide-mcp-port is reused across turns with the same tool set and replaced when the tool set
+// changes (oh-my-pi host.ts:255). A tool turn without nc on PATH fails unavailable so the gateway fails over.
+func TestPoolReusesOrReplacesWorkerByToolsAndRequiresNC(t *testing.T) {
+	s, log := newTestService(t, "flat-only")
+
+	toolBody := func(name string) json.RawMessage {
+		body, err := json.Marshal(map[string]any{
+			"model":    "gemini-3.8-flash-high",
+			"messages": []map[string]any{{"role": "user", "content": "go"}},
+			"tools": []map[string]any{{"type": "function", "function": map[string]any{
+				"name": name, "parameters": map[string]any{"type": "object"},
+			}}},
+		})
+		require.NoError(t, err)
+
+		return body
+	}
+
+	first := serve(t, s, t.Context(), turnRequest(toolBody("read")))
+	require.Equal(t, nodeproto.AgyToolCall, first[0].Kind)
+	assert.Equal(t, "read", first[0].ToolCall.Name)
+
+	// Same tool set reuses the warm agy process.
+	second := serve(t, s, t.Context(), turnRequest(toolBody("read")))
+	require.Equal(t, nodeproto.AgyToolCall, second[0].Kind)
+	assert.Equal(t, 1, strings.Count(readLog(t, log), "start acp"), "same tools reuse one agy process")
+
+	// Different tool set replaces the process so --ide-mcp-port serves the new tools.
+	third := serve(t, s, t.Context(), turnRequest(toolBody("bash")))
+	require.Equal(t, nodeproto.AgyToolCall, third[0].Kind)
+	assert.Equal(t, "bash", third[0].ToolCall.Name)
+	assert.Equal(t, 2, strings.Count(readLog(t, log), "start acp"), "changed tools respawn agy")
+
+	// Without nc on PATH and without a fallback NodeExe, a tool turn fails unavailable (ErrBinary).
+	sNoNC, _ := newTestService(t, "flat-only")
+	t.Setenv("PATH", t.TempDir())
+
+	failed := serve(t, sNoNC, t.Context(), turnRequest(toolBody("read")))
+	require.Len(t, failed, 1, "%+v", failed)
+	require.Equal(t, nodeproto.AgyFailed, failed[0].Kind)
+	assert.Equal(t, nodeproto.AgyErrUnavailable, failed[0].Error.Kind)
+	assert.Contains(t, failed[0].Error.Message, "nc")
+}
+
+// MainNC is the loopback-only TCP stdio relay for `hypomnema-node agy-nc`: it must relay NDJSON MCP messages
+// cleanly (including draining responses after stdin half-close) and refuse non-loopback hosts or bad ports.
+func TestMainNCRelaysLoopbackAndRefusesRemoteHosts(t *testing.T) {
+	t.Parallel()
+
+	for _, bad := range [][]string{
+		nil,
+		{"127.0.0.1"},
+		{"127.0.0.1", "80", "extra"},
+		{"example.com", "80"},
+		{"8.8.8.8", "53"},
+		{"192.168.1.1", "8080"},
+		{"127.0.0.1", "0"},
+		{"127.0.0.1", "70000"},
+		{"127.0.0.1", "notaport"},
+	} {
+		err := MainNC(t.Context(), bad, strings.NewReader(""), io.Discard)
+		require.Error(t, err, "args=%v", bad)
+	}
+
+	bridge, err := StartMCPBridge(t.Context(), []MCPTool{{Name: "read", InputSchema: map[string]any{"type": "object"}}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = bridge.Close() })
+
+	req := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n" +
+		"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
+
+	var out strings.Builder
+	require.NoError(t, MainNC(t.Context(), []string{"127.0.0.1", strconv.Itoa(bridge.Port())},
+		strings.NewReader(req), &out))
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 2, out.String())
+	assert.Contains(t, lines[0], `"hypomnema-client-tools"`)
+	assert.Contains(t, lines[1], `"read"`)
+	assert.True(t, bridge.Listed())
 }

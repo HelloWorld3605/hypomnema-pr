@@ -232,6 +232,16 @@ func TestFirstBootScriptIsValidShell(t *testing.T) {
 	}
 }
 
+// Scenario (PR #2030 P1): a new machine's first-boot script installs netcat-openbsd so `nc` is on PATH for
+// `agy --ide-mcp-port` (oh-my-pi host.ts:877). Ubuntu 24.04 minimal images do not ship `nc` by default.
+func TestFirstBootInstallsNetcatForAgyRelay(t *testing.T) {
+	t.Parallel()
+
+	script, err := machines.FirstBoot(publicURL, "hyn_token", "")
+	require.NoError(t, err)
+	assert.Contains(t, script, "netcat-openbsd")
+}
+
 // Scenario: the owner asks for a machine that holds an Android emulator and
 // names no size. The provider is asked for the size the emulator was tried
 // on, not the provider's default, with a first-boot script that installs

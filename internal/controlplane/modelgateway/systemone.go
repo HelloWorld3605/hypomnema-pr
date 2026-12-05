@@ -328,7 +328,7 @@ func (s *Server) serveDecision(w http.ResponseWriter, r *http.Request, k Key, ra
 		}
 	}
 
-	record := Usage{KeyID: k.ID, started: started}
+	record := Usage{KeyID: k.ID, started: started, trackTPM: k.hasTPMLimit()}
 	serving, servedBy := withServed(withKey(r, k))
 	s.decide(w, serving, names, raw, &record, servedBy)
 	record.Duration = s.svc.clock.Now().Sub(started)

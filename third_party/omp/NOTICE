@@ -1,0 +1,19 @@
+oh-my-pi (omp)
+Copyright (c) 2025 Mario Zechner
+Copyright (c) 2025-2026 Can Bölük
+Copyright (c) 2026 Stencil Labs, Inc.
+
+Used under the MIT License (third_party/omp/LICENSE, copied from the project with its notice). Source:
+https://github.com/can1357/oh-my-pi at cadb3e780101e5d81796cf57c72e3f182a7a0c4b.
+
+What is adapted from it here (issues #1969, #2026):
+
+- internal/node/agy/credentials.go: flat relay agent file under <geminiDir>/config/agents/<name>.md and its
+  frontmatter, from packages/ai/src/providers/antigravity-cli/host.ts (writeAgentDefinition) and agent.md.
+- internal/node/agy/mcp_bridge.go: loopback TCP NDJSON MCP server for --ide-mcp-port, from
+  packages/ai/src/providers/antigravity-cli/mcp-bridge.ts (McpBridge, handleLine).
+- internal/node/agy/pool.go and turn.go: launching agy acp with --agent, --ide-mcp-port, nc check, empty
+  session/new mcpServers, worker keying by toolsKey, and MCP tool_call title matching, from
+  packages/ai/src/providers/antigravity-cli/host.ts (startTransport, #onUpdate, step).
+
+Files changed by Hypomnema are Hypomnema's; the notice above says what each was adapted from.

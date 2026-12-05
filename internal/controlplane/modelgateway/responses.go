@@ -151,7 +151,7 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		session = cacheKey(key.ID)
 	}
 
-	record := Usage{KeyID: key.ID, Model: model.Name, Stream: true, started: started}
+	record := Usage{KeyID: key.ID, Model: model.Name, Stream: true, started: started, trackTPM: key.hasTPMLimit()}
 	serving, served := withServed(withKey(r, key))
 	s.serveResponses(w, serving, raw, session, model, &record, served)
 	served.fill(&record)
@@ -417,7 +417,7 @@ func (s *Server) passResponses(
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "text/event-stream")
 
-		resp, err := doChatHTTP(s.client, req)
+		resp, err := doChatHTTP(s.compatibleClient, req)
 		if err != nil {
 			return nil, fmt.Errorf("calling provider %q: %w", target.Provider, err)
 		}
