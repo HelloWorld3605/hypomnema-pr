@@ -1,9 +1,11 @@
 package diskguard
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -104,9 +106,43 @@ func deletionIdentities(ctx context.Context, target, home, allowed string, inspe
 	return checkedIdentities(ctx, target, paths, mounts, homeIdentity, inspect, managedAncestors...)
 }
 
+func readMountedPaths(reader io.Reader) ([]mountedPath, error) {
+	decode := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	var mounts []mountedPath
+	scan := bufio.NewScanner(reader)
+	for scan.Scan() {
+		fields := strings.Fields(scan.Text())
+		if len(fields) < 6 {
+			return nil, errors.New("invalid mount table entry")
+		}
+		mounts = append(mounts, mountedPath{
+			path: decode.Replace(fields[4]), root: decode.Replace(fields[3]), device: fields[2],
+		})
+	}
+	return mounts, scan.Err()
+}
+
+// checkNestedMounts refuses deletion when any mount point in mounts lies at or beneath target, so recursive
+// removal never descends into a nested bind mount (buildkite-agent internal/cache/mount_linux.go:11-60; issue #2082).
+func checkNestedMounts(target string, mounts []mountedPath) error {
+	cleanTarget := filepath.Clean(target)
+	for _, mount := range mounts {
+		if mount.path == "" {
+			continue
+		}
+		if containsPath(cleanTarget, filepath.Clean(mount.path)) {
+			return errMountBoundary
+		}
+	}
+	return nil
+}
+
 func checkedIdentities(ctx context.Context, target string, paths []string, mounts []mountedPath,
 	homeIdentity os.FileInfo, inspect bool, managedAncestors ...os.FileInfo,
 ) ([]os.FileInfo, error) {
+	if err := checkNestedMounts(target, mounts); err != nil {
+		return nil, err
+	}
 	roots, ancestors, err := protectedIdentities(ctx, target, paths, mounts)
 	if err != nil {
 		return nil, err
