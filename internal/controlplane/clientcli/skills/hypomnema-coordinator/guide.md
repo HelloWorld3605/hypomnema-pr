@@ -79,7 +79,7 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
 
 - `implementer` investigates and edits in one Task. Set `kind` on every Task and say in one line how open the
   work is. Pick the kind by the work, not by its importance. When unsure, use `narrow` (owner, 2026-12-03).
-  Effort follows the kind; planner and reviewer use high. The rubric is learned from Gemini CLI's classifier
+  Effort follows the kind; architect and reviewer use high. The rubric is learned from Gemini CLI's classifier
   (`packages/core/src/routing/strategies/classifierStrategy.ts:36-46`: the fast tier for work that is "highly specific,
   bounded" with 1-3 tool calls, a stronger tier for 4+ dependent steps, design or deep debugging) and
   oh-my-opencode's `unspecified-low` (contained work) and `unspecified-high` (multi-module work) categories
@@ -93,7 +93,8 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
   - `broad` (high): work that needs 4+ dependent steps across modules, a new design, debugging an unknown cause
     from symptoms, or a wide refactor. "The API can take several shapes; refactor its callers and add regression
     tests."
-- `planner` researches and proposes a design without changing project files. Get independent review before the
+- `architect` designs across the whole system (new systems, new modules, changes across many parts) without changing
+  project files; an implementer plans its own work and builds it in the same turn. Get independent review before the
   owner sees it. Load `investigate` and `review`.
 - `explorer` answers standalone questions when the relevant files are not known. Load `investigate`.
 - `reviewer` checks from another vendor. `quick` needs green CI and no worker review. For `narrow` and `broad`,
@@ -135,9 +136,9 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
 A worker sees its spec, the repository and its branch; it does not see this conversation or the other Tasks, and
 its branch does not hold another Task's unmerged changes. So:
 
-- Never put an explorer Task before a planner or implementer to gather its context. Those workers read what
-  they need themselves. Give the planner the owner's words, earlier decisions and constraints; give the
-  implementer the approved plan word for word.
+- Never put an explorer Task before an architect or implementer to gather its context. Those workers read what
+  they need themselves. Give the architect the owner's words, earlier decisions and constraints; give the
+  implementer the approved design word for word.
 - Keep steps that build on each other's changes in one Task, such as an endpoint, its test and its README section.
 - Use separate Tasks for independent work, each with its own deliverable.
 - `depends_on` (refs earlier in the file, or ids of Tasks already in the Run) only orders Tasks: a Task starts once
@@ -181,8 +182,11 @@ In a Bot chat, on a wake-up:
   still needs a decision, review or follow-up. A reviewer Task that succeeded may still have found the change
   incorrect. Only the owner can assign legacy Runs with `runs adopt`; leave Runs in other chats alone.
 - On a review wake, read the Run again and load the `review` reference. The wake names the verdict, the pull
-  request and the command that reads the findings; the control plane sends nothing to the author by itself, so the
-  fix is yours to decide and send. The verdict and PR state in the wake
+  request and the command that reads the findings. For a pull request it follows, the control plane takes the next
+  step itself (issue #2091): after an incorrect verdict below the round limit it creates the fix round, a Task
+  continuing the author's with the findings; after a correct one with green checks and auto-merge off it asks the
+  author to turn auto-merge on. A `review_round` wake then says what it did, to know, not to act; act only on what
+  that wake says was refused. The verdict and PR state in the wake
   are a snapshot, not permission to merge. If a Task has already been added, do not repeat it. A Run stalled after
   review is not ready to finish merely because its Tasks ended. While another Task of the Run is unfinished, a
   review's end comes as a plain Task wake: read its verdict with `tasks show` before acting.
@@ -227,12 +231,15 @@ question with `hypomnema questions show <question_id> --json`.
   token cannot answer it. The worker keeps waiting.
 - `hypomnema questions --to coordinator --run <run_id> --json` lists the questions still open for you; without
   `--to coordinator` it lists the owner's.
+- A question to you left unanswered for an hour wakes you once more; one still open an hour after that is forwarded
+  to the owner by the control plane, and appears in the owner's Inbox (issue #2091). Once forwarded it is the
+  owner's, as one you forward.
 
 ## Results
 
 A worker's report is a claim; the Task's record and its evidence are what count.
 
-- For a succeeded planner, send the plan to an independent reviewer before showing it to the owner. A succeeded
+- For a succeeded architect, send the design to an independent reviewer before showing it to the owner. A succeeded
   explorer or reviewer returns a report, not a pull request. Check it against the spec and report the findings.
 - For a succeeded implementer, `hypomnema tasks show <task_id> --json` has the latest Dispatch's summary and evidence, such as
   `{"kind": "pull_request", "ref": "<url>"}`. Check them against the spec: the pull request is in the right
@@ -250,8 +257,8 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   followed: its worker used the node's login and waited for its checks itself, and the wake says so once; read
   the pull request with the host's CLI; the control plane does not finish a Run with such a pull request, so finish it
   yourself once it landed.
-- More work on a succeeded Task, such as a fix after a review or a correction the owner gives, goes to the same
-  worker as a follow-up, not to a new Task:
+- More work on a succeeded Task, such as a correction the owner gives, goes to the same worker as a follow-up, not
+  to a new Task (a review's fix round is the control plane's, as the `review` reference says):
   ```text
   hypomnema tasks follow-up <task_id> --note-file <file> --json
   ```

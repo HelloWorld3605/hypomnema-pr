@@ -17,7 +17,7 @@ import { useProfileMemory, useSetProfileMemory } from "@/features/memory/use-mem
 import { PageHeader } from "@/components/page-header"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { StandingText } from "./agents-screen"
-import { ProfileEditor } from "./profile-editor"
+import { ProfileEditor, type RoleRoutingFeed } from "./profile-editor"
 import { copyName, draftOf, emptyDraft, runtimeName, savedAgo, type Draft } from "./profiles-state"
 import { RuntimeMark } from "@/components/icons/runtime-mark"
 import { everyCall } from "@/lib/query-keys"
@@ -28,6 +28,7 @@ import {
   useProfile,
   useProfiles,
   useProfileVersions,
+  useRoleRoutingChains,
 } from "./use-profiles"
 
 type View = "configuration" | "versions" | "memory"
@@ -51,8 +52,14 @@ function Crumbs({ here }: { here: string }) {
 export function ProfileScreen({ name }: { name: string }) {
   const profile = useProfile(name)
   const models = useModels()
+  const roleRouting = useRoleRoutingChains()
   const [view, setView] = useState<View>("configuration")
   const p = profile.data
+  const routingFeed: RoleRoutingFeed = {
+    roles: roleRouting.data,
+    isPending: roleRouting.isPending,
+    error: roleRouting.error,
+  }
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
@@ -121,6 +128,7 @@ export function ProfileScreen({ name }: { name: string }) {
                   startSource={p.source}
                   models={models.data ?? []}
                   stored={p}
+                  roleRouting={routingFeed}
                   onSaved={() => undefined}
                 />
               </div>
@@ -287,15 +295,17 @@ function AgentMemory({ name }: { name: string }) {
 function NewAgentForm({
   initial,
   models,
+  roleRouting,
   onSaved,
 }: {
   initial: Draft
   models: Model[]
+  roleRouting: RoleRoutingFeed
   onSaved: (profile: Profile) => void
 }) {
   const [start] = useState(initial)
 
-  return <ProfileEditor start={start} models={models} onSaved={onSaved} />
+  return <ProfileEditor start={start} models={models} roleRouting={roleRouting} onSaved={onSaved} />
 }
 
 // NewAgentScreen makes a profile: the name, then the same editor. It is a page, as Omnara's "New agent"
@@ -308,10 +318,16 @@ function NewAgentForm({
 // duplicateBotProfile).
 export function NewAgentScreen({ from }: { from?: string }) {
   const models = useModels()
+  const roleRouting = useRoleRoutingChains()
   const navigate = useNavigate()
   const source = useProfile(from ?? "", Boolean(from))
   const all = useProfiles()
   const waiting = Boolean(from) && !source.error && (!source.data || !all.data)
+  const routingFeed: RoleRoutingFeed = {
+    roles: roleRouting.data,
+    isPending: roleRouting.isPending,
+    error: roleRouting.error,
+  }
   const start =
     from && source.data
       ? {
@@ -344,6 +360,7 @@ export function NewAgentScreen({ from }: { from?: string }) {
             <NewAgentForm
               initial={start}
               models={models.data ?? []}
+              roleRouting={routingFeed}
               onSaved={(p) =>
                 void navigate({ to: "/settings/agents/$name", params: { name: p.name } })
               }

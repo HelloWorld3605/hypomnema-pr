@@ -21,11 +21,13 @@ import (
 // zenModels is OpenCode's public list of models, GET /zen/v1/models, in the shape it answered on 2026-12-03: big-pickle
 // with the limits it gave it then (issue #1764), a free model it gives no limit, and a paid one.
 const zenModels = `{"object":"list","data":[
- {"id":"big-pickle","type":"chat","api":{"chat-completions":{}},"limit":{"context":200000,"output":32000},
+ {"id":"big-pickle","name":"Big Pickle","type":"chat","api":{"chat-completions":{}},
+  "limit":{"context":200000,"output":32000},
   "cost":{"text":{"input":{"price":0,"cache":{"read":0}},"output":{"price":0}}}},
  {"id":"free-nolimit","type":"chat","api":{"chat-completions":{}},
   "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
- {"id":"glm-5.3","type":"chat","api":{"chat-completions":{}},"limit":{"context":204800,"output":131072},
+ {"id":"glm-5.3","name":"GLM-5.3","type":"chat","api":{"chat-completions":{}},
+  "limit":{"context":204800,"output":131072},
   "cost":{"text":{"input":{"price":0.6},"output":{"price":2.2}}}}
 ]}`
 
@@ -34,6 +36,10 @@ type noAccounts struct{}
 
 func (noAccounts) ServedLimits(context.Context, string, string) (int64, int64, bool) {
 	return 0, 0, false
+}
+
+func (noAccounts) ServedDisplayName(context.Context, string, string) (string, bool) {
+	return "", false
 }
 
 func (noAccounts) ServedList(context.Context, string) ([]string, time.Time, bool) {
@@ -66,10 +72,12 @@ func TestAnOpenCodeFreeModelsWindowComesFromTheListTheUpdateRead(t *testing.T) {
 	t.Cleanup(opencode.Close)
 
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
-	vendor, servedLimits := gatewayVendorModels(noAccounts{}, svc, slog.New(slog.DiscardHandler), opencode.URL)
+	vendor, servedLimits, servedNames := gatewayVendorModels(
+		noAccounts{}, svc, slog.New(slog.DiscardHandler), opencode.URL,
+	)
 	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
 		func(context.Context, string) (string, error) { return "", nil }).
-		WithProviderList(gatewayProviderList(svc)).WithServedLimits(servedLimits)
+		WithProviderList(gatewayProviderList(svc)).WithServedLimits(servedLimits).WithServedName(servedNames)
 
 	vendor.Update(ctx)
 
@@ -96,6 +104,7 @@ func TestAnOpenCodeFreeModelsWindowComesFromTheListTheUpdateRead(t *testing.T) {
 	assert.Equal(t, int64(32000), *pickle.MaxOutput.Value)
 	assert.Equal(t, modelgateway.SourceOpenCodeGo, pickle.ContextWindow.Source)
 	assert.Equal(t, modelgateway.SourceOpenCodeGo, pickle.MaxOutput.Source)
+	assert.Equal(t, "Big Pickle", pickle.VendorName)
 
 	none := resolve("free-nolimit")
 	assert.Nil(t, none.ContextWindow.Value, "a list with no limit gives none, never 0")

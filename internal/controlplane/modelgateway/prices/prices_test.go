@@ -99,6 +99,20 @@ func TestOpenCodeGoListPricesAreProviderSpecific(t *testing.T) {
 
 	_, ok := prices.Find("opencode_go", "glm-5.3")
 	assert.False(t, ok, "Go's price rows do not seed the model catalog")
+
+	for model, want := range map[string]string{
+		"deepseek-v4.1-flash": "DeepSeek V4.1 Flash 1017",
+		"glm-5.3-flash":       "GLM-5.3-Flash",
+		"hy4-flash-free":      "Hy4 flash Free",
+	} {
+		got, ok := prices.DisplayName("opencode_go", model)
+		assert.True(t, ok, model)
+		assert.Equal(t, want, got, model)
+	}
+
+	gotFree, ok := prices.DisplayName("opencode_free", "hy4-flash-free")
+	assert.True(t, ok)
+	assert.Equal(t, "Hy4 flash Free", gotFree)
 }
 
 func TestAntigravityEffortPricesFallBackToTheBasePrice(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 const neverStartedFile = "never-started"
@@ -87,10 +88,13 @@ func (s *Supervisor) proven(id string, missingOK, withoutLaunching bool) (ok boo
 
 	dir := s.dir(id)
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		if !missingOK {
+			return false, "run directory is missing", false
+		}
 		parent := filepath.Dir(dir)
 		_, parentErr := os.Lstat(parent)
 
-		return missingOK && (diskguard.RealDir(parent) || errors.Is(parentErr, os.ErrNotExist)), "", false
+		return diskguard.RealDir(parent) || errors.Is(parentErr, os.ErrNotExist), "", false
 	}
 
 	if !diskguard.RealDir(dir) {
@@ -146,7 +150,20 @@ func (s *Supervisor) proven(id string, missingOK, withoutLaunching bool) (ok boo
 // record and the holder's stop is finished by the next real call, which confirms from the record; stopping a holder
 // already stopped does nothing.
 func (s *Supervisor) CleanTemp(ctx context.Context, id string) error {
-	path := filepath.Join(s.dir(id), "tmp")
+	return s.removeDispatchPath(ctx, id, filepath.Join(s.dir(id), "tmp"))
+}
+
+// CleanRunDir removes a settled Dispatch's entire run directory (<home>/run/<dspID>) once its worker is proven
+// stopped (stopped). It uses the same stop-proof, holder-stop, mount-safety, and dry-run checks as CleanTemp
+// (act_runner runner.go:175-289; issue #2082).
+func (s *Supervisor) CleanRunDir(ctx context.Context, id string) error {
+	if !platform.IsID("dsp", id) {
+		return fmt.Errorf("not a Dispatch id: %q", id)
+	}
+	return s.removeDispatchPath(ctx, id, s.dir(id))
+}
+
+func (s *Supervisor) removeDispatchPath(ctx context.Context, id, path string) error {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

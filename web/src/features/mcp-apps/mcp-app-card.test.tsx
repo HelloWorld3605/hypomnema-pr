@@ -69,3 +69,26 @@ test("an app's page loads in a sandboxed frame from its own address", async () =
   const asked = new Request(fetch.mock.calls[0]?.[0] as RequestInfo)
   expect(new URL(asked.url).pathname).toBe("/api/v1/chats/c1/mcp-apps/app_1")
 })
+
+// Scenario (issue #1994): prefers_border false omits the card's border; true or omitted keeps it.
+test("prefers_border false omits the card border", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(
+    async () =>
+      new Response(JSON.stringify({ ...app, prefers_border: false }), {
+        headers: { "Content-Type": "application/json" },
+      }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MCPAppView
+        chat="c1"
+        card={{ id: "app_1", server: "docs", tool: "chart", title: "Downloads chart" }}
+      />
+    </QueryClientProvider>,
+  )
+
+  await screen.findByTitle("Downloads chart")
+  const region = screen.getByRole("region", { name: "App: Downloads chart" })
+  expect(region.className.split(" ")).not.toContain("border")
+})

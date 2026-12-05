@@ -220,6 +220,8 @@ func attached(paths []string, a *Attachment) (*Attachment, string) {
 	case named != a.Name:
 		return nil, fmt.Sprintf("the file %s is not the one file in the run's output directory ($%s), %s",
 			paths[0], OutputEnv, a.Name)
+	case len(a.Data) == 0:
+		return nil, fmt.Sprintf("the file %s is empty", a.Name)
 	}
 
 	return a, ""

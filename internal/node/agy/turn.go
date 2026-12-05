@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // Ported from 9router-go's internal/acp/agy/turn.go (MIT); the provider failure notices and the quota words are
@@ -22,12 +24,14 @@ import (
 
 // The failures a turn reports, by kind (nodeproto.AgyErr*).
 var (
-	ErrAuth    = errors.New("agy authentication failed; the account needs a new sign-in")
-	ErrQuota   = errors.New("agy quota exhausted")
-	ErrPolicy  = errors.New("agy account disabled or policy violation")
-	ErrBinary  = errors.New("agy is not available on this node")
-	ErrNoModel = errors.New("the account's agy does not offer the model")
-	ErrStall   = errors.New("agy returned only a status message and no answer")
+	ErrAuth   = errors.New("agy authentication failed; the account needs a new sign-in")
+	ErrQuota  = errors.New("agy quota exhausted")
+	ErrPolicy = errors.New("agy account disabled or policy violation")
+	// ErrVerification: Google wants the account verified before it serves it (issue #2009).
+	ErrVerification = errors.New("agy: Google asks for the account to be verified")
+	ErrBinary       = errors.New("agy is not available on this node")
+	ErrNoModel      = errors.New("the account's agy does not offer the model")
+	ErrStall        = errors.New("agy returned only a status message and no answer")
 	// ErrRefusal is the model's refusal (stop reason refusal); 9router-go reads it as ErrPolicy, which here would
 	// take the account out of use for the request's content.
 	ErrRefusal = errors.New("the model refused the request")
@@ -44,6 +48,8 @@ type TurnEvent struct {
 	Kind     UpdateKind
 	Text     string
 	ToolCall *MCPCall
+	// Usage is the turn's consumption, on an UpdateUsage event (issue #1996).
+	Usage *nodeproto.Usage
 }
 
 // TurnOptions are one turn's account and tools.
@@ -61,7 +67,7 @@ type TurnOptions struct {
 
 // runTurn runs one prompt on a warm worker of the account and gives what it shows to onEvent until the turn ends.
 // The client leaving cancels the prompt (session/cancel) and keeps the worker; a fault of the agent drops it.
-func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model string, prompt []PromptBlock,
+func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model string, chat *ChatRequest,
 	onEvent func(TurnEvent),
 ) error {
 	l, err := pool.acquire(ctx, opts, bin, model)
@@ -82,6 +88,8 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 
 	bridge.beginTurn(sid)
 	defer bridge.endTurn()
+
+	prompt := BuildPrompt(chat, l.entry.acceptsImages)
 
 	if err := streamPrompt(ctx, l.entry.client, sid, prompt, bridge, onEvent); err != nil {
 		l.dirty = ctx.Err() == nil
@@ -284,7 +292,7 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 
 				return true, ErrNativeTool
 			}
-		case UpdateIgnore:
+		case UpdateIgnore, UpdateUsage:
 		}
 
 		return false, nil
@@ -331,6 +339,12 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 					}
 				default:
 					drained = true
+				}
+			}
+
+			if u := FinalUsage(res); u != nil {
+				if err := emit(TurnEvent{Kind: UpdateUsage, Usage: u}); err != nil {
+					return err
 				}
 			}
 
@@ -470,7 +484,7 @@ var diagnosticMarkers = []string{
 	"needs sign-in", "needs sign in", "needs setup",
 	"quota", "rate limit", "rate_limit",
 	"unauthorized", "invalid_grant", "authentication",
-	"permission denied", "403",
+	"permission denied",
 	// Google's ban of the account (live capture 2026-12-03, agy 1.5.23).
 	"disabled in this account", "violation of terms of service",
 	"not have a valid license",
@@ -511,6 +525,22 @@ func isQuotaNotice(text string) bool {
 	return !strings.Contains(t, "\n") && quotaNoticeLead.MatchString(t)
 }
 
+// verificationNotice is agy's line when Google wants the account verified: "⚠ Verification Required" alone, as seen
+// on a new account (zm, 2026-12-04, issue #2009). Only this whole trimmed line is agy's.
+var verificationNotice = regexp.MustCompile(`(?i)^\x{26a0} verification required$`)
+
+// isVerificationNotice says text is wholly agy's notice that the account must be verified (Orca's rule for the
+// quota notice, bounded to this exact trimmed line).
+func isVerificationNotice(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
+	t := strings.TrimSpace(text)
+
+	return !strings.Contains(t, "\n") && verificationNotice.MatchString(t)
+}
+
 // isAgentDiagnostic says a whole turn's text is one of agy's fault lines rather than the model's answer: "⚠" and a
 // marker (9router-go), or a quota or provider failure notice (Orca).
 func isAgentDiagnostic(text string) bool {
@@ -519,11 +549,15 @@ func isAgentDiagnostic(text string) bool {
 		return false
 	}
 
-	if isQuotaNotice(text) {
+	if isQuotaNotice(text) || isVerificationNotice(text) {
 		return true
 	}
 
 	lower := strings.ToLower(t)
+	if httpStatus403.MatchString(lower) {
+		return true
+	}
+
 	for _, marker := range diagnosticMarkers {
 		if strings.Contains(lower, marker) {
 			return true
@@ -603,7 +637,7 @@ func isReplyNotice(text string) bool {
 		return false
 	}
 
-	if isQuotaNotice(text) || isVendorFaultNotice(text) {
+	if isQuotaNotice(text) || isVerificationNotice(text) || isVendorFaultNotice(text) {
 		return true
 	}
 
@@ -648,8 +682,15 @@ func stopReasonError(stop string) error {
 }
 
 // quotaWords are the words of a used-up Antigravity quota (Orca's ANTIGRAVITY_QUOTA_WORDS).
-var quotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted your (?:quota|capacity) on this model|` +
-	`RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached`)
+var (
+	quotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted your (?:quota|capacity) on this model|` +
+		`RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached`)
+	// Word-bounded HTTP status codes so digits inside token counts or request IDs (e.g. 4291234, 401234, 1403000)
+	// are not misread as HTTP 401/403/429 (issue #2049).
+	httpStatus401 = regexp.MustCompile(`\b401\b`)
+	httpStatus403 = regexp.MustCompile(`\b403\b`)
+	httpStatus429 = regexp.MustCompile(`\b429\b`)
+)
 
 // classifyError gives a failure its kind by its words (9router-go's classifyError; Orca's quota words first).
 func classifyError(err error) error {
@@ -658,6 +699,7 @@ func classifyError(err error) error {
 	}
 
 	if errors.Is(err, ErrAuth) || errors.Is(err, ErrQuota) || errors.Is(err, ErrPolicy) ||
+		errors.Is(err, ErrVerification) ||
 		errors.Is(err, ErrNoModel) || errors.Is(err, ErrBinary) || errors.Is(err, ErrStall) || errors.Is(err, ErrRefusal) ||
 		errors.Is(err, ErrRelayAgent) || errors.Is(err, ErrNativeTool) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -667,17 +709,19 @@ func classifyError(err error) error {
 	msg := strings.ToLower(err.Error())
 
 	switch {
+	case verificationNotice.MatchString(strings.TrimSpace(strings.TrimPrefix(msg, "agy:"))):
+		return fmt.Errorf("%w: %w", ErrVerification, err)
 	case quotaWords.MatchString(msg):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
 	case strings.Contains(msg, "invalid_grant"), strings.Contains(msg, "unauthorized"),
-		strings.Contains(msg, "401"), strings.Contains(msg, "oauth-personal"), strings.Contains(msg, "login"),
+		httpStatus401.MatchString(msg), strings.Contains(msg, "oauth-personal"), strings.Contains(msg, "login"),
 		strings.Contains(msg, "sign-in"), strings.Contains(msg, "sign in"), strings.Contains(msg, "authentication"),
 		strings.Contains(msg, "unauthenticated"):
 		return fmt.Errorf("%w: %w", ErrAuth, err)
-	case strings.Contains(msg, "quota"), strings.Contains(msg, "429"), strings.Contains(msg, "rate_limit"),
+	case strings.Contains(msg, "quota"), httpStatus429.MatchString(msg), strings.Contains(msg, "rate_limit"),
 		strings.Contains(msg, "rate limit"):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
-	case strings.Contains(msg, "403"), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"),
+	case httpStatus403.MatchString(msg), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"),
 		strings.Contains(msg, "tos"), strings.Contains(msg, "not have a valid license"),
 		strings.Contains(msg, "terms of service"):
 		return fmt.Errorf("%w: %w", ErrPolicy, err)
@@ -713,19 +757,26 @@ func launchSpec(bin string, dir *AccountDir) commandSpec {
 	return commandSpec{bin: bin, dir: dir, env: append(env, homeEnv(home)...)}
 }
 
-// homeEnv are the variables that put agy on a home: the home in HOME and the XDG folders, the file token store forced
-// (SSH_CONNECTION), no browser and its updater off.
-func homeEnv(home string) []string {
+// workerHomeEnv are the variables that put a native agy worker on its Conversation's home: HOME, USERPROFILE, and
+// the XDG config/data/state folders stay isolated per Conversation so OAuth tokens and crash-recovery stores never
+// collide, while XDG_CACHE_HOME is left to the node's shared cache environment.
+func workerHomeEnv(home string) []string {
 	return []string{
 		"HOME=" + home,
 		"USERPROFILE=" + home,
 		"SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22",
 		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
-		"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
+		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"),
 		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
 		"BROWSER=" + noBrowser(),
 		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
 	}
+}
+
+// homeEnv are the variables that put a gateway agy turn on a home: the home in HOME and all XDG folders, the file
+// token store forced (SSH_CONNECTION), no browser and its updater off.
+func homeEnv(home string) []string {
+	return append(workerHomeEnv(home), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
 }
 
 // acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, an optional custom agent
@@ -757,9 +808,9 @@ func stripped(key string) bool {
 	}
 
 	switch k {
-	case "HOME", "USERPROFILE", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
-		"XDG_STATE_HOME", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "GEMINI_API_KEY", "GCLOUD_PROJECT",
-		"CLOUDSDK_CORE_PROJECT", "ANTIGRAVITY_APP_DATA_DIR":
+	case "HOME", "USERPROFILE", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+		"XDG_CACHE_HOME", "XDG_STATE_HOME", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "GEMINI_API_KEY",
+		"GCLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "ANTIGRAVITY_APP_DATA_DIR":
 		return true
 	}
 

@@ -416,6 +416,8 @@ func waitingCode(code string) string {
 		return "no suitable node has enough measured free disk space"
 	case "accounts_cooling":
 		return "every account of its agent waits for its limit to reset"
+	case "usage_limit":
+		return "every account of its agent reached its usage limit"
 	case "no_node":
 		return "no connected node can run its agent"
 	case "no_account":

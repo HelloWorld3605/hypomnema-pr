@@ -19,6 +19,8 @@ import (
 // (server/drivers/agents-catalog.ts). Which kind gets which:
 //
 //   - memory (memory.go): a worker and a Bot's pi, each its own targets;
+//   - secret_list, secret_read (secrets.go, issue #1785): every Bot's pi,
+//     worker and the owner; not a Routine's read run or the coordinator token;
 //   - show_artifact (artifacts.go): a worker into its Run's chat, a Bot's pi
 //     into its own;
 //   - web_search, web_fetch, generate_image (web.go): a worker by its

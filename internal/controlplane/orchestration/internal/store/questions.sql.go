@@ -137,6 +137,99 @@ func (q *Queries) CancelOpenWaitQuestionsOfDispatch(ctx context.Context, arg Can
 	return items, nil
 }
 
+const coordinatorQuestionsToForward = `-- name: CoordinatorQuestionsToForward :many
+SELECT q.id, q.dispatch_id, q.task_id, q.run_id, q.mode FROM questions q
+JOIN runs r ON r.id = q.run_id
+JOIN question_reminders m ON m.question_id = q.id
+WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= CAST(?1 AS INTEGER)
+  AND r.status = 'open'
+ORDER BY m.at, q.id
+`
+
+type CoordinatorQuestionsToForwardRow struct {
+	ID         string
+	DispatchID string
+	TaskID     string
+	RunID      string
+	Mode       string
+}
+
+// The open questions to the coordinator, of open Runs, that the control plane woke the coordinator about again at or
+// before reminded_before (issue #2091): they go to the owner.
+func (q *Queries) CoordinatorQuestionsToForward(ctx context.Context, remindedBefore int64) ([]CoordinatorQuestionsToForwardRow, error) {
+	rows, err := q.db.QueryContext(ctx, coordinatorQuestionsToForward, remindedBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CoordinatorQuestionsToForwardRow{}
+	for rows.Next() {
+		var i CoordinatorQuestionsToForwardRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DispatchID,
+			&i.TaskID,
+			&i.RunID,
+			&i.Mode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const coordinatorQuestionsToRemind = `-- name: CoordinatorQuestionsToRemind :many
+SELECT q.id, q.dispatch_id, q.task_id, q.run_id FROM questions q JOIN runs r ON r.id = q.run_id
+WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND q.created_at <= CAST(?1 AS INTEGER)
+  AND r.status = 'open'
+  AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id)
+ORDER BY q.created_at, q.id
+`
+
+type CoordinatorQuestionsToRemindRow struct {
+	ID         string
+	DispatchID string
+	TaskID     string
+	RunID      string
+}
+
+// The open questions to the coordinator, of open Runs, asked at or before asked_before, that the control plane has
+// not woken the coordinator about again (issue #2091).
+func (q *Queries) CoordinatorQuestionsToRemind(ctx context.Context, askedBefore int64) ([]CoordinatorQuestionsToRemindRow, error) {
+	rows, err := q.db.QueryContext(ctx, coordinatorQuestionsToRemind, askedBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CoordinatorQuestionsToRemindRow{}
+	for rows.Next() {
+		var i CoordinatorQuestionsToRemindRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DispatchID,
+			&i.TaskID,
+			&i.RunID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countOpenOwnerQuestionsOfRun = `-- name: CountOpenOwnerQuestionsOfRun :one
 SELECT count(*) FROM questions WHERE run_id = ?1 AND status = 'open' AND addressed_to = 'owner'
 `
@@ -554,6 +647,21 @@ func (q *Queries) OpenWaitQuestionOfDispatch(ctx context.Context, dispatchID str
 		&i.More,
 	)
 	return i, err
+}
+
+const recordQuestionReminder = `-- name: RecordQuestionReminder :exec
+INSERT INTO question_reminders (question_id, at) VALUES (?1, ?2) ON CONFLICT (question_id) DO NOTHING
+`
+
+type RecordQuestionReminderParams struct {
+	QuestionID string
+	At         int64
+}
+
+// The control plane woke the coordinator again about an open question (issue #2091).
+func (q *Queries) RecordQuestionReminder(ctx context.Context, arg RecordQuestionReminderParams) error {
+	_, err := q.db.ExecContext(ctx, recordQuestionReminder, arg.QuestionID, arg.At)
+	return err
 }
 
 const setRemindAt = `-- name: SetRemindAt :exec

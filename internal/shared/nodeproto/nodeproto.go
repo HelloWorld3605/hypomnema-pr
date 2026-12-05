@@ -569,6 +569,8 @@ const (
 	AgyErrQuota = "quota"
 	// AgyErrPolicy: the account is disabled or banned, or has no license.
 	AgyErrPolicy = "policy"
+	// AgyErrVerification: Google wants the account verified; agy prints "⚠ Verification Required" (issue #2009).
+	AgyErrVerification = "verification"
 	// AgyErrRefusal: the model refused the request (stop reason refusal); nothing of the account is at fault.
 	AgyErrRefusal = "refusal"
 	// AgyErrStall: agy only ever said it checks something in the background.
@@ -591,6 +593,9 @@ type AgyEvent struct {
 	Error    *AgyError        `json:"error,omitempty"`
 	// Usage is agy's print envelope of /usage, as it wrote it.
 	Usage json.RawMessage `json:"usage,omitempty"`
+	// Tokens is what an agy turn consumed across agy's own model calls, summed, on the AgyDone event; nil when agy
+	// reported none (an older agy, issue #1996).
+	Tokens *Usage `json:"tokens,omitempty"`
 }
 
 // AgyToolCallPart is a call agy made to one of the client's tools, as OpenAI's tool_calls name it.
@@ -1156,6 +1161,16 @@ type Stopped struct {
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
 }
 
+// DispatchHeartbeat is the optional payload of a ReportHeartbeat report (issue #2057; earlier nodes send none).
+// BackgroundWork reports that the worker's turn is actively waiting on an in-turn non-daemon backgrounded command
+// (agy 1.5.10+ keeps session/prompt open while a run_command runs in the background; Orca
+// antigravity-dialect.ts:253-254) so the control plane refreshes progress_at instead of escalating StallAfter during
+// a silent command. Omitted when false so older control planes receive the exact empty heartbeat payload; a control
+// plane that does not read it ignores it.
+type DispatchHeartbeat struct {
+	BackgroundWork bool `json:"background_work,omitempty"`
+}
+
 // Started is the payload of a started report.
 type Started struct {
 	ProcessRef    string      `json:"process_ref"`
@@ -1325,6 +1340,8 @@ type Usage struct {
 	Output     int64 `json:"output,omitempty"`
 	CacheRead  int64 `json:"cache_read,omitempty"`
 	CacheWrite int64 `json:"cache_write,omitempty"`
+	// Reasoning is the thought tokens, a part of Output where the agent says (issue #1996).
+	Reasoning int64 `json:"reasoning,omitempty"`
 }
 
 // Finished is the payload of a finished report. Class is empty for success,

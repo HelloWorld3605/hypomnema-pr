@@ -117,12 +117,15 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 		FallbackNC: s.NodeExe,
 	}
 
-	var sendErr error
+	var (
+		sendErr error
+		tokens  *nodeproto.Usage
+	)
 
 	turnCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	err = runTurn(turnCtx, s.pool, opts, bin, req.Model, BuildPrompt(&chat), func(ev TurnEvent) {
+	err = runTurn(turnCtx, s.pool, opts, bin, req.Model, &chat, func(ev TurnEvent) {
 		if sendErr != nil {
 			return
 		}
@@ -134,6 +137,19 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 			out = nodeproto.AgyEvent{Kind: nodeproto.AgyText, Text: ev.Text}
 		case UpdateThinking:
 			out = nodeproto.AgyEvent{Kind: nodeproto.AgyThinking, Text: ev.Text}
+		case UpdateUsage:
+			// The nudged turns of one request add up.
+			if tokens == nil {
+				tokens = &nodeproto.Usage{}
+			}
+
+			tokens.Input += ev.Usage.Input
+			tokens.Output += ev.Usage.Output
+			tokens.CacheRead += ev.Usage.CacheRead
+			tokens.CacheWrite += ev.Usage.CacheWrite
+			tokens.Reasoning += ev.Usage.Reasoning
+
+			return
 		case UpdateToolCall:
 			out = nodeproto.AgyEvent{Kind: nodeproto.AgyToolCall, ToolCall: &nodeproto.AgyToolCallPart{
 				ID: ev.ToolCall.ID, Name: ev.ToolCall.Name, Arguments: string(ev.ToolCall.Args),
@@ -155,7 +171,7 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 		return err
 	}
 
-	return emit(nodeproto.AgyEvent{Kind: nodeproto.AgyDone})
+	return emit(nodeproto.AgyEvent{Kind: nodeproto.AgyDone, Tokens: tokens})
 }
 
 // prepare finds agy and the account's home.
@@ -299,6 +315,8 @@ func failure(err error) *nodeproto.AgyError {
 		kind = nodeproto.AgyErrQuota
 	case errors.Is(err, ErrPolicy):
 		kind = nodeproto.AgyErrPolicy
+	case errors.Is(err, ErrVerification):
+		kind = nodeproto.AgyErrVerification
 	case errors.Is(err, ErrRefusal):
 		kind = nodeproto.AgyErrRefusal
 	case errors.Is(err, ErrStall):

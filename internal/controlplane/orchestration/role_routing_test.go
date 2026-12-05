@@ -54,7 +54,7 @@ func TestRoleMatrixRoutesKindsAndValidatesAtomically(t *testing.T) {
 		NewTask{Ref: "broad", Spec: "broad"},
 		NewTask{Ref: "narrow", Kind: "narrow", Spec: "narrow"},
 		NewTask{Ref: "quick", Kind: "quick", Spec: "quick"},
-		NewTask{Ref: "plan", Kind: "quick", Profile: "planner", Spec: "plan"},
+		NewTask{Ref: "design", Kind: "quick", Profile: "architect", Spec: "design"},
 		NewTask{Ref: "explore", Kind: "narrow", Profile: "explorer", Spec: "explore"},
 	)
 	want := [][2]string{
@@ -323,10 +323,10 @@ func TestTaskModelWithoutRuntimeTakesPairedRoutingRuntime(t *testing.T) {
 			wantModel:   "claude-subscription/claude-opus-5-5",
 		},
 		{
-			name: "planner broad pairs opencode-go/deepseek-v4.1-flash from other role with omp",
+			name: "architect broad pairs opencode-go/deepseek-v4.1-flash from other role with omp",
 			task: NewTask{
-				Ref: "planner-omp", Profile: "planner", Kind: "broad",
-				Model: "opencode-go/deepseek-v4.1-flash", Spec: "plan",
+				Ref: "architect-omp", Profile: "architect", Kind: "broad",
+				Model: "opencode-go/deepseek-v4.1-flash", Spec: "design",
 			},
 			wantRuntime: "omp",
 			wantModel:   "opencode-go/deepseek-v4.1-flash",

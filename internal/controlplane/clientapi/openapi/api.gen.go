@@ -2523,6 +2523,42 @@ func (e ReviewStallVerdict) Valid() bool {
 	}
 }
 
+// Defines values for RoleRoutingEntryState.
+const (
+	RoleRoutingEntryCooling              RoleRoutingEntryState = "cooling"
+	RoleRoutingEntryDisabled             RoleRoutingEntryState = "disabled"
+	RoleRoutingEntryNeedsSignIn          RoleRoutingEntryState = "needs_sign_in"
+	RoleRoutingEntryNeedsVerification    RoleRoutingEntryState = "needs_verification"
+	RoleRoutingEntryNoAccount            RoleRoutingEntryState = "no_account"
+	RoleRoutingEntryNoKey                RoleRoutingEntryState = "no_key"
+	RoleRoutingEntryReady                RoleRoutingEntryState = "ready"
+	RoleRoutingEntryWorkspaceDeactivated RoleRoutingEntryState = "workspace_deactivated"
+)
+
+// Valid indicates whether the value is a known member of the RoleRoutingEntryState enum.
+func (e RoleRoutingEntryState) Valid() bool {
+	switch e {
+	case RoleRoutingEntryCooling:
+		return true
+	case RoleRoutingEntryDisabled:
+		return true
+	case RoleRoutingEntryNeedsSignIn:
+		return true
+	case RoleRoutingEntryNeedsVerification:
+		return true
+	case RoleRoutingEntryNoAccount:
+		return true
+	case RoleRoutingEntryNoKey:
+		return true
+	case RoleRoutingEntryReady:
+		return true
+	case RoleRoutingEntryWorkspaceDeactivated:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoutedBy.
 const (
 	RoutedByChat      RoutedBy = "chat"
@@ -5906,8 +5942,10 @@ type Dispatch struct {
 
 // DispatchResult defines model for DispatchResult.
 type DispatchResult struct {
-	Evidence []Evidence `json:"evidence"`
-	Summary  string     `json:"summary"`
+	// CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
+	CoolingCode *CoolingCode `json:"cooling_code,omitempty"`
+	Evidence    []Evidence   `json:"evidence"`
+	Summary     string       `json:"summary"`
 }
 
 // DispatchStatus defines model for DispatchStatus.
@@ -7428,7 +7466,7 @@ type MCPAppCSP struct {
 type MCPAppCard struct {
 	Id string `json:"id"`
 
-	// Server The server's Connection label, mcp:<server>.
+	// Server The server's Connection label (the <server> part of mcp:<server>).
 	Server string `json:"server"`
 	Title  string `json:"title"`
 
@@ -9033,6 +9071,45 @@ type RoleMetric struct {
 	Unpriced   int64    `json:"unpriced"`
 }
 
+// RoleRoutingChain defines model for RoleRoutingChain.
+type RoleRoutingChain struct {
+	Effort  string             `json:"effort"`
+	Entries []RoleRoutingEntry `json:"entries"`
+	Kind    TaskKind           `json:"kind"`
+}
+
+// RoleRoutingChains defines model for RoleRoutingChains.
+type RoleRoutingChains struct {
+	Roles []RoleRoutingRole `json:"roles"`
+}
+
+// RoleRoutingEntry defines model for RoleRoutingEntry.
+type RoleRoutingEntry struct {
+	// CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
+	CoolingCode   *CoolingCode `json:"cooling_code,omitempty"`
+	CoolingReason *string      `json:"cooling_reason,omitempty"`
+
+	// CoolingUntil Earliest time a cooling account of the provider frees up.
+	CoolingUntil *time.Time `json:"cooling_until,omitempty"`
+
+	// DisplayName The model's full display name from its vendor list or models.dev catalog, when known.
+	DisplayName  *string               `json:"display_name,omitempty"`
+	Model        string                `json:"model"`
+	Provider     string                `json:"provider"`
+	ProviderKind *string               `json:"provider_kind,omitempty"`
+	Runtime      string                `json:"runtime"`
+	State        RoleRoutingEntryState `json:"state"`
+}
+
+// RoleRoutingEntryState defines model for RoleRoutingEntryState.
+type RoleRoutingEntryState string
+
+// RoleRoutingRole defines model for RoleRoutingRole.
+type RoleRoutingRole struct {
+	Chains []RoleRoutingChain `json:"chains"`
+	Role   string             `json:"role"`
+}
+
 // RoutedBy Why the Run went to its chat (issue #1334), tried in this order: chat, the chat its creator named; own_chat, the Bot chat that created it, whose Bot owns the repository, or owns none on a repository no Bot owns (or a Run without a repository); repo_owner, the main chat of the Bot that owns the repository (Run.bot); default, the main Bot's main chat, for a repository no Bot owns. Absent for a Run made before, or without a chat.
 type RoutedBy string
 
@@ -10145,7 +10222,7 @@ type Task struct {
 	Status    TaskStatus `json:"status"`
 	UpdatedAt time.Time  `json:"updated_at"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -10244,7 +10321,7 @@ type TaskDetail struct {
 	// Usage What a Task's or a Run's Dispatches used. The model gateway's requests are counted through each Dispatch's keys, and kept on the Dispatch when it settles, so they outlive the requests' 31 days. A Dispatch whose runtime did not go through the gateway adds the tokens its runtime reported, with no cost.
 	Usage *WorkUsage `json:"usage,omitempty"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -16201,6 +16278,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /role-routing (the `PutRoleRouting` operationId).
 	PutRoleRouting(ctx context.Context, body PutRoleRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetRoleRoutingChains The effective worker role chains by Task kind, with each entry's live provider state
+	//
+	// Decoded from the control plane's effective role routing (the same source `GET /role-routing` and the router read: the mapping stored in the database once applied, or the shipped default before the first save), enriched with each entry's full model display name when known and whether its provider has a usable account right now (issue #2021).
+	//
+	// Corresponds with GET /role-routing/chains (the `GetRoleRoutingChains` operationId).
+	GetRoleRoutingChains(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetRoleMetrics Settled worker attempts and their recorded cost by role, kind and chain entry; only the owner
 	//
@@ -24209,6 +24293,23 @@ func (c *Client) PutRoleRoutingWithBody(ctx context.Context, contentType string,
 // Corresponds with PUT /role-routing (the `PutRoleRouting` operationId).
 func (c *Client) PutRoleRouting(ctx context.Context, body PutRoleRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutRoleRoutingRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetRoleRoutingChains The effective worker role chains by Task kind, with each entry's live provider state
+//
+// Decoded from the control plane's effective role routing (the same source `GET /role-routing` and the router read: the mapping stored in the database once applied, or the shipped default before the first save), enriched with each entry's full model display name when known and whether its provider has a usable account right now (issue #2021).
+//
+// Corresponds with GET /role-routing/chains (the `GetRoleRoutingChains` operationId).
+func (c *Client) GetRoleRoutingChains(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetRoleRoutingChainsRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -39570,6 +39671,33 @@ func NewPutRoleRoutingRequestWithBody(server string, contentType string, body io
 	return req, nil
 }
 
+// NewGetRoleRoutingChainsRequest constructs an http.Request for the GetRoleRoutingChains method
+func NewGetRoleRoutingChainsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/role-routing/chains")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetRoleMetricsRequest constructs an http.Request for the GetRoleMetrics method
 func NewGetRoleMetricsRequest(server string, params *GetRoleMetricsParams) (*http.Request, error) {
 	var err error
@@ -46532,6 +46660,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /role-routing (the `PutRoleRouting` operationId).
 	PutRoleRoutingWithResponse(ctx context.Context, body PutRoleRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*PutRoleRoutingResponse, error)
+
+	// GetRoleRoutingChainsWithResponse The effective worker role chains by Task kind, with each entry's live provider state
+	//
+	// Decoded from the control plane's effective role routing (the same source `GET /role-routing` and the router read: the mapping stored in the database once applied, or the shipped default before the first save), enriched with each entry's full model display name when known and whether its provider has a usable account right now (issue #2021).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /role-routing/chains (the `GetRoleRoutingChains` operationId).
+	GetRoleRoutingChainsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetRoleRoutingChainsResponse, error)
 
 	// GetRoleMetricsWithResponse Settled worker attempts and their recorded cost by role, kind and chain entry; only the owner
 	//
@@ -61223,6 +61360,54 @@ func (r PutRoleRoutingResponse) ContentType() string {
 	return ""
 }
 
+type GetRoleRoutingChainsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RoleRoutingChains
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetRoleRoutingChainsResponse) GetJSON200() *RoleRoutingChains {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetRoleRoutingChainsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetRoleRoutingChainsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetRoleRoutingChainsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetRoleRoutingChainsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetRoleRoutingChainsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetRoleMetricsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -70842,6 +71027,21 @@ func (c *ClientWithResponses) PutRoleRoutingWithResponse(ctx context.Context, bo
 		return nil, err
 	}
 	return ParsePutRoleRoutingResponse(rsp)
+}
+
+// GetRoleRoutingChainsWithResponse The effective worker role chains by Task kind, with each entry's live provider state
+//
+// Decoded from the control plane's effective role routing (the same source `GET /role-routing` and the router read: the mapping stored in the database once applied, or the shipped default before the first save), enriched with each entry's full model display name when known and whether its provider has a usable account right now (issue #2021).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /role-routing/chains (the `GetRoleRoutingChains` operationId).
+func (c *ClientWithResponses) GetRoleRoutingChainsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetRoleRoutingChainsResponse, error) {
+	rsp, err := c.GetRoleRoutingChains(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetRoleRoutingChainsResponse(rsp)
 }
 
 // GetRoleMetricsWithResponse Settled worker attempts and their recorded cost by role, kind and chain entry; only the owner
@@ -81828,6 +82028,39 @@ func ParsePutRoleRoutingResponse(rsp *http.Response) (*PutRoleRoutingResponse, e
 	return response, nil
 }
 
+// ParseGetRoleRoutingChainsResponse parses an HTTP response from a GetRoleRoutingChainsWithResponse call
+func ParseGetRoleRoutingChainsResponse(rsp *http.Response) (*GetRoleRoutingChainsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetRoleRoutingChainsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RoleRoutingChains
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetRoleMetricsResponse parses an HTTP response from a GetRoleMetricsWithResponse call
 func ParseGetRoleMetricsResponse(rsp *http.Response) (*GetRoleMetricsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -85240,6 +85473,9 @@ type ServerInterface interface {
 	// PutRoleRouting Validate and replace the worker role and kind mapping; only the owner
 	// (PUT /role-routing)
 	PutRoleRouting(w http.ResponseWriter, r *http.Request)
+	// GetRoleRoutingChains The effective worker role chains by Task kind, with each entry's live provider state
+	// (GET /role-routing/chains)
+	GetRoleRoutingChains(w http.ResponseWriter, r *http.Request)
 	// GetRoleMetrics Settled worker attempts and their recorded cost by role, kind and chain entry; only the owner
 	// (GET /role-routing/metrics)
 	GetRoleMetrics(w http.ResponseWriter, r *http.Request, params GetRoleMetricsParams)
@@ -94514,6 +94750,20 @@ func (siw *ServerInterfaceWrapper) PutRoleRouting(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// GetRoleRoutingChains operation middleware
+func (siw *ServerInterfaceWrapper) GetRoleRoutingChains(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRoleRoutingChains(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRoleMetrics operation middleware
 func (siw *ServerInterfaceWrapper) GetRoleMetrics(w http.ResponseWriter, r *http.Request) {
 
@@ -97388,6 +97638,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/routines/{routine_id}/grants/{integration}/{label}/{action}", wrapper.RevokeRoutineGrant)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/role-routing", wrapper.GetRoleRouting)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/role-routing", wrapper.PutRoleRouting)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/role-routing/chains", wrapper.GetRoleRoutingChains)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/role-routing/metrics", wrapper.GetRoleMetrics)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/profiles", wrapper.ListProfiles)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/profiles/{name}", wrapper.DeleteProfile)
@@ -109047,6 +109298,44 @@ func (response PutRoleRoutingdefaultJSONResponse) VisitPutRoleRoutingResponse(w 
 	return err
 }
 
+type GetRoleRoutingChainsRequestObject struct {
+}
+
+type GetRoleRoutingChainsResponseObject interface {
+	VisitGetRoleRoutingChainsResponse(w http.ResponseWriter) error
+}
+
+type GetRoleRoutingChains200JSONResponse RoleRoutingChains
+
+func (response GetRoleRoutingChains200JSONResponse) VisitGetRoleRoutingChainsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRoleRoutingChainsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetRoleRoutingChainsdefaultJSONResponse) VisitGetRoleRoutingChainsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetRoleMetricsRequestObject struct {
 	Params GetRoleMetricsParams
 }
@@ -113102,6 +113391,9 @@ type StrictServerInterface interface {
 	// PutRoleRouting Validate and replace the worker role and kind mapping; only the owner
 	// (PUT /role-routing)
 	PutRoleRouting(ctx context.Context, request PutRoleRoutingRequestObject) (PutRoleRoutingResponseObject, error)
+	// GetRoleRoutingChains The effective worker role chains by Task kind, with each entry's live provider state
+	// (GET /role-routing/chains)
+	GetRoleRoutingChains(ctx context.Context, request GetRoleRoutingChainsRequestObject) (GetRoleRoutingChainsResponseObject, error)
 	// GetRoleMetrics Settled worker attempts and their recorded cost by role, kind and chain entry; only the owner
 	// (GET /role-routing/metrics)
 	GetRoleMetrics(ctx context.Context, request GetRoleMetricsRequestObject) (GetRoleMetricsResponseObject, error)
@@ -121810,6 +122102,30 @@ func (sh *strictHandler) PutRoleRouting(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutRoleRoutingResponseObject); ok {
 		if err := validResponse.VisitPutRoleRoutingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRoleRoutingChains operation middleware
+func (sh *strictHandler) GetRoleRoutingChains(w http.ResponseWriter, r *http.Request) {
+	var request GetRoleRoutingChainsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRoleRoutingChains(ctx, request.(GetRoleRoutingChainsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRoleRoutingChains")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRoleRoutingChainsResponseObject); ok {
+		if err := validResponse.VisitGetRoleRoutingChainsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

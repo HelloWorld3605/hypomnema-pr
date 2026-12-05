@@ -29,6 +29,13 @@ const MCPAppIDPrefix = "app"
 // MCP_APP_VIEW_MAX_BYTES (src/agents/mcp-ui-resource.ts:23).
 const MaxMCPAppBytes = 6 << 20
 
+// MaxMCPAppsPerChat and MaxMCPAppChatBytes bound how many apps and total bytes one chat may keep (issue #1994;
+// OpenClaw caps 32 views / 64 MiB).
+const (
+	MaxMCPAppsPerChat  = 32
+	MaxMCPAppChatBytes = 64 << 20
+)
+
 // maxMCPAppTitle bounds an app's title, as shown on its card.
 const maxMCPAppTitle = 200
 
@@ -119,6 +126,36 @@ func (s *Service) KeepMCPApp(ctx context.Context, in NewMCPApp) (MCPApp, error) 
 
 		if chat.BotID != in.Bot {
 			return fmt.Errorf("%w: chat %s is %s's, not %s's", ErrForbidden, in.ChatID, chat.BotID, in.Bot)
+		}
+
+		count, err := q.CountMCPAppsOfChat(ctx, in.ChatID)
+		if err != nil {
+			return fmt.Errorf("counting the chat's apps: %w", err)
+		}
+
+		if count >= MaxMCPAppsPerChat {
+			return fmt.Errorf("%w: a chat keeps at most %d apps", ErrInvalid, MaxMCPAppsPerChat)
+		}
+
+		usedBytes, err := q.MCPAppBytesOfChat(ctx, in.ChatID)
+		if err != nil {
+			return fmt.Errorf("sizing the chat's apps: %w", err)
+		}
+
+		hasPage, err := q.ChatHasMCPAppPage(ctx, store.ChatHasMCPAppPageParams{
+			ChatID: in.ChatID, PageSha256: page,
+		})
+		if err != nil {
+			return fmt.Errorf("checking the chat's app pages: %w", err)
+		}
+
+		addedBytes := int64(len(in.ToolInput) + len(in.ToolResult))
+		if !hasPage {
+			addedBytes += int64(len(in.HTML))
+		}
+
+		if usedBytes+addedBytes > MaxMCPAppChatBytes {
+			return fmt.Errorf("%w: a chat keeps at most %d bytes of apps", ErrInvalid, MaxMCPAppChatBytes)
 		}
 
 		seq, err := q.InsertChatMessage(ctx, store.InsertChatMessageParams{

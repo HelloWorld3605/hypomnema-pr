@@ -39,19 +39,20 @@ const acpServerName = "Antigravity ACP Server"
 // with tools opens its own session on the process's --ide-mcp-port bridge. Fields are guarded by Pool.mu, except
 // while the entry is leased (inUse), when the lease holder owns client, bridge and dir.
 type poolEntry struct {
-	key         string
-	config      string // account home and binary
-	client      *Client
-	bridge      *MCPBridge // loopback TCP NDJSON bridge for --ide-mcp-port; nil for text-only workers
-	dir         *AccountDir
-	sid         string
-	preparedFor string // the model the prepared session was opened with
-	model       string // the model the next refill opens a session with
-	credKey     string
-	toolsKey    string // canonical digest of the process's fixed MCP tools (oh-my-pi host.ts:251,255)
-	gen         uint64 // bumped on lease; a refill of an older one is dropped
-	lastUsed    time.Time
-	inUse       bool
+	key           string
+	config        string // account home and binary
+	client        *Client
+	bridge        *MCPBridge // loopback TCP NDJSON bridge for --ide-mcp-port; nil for text-only workers
+	dir           *AccountDir
+	sid           string
+	preparedFor   string // the model the prepared session was opened with
+	model         string // the model the next refill opens a session with
+	credKey       string
+	toolsKey      string // canonical digest of the process's fixed MCP tools (oh-my-pi host.ts:251,255)
+	gen           uint64 // bumped on lease; a refill of an older one is dropped
+	lastUsed      time.Time
+	inUse         bool
+	acceptsImages bool // agentCapabilities.promptCapabilities.image from initialize (issue #2056)
 }
 
 // Pool keeps agy workers warm between turns. A cold turn pays spawn, initialize and session/new (1.0–1.7 s on agy
@@ -303,7 +304,8 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 		return classifyError(err)
 	}
 
-	if err := compatible(res); err != nil {
+	acceptsImages, err := compatible(res)
+	if err != nil {
 		client.Close()
 		_ = bridge.Close()
 
@@ -312,32 +314,40 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 
 	e.client = client
 	e.bridge = bridge
+	e.acceptsImages = acceptsImages
 
 	return nil
 }
 
-// compatible checks initialize's answer names agy at MinimumVersion or later (Orca's isCompatibleAntigravityHostAcp).
-func compatible(res json.RawMessage) error {
+// compatible checks initialize's answer names agy at MinimumVersion or later (Orca's isCompatibleAntigravityHostAcp)
+// and reads agentCapabilities.promptCapabilities.image (Orca's acp-image-capability.ts:10; verified offline on agy
+// 1.5.24).
+func compatible(res json.RawMessage) (bool, error) {
 	var init struct {
 		AgentInfo struct {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		} `json:"agentInfo"`
+		AgentCapabilities struct {
+			PromptCapabilities struct {
+				Image bool `json:"image"`
+			} `json:"promptCapabilities"`
+		} `json:"agentCapabilities"`
 	}
 
 	if err := json.Unmarshal(res, &init); err != nil {
-		return fmt.Errorf("%w: initialize answered %w", ErrBinary, err)
+		return false, fmt.Errorf("%w: initialize answered %w", ErrBinary, err)
 	}
 
 	if init.AgentInfo.Name != acpServerName {
-		return fmt.Errorf("%w: the ACP server is %q, not agy", ErrBinary, init.AgentInfo.Name)
+		return false, fmt.Errorf("%w: the ACP server is %q, not agy", ErrBinary, init.AgentInfo.Name)
 	}
 
 	if !versionAtLeast(init.AgentInfo.Version, MinimumVersion) {
-		return fmt.Errorf("%w: agy %s is older than %s", ErrBinary, init.AgentInfo.Version, MinimumVersion)
+		return false, fmt.Errorf("%w: agy %s is older than %s", ErrBinary, init.AgentInfo.Version, MinimumVersion)
 	}
 
-	return nil
+	return init.AgentCapabilities.PromptCapabilities.Image, nil
 }
 
 // versionAtLeast compares two dotted versions; a version that does not parse is not at least anything.

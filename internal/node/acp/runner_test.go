@@ -20,14 +20,24 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+	"github.com/kl3inIT/hypomnema/internal/node/workertools"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
-// The test binary plays three parts: the tests, the shim (`shim --dir D`),
-// and a fake agent (FAKE_ACP set) that speaks ACP on its input and output.
+// The test binary plays four parts: the tests, the shim (`shim --dir D`),
+// the MCP tools server (`mcp --dir D`), and a fake agent (FAKE_ACP set) that
+// speaks ACP on its input and output.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 4 && os.Args[1] == "shim" && os.Args[2] == "--dir" {
 		if err := shim.Main(context.Background(), os.Args[3]); err != nil {
+			os.Exit(2)
+		}
+
+		os.Exit(0)
+	}
+
+	if len(os.Args) == 4 && os.Args[1] == "mcp" && os.Args[2] == "--dir" {
+		if err := workertools.Serve(context.Background(), os.Stdin, os.Stdout, os.Args[3]); err != nil {
 			os.Exit(2)
 		}
 

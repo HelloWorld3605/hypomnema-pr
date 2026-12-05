@@ -113,6 +113,7 @@ func newMCPWorld(t *testing.T, configure ...func(*mcpWorld)) *mcpWorld {
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(remote.Close)
+	t.Cleanup(api.WaitMCPApps)
 
 	base, ok := remote.Client().Transport.(*http.Transport)
 	require.True(t, ok)
