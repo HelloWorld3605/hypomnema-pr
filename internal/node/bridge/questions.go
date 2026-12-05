@@ -1,6 +1,9 @@
 package bridge
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,15 +79,56 @@ func Detached(dir string, seq int) bool {
 	return ok
 }
 
-// MarkDelivered records that the late result of detached question seq was sent to the worker, so it is never sent
-// twice across polls or daemon restarts (issue #2058).
-func MarkDelivered(dir string, seq int) error { return Mark(dir, seq, deliveredKey, "") }
+// Delivery is the session/prompt request that carries a detached question's late result to the worker (issue
+// #2096): the session it was sent on and its JSON-RPC request id.
+type Delivery struct {
+	Session string `json:"session"`
+	Prompt  int    `json:"prompt"`
+}
+
+// MarkDelivered records, before the late result of detached question seq is sent, the request that carries it, so
+// it is never sent twice across polls or daemon restarts (issues #2058, #2096), and a restarted daemon knows which
+// prompt's answer to wait for.
+func MarkDelivered(dir string, seq int, d Delivery) error {
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+
+	return Mark(dir, seq, deliveredKey, string(raw))
+}
+
+// Undeliver takes back MarkDelivered for a late result whose send failed, so it is sent again.
+func Undeliver(dir string, seq int) error {
+	err := os.Remove(filepath.Join(asks(dir), fmt.Sprintf("%d.%s", seq, deliveredKey)))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	return err
+}
 
 // Delivered reports whether detached question seq already had its late result delivered.
 func Delivered(dir string, seq int) bool {
 	_, ok := Marked(dir, seq, deliveredKey)
 
 	return ok
+}
+
+// DeliveredIn returns the request MarkDelivered recorded for question seq; false when there is none, or when the
+// marker names none (one an earlier release wrote, which Delivered still counts).
+func DeliveredIn(dir string, seq int) (Delivery, bool) {
+	raw, ok := Marked(dir, seq, deliveredKey)
+	if !ok {
+		return Delivery{}, false
+	}
+
+	var d Delivery
+	if json.Unmarshal([]byte(raw), &d) != nil || d.Session == "" || d.Prompt == 0 {
+		return Delivery{}, false
+	}
+
+	return d, true
 }
 
 // WithdrawOpen marks every still-open question in dir as withdrawn, used when a held-ask Dispatch stops, is

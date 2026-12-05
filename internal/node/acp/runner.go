@@ -207,7 +207,7 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 // Adopted is a turn whose handshake is past, with what it had learnt by
 // then: its session above all, which a stop cancels.
 func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
-	t := &turn{rt: rt}
+	t := &turn{rt: rt, adopted: true}
 
 	var s saved
 	if json.Unmarshal(state, &s) == nil {
@@ -388,9 +388,13 @@ type turn struct {
 	lateAskBy  time.Time
 	// lateAskDeadline overrides agyLateAskDeadline in tests.
 	lateAskDeadline time.Duration
-	executeCalls    map[string]bool
-	nextSteerID     int
-	steerWaiters    map[int]chan steerReply
+	// adopted says a restarted daemon adopted the turn; lateDeliveryRead that it has read the bridge's late ask
+	// deliveries since (catchUpLateDelivery, issue #2096).
+	adopted          bool
+	lateDeliveryRead bool
+	executeCalls     map[string]bool
+	nextSteerID      int
+	steerWaiters     map[int]chan steerReply
 }
 
 type steerReply struct {
@@ -404,6 +408,8 @@ var (
 )
 
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
+	t.catchUpLateDelivery(w)
+
 	t.mu.Lock()
 	timedOut := t.startupFailure != ""
 	t.mu.Unlock()
@@ -645,9 +651,10 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 		return false, ""
 	}
 
+	caughtUpLate := t.catchUpLateDelivery(w)
 	permChanged := t.pollPermissions(ctx, w)
 	lateChanged := t.pollLateAsks(ctx, w)
-	changed := permChanged || lateChanged
+	changed := caughtUpLate || permChanged || lateChanged
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
