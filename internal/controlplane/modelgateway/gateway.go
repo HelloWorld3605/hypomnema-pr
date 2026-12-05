@@ -281,14 +281,43 @@ func (s *Service) writeTx(ctx context.Context, fn func(tx *sql.Tx, now int64) er
 	return nil
 }
 
+type modelTargetSource struct {
+	Provider string `yaml:"provider"`
+	Model    string `yaml:"model"`
+}
+
 type modelSource struct {
-	Name       string `yaml:"name"`
-	Capability string `yaml:"capability"`
-	Targets    []struct {
-		Provider string `yaml:"provider"`
-		Model    string `yaml:"model"`
-	} `yaml:"targets"`
+	Name       string              `yaml:"name"`
+	Capability string              `yaml:"capability"`
+	Targets    []modelTargetSource `yaml:"targets"`
 	Attributes `yaml:",inline"`
+}
+
+// ApplyModelSpec stores a gateway-table model from structured fields (name, ordered targets, optional attributes),
+// encoding them to YAML and delegating to ApplyModel so validation and storage stay in one place.
+func (s *Service) ApplyModelSpec(
+	ctx context.Context, name string, targets []Target, attrs Attributes,
+) (Model, error) {
+	spec := modelSource{
+		Name:       name,
+		Capability: string(CapabilityChat),
+		Targets:    make([]modelTargetSource, 0, len(targets)),
+		Attributes: attrs,
+	}
+	for _, t := range targets {
+		spec.Targets = append(spec.Targets, modelTargetSource{Provider: t.Provider, Model: t.UpstreamModel})
+	}
+
+	var buf strings.Builder
+
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+
+	if err := errors.Join(enc.Encode(&spec), enc.Close()); err != nil {
+		return Model{}, fmt.Errorf("encoding model %q: %w", name, err)
+	}
+
+	return s.ApplyModel(ctx, buf.String())
 }
 
 // ApplyModel stores a model's YAML: its public name, what it does, where
