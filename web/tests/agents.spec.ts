@@ -173,7 +173,7 @@ const roleRoutingChains = [
     ],
   },
   {
-    role: "planner",
+    role: "architect",
     chains: [
       {
         kind: "broad",
@@ -559,24 +559,44 @@ test("the agents show as cards and as a table, each saying whether it can run", 
 // Scenario: the owner opens a role profile, seeing its chains by Task kind instead of a fixed model.
 test("a role profile shows routing by Task kind instead of a fixed model", async ({ page }) => {
   await fakeServer(page, [
-    profile("planner", {
-      description: "Researches the references and proposes a design without editing files.",
+    profile("architect", {
+      description:
+        "Whole-system architecture design only; reads references and proposes one design without editing files.",
       runtime: "",
       model: undefined,
       provider: undefined,
       available: undefined,
-      source: "name: planner\ndescription: Proposes a plan without changing files.\n",
+      source: "name: architect\ndescription: Proposes one architecture without changing files.\n",
     }),
   ])
   await page.goto("/settings/agents")
-  const plannerCard = page.getByRole("article", { name: "planner" })
-  await expect(plannerCard).toContainText("Claude Opus 5.5")
-  await expect(plannerCard).toContainText("Primary")
-  await page.getByRole("link", { name: "planner" }).click()
+  const architectCard = page.getByRole("article", { name: "architect" })
+  await expect(architectCard).toContainText("Claude Opus 5.5")
+  await expect(architectCard).toContainText("Primary")
+  await architectCard.scrollIntoViewIfNeeded()
+  await shot(page, "agents-architect-list")
+  await page.getByRole("link", { name: "architect" }).click()
   await expect(page.getByLabel("Runs on")).toContainText("By Task kind")
   await expect(page.getByLabel("Model", { exact: true })).toHaveCount(0)
   await expect(page.getByTestId("role-routing-chains")).toContainText("Claude Opus 5.5")
   await shot(page, "role-routing-profile")
+})
+
+// Scenario (issue #2065): New agent offers "By Task kind" in Runs on for architect, and not for planner.
+test("new agent offers By Task kind for architect and not planner", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/agents/new")
+
+  await page.getByLabel("Name").fill("planner")
+  await page.getByLabel("Runs on").click()
+  await expect(page.getByRole("option", { name: "Claude Code" })).toBeVisible()
+  await expect(page.getByRole("option", { name: "By Task kind" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+
+  await page.getByLabel("Name").fill("architect")
+  await page.getByLabel("Runs on").click()
+  await expect(page.getByRole("option", { name: "By Task kind" })).toBeVisible()
+  await shot(page, "new-agent-architect-runs-on")
 })
 
 test("an agent opens to its builder, its YAML and its versions", async ({ page }) => {
@@ -816,14 +836,14 @@ for (const theme of ["light", "dark"] as const) {
         version: 2,
         source: "name: implementer\ndescription: Implements an assigned change.\n",
       }),
-      profile("planner", {
+      profile("architect", {
         description:
-          "Reads reference implementations and this repository, then recommends a design without changing files.",
+          "Reads reference implementations and this repository, then proposes one architecture without changing files.",
         runtime: "",
         model: undefined,
         provider: undefined,
         available: undefined,
-        source: "name: planner\ndescription: Proposes a design.\n",
+        source: "name: architect\ndescription: Proposes one architecture without changing files.\n",
       }),
       profile("explorer", {
         description:

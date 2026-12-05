@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -21,6 +22,9 @@ import (
 // may call its server's tools; each call is made here, by the control plane, as the chat's Bot, and decided as the
 // Bot's pi's own call is: the owner's allow, ask or never for the tool, his card for the server's questions, the
 // Bot's Connections and the server's include and exclude lists (CallMCPApp). The page never holds a credential.
+
+// mcpAppReadTimeout bounds the asynchronous resources/read of an MCP App page after the tool answered pi (issue #1994).
+const mcpAppReadTimeout = 10 * time.Second
 
 // keepMCPApp keeps the app of a tool a Bot's pi called in its chat. What refuses it (another type of resource, a
 // page too large, none at the address) is logged, with the origins the page declared, as the spec asks hosts to
@@ -44,9 +48,10 @@ func (s *Server) keepMCPApp(ctx context.Context, a agent, label string, tool int
 		return
 	}
 
-	// What the chat keeps is masked as what the agent is answered is: the app holds the call's arguments and result
-	// for good, and the owner's web reads them back (issue #1785).
+	// What the chat keeps is masked as what the agent is answered is: the app holds the call's arguments, result and
+	// page HTML for good, and the owner's web reads them back (issues #1785, #2020).
 	arguments, result = s.mask.JSON(arguments), s.mask.JSON(result)
+	html := s.mask.String(page.HTML)
 
 	title := tool.Title
 	if title == "" {
@@ -55,7 +60,7 @@ func (s *Server) keepMCPApp(ctx context.Context, a agent, label string, tool int
 
 	app, err := s.store.KeepMCPApp(ctx, orchestration.NewMCPApp{
 		ChatID: a.chatID, Bot: a.bot, Label: label, Tool: tool.Tool, Title: title, ResourceURI: tool.App,
-		HTML: page.HTML, CSP: csp, PrefersBorder: page.PrefersBorder, ToolInput: arguments, ToolResult: result,
+		HTML: html, CSP: csp, PrefersBorder: page.PrefersBorder, ToolInput: arguments, ToolResult: result,
 	})
 	if err != nil {
 		s.logger.WarnContext(ctx, "an MCP server's app was not kept", slog.String("event", "agentapi.mcp_app_refused"),
@@ -103,9 +108,11 @@ func (s *Server) CallMCPApp(ctx context.Context, app orchestration.MCPApp, name 
 
 	// The page names a tool by its server's own name: one of another server's has its label before a __, which no
 	// tool of this server is listed as.
-	tool, ok, err := s.mcpToolOf(ctx, a, app.Label, func(t integration.MCPTool) bool {
+	wanted := func(t integration.MCPTool) bool {
 		return t.Tool == name && t.ForApp()
-	})
+	}
+
+	tool, ok, err := s.mcpToolOf(ctx, a, app.Label, wanted)
 	if err != nil {
 		return nil, "", err
 	}
@@ -125,12 +132,15 @@ func (s *Server) CallMCPApp(ctx context.Context, app orchestration.MCPApp, name 
 
 	canonical, _ := json.Marshal(object) //nolint:errchkjson // a decoded JSON object always encodes
 
-	res, failure, err := s.runMCP(ctx, a, nil, app.Label, tool, canonical)
+	res, failure, err := s.runMCP(ctx, a, nil, app.Label, tool, wanted, canonical)
 	if err != nil || failure != "" {
-		return nil, failure, err
+		return nil, s.mask.String(failure), err
 	}
 
 	out, err := json.Marshal(res) //nolint:musttag // the SDK's type, with its own JSON names
+	if err != nil {
+		return nil, "", err
+	}
 
-	return out, "", err
+	return s.mask.JSON(out), "", nil
 }

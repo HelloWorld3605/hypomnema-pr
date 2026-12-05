@@ -5,6 +5,7 @@ import type { Dispatch } from "@/api/generated/types.gen"
 import {
   boardCards,
   evidenceLink,
+  needsYou,
   pullRequest,
   pullRequestStaleAge,
   repoLabel,
@@ -26,11 +27,11 @@ const dispatch = (m: Partial<Dispatch> = {}): Dispatch => ({
   ...m,
 })
 
-// Scenario: each Task lands where the owner should look: what only the owner can move on in Needs you, work in
-// flight in Working, what ended in Done.
+// Scenario: each Task lands where it belongs: what only the owner can move on in Needs you, a failed Task of an open
+// Run in its own failed column, work in flight in Working, what ended in Done.
 test.each([
   ["a question to the owner", task("t", "run_1"), open, true, "you"],
-  ["a failure in an open Run", task("t", "run_1", { status: "failed" }), open, false, "you"],
+  ["a failure in an open Run", task("t", "run_1", { status: "failed" }), open, false, "failed"],
   ["a failure in a canceled Run", task("t", "run_2", { status: "failed" }), closed, false, "done"],
   [
     "a stop for a decision",
@@ -47,6 +48,61 @@ test.each([
     "you",
   ],
   [
+    "a usage limit on a ready Task",
+    task("t", "run_1", { status: "ready", waiting_reason: "usage_limit" }),
+    open,
+    false,
+    "you",
+  ],
+  [
+    "busy accounts cooling on a ready Task",
+    task("t", "run_1", { status: "ready", waiting_reason: "accounts_cooling" }),
+    open,
+    false,
+    "work",
+  ],
+  [
+    "a gateway usage limit on a ready Task",
+    task("t", "run_1", {
+      status: "ready",
+      waiting_reason: "no account free for acme/model-1 until 2026-12-05T15:00:00Z",
+    }),
+    open,
+    false,
+    "you",
+  ],
+  [
+    "a usage limit failure in an open Run",
+    task("t", "run_1", {
+      status: "failed",
+      latest_dispatch: dispatch({
+        status: "failed",
+        failure_class: "rate_limited",
+        result: { summary: "quota exhausted", evidence: [], cooling_code: "usage_limit" },
+      }),
+    }),
+    open,
+    false,
+    "you",
+  ],
+  [
+    "a signed-out failure in an open Run",
+    task("t", "run_1", {
+      status: "failed",
+      latest_dispatch: dispatch({ status: "failed", failure_class: "needs_auth" }),
+    }),
+    open,
+    false,
+    "you",
+  ],
+  [
+    "a ready Task waiting on busy nodes",
+    task("t", "run_1", { status: "ready", waiting_reason: "nodes_full" }),
+    open,
+    false,
+    "work",
+  ],
+  [
     "a failed dependency",
     task("t", "run_1", { status: "blocked", blocked_reason: "dependency_failed" }),
     open,
@@ -60,6 +116,125 @@ test.each([
   const [card] = boardCards(board([t], [r]), asks ? [question("q", t)] : [])
 
   expect(card?.column).toBe(want)
+})
+
+// Scenario (issue #2027): Team's needs-you badge counts only what waits on the owner, not failed Tasks that belong
+// to their coordinator; usage limits and signed-out accounts stay counted as his.
+test("needsYou excludes failed Tasks and keeps owner-only waits, usage limits and sign-ins", () => {
+  const failedOnly = boardCards(
+    board(
+      [
+        task("f1", "run_1", {
+          status: "failed",
+          latest_dispatch: dispatch({ status: "failed", failure_class: "worker_error" }),
+        }),
+        task("f2", "run_1", { status: "failed" }),
+        task("dep", "run_1", { status: "blocked", blocked_reason: "dependency_failed" }),
+      ],
+      [open],
+    ),
+  )
+  expect(needsYou(failedOnly)).toBe(0)
+  expect(failedOnly.filter((c) => c.column === "failed").map((c) => c.task.id)).toEqual([
+    "f1",
+    "f2",
+  ])
+
+  const asking = task("ask", "run_1")
+  expect(needsYou(boardCards(board([asking], [open]), [question("q1", asking)]))).toBe(1)
+
+  const review = task("rev", "run_1", { status: "succeeded" })
+  const stalled = run("run_1", {
+    review_stall: {
+      task_id: review.id,
+      pull_request: "https://github.com/acme/widget/pull/12",
+      verdict: "incorrect",
+      merge_state: "BLOCKED",
+      mergeable: "MERGEABLE",
+      checks: "PASSING",
+      waiting_for_owner: true,
+    },
+  })
+  expect(needsYou(boardCards(board([review], [stalled])))).toBe(1)
+
+  expect(
+    needsYou(
+      boardCards(
+        board([task("g", "run_1", { status: "blocked", blocked_reason: "gate" })], [open]),
+      ),
+    ),
+  ).toBe(1)
+  expect(
+    needsYou(
+      boardCards(
+        board([task("a", "run_1", { status: "blocked", blocked_reason: "needs_auth" })], [open]),
+      ),
+    ),
+  ).toBe(1)
+  expect(
+    needsYou(
+      boardCards(
+        board([task("l", "run_1", { status: "ready", waiting_reason: "usage_limit" })], [open]),
+      ),
+    ),
+  ).toBe(1)
+  expect(
+    needsYou(
+      boardCards(
+        board(
+          [
+            task("l2", "run_1", {
+              status: "failed",
+              latest_dispatch: dispatch({
+                status: "failed",
+                failure_class: "rate_limited",
+                result: { summary: "quota exhausted", evidence: [], cooling_code: "usage_limit" },
+              }),
+            }),
+          ],
+          [open],
+        ),
+      ),
+    ),
+  ).toBe(1)
+  expect(
+    needsYou(
+      boardCards(
+        board([task("l3", "run_2", { status: "ready", waiting_reason: "usage_limit" })], [closed]),
+      ),
+    ),
+  ).toBe(0)
+})
+
+// Scenario (issue #2027 P1 1): a ready Task waiting on busy accounts (waiting_reason: "accounts_cooling") or a
+// plain rate_limited failure without a usage_limit cooling code does not count as needsYou; an explicit
+// usage_limit wait does.
+test("busy accounts_cooling does not count as needsYou while usage_limit does", () => {
+  const busy = boardCards(
+    board([task("busy", "run_1", { status: "ready", waiting_reason: "accounts_cooling" })], [open]),
+  )
+  expect(busy[0]?.column).toBe("work")
+  expect(needsYou(busy)).toBe(0)
+
+  const quota = boardCards(
+    board([task("quota", "run_1", { status: "ready", waiting_reason: "usage_limit" })], [open]),
+  )
+  expect(quota[0]?.column).toBe("you")
+  expect(needsYou(quota)).toBe(1)
+
+  const plainRateLimit = boardCards(
+    board(
+      [
+        task("rl", "run_1", {
+          status: "failed",
+          latest_dispatch: dispatch({ status: "failed", failure_class: "rate_limited" }),
+        }),
+      ],
+      [open],
+    ),
+  )
+  expect(plainRateLimit[0]?.column).toBe("failed")
+  expect(needsYou(plainRateLimit)).toBe(0)
 })
 
 test("only the review at the cap is a waiting-for-you item", () => {

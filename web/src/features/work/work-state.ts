@@ -13,11 +13,11 @@ import { since } from "@/lib/time"
 
 // The work in flight, after Orca's agent dashboard (MIT, Copyright (c) 2026 Lovecast Inc.,
 // https://github.com/stablyai/orca,
-// src/renderer/src/components/dashboard/dashboard-card-bucket.ts): every Task falls in one of three columns, and
+// src/renderer/src/components/dashboard/dashboard-card-bucket.ts): every Task falls in one of four columns, and
 // what waits for the owner comes first. Columns are by status because workers live for one Task; a free canvas
 // (Omnigent) or teams (OpenMausBot) would need places kept for cards that come and go.
 
-type Column = "you" | "work" | "done"
+type Column = "you" | "failed" | "work" | "done"
 
 export type Card = {
   task: TaskDetail
@@ -33,17 +33,50 @@ export type Card = {
   queued: boolean
 }
 
-// columnOf places a Task. A question to the owner, a failure in an open Run and a block only the owner can lift
-// wait for the owner; a block on a failed dependency waits on that Task instead.
+// waitingOnUsageLimit reports whether a ready Task waits because every account or model on its chain reached a
+// usage limit (orchestration/placement.go allCoolingOnUsageLimit -> "usage_limit", gateway_cooling.go ->
+// "no account free for ..."): only the owner can add or switch an account or clear a recovered limit (t3code
+// Sidebar.logic.ts:1016-1018,1062-1069; OpenMausBot shared/today.ts:34-37). Accounts merely busy running native
+// workers report "accounts_cooling" and stay in "work".
+function waitingOnUsageLimit(task: TaskDetail): boolean {
+  const first = task.waiting_reason?.split("\n", 1)[0]
+  if (!first) return false
+
+  return first === "usage_limit" || first.startsWith("no account free for ")
+}
+
+// ownerOnlyFailure reports whether a failed Task ended for a reason only the owner can fix: a usage limit or an
+// account that needs sign-in again (t3code Sidebar.logic.ts:1016-1018; OpenMausBot shared/today.ts:32-37).
+// Reads failure_class and latest_dispatch.result.cooling_code (orchestration/dispatch_types.go).
+function ownerOnlyFailure(task: TaskDetail): boolean {
+  const failureClass = task.latest_dispatch?.failure_class
+  const coolingCode = task.latest_dispatch?.result?.cooling_code
+
+  return (
+    failureClass === "usage_limit" ||
+    failureClass === "needs_auth" ||
+    coolingCode === "usage_limit" ||
+    coolingCode === "auth"
+  )
+}
+
+// columnOf places a Task. Only what waits on the owner goes in "you": an open question to him, a review stall
+// waiting for him, an owner-only block (other than dependency_failed), a usage limit, or an account needing sign-in
+// again (Orca agent-list-status.ts:35-37; t3code Sidebar.logic.ts:1016-1018,1058-1070; OpenClaw
+// app-sidebar-session-navigation-logic.ts:653-655; OpenMausBot shared/today.ts:30-44). A failed Task of an open Run
+// goes to its own "failed" column: visible on the Team page, handled by its coordinator, not counted in needsYou.
 function columnOf(task: TaskDetail, run: Run, question?: Question): Column {
   if (question) return "you"
   if (run.review_stall?.waiting_for_owner && run.review_stall.task_id === task.id) return "you"
 
   switch (task.status) {
     case "failed":
-      return run.status === "open" ? "you" : "done"
+      if (run.status !== "open") return "done"
+      return ownerOnlyFailure(task) ? "you" : "failed"
     case "blocked":
       return task.blocked_reason === "dependency_failed" ? "work" : "you"
+    case "ready":
+      return run.status === "open" && waitingOnUsageLimit(task) ? "you" : "work"
     case "succeeded":
     case "canceled":
       return "done"

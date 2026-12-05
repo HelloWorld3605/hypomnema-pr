@@ -95,6 +95,9 @@ const (
 	// opencode's image tool takes up to 8, each up to 20 MiB (MAX_INPUT_BYTES).
 	MaxImageInputs     = 8
 	MaxImageInputBytes = 20 << 20
+	// MaxInlineImage bounds a single image delivered inline to a model (5 MiB decoded; reused by messaging media
+	// answers and the agy gateway prompt builder, issue #2056).
+	MaxInlineImage = 5 << 20
 	// MaxCallBytes bounds a call's body on PathToolsCall: an image edit's
 	// images, sent whole in base64, are the largest part of one, and the
 	// bound is the model gateway's own for an image request

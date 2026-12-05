@@ -112,7 +112,7 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	}
 
 	space, _ := c.space(ctx)
-	if space.FreeBytes == nil || *space.FreeBytes >= space.TrimBytes {
+	if (space.FreeBytes == nil || *space.FreeBytes >= space.TrimBytes) && !space.LowInodes() {
 		return false
 	}
 	volume := c.worktreeVolume()
@@ -121,8 +121,8 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 			return false
 		}
 		space, target := c.space(ctx)
-		return space.FreeBytes != nil && *space.FreeBytes < target &&
-			SameVolume(volume, c.worktreeVolume())
+		below := (space.FreeBytes != nil && *space.FreeBytes < target) || space.LowInodes()
+		return below && SameVolume(volume, c.worktreeVolume())
 	}
 
 	// Without Go's own answer the module cache, which is never trimmed, is not known for sure, so neither cache of
@@ -148,9 +148,19 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	}
 	trim(goCacheAge)
 	if RealDir(c.UserHome) || RealDir(c.NodeHome) {
-		c.Logger.WarnContext(ctx, "worktree volume is below the disk trim threshold",
-			slog.String("event", "node.disk_pressure"), slog.Int64("free_bytes", *space.FreeBytes),
-			slog.Int64("floor_bytes", space.FloorBytes), slog.Int64("trim_bytes", space.TrimBytes))
+		attrs := []any{
+			slog.String("event", "node.disk_pressure"),
+			slog.Int64("floor_bytes", space.FloorBytes),
+			slog.Int64("trim_bytes", space.TrimBytes),
+		}
+		if space.FreeBytes != nil {
+			attrs = append(attrs, slog.Int64("free_bytes", *space.FreeBytes))
+		}
+		if space.FreeInodes != nil {
+			attrs = append(attrs, slog.Uint64("free_inodes", *space.FreeInodes),
+				slog.Uint64("floor_inodes", space.FloorInodes))
+		}
+		c.Logger.WarnContext(ctx, "worktree volume is below the disk trim threshold", attrs...)
 
 		if needsRoom() {
 			whileIdle(func() {
@@ -164,7 +174,7 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	}
 	// The 2-hour pass is the low-disk trigger's own (issue #1017): it starts only while the volume is still below
 	// its trim threshold, and then stops at the target as the first pass does.
-	if after, _ := c.space(ctx); after.FreeBytes != nil && *after.FreeBytes < after.TrimBytes {
+	if after, _ := c.space(ctx); (after.FreeBytes != nil && *after.FreeBytes < after.TrimBytes) || after.LowInodes() {
 		trim(youngCacheAge)
 	}
 

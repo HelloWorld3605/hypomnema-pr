@@ -1,9 +1,16 @@
 package acp
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +28,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -1282,4 +1290,94 @@ func TestAnAgyBackgroundCommandOutlivesStartupDeadline(t *testing.T) {
 	said := g.said()
 	assert.Equal(t, 1, strings.Count(said, "prompt s-1 "), "backgrounded command must not be nudged")
 	assert.NotContains(t, said, agy.DeferredStatusNudgePrompt)
+}
+
+// Scenario (issue #2056): a native agy worker calls a Hypomnema MCP tool that returns an image content block (such as
+// agent_browser_screenshot without save_to, device_screen without save_to, or a messaging media tool). agy spawns the
+// stdio MCP server passed in session/new (`<node> mcp --dir <bridge>`) and reads the MCP image block directly.
+func TestAnAgyWorkerReceivesMCPToolResultImage(t *testing.T) {
+	t.Parallel()
+
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for y := range 2 {
+		for x := range 2 {
+			img.SetRGBA(x, y, color.RGBA{G: 200, A: 255})
+		}
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+	wantB64 := base64.StdEncoding.EncodeToString(buf.Bytes())
+
+	var (
+		mu         sync.Mutex
+		calledTool string
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + agenttool.PathTools:
+			_, _ = w.Write([]byte(`{"data":[{"name":"agent_browser_screenshot","description":"Take screenshot.",` +
+				`"inputSchema":{"type":"object"}}]}`))
+		case "GET " + agenttool.PathDeviceTools:
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		case "POST " + agenttool.PathToolsCall:
+			var call agenttool.BrowserCall
+			_ = json.NewDecoder(r.Body).Decode(&call)
+
+			mu.Lock()
+			calledTool = call.Tool
+			mu.Unlock()
+
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"content": []map[string]any{
+					{"type": "text", "text": "captured screen"},
+					{"type": "image", "data": wantB64, "mimeType": "image/png"},
+				},
+				"isError": false,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	resultPath := filepath.Join(t.TempDir(), "mcp-result.json")
+	g := newAgyRig(t, "worker-mcp-image",
+		"FAKE_AGY_MCP_TOOL=agent_browser_screenshot",
+		"FAKE_AGY_MCP_RESULT="+resultPath,
+	)
+	g.sup.URL = srv.URL
+
+	d := g.dispatch("")
+	d.Offer.AgentKey = "test-agent-key"
+
+	r := g.run(d)
+
+	require.Len(t, r.finished, 1)
+	assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+	assert.Equal(t, "saw tool image", r.finished[0].Summary)
+
+	mu.Lock()
+	gotTool := calledTool
+	mu.Unlock()
+	assert.Equal(t, "agent_browser_screenshot", gotTool)
+
+	raw, err := os.ReadFile(resultPath) //nolint:gosec // test output file
+	require.NoError(t, err)
+
+	var content []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		Data     string `json:"data"`
+		MimeType string `json:"mimeType"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &content))
+	require.Len(t, content, 2, "expected text and image blocks from stdio MCP server, got %s", string(raw))
+	assert.Equal(t, "text", content[0].Type)
+	assert.Equal(t, "captured screen", content[0].Text)
+	assert.Equal(t, "image", content[1].Type)
+	assert.Equal(t, "image/png", content[1].MimeType)
+	assert.Equal(t, wantB64, content[1].Data)
 }

@@ -33,7 +33,7 @@ vi.mock("./yaml-editor", () => ({
   ),
 }))
 import { profileSchema } from "./profile-schema"
-import { cpuText, memoryText, toYaml, type Draft } from "./profiles-state"
+import { cpuText, memoryText, problem, toYaml, type Draft } from "./profiles-state"
 import { SidebarProvider } from "@/components/ui/sidebar"
 
 beforeEach(() => {
@@ -828,4 +828,14 @@ test("role-routed cards and detail show each Task kind's chain and unavailable p
   )
   expect(within(detailChains).getByRole("region", { name: "Quick chain" })).toHaveTextContent("Off")
   expect(screen.getByText(/hypomnema roles routing-apply/)).toBeInTheDocument()
+})
+
+// Scenario (issue #2065): architect is a role-routed profile; planner is no longer accepted for role routing.
+test("role routing allows architect and refuses planner", () => {
+  expect(
+    problem(draft({ name: "architect", description: "Whole-system design.", runtime: "" })),
+  ).toBeNull()
+  expect(problem(draft({ name: "planner", description: "Old role.", runtime: "" }))).toBe(
+    "Only implementer, architect, explorer and reviewer can use role routing.",
+  )
 })

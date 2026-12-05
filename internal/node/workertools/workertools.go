@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -599,6 +600,16 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 		return nil, fmt.Errorf("recording the question: %w", err)
 	}
 
+	hold, held := bridge.AskHold(s.dir)
+
+	var holdC <-chan time.Time
+	if held {
+		timer := time.NewTimer(hold)
+		defer timer.Stop()
+
+		holdC = timer.C
+	}
+
 	poll := time.NewTicker(s.poll)
 	defer poll.Stop()
 
@@ -608,6 +619,16 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 	waited := 0
 
 	for {
+		if held {
+			if bridge.Withdrawn(s.dir, seq) {
+				return toolsmcp.Text("The question was withdrawn.", true), nil
+			}
+
+			if bridge.Detached(s.dir, seq) {
+				return toolsmcp.Text(deferredAskResult(s.dir, seq), false), nil
+			}
+		}
+
 		// A read that fails (the answer being renamed into place on Windows)
 		// is tried again on the next poll.
 		answer, ok, err := bridge.Answered(s.dir, seq)
@@ -619,11 +640,20 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 		// Orca rejects a waiting call with the error its server answered (src/main/computer/sidecar-transport/
 		// sidecar-client.ts:263-273 at 4f37295). A lost connection is not a refusal: the node sends it again.
 		if reason, refused := bridge.Refused(s.dir, seq); refused {
-			return toolsmcp.Text(refusal(reason), true), nil
+			return toolsmcp.Text(Refusal(reason), true), nil
 		}
 
 		select {
+		case <-holdC:
+			return s.detachAsk(seq), nil
 		case <-ctx.Done():
+			if held {
+				// For native agy workers (issue #2058), agy canceling the MCP call itself (the 5 s cancel
+				// margin before its 180 s limit) must not withdraw the question: leave it open for late
+				// delivery unless the Dispatch itself already withdrew it.
+				return s.detachAsk(seq), nil
+			}
+
 			// The node never sends a withdrawn question, and takes one still queued out of its outbox (issue
 			// #1553, Q4; the owner's rule on that issue).
 			_ = bridge.Withdraw(s.dir, seq)
@@ -638,10 +668,45 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 	}
 }
 
-// refusal is what an ask the control plane refused returns: its reason, and
+// detachAsk settles a held agy ask call at the hold limit or on client cancellation: if an answer, refusal, or
+// Dispatch withdrawal landed at the boundary it returns that; otherwise it marks the question detached without
+// withdrawing it so the runner delivers the answer in the next session/prompt (issue #2058; omp host.ts:56-58,629).
+func (s *server) detachAsk(seq int) map[string]any {
+	if bridge.Withdrawn(s.dir, seq) {
+		return toolsmcp.Text("The question was withdrawn.", true)
+	}
+
+	if answer, ok, err := bridge.Answered(s.dir, seq); err == nil && ok {
+		return toolsmcp.Text("The answer: "+answer, false)
+	}
+
+	if reason, refused := bridge.Refused(s.dir, seq); refused {
+		return toolsmcp.Text(Refusal(reason), true)
+	}
+
+	_ = bridge.Detach(s.dir, seq)
+
+	return toolsmcp.Text(deferredAskResult(s.dir, seq), false)
+}
+
+// deferredAskResult is returned to a native agy worker when ask reaches the 165 s hold limit ahead of agy's 180 s
+// MCP tool timeout (issue #2058; adapted from omp packages/ai/src/providers/antigravity-cli/host.ts:629).
+func deferredAskResult(dir string, seq int) string {
+	id := "ask_" + strconv.Itoa(seq)
+	if qid, ok := bridge.Marked(dir, seq, "question"); ok && strings.TrimSpace(qid) != "" {
+		id = strings.TrimSpace(qid)
+	}
+
+	//nolint:misspell // omp's own wording (host.ts:629)
+	return "Tool transport cancelled before the deadline while the host keeps question " + id +
+		" open; the actual answer will follow in a later message. Do not repeat the ask call; " +
+		"end your turn and wait for the answer."
+}
+
+// Refusal is what an ask the control plane refused returns: its reason, and
 // that nothing waits for an answer, so the worker asks again, changed as the
 // reason says.
-func refusal(reason string) string {
+func Refusal(reason string) string {
 	if reason = strings.TrimSpace(reason); reason == "" {
 		reason = "no reason given"
 	}

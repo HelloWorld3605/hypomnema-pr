@@ -36,6 +36,9 @@ type placement struct {
 	// held counts the unsettled workers that sign in themselves under each account (issue #1956): an Antigravity
 	// account runs at most agyWorkersPerAccount agy workers at once, on any node.
 	held map[string]int
+	// failed are the chain entries whose Dispatch ended worker_error lately, with until when the Tasks of their role
+	// and kind skip them (issue #1997).
+	failed map[entryCooling]int64
 }
 
 type nodeLoad struct {
@@ -113,7 +116,12 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		return nil, fmt.Errorf("listing the gateway's unanswered dispatches: %w", err)
 	}
 
-	p := &placement{
+	failed, err := loadFailedEntries(ctx, q, now)
+	if err != nil {
+		return nil, err
+	}
+
+	p := &placement{failed: failed,
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
 		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
@@ -837,6 +845,72 @@ func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 	}
 
 	return "", cooling
+}
+
+// accountOnUsageLimit reports whether one worker account currently rests on CoolingUsageLimit (issue #2027, #2040).
+// Distinguished from a transient throttle by its cooldown code rather than remaining time, so a genuine quota stays
+// counted until its reset passes.
+func (p *placement) accountOnUsageLimit(runtime, accountRef string) bool {
+	if profilestore.GatewayOnly(runtime) || accountRef == "" || accountRef == profilestore.GatewayAccountRef {
+		return false
+	}
+
+	accounts, _ := accountsOf(runtime)
+	key := [2]string{accounts, accountRef}
+	if _, ok := p.cooling[key]; !ok {
+		return false
+	}
+
+	return p.codes[key] == CoolingUsageLimit
+}
+
+// allCoolingOnUsageLimit reports whether every active worker account of runtime currently rests in account_cooldowns
+// on a non-transient account block (usage_limit, auth or billing — none is free, occupied by an active native worker,
+// or resting on an ordinary rate_limit/overloaded/unknown throttle) and at least one rests on CoolingUsageLimit
+// (issue #2027, #2040).
+func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
+	if profilestore.GatewayOnly(runtime) {
+		return false
+	}
+
+	accounts, _ := accountsOf(runtime)
+	found := false
+	usageLimit := false
+
+	for _, a := range p.accounts {
+		if !workerAccount(runtime, a) {
+			continue
+		}
+
+		found = true
+		key := [2]string{accounts, a.ID}
+		if _, ok := p.cooling[key]; !ok {
+			// Free, or merely occupied by an active native worker: frees on its own.
+			return false
+		}
+
+		switch p.codes[key] {
+		case CoolingUsageLimit:
+			usageLimit = true
+		case CoolingAuth, "billing":
+			// Also cannot recover on its own without owner intervention.
+		default:
+			// Ordinary transient throttle (rate_limit, overloaded, unknown): will recover on its own.
+			return false
+		}
+	}
+
+	return found && usageLimit
+}
+
+// coolingWaitReason is ReasonUsageLimit when every active worker account of r's runtime rests on a non-transient
+// account block with at least one on CoolingUsageLimit, else ReasonAccountsCooling (issue #2027, #2040).
+func (p *placement) coolingWaitReason(r resolved) string {
+	if !r.gateway && p.allCoolingOnUsageLimit(r.runtime) {
+		return ReasonUsageLimit
+	}
+
+	return ReasonAccountsCooling
 }
 
 // take counts a new Dispatch of the request on a node and in its Bot's group.

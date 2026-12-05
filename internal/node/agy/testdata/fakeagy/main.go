@@ -7,10 +7,13 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +35,11 @@ var (
 type permOutcome struct {
 	Outcome  string `json:"outcome"`
 	OptionID string `json:"optionId"`
+}
+
+type mcpServer struct {
+	cmd  string
+	args []string
 }
 
 func write(format string, args ...any) {
@@ -109,6 +117,7 @@ func main() {
 	sessions := 0
 	bridges := map[string]string{}
 	tools := map[string]string{}
+	mcpServers := map[string]mcpServer{}
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
 
 	for {
@@ -142,6 +151,11 @@ func main() {
 			version := fakeVersion(mode)
 
 			caps := `"loadSession":true`
+			if os.Getenv("FAKE_AGY_CAP_IMAGE") == "0" {
+				caps += `,"promptCapabilities":{"image":false,"audio":false,"embeddedContext":true}`
+			} else {
+				caps += `,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":true}`
+			}
 			if os.Getenv("FAKE_AGY_CAP_RESUME") != "" {
 				caps += `,"sessionCapabilities":{"resume":{}}`
 			}
@@ -152,8 +166,9 @@ func main() {
 			var p struct {
 				Cwd        string `json:"cwd"`
 				MCPServers []struct {
-					URL  string   `json:"url"`
-					Args []string `json:"args"`
+					URL     string   `json:"url"`
+					Command string   `json:"command"`
+					Args    []string `json:"args"`
 				} `json:"mcpServers"`
 			}
 
@@ -163,6 +178,7 @@ func main() {
 
 			if len(p.MCPServers) > 0 {
 				bridges[sid] = p.MCPServers[0].URL
+				mcpServers[sid] = mcpServer{cmd: p.MCPServers[0].Command, args: p.MCPServers[0].Args}
 
 				// A worker's tools server is a stdio server, `<node> mcp --dir D`: D is where finish is written.
 				if args := p.MCPServers[0].Args; len(args) == 3 {
@@ -198,14 +214,18 @@ func main() {
 			var p struct {
 				SessionID  string `json:"sessionId"`
 				MCPServers []struct {
-					Args []string `json:"args"`
+					Command string   `json:"command"`
+					Args    []string `json:"args"`
 				} `json:"mcpServers"`
 			}
 
 			_ = json.Unmarshal(m.Params, &p)
 
-			if len(p.MCPServers) > 0 && len(p.MCPServers[0].Args) == 3 {
-				tools[p.SessionID] = p.MCPServers[0].Args[2]
+			if len(p.MCPServers) > 0 {
+				mcpServers[p.SessionID] = mcpServer{cmd: p.MCPServers[0].Command, args: p.MCPServers[0].Args}
+				if len(p.MCPServers[0].Args) == 3 {
+					tools[p.SessionID] = p.MCPServers[0].Args[2]
+				}
 			}
 
 			logLine(m.Method + " " + p.SessionID)
@@ -246,6 +266,14 @@ func main() {
 			_ = json.Unmarshal(m.Params, &p)
 			prompts++
 
+			if dumpPath := os.Getenv("FAKE_AGY_PROMPT_FILE"); dumpPath != "" {
+				var raw struct {
+					Prompt json.RawMessage `json:"prompt"`
+				}
+				_ = json.Unmarshal(m.Params, &raw)
+				_ = os.WriteFile(dumpPath, raw.Prompt, 0o600)
+			}
+
 			text := ""
 			if len(p.Prompt) > 0 {
 				text = p.Prompt[0].Text
@@ -259,7 +287,8 @@ func main() {
 			cancels[p.SessionID] = cancelled
 			mu.Unlock()
 
-			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], tools[p.SessionID], cancelled)
+			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], tools[p.SessionID],
+				mcpServers[p.SessionID], cancelled)
 		case "":
 			if len(m.ID) == 0 {
 				continue
@@ -288,8 +317,11 @@ func fakeChunks() []string {
 	return chunks
 }
 
-func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cancelled chan struct{}) {
+func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, mcp mcpServer, cancelled chan struct{}) {
 	switch mode {
+	case "worker-ask":
+		promptWorkerAsk(id, sid, text, n, toolsDir, mcp, cancelled)
+		return
 	case "permission":
 		reqRaw := os.Getenv("FAKE_AGY_PERMISSION_REQ")
 		if reqRaw == "" {
@@ -330,6 +362,32 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 			logLine("permission fake-timeout")
 			end(id, "cancelled")
 		}
+	case "worker-mcp-image":
+		toolName := os.Getenv("FAKE_AGY_MCP_TOOL")
+		if toolName == "" {
+			toolName = "agent_browser_screenshot"
+		}
+
+		content, err := callStdioMCPTool(mcp, toolName)
+		if err != nil {
+			chunk(sid, "agent_message_chunk", "mcp error: "+err.Error())
+			end(id, "end_turn")
+
+			return
+		}
+
+		if resultPath := os.Getenv("FAKE_AGY_MCP_RESULT"); resultPath != "" {
+			_ = os.WriteFile(resultPath, content, 0o600)
+		}
+
+		logLine("mcp-tool-result " + string(content))
+		chunk(sid, "agent_message_chunk", "Saw image from "+toolName)
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "saw tool image"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
+		end(id, "end_turn")
 	case "worker":
 		if delay, err := time.ParseDuration(os.Getenv("FAKE_AGY_PROMPT_DELAY")); err == nil && delay > 0 {
 			select {
@@ -601,4 +659,310 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 	}
 
 	_ = n
+}
+
+func callStdioMCPTool(spec mcpServer, toolName string) (json.RawMessage, error) {
+	if spec.cmd == "" {
+		return nil, fmt.Errorf("session/new provided no stdio mcpServer command")
+	}
+
+	cmd := exec.Command(spec.cmd, spec.args...)
+	inW, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+
+	outR, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = inW.Close()
+
+		return nil, err
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = inW.Close()
+		_ = outR.Close()
+
+		return nil, err
+	}
+
+	defer func() {
+		_ = inW.Close()
+		_ = cmd.Wait()
+	}()
+
+	reader := bufio.NewReaderSize(outR, 1<<20)
+
+	send := func(msg map[string]any) error {
+		b, err := json.Marshal(msg)
+		if err != nil {
+			return err
+		}
+
+		_, err = inW.Write(append(b, '\n'))
+
+		return err
+	}
+
+	readResp := func(wantID int) (json.RawMessage, error) {
+		for {
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				if err == io.EOF && len(line) == 0 {
+					return nil, fmt.Errorf("mcp server closed before replying to id %d", wantID)
+				}
+				if err != io.EOF {
+					return nil, err
+				}
+			}
+
+			var resp struct {
+				ID     *int            `json:"id"`
+				Result json.RawMessage `json:"result"`
+				Error  *struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(bytes.TrimSpace(line), &resp) != nil || resp.ID == nil {
+				continue
+			}
+
+			if *resp.ID != wantID {
+				continue
+			}
+
+			if resp.Error != nil {
+				return nil, fmt.Errorf("mcp error: %s", resp.Error.Message)
+			}
+
+			return resp.Result, nil
+		}
+	}
+
+	if err := send(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-06-18",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "fakeagy", "version": "1.5.24"},
+		},
+	}); err != nil {
+		return nil, err
+	}
+
+	if _, err := readResp(1); err != nil {
+		return nil, err
+	}
+
+	if err := send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}}); err != nil {
+		return nil, err
+	}
+
+	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}}); err != nil {
+		return nil, err
+	}
+
+	if _, err := readResp(2); err != nil {
+		return nil, err
+	}
+
+	if err := send(map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": toolName, "arguments": map[string]any{}},
+	}); err != nil {
+		return nil, err
+	}
+
+	res, err := readResp(3)
+	if err != nil {
+		return nil, err
+	}
+
+	var toolRes struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(res, &toolRes); err != nil {
+		return nil, err
+	}
+
+	return toolRes.Content, nil
+}
+
+type mcpAskResult struct {
+	text    string
+	isError bool
+}
+
+func promptWorkerAsk(id, sid, text string, n int, toolsDir string, srv mcpServer, cancelled chan struct{}) {
+	if n >= 2 {
+		logLine(fmt.Sprintf("late prompt %d %q", n, text))
+		if err := bridge.Finish(toolsDir, bridge.Final{
+			Summary: "finished after late prompt: " + text,
+		}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
+		end(id, "end_turn")
+
+		return
+	}
+
+	if srv.cmd == "" {
+		chunk(sid, "agent_message_chunk", "no mcp server")
+		end(id, "end_turn")
+
+		return
+	}
+
+	//nolint:gosec // The test's own MCP tools server binary.
+	cmd := exec.CommandContext(context.Background(), srv.cmd, srv.args...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		chunk(sid, "agent_message_chunk", "stdin pipe: "+err.Error())
+		end(id, "end_turn")
+
+		return
+	}
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		chunk(sid, "agent_message_chunk", "stdout pipe: "+err.Error())
+		end(id, "end_turn")
+
+		return
+	}
+
+	if err := cmd.Start(); err != nil {
+		chunk(sid, "agent_message_chunk", "start mcp: "+err.Error())
+		end(id, "end_turn")
+
+		return
+	}
+
+	closeMCP := func() {
+		_ = stdin.Close()
+		_ = cmd.Wait()
+	}
+
+	sendMCP := func(v map[string]any) {
+		raw, _ := json.Marshal(v)
+		_, _ = stdin.Write(append(raw, '\n'))
+	}
+
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+
+	sendMCP(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{"protocolVersion": "2025-06-18"},
+	})
+	if !sc.Scan() {
+		closeMCP()
+		end(id, "end_turn")
+
+		return
+	}
+
+	sendMCP(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+	if os.Getenv("FAKE_AGY_EMIT_TOOL_CALL") != "0" {
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"ask_1","title":"ask","status":"in_progress"}}}`, sid)
+	}
+
+	sendMCP(map[string]any{
+		"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+		"params": map[string]any{
+			"name":      "ask",
+			"arguments": map[string]any{"question": "which approach?"},
+			"_meta":     map[string]any{"progressToken": "tok_1"},
+		},
+	})
+
+	resCh := make(chan mcpAskResult, 1)
+
+	go func() {
+		for sc.Scan() {
+			var msg struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Result struct {
+					IsError bool `json:"isError"`
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"result"`
+			}
+			if json.Unmarshal(sc.Bytes(), &msg) != nil || msg.Method != "" || string(msg.ID) != "10" {
+				continue
+			}
+
+			got := mcpAskResult{isError: msg.Result.IsError}
+			if len(msg.Result.Content) > 0 {
+				got.text = msg.Result.Content[0].Text
+			}
+
+			resCh <- got
+
+			return
+		}
+	}()
+
+	var cancelC <-chan time.Time
+	if d, err := time.ParseDuration(os.Getenv("FAKE_AGY_ASK_CANCEL_AFTER")); err == nil && d > 0 {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+
+		cancelC = timer.C
+	}
+
+	select {
+	case res := <-resCh:
+		logLine(fmt.Sprintf("ask result error=%v text=%q", res.isError, res.text))
+		closeMCP()
+
+		if ans, ok := strings.CutPrefix(res.text, "The answer: "); ok {
+			_ = bridge.Finish(toolsDir, bridge.Final{Summary: "answered in call: " + ans})
+			end(id, "end_turn")
+
+			return
+		}
+
+		if res.isError {
+			if os.Getenv("FAKE_AGY_NO_FINISH") != "1" {
+				_ = bridge.Finish(toolsDir, bridge.Final{Summary: "refused in call: " + res.text})
+			}
+
+			end(id, "end_turn")
+
+			return
+		}
+
+		if deferText := os.Getenv("FAKE_AGY_DEFER_TEXT"); deferText != "" {
+			chunk(sid, "agent_message_chunk", deferText)
+		}
+
+		end(id, "end_turn")
+	case <-cancelC:
+		logLine("ask canceled")
+		//nolint:misspell // the MCP method is spelled this way
+		sendMCP(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": map[string]any{"requestId": 10}})
+
+		select {
+		case <-resCh:
+		case <-time.After(time.Second):
+		}
+
+		closeMCP()
+
+		stopReason := os.Getenv("FAKE_AGY_CANCEL_STOP")
+		if stopReason == "" {
+			stopReason = "end_turn"
+		}
+
+		end(id, stopReason)
+	case <-cancelled:
+		closeMCP()
+		end(id, "cancelled")
+	}
 }

@@ -106,7 +106,7 @@ func TestRoleRoutingChainsReflectStoredMappingAndAccountStates(t *testing.T) {
   quick: &custom_quick
     - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
     - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
-planner: {broad: *custom_broad, narrow: *custom_broad, quick: *custom_quick}
+architect: {broad: *custom_broad, narrow: *custom_broad, quick: *custom_quick}
 explorer: {broad: *custom_quick, narrow: *custom_quick, quick: *custom_quick}
 reviewer:
   broad: &rev
@@ -130,7 +130,7 @@ reviewer:
 
 	roles := resp.JSON200.Roles
 	require.Len(t, roles, 4)
-	assert.Equal(t, []string{"implementer", "planner", "explorer", "reviewer"},
+	assert.Equal(t, []string{"implementer", "architect", "explorer", "reviewer"},
 		[]string{roles[0].Role, roles[1].Role, roles[2].Role, roles[3].Role})
 
 	impl := roles[0].Chains
@@ -172,7 +172,7 @@ reviewer:
 	assert.Equal(t, openapi.RoleRoutingEntryDisabled, impl[2].Entries[0].State)
 	assert.Equal(t, openapi.RoleRoutingEntryReady, impl[2].Entries[1].State)
 
-	// Anchor aliases (*custom_broad, *custom_quick, *rev) resolved identically for planner, explorer, reviewer.
+	// Anchor aliases (*custom_broad, *custom_quick, *rev) resolved identically for architect, explorer, reviewer.
 	assert.Equal(t, impl[0].Entries, roles[1].Chains[0].Entries)
 	assert.Equal(t, impl[2].Entries, roles[2].Chains[0].Entries)
 	require.Len(t, roles[3].Chains[0].Entries, 2)

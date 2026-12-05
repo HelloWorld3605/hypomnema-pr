@@ -1,11 +1,8 @@
 package diskguard
 
 import (
-	"bufio"
 	"errors"
-	"io"
 	"os"
-	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -19,22 +16,6 @@ func mountedPaths() ([]mountedPath, error) {
 	}
 	defer file.Close() //nolint:errcheck // read-only mount table
 	return readMountedPaths(file)
-}
-
-func readMountedPaths(reader io.Reader) ([]mountedPath, error) {
-	decode := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
-	var mounts []mountedPath
-	scan := bufio.NewScanner(reader)
-	for scan.Scan() {
-		fields := strings.Fields(scan.Text())
-		if len(fields) < 6 {
-			return nil, errors.New("invalid mount table entry")
-		}
-		mounts = append(mounts, mountedPath{
-			path: decode.Replace(fields[4]), root: decode.Replace(fields[3]), device: fields[2],
-		})
-	}
-	return mounts, scan.Err()
 }
 
 func volume(path string) (mountID, error) {
