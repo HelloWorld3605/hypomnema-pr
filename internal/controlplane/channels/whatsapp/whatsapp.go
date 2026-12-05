@@ -92,7 +92,7 @@ func (WhatsAppChannel) Kind() channels.Kind { return channelstore.KindWhatsApp }
 // Capabilities are a WhatsApp chat's: plain messages of 4000 characters, and no organization, so that who may write
 // is the Channel's mode alone.
 func (WhatsAppChannel) Capabilities() channels.Capabilities {
-	return channels.Capabilities{MaxText: textLimit, Platform: "WhatsApp"}
+	return channels.Capabilities{MaxText: textLimit, Platform: "WhatsApp", GroupContext: true}
 }
 
 // Open makes the connection of the Channel's device; it has no secret, its keys being in the sessions file.

@@ -107,8 +107,9 @@ func (cn *conn) left(ctx context.Context, chatID string) {
 // 671-676), and the Channel's mode lets its sender ask, applied to each sender
 // before the mention is looked at (Hermes, OpenClaw's groupAllowFrom,
 // whatsapp.md:300). In a group that is on, a message from someone the mode
-// lets ask that is not served is kept as context for the next one that is
-// (OpenClaw's pending group history, whatsapp.md:407-414). Anything else is
+// lets ask that is not served is kept as context for the next one that is,
+// by a kind whose Capabilities say GroupContext (WhatsApp; OpenClaw's pending
+// group history, whatsapp.md:407-414). Anything else is
 // dropped without a word and is not written into a chat (Hermes, MemoryOS):
 // only its id is kept, as every message's is, so a delivery again is not
 // taken (issue #1171). A command needs the mention too (OpenClaw).
@@ -150,9 +151,13 @@ func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel,
 
 	refusal := cn.refusalOf(ctx, ch, m.Sender)
 
-	if !mentioned && !g.Always {
-		// Not asked: kept as context only, from a sender the mode lets ask (OpenClaw stores it for context).
-		if refusal == "" {
+	// Only a kind that takes every group message answers one without a mention (WhatsApp's /activation).
+	always := g.Always && cn.caps.GroupContext
+
+	if !mentioned && !always {
+		// Not asked: kept as context only, from a sender the mode lets ask, by a kind that keeps a group's
+		// context (OpenClaw stores it for context); a Lark group's is dropped, as before issue #2153.
+		if refusal == "" && cn.caps.GroupContext {
 			cn.remember(m.ChatID, at, "["+cn.nameOf(ctx, m.Sender)+"]: "+defuseLabels(contextText(text, m),
 				cn.caps.Platform))
 		}

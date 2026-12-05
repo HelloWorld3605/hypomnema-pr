@@ -39,11 +39,12 @@ type received struct {
 // message that arrives before the connection is known to be open is taken
 // all the same.
 func (cn *conn) take(ctx context.Context, m Message) {
-	// Only what a person wrote: another app's message is never an instruction. A group message is taken
-	// whether it mentions the bot or not: in a group the owner switched on, one that does not is kept as context
-	// for the next it answers, or answered when the group answers every message (issue #2153; OpenClaw
+	// Only what a person wrote: another app's message is never an instruction. A group message that mentions
+	// nobody is not for the bot, and is dropped without being kept (Hermes, MemoryOS), unless the kind keeps a
+	// group's messages as context (Capabilities.GroupContext: WhatsApp, issue #2153; OpenClaw
 	// docs/channels/groups.md:36-43).
-	if !m.FromPerson || m.ID == "" || m.ChatID == "" {
+	if !m.FromPerson || m.ID == "" || m.ChatID == "" ||
+		(!m.Direct && len(m.Mentions) == 0 && !cn.caps.GroupContext) {
 		return
 	}
 

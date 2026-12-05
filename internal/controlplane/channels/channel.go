@@ -42,6 +42,14 @@ type Capabilities struct {
 	// (WhatsApp, issue #2153) leaves who may talk to the Channel's mode, as
 	// OpenClaw's WhatsApp dmPolicy does (docs/channels/whatsapp.md:268-290).
 	Organization bool
+	// GroupContext says every message of a group is taken: one that does not
+	// ask the account is kept as context for the next that does, and a group
+	// the owner set to answer every message is answered without a mention, as
+	// OpenClaw's WhatsApp keeps a group's pending history
+	// (docs/channels/whatsapp.md:407-414) (issue #2153). A service without it
+	// (Lark) drops a group message that does not mention the account before
+	// it is kept, as Hermes and MemoryOS do.
+	GroupContext bool
 }
 
 // Conn is what a Channel does at its service as its account, once open.
