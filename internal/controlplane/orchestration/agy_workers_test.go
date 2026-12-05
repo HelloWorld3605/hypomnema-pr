@@ -309,3 +309,68 @@ func TestReviewQuotaOnOwnAccountWithAnotherUsableAccount(t *testing.T) {
 	assert.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason,
 		"held Task waits on its own account's 3-hour usage limit even when another account is free")
 }
+
+// Scenario (issue #2027, review round 3 / #2040): a genuine usage_limit stays counted until its reset passes,
+// including during the final 45 s of a 3-hour quota and when agy reports a 45 s reset from the start.
+func TestReviewGenuineQuotaUntilReset(t *testing.T) {
+	t.Parallel()
+
+	t.Run("last 45s of a 3h quota", func(t *testing.T) {
+		t.Parallel()
+
+		w, _ := newAgyWorld(t, 1)
+		made := w.tasks(
+			NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
+			NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
+		)
+
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+
+		resets := t0.Add(3 * time.Hour)
+		require.NoError(t, w.finish(w.begin(created[0]), Outcome{
+			Class:    FailureRateLimited,
+			ResetsAt: &resets,
+			Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
+		}))
+
+		require.Empty(t, w.schedule().Created)
+		require.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason)
+		require.Equal(t, ReasonUsageLimit, w.task(made[1].ID).WaitingReason)
+
+		w.advance(3*time.Hour - 45*time.Second)
+		require.NoError(t, w.s.NodeHeartbeat(t.Context(), mustNode(t, w, "node_agy")))
+
+		require.Empty(t, w.schedule().Created, "quota is still active with 45s remaining")
+		assert.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason,
+			"held Task keeps usage_limit in the last 45s of a 3h quota")
+		assert.Equal(t, ReasonUsageLimit, w.task(made[1].ID).WaitingReason,
+			"fresh Task keeps usage_limit in the last 45s of a 3h quota")
+	})
+
+	t.Run("45s quota from the start", func(t *testing.T) {
+		t.Parallel()
+
+		w, _ := newAgyWorld(t, 1)
+		made := w.tasks(
+			NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
+			NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
+		)
+
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+
+		resets := t0.Add(45 * time.Second)
+		require.NoError(t, w.finish(w.begin(created[0]), Outcome{
+			Class:    FailureRateLimited,
+			ResetsAt: &resets,
+			Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
+		}))
+
+		require.Empty(t, w.schedule().Created, "45s quota is active")
+		assert.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason,
+			"held Task reports usage_limit for a genuine 45s quota")
+		assert.Equal(t, ReasonUsageLimit, w.task(made[1].ID).WaitingReason,
+			"fresh Task reports usage_limit for a genuine 45s quota")
+	})
+}
