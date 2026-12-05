@@ -121,11 +121,14 @@ func (s *Store) Call(ctx context.Context, c GitHubCall) (Todo, bool, error) {
 	}
 
 	var (
-		got   Todo
-		fresh bool
+		got     Todo
+		fresh   bool
+		created bool
 	)
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		fresh = false
+		created = false
 		taken, err := q.GetTodoGitHubCall(ctx, c.Delivery)
 
 		switch {
@@ -137,7 +140,7 @@ func (s *Store) Call(ctx context.Context, c GitHubCall) (Todo, bool, error) {
 			return fmt.Errorf("reading GitHub's call %s: %w", c.Delivery, err)
 		}
 
-		id, err := s.callItemTx(ctx, q, now, c)
+		id, isNew, err := s.callItemTx(ctx, q, now, c)
 		if err != nil {
 			return err
 		}
@@ -169,12 +172,17 @@ func (s *Store) Call(ctx context.Context, c GitHubCall) (Todo, bool, error) {
 		}
 
 		fresh = true
+		created = isNew
 		got, err = s.get(ctx, q, id)
 
 		return err
 	})
 	if err != nil {
 		return Todo{}, false, err
+	}
+
+	if created {
+		s.emitCreated(ctx, got)
 	}
 
 	return got, fresh, nil
@@ -192,7 +200,7 @@ func callTitle(c GitHubCall) string {
 
 // callItemTx is the item a call goes to: the issue's or pull request's that is not closed, given to a Bot (the main
 // Bot when no Bot holds it), or a new one.
-func (s *Store) callItemTx(ctx context.Context, q *store.Queries, now int64, c GitHubCall) (string, error) {
+func (s *Store) callItemTx(ctx context.Context, q *store.Queries, now int64, c GitHubCall) (string, bool, error) {
 	main := Assignee{Kind: ABot, Name: s.mainBot}
 	system := Actor{Kind: System, ID: "github"}
 
@@ -200,9 +208,9 @@ func (s *Store) callItemTx(ctx context.Context, q *store.Queries, now int64, c G
 
 	switch {
 	case err == nil && Closed(row.State):
-		return row.ID, s.reopenTx(ctx, q, now, c, row)
+		return row.ID, false, s.reopenTx(ctx, q, now, c, row)
 	case err == nil && !Closed(row.State) && row.AssigneeKind == ABot:
-		return row.ID, nil
+		return row.ID, false, nil
 	case err == nil && !Closed(row.State):
 		_, err := s.changeTx(ctx, q, now, Change{Actor: system, ID: row.ID, Revision: int(row.Revision)}, EventEdited,
 			func(q *store.Queries, cur store.Todo, next *store.Todo, _ int64) (map[string]any, error) {
@@ -220,23 +228,23 @@ func (s *Store) callItemTx(ctx context.Context, q *store.Queries, now int64, c G
 				return map[string]any{}, nil
 			})
 
-		return row.ID, err
+		return row.ID, false, err
 	case err != nil && !errors.Is(err, sql.ErrNoRows):
-		return "", fmt.Errorf("reading the item of %s: %w", c.Source(), err)
+		return "", false, fmt.Errorf("reading the item of %s: %w", c.Source(), err)
 	}
 
 	if err := checkAssignee(ctx, q, main); err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	project, err := botsDepartment(ctx, q, main)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	ref, err := optionalJSON(&Link{Kind: LinkURL, Ref: c.URL})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	id := s.newID("tdo")
@@ -245,19 +253,19 @@ func (s *Store) callItemTx(ctx context.Context, q *store.Queries, now int64, c G
 		SourceKind: FromGitHub, SourceID: c.Source(), SourceRef: ref, CreatedByKind: system.Kind, CreatedBy: system.ID,
 		ProjectID: project, Now: now,
 	}); err != nil {
-		return "", fmt.Errorf("adding the item of %s: %w", c.Source(), err)
+		return "", false, fmt.Errorf("adding the item of %s: %w", c.Source(), err)
 	}
 
 	made, err := q.GetTodo(ctx, id)
 	if err != nil {
-		return "", fmt.Errorf("reading the to-do added: %w", err)
+		return "", false, fmt.Errorf("reading the to-do added: %w", err)
 	}
 
 	if err := addEvent(ctx, q, id, now, 1, system, EventCreated, map[string]any{}, fields(made)); err != nil {
-		return "", err
+		return "", false, err
 	}
 
-	return id, queuePush(ctx, q, now, system, id)
+	return id, true, queuePush(ctx, q, now, system, id)
 }
 
 // MadeReview is a review the GitHub App made on a pull request, as GitHub answered the POST that made it, and where

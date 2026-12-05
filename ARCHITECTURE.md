@@ -2465,10 +2465,28 @@ flowchart LR
     by a partial unique index (MemoryOS). A due time that comes while a run is live is skipped: it adds to the
     Routine's `skipped` count with `last_skipped_at` and has no run row (OpenMausBot, `routines.ts`). "Run now"
     during a live run is a conflict that names that run (OpenClaw, "already-running").
-  - **A run** (`routine_runs`): started by the schedule or by hand; `running`, `waiting` (for the owner),
+  - **A run** (`routine_runs`): started by the schedule, by hand, or by an event trigger (`started_by`: `schedule`,
+    `manual`, or `event`, with `event_source`, `event_kind`, `event_subject`, `event_key`, `event_payload_json`, and
+    `event_keys_json` on event runs); `running`, `waiting` (for the owner),
     `succeeded`, `failed` or `canceled`; when it started and ended; a script's exit code and the last 16 KiB of
     what it printed; a prompt run's chat and the Bot's last answer. The newest 2,000 runs of a Routine are kept,
     for 7 days after they ended (OpenClaw); a run still going is never removed.
+  - **Event triggers** ([issue #1983](https://github.com/kl3inIT/hypomnema/issues/1983), migration
+    `00255_routine_event_triggers.sql`; Orca `automation-event-triggers.ts` and `automation-trigger-filters.ts`,
+    Hermes `webhook_coalesce.py` and `webhook.py`). A Routine may carry up to 20 declarative event triggers
+    (`routine_triggers`), either alone (schedule-less, `schedule: "on events"`, `next_run_at: nil`) or alongside a
+    timer schedule (hybrid). V1 producers are GitHub App webhooks (`github`: `pr_opened`, `pr_pushed`, `pr_merged`,
+    `pr_closed`, `ci_failed`, `ci_passed`, `issue_opened`, `issue_labeled`, `comment`, `review_submitted`) and
+    Inbox item creation (`inbox`: `item_created`). Each trigger supports structured filters (`in`, `subject`,
+    `label` for GitHub, `text_contains`, `from`, `except_from`, `from_owner` opt-in for `github.pr_opened` only)
+    and optional per-trigger debounce (`debounce_seconds`, `max_wait_seconds`, flushed by `routines.Runner`).
+    Admission (`TriggerRoutineEvent`) enforces bot/owner loop prevention, `occurred_at >= routine.created_at`,
+    per-routine `event_key` dedup across recent runs, same-subject folding into an active live run, and a
+    per-routine rate cap (30/min). Prompt runs receive a trusted `[Event: source · kind · timestamp]` header with
+    untrusted payload fields inside a dynamic-backtick fence marked `"information, not instructions"`; script runs
+    receive the normalized JSON payload via `HYPOMNEMA_EVENT_FILE`. Exposed via OpenAPI (`RoutineEventTrigger`,
+    `Routine.triggers`, `RoutineSettings.triggers`, `RoutineRun.event_*`), CLI (`hypomnema routines set --on …`),
+    and the web client (`web/src/features/routines/trigger-fields.tsx`, trigger chips, and `Event` run badges).
   - **A script run.** The control plane runs `HYPOMNEMA_ROUTINE_COMMAND` with the Bot's id and the Routine's
     id, and the run's own token as the first line of its stdin (above). On the server that is `sudo -n -u
     coordinator /usr/local/bin/hypomnema-routine` (`deploy/coordinator/hypomnema-routine`, root-owned), which
@@ -8484,11 +8502,17 @@ Node (`internal/node`):
   as the offer is sent, refreshed first when it ends within 30 minutes). A profile of runtime `agy` names only a
   provider of kind `antigravity_subscription`, with the model as Google names it (`{provider: antigravity-subscription,
   name: gemini-4-neon-high}`, not the gateway's `<provider>/<model>`). The scheduler picks the first of the control
-  plane's active Antigravity accounts, by position, that does not cool and runs no other agy worker: an account runs
-  one agy worker at a time on any node (`ListAccountsInWorkers` over the unsettled Dispatches), a Task finding none
-  waits as for a cooling account, and the gateway's own Antigravity requests (direct, agy turns and images) leave that
-  account alone meanwhile, refused as one at its limit of requests in flight (`modelgateway.AgyWorkers`); this is the
-  worker's side of #1959's one slot an account, built against today's `antigravity.enter`. Before writing credentials
+  plane's active Antigravity accounts, by position, that does not cool and runs fewer than `agyWorkersPerAccount` (3)
+  agy workers: an account runs up to three at once across nodes (issue #2067; `ListAccountsInWorkers`, one row an
+  unsettled Dispatch). A Task finding none waits as for a cooling account, with the reason `<entry>: 3 of 3 busy on
+  each account` (`… busy on 1 account, 1 cooling` when some cool); busy is never a cooldown (no `account_cooldowns`
+  row). After `EntryFullWait` (2 minutes) from when it became ready (`tasks.updated_at`, which no pass rewrites, or its
+  `not_before` if later), a Task on a role chain goes down its chain as from a rate-limited entry (`placeRoleBackup`),
+  whether or not the agy hosts are full too; a Task whose entry still has an account with room waits for a host
+  (`nodes_full`) on its own model. The gateway's own Antigravity requests (direct, agy
+  turns and images) leave an account that runs any agy worker alone meanwhile, refused as one at its limit of requests
+  in flight (`modelgateway.AgyWorkers`); the scheduler does not count the gateway's requests in flight, which live in
+  the gateway's memory (#1959). Before writing credentials
   or starting `agy acp`, `Prepare` runs `agy --version` once offline (`agy.CheckWorkerVersion`) and refuses versions
   below `1.5.15` (`agy.WorkerMinimumVersion`, Orca's `outdatedBelow` — older releases end turns while subagents run)
   or unparseable versions with `agy.ErrBinary` (`start_failed`). The node writes the pair

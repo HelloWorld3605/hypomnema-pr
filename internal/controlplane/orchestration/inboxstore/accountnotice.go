@@ -94,5 +94,9 @@ func (s *Store) TellAccount(ctx context.Context, n AccountNotice) (t Todo, added
 		return Todo{}, false, err
 	}
 
+	if added {
+		s.emitCreated(ctx, t)
+	}
+
 	return t, added, nil
 }

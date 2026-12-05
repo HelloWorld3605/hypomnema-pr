@@ -54,7 +54,10 @@ type runners struct {
 	skills skills.Cache
 }
 
-var _ daemon.Runner = runners{}
+var (
+	_ daemon.Runner                = runners{}
+	_ daemon.BackgroundWorkChecker = runners{}
+)
 
 func (rs runners) of(d statedb.Dispatch) (runner.Runtime, error) {
 	key := d.Offer.Runtime
@@ -109,6 +112,8 @@ func (rs runners) Refused(id, reportID, reason string) {
 }
 
 func (rs runners) Withdrawn(id, reportID string) bool { return rs.supervisor.Withdrawn(id, reportID) }
+
+func (rs runners) WorkingInBackground(id string) bool { return rs.supervisor.WorkingInBackground(id) }
 
 func (rs runners) ItemsAcked(ack nodeproto.ItemsAck) {
 	if rs.transcripts != nil {
