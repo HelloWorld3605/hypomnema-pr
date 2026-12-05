@@ -376,6 +376,29 @@ func lastPullRequestState(t *testing.T, w *world) string {
 	return state
 }
 
+// lookupStates are the states kept on the lookups that found fixPR.
+func lookupStates(t *testing.T, w *world) []string {
+	t.Helper()
+
+	rows, err := w.db.QueryContext(t.Context(),
+		`SELECT coalesce(state, '') FROM pull_request_lookups WHERE lower(url) = lower(?)`, fixPR)
+	require.NoError(t, err)
+
+	defer func() { _ = rows.Close() }()
+
+	var states []string
+
+	for rows.Next() {
+		var s string
+		require.NoError(t, rows.Scan(&s))
+		states = append(states, s)
+	}
+
+	require.NoError(t, rows.Err())
+
+	return states
+}
+
 // finishedPayload is the payload of the Run's run.finished event, empty while it has none.
 func finishedPayload(t *testing.T, w *world) map[string]any {
 	t.Helper()
@@ -586,6 +609,7 @@ func TestAReopeningWhileAnEarlierDispatchsPullRequestIsReadKeepsTheRunOpen(t *te
 
 	require.NoError(t, w.s.FollowPullRequests(ctx, staleClosed, true))
 	require.True(t, raced)
+	assert.NotContains(t, lookupStates(t, w), "closed", "the stale read is not kept on the lookup")
 	p.deliver(t)
 
 	for range 3 {
@@ -638,4 +662,95 @@ func TestAClosedPullRequestReadForAnotherRunsReviewSettlesTheRunThatFoundIt(t *t
 	w.advance(autoFinishAfter)
 	assert.Equal(t, "closed", lastPullRequestState(t, w))
 	assert.Contains(t, w.sweep(t), found.ID)
+}
+
+// Review round 2 of PR #2103.
+
+// waitForTheOwner reviews fixPR in the Run maxReviewRounds times, incorrect each time: the Run waits for the owner.
+func waitForTheOwner(t *testing.T, w *world) {
+	t.Helper()
+
+	for round := 1; round <= maxReviewRounds; round++ {
+		review := w.tasks(NewTask{
+			Ref: fmt.Sprintf("review-%d", round), Profile: "reviewer",
+			Spec: "Review pull request: " + fixPR + "\n\nReview the change.",
+		})[0]
+		finishReview(w, review.ID, fmt.Sprintf("Verdict: incorrect\nHead: %08x%032x\n\nFindings:\n- [P1] wrong.",
+			round, round), []Evidence{{Kind: "pull_request", Ref: fixPR}})
+	}
+
+	require.NotNil(t, w.reviewStall(t))
+	require.True(t, w.reviewStall(t).WaitingForOwner)
+}
+
+func TestAPullRequestOfAnEarlierDispatchIsNotSettledWhileItsRunWaitsForTheOwner(t *testing.T) {
+	t.Parallel()
+
+	for _, waiting := range []bool{true, false} {
+		t.Run(fmt.Sprintf("waiting=%v", waiting), func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			p, h := earlierDispatchPR(t, w)
+
+			if waiting {
+				waitForTheOwner(t, w)
+			}
+
+			// The App says 1802 closed.
+			req := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1802}
+			closed := githost.RequestState{Status: githost.RequestClosed, Head: "0c0ffee1"}
+			_, err := w.s.SettleClosedPullRequest(t.Context(), req, closed)
+			require.NoError(t, err)
+
+			if !waiting {
+				assert.Equal(t, "closed", lastPullRequestState(t, w), "the delivery settles it")
+
+				return
+			}
+
+			assert.Empty(t, lastPullRequestState(t, w), "the owner decides first: the delivery leaves it")
+
+			// Nor does the minute's pass settle it.
+			h.states[1802] = closed
+
+			for range 3 {
+				w.advance(lookupReadAgain)
+				h.follow(t, w)
+				p.deliver(t)
+			}
+
+			assert.Empty(t, lastPullRequestState(t, w), "the owner decides first: the pass leaves it")
+			assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+		})
+	}
+}
+
+func TestAPassReadsAPullRequestOnceWhenItsReadFailsInTheFollowedPartAndItHasAReviewStall(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	h := &fakeHost{
+		states:   map[int]githost.RequestState{1802: {Status: githost.RequestOpen, Head: "b5abccde5aee"}},
+		branchPR: 1802,
+	}
+	h.follow(t, w)
+	p.deliver(t)
+
+	// Another Run waits for the owner on its review of 1802: its to-do is followed too.
+	found := w.run
+	chat, err := w.s.CreateChat(t.Context(), "", "Review 1802")
+	require.NoError(t, err)
+	w.run, err = w.s.CreateRun(t.Context(), NewRun{Objective: "Review", CreatedBy: "pi", ChatID: chat.ID})
+	require.NoError(t, err)
+	waitForTheOwner(t, w)
+	w.run = found
+
+	w.advance(lookupReadAgain)
+	h.err = errBadGateway
+	before := h.exact
+	h.failingFollow(t, w)
+	assert.Equal(t, before+1, h.exact, "the followed pass read it; neither the review stall's part nor the "+
+		"pull requests of open Runs read it again")
 }

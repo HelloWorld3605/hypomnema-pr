@@ -1,11 +1,14 @@
 package controlplane
 
 import (
+	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp/githubapptest"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
@@ -84,4 +87,31 @@ func TestAReviewStatusIsPostedWithItsRepositorysToken(t *testing.T) {
 	assert.Contains(t, hosts.askedSoFar(), "api.github.com/repos/kl3inIT/hypomnema/statuses/"+sha+" ghp_octo")
 	assert.JSONEq(t, `{"state":"success","context":"hypomnema/review","description":"correct: reviewed by Task tsk_r",
 		"target_url":"https://hypomnema.example/team?task=tsk_r"}`, hosts.lastBody())
+}
+
+// Scenario (issue #2101, review round 2 of PR #2103): the owner's GitHub App covers the repository, and GitHub
+// answers 503 when the control plane asks it for an installation token; no Connection holds a token for the
+// repository. The read fails with what GitHub answered, which says nothing of the pull request, not with
+// ErrCannotFollow, which counts toward marking it unreadable.
+func TestATokenTheAppFailsToMakeIsNotAMissingToken(t *testing.T) {
+	t.Parallel()
+
+	w := newAppWorld(t)
+	resp, _ := w.register()
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+	w.install()
+
+	w.gh.Refuse(fmt.Sprintf("/app/installations/%d/access_tokens", githubapptest.Installation),
+		http.StatusServiceUnavailable)
+
+	tokens := connections{svc: w.svc, vault: w.vault, app: w.app}
+	repo := githost.Repo{Host: githost.GitHubHost, Path: "kl3inIT/hypomnema"}
+	hint := githost.Request{Repo: repo, Number: 1262}
+
+	_, _, err := tokens.readPullRequest(t.Context(), orchestration.FollowedRequest{
+		Kind: githost.GitHub, Repo: repo, Hint: &hint,
+	})
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, orchestration.ErrCannotFollow, "the App's token failed to be made: %v", err)
+	assert.NotErrorIs(t, err, githost.ErrRequestGone)
 }
