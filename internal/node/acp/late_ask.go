@@ -266,6 +266,15 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 
 		return
 	}
+	t.lateAskStep(ctx, "sent")
 
 	_ = bridge.MarkDelivered(bridgeDir, late.seq)
+	t.lateAskStep(ctx, "marked")
+}
+
+// lateAskStep runs the test hook at a step of a late answer's delivery; it does nothing in production.
+func (t *turn) lateAskStep(ctx context.Context, stage string) {
+	if t.rt != nil && t.rt.lateAskStep != nil {
+		t.rt.lateAskStep(ctx, stage)
+	}
 }
