@@ -1265,7 +1265,7 @@ func (t *turn) agyOutcome(
 
 	if fault == nil {
 		f.Class, f.Summary = "worker_error", strings.TrimSpace("stopped without finish: "+failure)
-		markAgySessionSignals(&f, refused, said, replyNotice, resuming)
+		markAgySessionSignals(&f, refused, replyNotice, resuming)
 
 		return f
 	}
@@ -1291,25 +1291,26 @@ func (t *turn) agyOutcome(
 	default:
 		f.Class = "worker_error"
 		f.Summary = strings.TrimSpace("stopped without finish: " + f.Summary)
-		markAgySessionSignals(&f, refused, said, replyNotice, resuming)
+		markAgySessionSignals(&f, refused, replyNotice, resuming)
 	}
 
 	return f
 }
 
-func markAgySessionSignals(f *nodeproto.Finished, refused, said, replyNotice string, resuming bool) {
+// markAgySessionSignals reads only the error answer agy gave and the classified trailing notice chunk, never the
+// whole reply: a notice that later prose cleared (a quoted line the model goes on to explain) stays cleared
+// (issue #2048). Orca does the same: it tests sessionLostNotice on the failure of the one reply chunk that is wholly
+// a notice, never on the joined reply (stablyai/orca@91b64ac, src/main/acp/timeline/acp-turn-failures.ts:54-63,
+// src/main/acp/acp-dialects/acp-reply-notice-failure.ts:16-37).
+func markAgySessionSignals(f *nodeproto.Finished, refused, replyNotice string, resuming bool) {
 	// ContextOverflow matches codex/runner.go:338: any turn whose session outgrew the context window closes the
 	// Conversation with CloseContextOverflow while still counting toward the breaker.
-	f.ContextOverflow = contextwindow.Exceeded(refused) ||
-		agy.IsContextOverflowNotice(replyNotice) ||
-		agy.IsContextOverflowNotice(said)
+	f.ContextOverflow = contextwindow.Exceeded(refused) || agy.IsContextOverflowNotice(replyNotice)
 	// ResumeFailed matches codex/runner.go:341 and Orca's replacesPoisonedSession/sessionLossNeedsResume
 	// (antigravity-dialect.ts:259-278, acp-structured-child-lifecycle.ts:319): only a resumed turn sets it, so a
 	// persistently failing fresh session still trips the control plane's breaker instead of looping forever.
 	f.ResumeFailed = resuming && !f.ContextOverflow &&
-		(agy.IsSessionLostError(refused) ||
-			agy.IsSessionLostNotice(replyNotice) ||
-			agy.IsSessionLostNotice(said))
+		(agy.IsSessionLostError(refused) || agy.IsSessionLostNotice(replyNotice))
 }
 
 // agyQuotaWords are the words of a used-up quota, against a rate limit (Orca's ANTIGRAVITY_QUOTA_WORDS, as the

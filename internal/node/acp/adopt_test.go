@@ -71,7 +71,11 @@ func TestAnAdoptedResumedAgyTurnKeepsResumeFailedOutcome(t *testing.T) {
 	before := &turn{
 		rt: rt, signsIn: true, resume: "s-7", session: "s-7", done: true,
 	}
-	before.text.WriteString("Agent connection was lost and could not be re-established: Failed to rebuild agent: eof")
+	// The notice arrives as agy sends it, a reply chunk, so the turn classifies it as it would live: the signal is
+	// read from the classified notice, never from the joined reply text (issue #2048).
+	before.update(t.Context(), nil, json.RawMessage(`{"update":{"sessionUpdate":"agent_message_chunk",`+
+		`"content":{"type":"text","text":"Agent connection was lost and could not be re-established: `+
+		`Failed to rebuild agent: eof"}}}`))
 
 	after := rt.Adopted(before.State())
 
