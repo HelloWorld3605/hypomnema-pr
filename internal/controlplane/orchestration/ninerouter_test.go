@@ -15,7 +15,7 @@ func TestMigrationRemovesTheUnusedNinerouterProvider(t *testing.T) {
 
 	for _, used := range []bool{false, true} {
 		ctx := t.Context()
-		db, _ := databaseAt(t, 73)
+		db, p := databaseAt(t, 73)
 		var err error
 
 		stmts := []string{
@@ -33,7 +33,8 @@ func TestMigrationRemovesTheUnusedNinerouterProvider(t *testing.T) {
 			require.NoError(t, err, stmt)
 		}
 
-		require.NoError(t, Migrate(ctx, db))
+		_, err = p.UpTo(ctx, 74)
+		require.NoError(t, err)
 
 		var providers, models int
 		require.NoError(t, db.QueryRowContext(ctx,
