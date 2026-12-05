@@ -6075,7 +6075,7 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   part costs twice the input (Anthropic's one-hour rate, LiteLLM's `cache_creation_input_token_cost_above_1hr`;
   models.dev has none) and the rest of the write `cache_write`, the five-minute rate. Rows recorded before keep 0
   and their cost. The Usage page's request shows the part next to the cache written.
-  Since migration 00258 (issue #2118) a row also holds who reported it (`source`): `gateway` for a
+  Since migration 00259 (issue #2118) a row also holds who reported it (`source`): `gateway` for a
   request the gateway served, as every row before, and `worker` for a turn of a native agy worker, which calls its
   model from its node with no gateway between (above). A worker row is written from the node's `turn_usage` report
   (`modelgateway.RecordWorkerTurn`) under the id `gwu_<dispatch>_<turn>`, once (`ON CONFLICT DO NOTHING`, the daily
