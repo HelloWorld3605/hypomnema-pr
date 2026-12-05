@@ -406,3 +406,31 @@ func TestRestoreDoesNotResurrectOmittedExhaustedWeeklyWindow(t *testing.T) {
 	require.NotNil(t, gotKept.CoolingUntil, "unchanged exhausted weekly window must still be restored")
 	assert.Equal(t, weekReset, *gotKept.CoolingUntil)
 }
+
+func TestLoadLimitHistoryRestoresReadingsAndIgnoresLoaderError(t *testing.T) {
+	t.Parallel()
+
+	w := newClaudeWorld(t)
+	id := w.loginN(1)[0]
+	resetAt := w.clock.Now().Add(2 * time.Hour)
+
+	// Loader errors must not panic or block startup.
+	w.subs.LoadLimitHistory(t.Context(), func(context.Context) ([]subscription.LimitReading, error) {
+		return nil, errors.New("boom")
+	})
+
+	w.subs.LoadLimitHistory(t.Context(), func(context.Context) ([]subscription.LimitReading, error) {
+		return []subscription.LimitReading{{
+			AccountID:   id,
+			WindowName:  "5 hours",
+			UsedPercent: 100,
+			ResetsAt:    resetAt,
+			ReadAt:      w.clock.Now(),
+		}}, nil
+	})
+
+	got, err := w.subs.Get(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, got.CoolingUntil)
+	assert.Equal(t, resetAt, *got.CoolingUntil)
+}

@@ -356,7 +356,7 @@ func startLimitRestartWorld(
 
 	recording, stop := context.WithCancel(ctx)
 	history := subs.StartLimitHistory(recording, gateway.RecordLimitReading)
-	restoreLimitHistory(recording, subs, gateway, logger)
+	subs.LoadLimitHistory(recording, gatewayLimitReadings(gateway))
 
 	return &limitRestartWorld{
 		clock: clock, closeDB: db.Close, gateway: gateway, subs: subs, accountID: accountID,

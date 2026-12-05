@@ -76,6 +76,24 @@ type LimitReading struct {
 	ReadAt      time.Time
 }
 
+// LimitReadingLoader reads the last stored limit windows for every account.
+type LimitReadingLoader func(ctx context.Context) ([]LimitReading, error)
+
+// LoadLimitHistory reads what the history last stored of the accounts' windows before the service serves its first
+// request, so a restarted control plane still keeps a used-up window's account out until its reset (issue #1826).
+// A read error is logged and ignored so a transient failure does not prevent startup.
+func (s *Service) LoadLimitHistory(ctx context.Context, load LimitReadingLoader) {
+	readings, err := load(ctx)
+	if err != nil {
+		s.logger.WarnContext(ctx, "the subscription limit history was not read back",
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	s.RestoreLimitReadings(readings)
+}
+
 // RestoreLimitReadings keeps what the history last stored of each account's windows before the service serves its
 // first request, so a used-up window still keeps its account out after a restart (issue #1826). A window is kept
 // as the answer's headers would have kept it: what the vendor said, when it said it.

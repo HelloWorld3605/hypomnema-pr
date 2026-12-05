@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"testing"
 
@@ -39,13 +40,15 @@ func TestAFollowedPullRequestIsReadWithItsRepositorysToken(t *testing.T) {
 	hint := githost.Request{Repo: repo, Number: 1054}
 	f := orchestration.FollowedRequest{Kind: githost.GitHub, Repo: repo, Branch: "hyp/tsk_a", Hint: &hint}
 
-	_, _, err := tokens.readPullRequest(ctx, f)
+	follower := tokens.pullRequests("", slog.New(slog.DiscardHandler))
+
+	_, _, err := follower.ReadPullRequest(ctx, f)
 	require.ErrorIs(t, err, orchestration.ErrCannotFollow, "no token, no read: the control plane cannot follow it")
 	assert.Empty(t, hosts.askedSoFar())
 
 	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "ghp_octo", nil))
 
-	r, st, err := tokens.readPullRequest(ctx, f)
+	r, st, err := follower.ReadPullRequest(ctx, f)
 	require.NoError(t, err)
 	assert.Equal(t, hint, r)
 	assert.Equal(t, githost.RequestState{
@@ -66,7 +69,7 @@ func TestAReviewStatusIsPostedWithItsRepositorysToken(t *testing.T) {
 
 	hosts := &fakeHosts{users: map[string]string{"ghp_octo": `{"id":1}`}}
 	tokens, _ := withIdentities(plain, hosts)
-	host := tokens.reviewStatusHost("https://hypomnema.example")
+	host := tokens.pullRequests("https://hypomnema.example", slog.New(slog.DiscardHandler)).ReviewStatusHost()
 
 	const sha = "0c6ca51b4e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b"
 
@@ -108,9 +111,8 @@ func TestATokenTheAppFailsToMakeIsNotAMissingToken(t *testing.T) {
 	repo := githost.Repo{Host: githost.GitHubHost, Path: "kl3inIT/hypomnema"}
 	hint := githost.Request{Repo: repo, Number: 1262}
 
-	_, _, err := tokens.readPullRequest(t.Context(), orchestration.FollowedRequest{
-		Kind: githost.GitHub, Repo: repo, Hint: &hint,
-	})
+	_, _, err := tokens.pullRequests("", slog.New(slog.DiscardHandler)).ReadPullRequest(t.Context(),
+		orchestration.FollowedRequest{Kind: githost.GitHub, Repo: repo, Hint: &hint})
 	require.Error(t, err)
 	require.NotErrorIs(t, err, orchestration.ErrCannotFollow, "the App's token failed to be made: %v", err)
 	assert.NotErrorIs(t, err, githost.ErrRequestGone)

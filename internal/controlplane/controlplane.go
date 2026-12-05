@@ -51,6 +51,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/phone"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/pullrequests"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretary"
@@ -471,7 +472,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithServedName(servedNames).
 		WithServedFree(gatewayServedFree(subscriptions))
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
-	restoreLimitHistory(ctx, subscriptions, gateway, logger)
+	subscriptions.LoadLimitHistory(ctx, gatewayLimitReadings(gateway))
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
 	// The fleet's agent CLIs (issue #919): looked up hourly; nodes follow them only once the owner turns it on.
@@ -959,8 +960,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		lookZone = time.UTC
 	}
 
+	prFollower := tokens.pullRequests(cfg.PublicURL, logger)
 	looks := lookaround.New(svc, lookaround.Config{
-		Models: gatewayServer, Keys: gateway, Read: tokens.readPullRequest, Owner: runtime, Zone: lookZone,
+		Models: gatewayServer, Keys: gateway, Read: prFollower.ReadPullRequest, Owner: runtime, Zone: lookZone,
 		Logger: logger,
 	})
 	agents.WithGitSSHKey(sshKey.Pair)
@@ -1151,8 +1153,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	go func() {
 		defer close(pullRequestsDone)
 
-		followPullRequests(ctx, svc, tokens, logger, cfg.PublicURL, orchestration.LookUpEvery,
-			followPullRequestsEvery)
+		prFollower.Follow(ctx, orchestration.LookUpEvery, pullrequests.FollowEvery)
 	}()
 
 	supDone := make(chan struct{})
