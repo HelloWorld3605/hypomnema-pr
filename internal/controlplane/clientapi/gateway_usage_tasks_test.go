@@ -367,7 +367,7 @@ func TestGatewayUsageByTaskGroupsDeletedChatAcrossModelChange(t *testing.T) {
 	rowA := after.JSON200.Data[0]
 	assert.Equal(t, openapi.GatewayTaskUsageKindChat, rowA.Kind)
 	assert.Nil(t, rowA.ChatId)
-	assert.Nil(t, rowA.ChatTitle)
+	assert.Equal(t, "A removed chat", val(rowA.ChatTitle))
 	assert.Equal(t, "Ops Assistant", val(rowA.BotName))
 	assert.Equal(t, int64(2), rowA.Requests)
 	assert.Equal(t, int64(1300), rowA.PromptTokens)
@@ -376,7 +376,7 @@ func TestGatewayUsageByTaskGroupsDeletedChatAcrossModelChange(t *testing.T) {
 	rowB := after.JSON200.Data[1]
 	assert.Equal(t, openapi.GatewayTaskUsageKindChat, rowB.Kind)
 	assert.Nil(t, rowB.ChatId)
-	assert.Nil(t, rowB.ChatTitle)
+	assert.Equal(t, "A removed chat", val(rowB.ChatTitle))
 	assert.Equal(t, "Ops Assistant", val(rowB.BotName))
 	assert.Equal(t, int64(1), rowB.Requests)
 	assert.Equal(t, int64(500), rowB.PromptTokens)

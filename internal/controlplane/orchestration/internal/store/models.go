@@ -684,6 +684,7 @@ type GatewayKey struct {
 	TpmLimit           sql.NullInt64
 	TokenQuota         sql.NullInt64
 	QuotaResetAt       sql.NullInt64
+	DeletedChatID      sql.NullString
 }
 
 type GatewayKeyAccount struct {

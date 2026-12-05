@@ -39,9 +39,12 @@ UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason WHERE chat_id
 
 -- name: RevokeGatewayKeysOfDeletedChat :exec
 -- A deleted chat's keys (issue #405): revoked and kept, so the usage records stay whole, and they lose the chat, as
--- its Runs do (issue #484).
+-- its Runs do (issue #484). Recording the old chat id in deleted_chat_id keeps all keys of the same deleted chat
+-- (e.g. across model changes) grouped together in Usage By Task (issue #2168).
 UPDATE gateway_keys SET revoke_reason = CASE WHEN revoked_at IS NULL THEN @reason ELSE revoke_reason END,
-                        revoked_at = coalesce(revoked_at, @now), chat_id = NULL
+                        revoked_at = coalesce(revoked_at, @now),
+                        deleted_chat_id = chat_id,
+                        chat_id = NULL
 WHERE chat_id = CAST(@chat_id AS TEXT);
 
 -- name: RevokeGatewayChatKeys :execrows
@@ -378,6 +381,7 @@ WITH filtered AS (
             WHEN k.dispatch_id IS NOT NULL THEN k.dispatch_id
             WHEN k.name LIKE 'dispatch-%' AND length(k.name) = 35 THEN k.name
             WHEN k.chat_id IS NOT NULL THEN k.chat_id
+            WHEN k.deleted_chat_id IS NOT NULL THEN k.deleted_chat_id
             ELSE k.name
         END AS group_id,
         k.dispatch_id,
@@ -406,6 +410,7 @@ WITH filtered AS (
       AND (
           k.dispatch_id IS NOT NULL
           OR k.chat_id IS NOT NULL
+          OR k.deleted_chat_id IS NOT NULL
           OR k.bot_id IS NOT NULL
           OR (k.name LIKE 'dispatch-%' AND length(k.name) = 35)
           OR (k.name LIKE 'chat-%' AND length(k.name) = 31)

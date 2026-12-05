@@ -253,7 +253,14 @@ export function UsageByTask({ period, usage }: { period: RequestPeriod; usage: G
               <RowAccount row={row} masked={masked} />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>
+              <span
+                className="tabular-nums"
+                title={`Started ${timeFormat.format(new Date(row.started_at))}`}
+              >
+                <time dateTime={row.started_at}>
+                  {shortTimeFormat.format(new Date(row.started_at))}
+                </time>
+                {" – "}
                 <time dateTime={row.last_active_at}>
                   {timeFormat.format(new Date(row.last_active_at))}
                 </time>
