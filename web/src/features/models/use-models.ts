@@ -36,6 +36,8 @@ import {
 import {
   applyProvider,
   bindAccountEgress,
+  deleteProvider,
+  discoverProviderModels,
   getAccountLimits,
   hideProviderModel,
   resetGatewayBreakers,
@@ -44,8 +46,16 @@ import {
   setGatewayEgressProvider,
   showProviderModel,
   testAccountEgress,
+  validateProvider,
 } from "@/api/generated/sdk.gen"
-import type { AccountLimits, Audio, Decisions, Images, WebSearch } from "@/api/generated/types.gen"
+import type {
+  AccountLimits,
+  Audio,
+  Decisions,
+  Images,
+  ValidateProviderRequest,
+  WebSearch,
+} from "@/api/generated/types.gen"
 import { callsOf, everyCall } from "@/lib/query-keys"
 
 import type { Period, RequestPeriod } from "./usage-state"
@@ -105,6 +115,59 @@ export function useApplyProvider(provider: string) {
           listGatewayModelsQueryKey(),
         ),
       }),
+  })
+}
+
+// useSaveProvider creates or updates an API provider by name and refreshes the provider and model lists.
+export function useSaveProvider() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async ({ name, source }: { name: string; source: string }) =>
+      (await applyProvider({ path: { name }, body: { source }, throwOnError: true })).data,
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(
+          listProvidersQueryKey(),
+          listModelsQueryKey(),
+          listGatewayModelsQueryKey(),
+        ),
+      }),
+  })
+}
+
+// useDeleteProvider removes a provider and refreshes the provider and model lists.
+export function useDeleteProvider() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (name: string) => {
+      await deleteProvider({ path: { name }, throwOnError: true })
+    },
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(
+          listProvidersQueryKey(),
+          listModelsQueryKey(),
+          listGatewayModelsQueryKey(),
+        ),
+      }),
+  })
+}
+
+// useValidateProvider probes connectivity and credentials for a compatible provider.
+export function useValidateProvider() {
+  return useMutation({
+    mutationFn: async (body: ValidateProviderRequest) =>
+      (await validateProvider({ body, throwOnError: true })).data,
+  })
+}
+
+// useDiscoverProviderModels fetches upstream /models for a saved compatible provider.
+export function useDiscoverProviderModels(provider: string) {
+  return useMutation({
+    mutationFn: async () =>
+      (await discoverProviderModels({ path: { name: provider }, throwOnError: true })).data,
   })
 }
 
