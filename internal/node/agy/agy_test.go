@@ -289,6 +289,8 @@ func TestChunkFailure(t *testing.T) {
 		{"anchored quota exhausted banner", "⚠ quota exhausted for this account", nodeproto.AgyErrQuota},
 		{"anchored sign-in banner", "⚠ needs sign-in: run agy to log in", nodeproto.AgyErrAuth},
 		{"anchored no-license banner", "⚠ You do not have a valid license of this product.", nodeproto.AgyErrPolicy},
+		{"verification notice", "\n⚠ Verification Required\n", nodeproto.AgyErrVerification},
+		{"prose starting with verification heading rejected", "⚠ Verification Required is the heading in the example.", ""},
 	}
 
 	for _, tt := range tests {

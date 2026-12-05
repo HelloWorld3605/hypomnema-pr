@@ -626,7 +626,7 @@ func isReplyNotice(text string) bool {
 		return false
 	}
 
-	if isQuotaNotice(text) || isVendorFaultNotice(text) {
+	if isQuotaNotice(text) || isVerificationNotice(text) || isVendorFaultNotice(text) {
 		return true
 	}
 
