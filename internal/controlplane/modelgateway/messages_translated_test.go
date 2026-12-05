@@ -188,6 +188,96 @@ func TestClaudeCodeIsServedFromTheCodexSubscription(t *testing.T) {
 	assert.Equal(t, int64(20), usage.Tokens.Cached)
 }
 
+// Scenario (issue #2142): a chat provider sends interim zero usage before
+// finish_reason and the real usage in a trailing frame after finish
+// (CLIProxyAPI#4053). The Messages translation must keep the stream open until
+// [DONE] or EOF so the real usage reaches both message_delta and the gateway's
+// usage record, while a stream with no usage at all is still estimated.
+func TestMessagesTranslationKeepsRealUsageAfterFinish(t *testing.T) {
+	t.Parallel()
+
+	t.Run("real usage after finish with DONE", func(t *testing.T) {
+		t.Parallel()
+
+		p, _ := provider(t, stream(
+			`data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"}}],`+
+				`"usage":{"prompt_tokens":0,"completion_tokens":0}}`+"\n\n",
+			`data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n",
+			`data: {"id":"chatcmpl-1","choices":[],"usage":{"prompt_tokens":18,"completion_tokens":5}}`+"\n\n",
+			"data: [DONE]\n\n",
+		))
+		g := newChatGateway(t, modelgateway.Config{}, p)
+
+		ask := `{"model":"gpt","max_tokens":50,"stream":true,"messages":[{"role":"user","content":"hi"}]}`
+		status, _, body := g.send(t, "/v1/messages", ask, "X-Api-Key", g.key)
+		require.Equal(t, http.StatusOK, status, body)
+
+		events := messagesEvents(t, body)
+		require.GreaterOrEqual(t, len(events), 2)
+		assert.Equal(t, "message_stop", events[len(events)-1]["type"])
+		assert.Equal(t, "message_delta", events[len(events)-2]["type"])
+		assert.Equal(t, "end_turn", delta(events[len(events)-2], "stop_reason"))
+		assert.Equal(t, map[string]any{"input_tokens": 18.0, "output_tokens": 5.0}, events[len(events)-2]["usage"])
+
+		usage := g.lastUsage(t)
+		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+		assert.Equal(t, modelgateway.Tokens{Prompt: 18, Completion: 5}, usage.Tokens)
+		assert.False(t, usage.Tokens.Estimated)
+	})
+
+	t.Run("real usage after finish without DONE", func(t *testing.T) {
+		t.Parallel()
+
+		p, _ := provider(t, stream(
+			`data: {"id":"chatcmpl-2","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"}}],`+
+				`"usage":{"prompt_tokens":0,"completion_tokens":0}}`+"\n\n",
+			`data: {"id":"chatcmpl-2","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n",
+			`data: {"id":"chatcmpl-2","choices":[],"usage":{"prompt_tokens":18,"completion_tokens":5}}`+"\n\n",
+		))
+		g := newChatGateway(t, modelgateway.Config{}, p)
+
+		ask := `{"model":"gpt","max_tokens":50,"stream":true,"messages":[{"role":"user","content":"hi"}]}`
+		status, _, body := g.send(t, "/v1/messages", ask, "X-Api-Key", g.key)
+		require.Equal(t, http.StatusOK, status, body)
+
+		events := messagesEvents(t, body)
+		require.GreaterOrEqual(t, len(events), 2)
+		assert.Equal(t, "message_stop", events[len(events)-1]["type"])
+		assert.Equal(t, "message_delta", events[len(events)-2]["type"])
+		assert.Equal(t, map[string]any{"input_tokens": 18.0, "output_tokens": 5.0}, events[len(events)-2]["usage"])
+
+		usage := g.lastUsage(t)
+		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+		assert.Equal(t, modelgateway.Tokens{Prompt: 18, Completion: 5}, usage.Tokens)
+		assert.False(t, usage.Tokens.Estimated)
+	})
+
+	t.Run("no usage at all is still estimated", func(t *testing.T) {
+		t.Parallel()
+
+		p, _ := provider(t, stream(
+			`data: {"id":"chatcmpl-3","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"}}]}`+"\n\n",
+			`data: {"id":"chatcmpl-3","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n",
+			"data: [DONE]\n\n",
+		))
+		g := newChatGateway(t, modelgateway.Config{}, p)
+
+		ask := `{"model":"gpt","max_tokens":50,"stream":true,"messages":[{"role":"user","content":"hi"}]}`
+		status, _, body := g.send(t, "/v1/messages", ask, "X-Api-Key", g.key)
+		require.Equal(t, http.StatusOK, status, body)
+
+		events := messagesEvents(t, body)
+		require.GreaterOrEqual(t, len(events), 2)
+		assert.Equal(t, "message_stop", events[len(events)-1]["type"])
+
+		usage := g.lastUsage(t)
+		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+		assert.True(t, usage.Tokens.Estimated)
+		assert.Positive(t, usage.Tokens.Prompt)
+		assert.Positive(t, usage.Tokens.Completion)
+	})
+}
+
 // delta is one field of an event's delta.
 func delta(event map[string]any, field string) any {
 	d, _ := event["delta"].(map[string]any)

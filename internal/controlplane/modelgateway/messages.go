@@ -637,11 +637,21 @@ func (s *Server) relayFromChat(
 	}
 
 	ended := stream.Ended()
+	finished := !ended && scanner.Err() == nil && !idle.expired.Load() && stream.Finished()
 
 	if !clientGone && !ended && r.Context().Err() == nil {
-		// The provider's stream stopped without its end: the message is
-		// closed so the client is not left waiting, and the record says so.
+		// The provider's stream stopped without [DONE]: the message is closed
+		// so the client is not left waiting. A stream that sent finish_reason
+		// and closed cleanly finished (chat.go, Bifrost); one cut before
+		// finish_reason is recorded as truncated.
 		clientGone = !write(stream.Close())
+		if !clientGone && finished {
+			ended = true
+
+			if failure == "" && delivered(w) {
+				answerEnded(resp.Body)
+			}
+		}
 	}
 
 	switch {
