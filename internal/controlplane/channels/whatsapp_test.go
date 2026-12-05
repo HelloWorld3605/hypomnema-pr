@@ -45,6 +45,8 @@ var (
 // client (wachannel.Client); nothing reaches WhatsApp.
 type phone struct {
 	mu       sync.Mutex
+	scanned  chan struct{}
+	scanOnce sync.Once
 	handlers []func(any)
 	groups   []*types.GroupInfo
 	// opened are the devices the Channel opened; linked the one the phone linked.
@@ -56,21 +58,34 @@ type phone struct {
 	n       int
 }
 
-func newPhone() *phone { return &phone{} }
+func newPhone() *phone { return &phone{scanned: make(chan struct{})} }
 
-func (p *phone) Link(context.Context) (<-chan whatsapp.Pairing, error) {
+// Link shows the code at once and links the device only after the owner scans it (scan), as a real phone does.
+func (p *phone) Link(ctx context.Context) (<-chan whatsapp.Pairing, error) {
 	steps := make(chan whatsapp.Pairing, 2)
 	steps <- whatsapp.Pairing{Code: "2@fake-qr-code", Expires: time.Now().Add(20 * time.Second)}
 
-	p.mu.Lock()
-	p.linked = waDevice
-	p.mu.Unlock()
+	go func() {
+		defer close(steps)
 
-	steps <- whatsapp.Pairing{Device: waDevice, Number: waBot.User}
-	close(steps)
+		select {
+		case <-p.scanned:
+		case <-ctx.Done():
+			return
+		}
+
+		p.mu.Lock()
+		p.linked = waDevice
+		p.mu.Unlock()
+
+		steps <- whatsapp.Pairing{Device: waDevice, Number: waBot.User}
+	}()
 
 	return steps, nil
 }
+
+// scan is the owner scanning the code shown by Link.
+func (p *phone) scan() { p.scanOnce.Do(func() { close(p.scanned) }) }
 
 func (p *phone) Forget(context.Context, string) error { return nil }
 
@@ -213,6 +228,7 @@ func (w *world) linkWhatsApp(t *testing.T) {
 	l, err := w.waSvc.BeginLink(t.Context(), waChannel, wachannel.Settings{Owner: waOwnerNo})
 	require.NoError(t, err)
 	assert.Equal(t, "2@fake-qr-code", l.Code, "the owner is shown the code to scan")
+	w.phone.scan()
 
 	st, err := w.waSvc.CompleteLink(t.Context(), waChannel, l.ID)
 	require.NoError(t, err)
