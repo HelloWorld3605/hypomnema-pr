@@ -3129,6 +3129,30 @@ paths:
           in: query
           description: Only the requests that failed.
           schema: { type: boolean }
+        - name: status
+          in: query
+          description: Filter requests by status category (all, ok, failed, or retried).
+          schema: { type: string, enum: ["all", "ok", "failed", "retried"] }
+        - name: provider
+          in: query
+          description: Only requests served by this provider.
+          schema: { type: string }
+        - name: model
+          in: query
+          description: Only requests for this requested model name.
+          schema: { type: string }
+        - name: key_id
+          in: query
+          description: Only requests made with this gateway key ID.
+          schema: { type: string }
+        - name: account_id
+          in: query
+          description: Only requests served by this subscription account ID.
+          schema: { type: string }
+        - name: search
+          in: query
+          description: Case-insensitive substring filter across model, provider, key name, error, moved-on reason, and request ID.
+          schema: { type: string }
         - name: offset
           in: query
           schema: { type: integer, minimum: 0 }
