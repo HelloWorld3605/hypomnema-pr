@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -100,6 +101,7 @@ type agyE2EWorld struct {
 	svc   *orchestration.Service
 	clock *shiftClock
 	log   string
+	home  string
 	stop  func()
 }
 
@@ -194,7 +196,7 @@ func newAgyE2EWorld(t *testing.T, mode string, env ...string) *agyE2EWorld {
 
 	require.Eventually(t, func() bool { return api.Online(n.ID) }, 10*time.Second, 20*time.Millisecond)
 
-	return &agyE2EWorld{t: t, svc: svc, clock: clock, log: logPath, stop: stop}
+	return &agyE2EWorld{t: t, svc: svc, clock: clock, log: logPath, home: home, stop: stop}
 }
 
 func (w *agyE2EWorld) startTask() (orchestration.Task, string) {
@@ -323,4 +325,45 @@ func TestAnAgyBackgroundCommandSurvivesStallWindowWithoutNudgeOrEscalation(t *te
 		assert.Equal(t, 2, strings.Count(said, "prompt s-1 "), "initial prompt plus one gap 9 nudge")
 		assert.Contains(t, said, agy.DeferredStatusNudgePrompt)
 	})
+}
+
+// Scenario (issue #2085): a test that stops before it releases the backgrounded command still ends its worker. The
+// world's cleanup stops the shim and the fake agy it runs before it removes the node's home, so neither outlives the
+// subtest.
+func TestAnAgyWorldEndsItsWorkerWhenTheTestStopsBeforeTheGate(t *testing.T) {
+	t.Parallel()
+
+	pidFile := filepath.Join(t.TempDir(), "agy.pid")
+
+	var shimPID int
+
+	t.Run("stops before the gate", func(t *testing.T) {
+		gate := filepath.Join(t.TempDir(), "never")
+		w := newAgyE2EWorld(t, "worker-background-command", "FAKE_AGY_GATE="+gate, "FAKE_AGY_PID="+pidFile)
+
+		_, dspID := w.startTask()
+
+		require.Eventually(t, func() bool {
+			return strings.Contains(w.said(), "background-started s-1")
+		}, 10*time.Second, 20*time.Millisecond, "fakeagy started the backgrounded run_command")
+
+		pid, err := shim.PID(filepath.Join(w.home, "run", dspID))
+		require.NoError(t, err)
+		require.True(t, shim.Alive(pid), "the shim runs before cleanup")
+
+		shimPID = pid
+	})
+
+	raw, err := os.ReadFile(pidFile)
+	require.NoError(t, err)
+	agyPID, err := strconv.Atoi(string(raw))
+	require.NoError(t, err)
+
+	assert.Eventually(t, func() bool { return !shim.Alive(agyPID) }, 5*time.Second, 20*time.Millisecond,
+		"fake agy is still alive after subtest cleanup")
+	assert.Eventually(t, func() bool { return !shim.Alive(shimPID) }, 5*time.Second, 20*time.Millisecond,
+		"the shim is still alive after subtest cleanup")
+
+	// Do not leave them to the next test when the assertion above failed.
+	_ = shim.Kill(shimPID)
 }
