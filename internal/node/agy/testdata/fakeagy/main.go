@@ -895,6 +895,13 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 			said = answer.Content[0].Text
 		}
 
+		// FAKE_AGY_IGNORE_CANCEL: the prompt is never answered, canceled or not (issue #2106).
+		if os.Getenv("FAKE_AGY_IGNORE_CANCEL") != "" {
+			logLine("prompt left unanswered")
+
+			return
+		}
+
 		select {
 		case <-cancelled:
 			end(id, "cancelled")

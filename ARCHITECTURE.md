@@ -4993,7 +4993,7 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   (agy ignores `session/new`'s model), verifies from the ACP log and bridge that agy loaded `hypomnema-relay` (never
   running on the default agent) and fetched the bridge's tools, and runs `session/prompt`, folding the conversation into
   one labelled prompt after a gateway preamble; a call of one of the client's tools ends the turn as OpenAI's
-  `tool_calls` and cancels the prompt, and the tool's result sent back is given to agy by name. agy reports faults as
+  `tool_calls` and cancels the prompt, whose answer is read for its usage for up to 2 s (issue #2106), and the tool's result sent back is given to agy by name. agy reports faults as
   `⚠` text then `end_turn`: the leading text is held until real output, and a fault line is classified (auth, quota
   with its "Resets in", ban or licence, refusal, unknown model, stall after two nudges for a "checking in the
   background" line); Orca's quota notices ("Individual quota reached", "You have exhausted your quota/capacity on this
@@ -6038,7 +6038,8 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
 - Each request served is one row of `gateway_usage`: the key, the model, the target whose reply or error was kept, how many
   were tried, the outcome (`ok`, `upstream_error`, `transport_error`, `truncated`, `client_gone`, `no_account`),
   the HTTP status, the duration, and the tokens the provider reported (prompt, completion, cached, reasoning; the largest
-  seen in a stream). When it reported none they are bytes divided by four and marked as estimated.
+  seen in a stream). A prompt or completion count it reported as none or 0 is bytes divided by four, marked as
+  estimated; only an agy turn's reported tokens are kept as reported, its zeros too, and never estimated (issue #2106).
   `no_account` is counted separately in the Models usage report; it is not a provider failure or part of Answered.
   Since migration 00058 a row also holds the subscription account of the recorded attempt (`account_id`, empty for an
   API provider; noted on the request's context by the loop over accounts) and, for a request that failed, the

@@ -315,16 +315,10 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 				_ = err // The caller left: the prompt's own end says nothing more.
 			case <-promptResult:
 			case <-client.done:
-			case <-time.After(2 * time.Second):
+			case <-time.After(cancelGrace):
 			}
 
-			for drained := false; !drained; {
-				select {
-				case <-client.Notifications():
-				default:
-					drained = true
-				}
-			}
+			drainNotifications(client)
 
 			return ctx.Err()
 		case err := <-promptErr:
@@ -392,9 +386,58 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 			// agy, so it is canceled, and the worker kept.
 			cancelPrompt()
 
+			// The canceled prompt's answer carries what the turn consumed (Hermes acp_adapter/server.py:1071-1079
+			// answers a canceled prompt with its usage), so it is read for that usage, waiting at most
+			// cancelGrace as for a client that left (9router-go internal/acp/agy/turn.go:376-384; omp waits for
+			// the same answer, host.ts:637-658). The updates that come before it are the canceled prompt's own.
+			if u := canceledUsage(promptResult, promptErr, client); u != nil {
+				onEvent(TurnEvent{Kind: UpdateUsage, Usage: u})
+			}
+
 			return nil
 		case <-client.done:
 			return classifyError(client.processError())
+		}
+	}
+}
+
+// cancelGrace is how long a turn waits for the answer of a prompt it canceled (9router-go
+// internal/acp/agy/turn.go:383).
+const cancelGrace = 2 * time.Second
+
+// canceledUsage waits up to cancelGrace for the answer of a prompt canceled after a tool call, and gives its usage,
+// nil when it has none, fails, or does not come in time. The updates agy sends before it are the canceled prompt's
+// and are dropped, so the worker's next turn does not read them.
+func canceledUsage(result <-chan json.RawMessage, failed <-chan error, client *Client) *nodeproto.Usage {
+	defer drainNotifications(client)
+
+	timer := time.NewTimer(cancelGrace)
+	defer timer.Stop()
+
+	for {
+		select {
+		case res := <-result:
+			return FinalUsage(res)
+		case err := <-failed:
+			_ = err // A canceled prompt's failure says nothing of its usage.
+
+			return nil
+		case <-client.done:
+			return nil
+		case <-timer.C:
+			return nil
+		case <-client.Notifications():
+		}
+	}
+}
+
+// drainNotifications drops the updates already queued.
+func drainNotifications(client *Client) {
+	for {
+		select {
+		case <-client.Notifications():
+		default:
+			return
 		}
 	}
 }

@@ -275,6 +275,40 @@ func TestAgyTurnTokensAreRecorded(t *testing.T) {
 	}
 }
 
+// Issue #2106: a count agy reports as 0 is a reported 0, never replaced by the gateway's estimate from the bytes,
+// streamed or whole, through chat completions and Messages; a turn that reports every count as 0 is recorded as 0.
+func TestAgyTurnReportingAZeroCountIsNotEstimated(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name  string
+		spent nodeproto.Usage
+		want  modelgateway.Tokens
+	}{
+		{"no output", nodeproto.Usage{Input: 100}, modelgateway.Tokens{Prompt: 100}},
+		{"no input", nodeproto.Usage{Output: 20}, modelgateway.Tokens{Completion: 20}},
+		{"nothing", nodeproto.Usage{}, modelgateway.Tokens{}},
+	} {
+		spent := c.spent
+		turn := append(append([]nodeproto.AgyEvent{}, helloTurn[:len(helloTurn)-1]...),
+			nodeproto.AgyEvent{Kind: nodeproto.AgyDone, Tokens: &spent})
+		nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
+		g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+		for _, ask := range []struct{ path, body string }{
+			{"/v1/chat/completions", askFlash + `}`},
+			{"/v1/chat/completions", askFlash + `,"stream":true}`},
+			{"/v1/messages", `{"model":"flash","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`},
+			{"/v1/messages", `{"model":"flash","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
+		} {
+			status, _, body := g.send(t, ask.path, ask.body, "Authorization", "Bearer "+g.key)
+			require.Equal(t, http.StatusOK, status, body)
+
+			assert.Equal(t, c.want, g.lastUsage(t).Tokens, "%s: %s %s", c.name, ask.path, ask.body)
+		}
+	}
+}
+
 // Issue #2118: the gateway's own agy request is recorded once, as the gateway's, as before; a native agy worker's turn
 // with the same tokens on the same model is a row of its own, the worker's, with the same tokens and cost, priced
 // the same way. Recording the turn again adds nothing, to the rows or to the daily ledger, and the source filter

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -23,11 +24,17 @@ import (
 // backend of that attempt said when it refused inside a stream it had answered
 // 200 to, before any output (issue #1135). untokened says the attempt was run
 // by agy on a node, which until its turn reports tokens (issue #1996) has none: the request is recorded without
-// token counts (issue #1867), not with the gateway's estimate from the bytes.
+// token counts (issue #1867), not with the gateway's estimate from the bytes. agy is what that turn reported, its
+// zeros too: the record's tokens once the handler received them, never estimated (issue #2106).
 type served struct {
 	id, refusal string
 	untokened   bool
+	agy         *agyReport
 }
+
+// agyReport holds the tokens an agy turn reported. The translation's goroutine stores them while the handler may be
+// filling its record, and a served is copied as a reply's snapshot, so the tokens sit behind a pointer, atomically.
+type agyReport struct{ tokens atomic.Pointer[Tokens] }
 
 type servedKey struct{}
 
@@ -42,7 +49,7 @@ func withServed(r *http.Request) (*http.Request, *served) {
 // subscription, so an earlier target's account is not kept.
 func noteServed(ctx context.Context, id string) {
 	if s, ok := ctx.Value(servedKey{}).(*served); ok {
-		s.id, s.refusal, s.untokened = id, "", false
+		s.id, s.refusal, s.untokened, s.agy = id, "", false, nil
 	}
 }
 
@@ -50,8 +57,22 @@ func noteServed(ctx context.Context, id string) {
 // node (issue #1867).
 func noteUntokened(ctx context.Context) {
 	if s, ok := ctx.Value(servedKey{}).(*served); ok {
-		s.untokened = true
+		s.untokened, s.agy = true, &agyReport{}
 	}
+}
+
+// agyReportOf is where the agy attempt on ctx notes the tokens its turn reported; nil outside a request's record.
+// A count agy reports as 0 is a reported 0, kept as it is and never replaced by the estimate from the bytes, as
+// Hermes takes a turn's usage as reported once it holds any count (acp_adapter/server.py:1072) and 9router-go keeps a
+// reported 0 as reported (internal/handlers/chat/usage_trailing.go:172-187). Only agy's: another provider's usage of
+// zeros is estimated as before, LocalAI sending one for a stream with tools (mudler/LocalAI#9927; review of PR #2136,
+// 2026-12-05).
+func agyReportOf(ctx context.Context) *agyReport {
+	if s, ok := ctx.Value(servedKey{}).(*served); ok {
+		return s.agy
+	}
+
+	return nil
 }
 
 // noteTokened notes that the handler synchronously received reported tokens from the attempt's backend, such as an
@@ -64,9 +85,20 @@ func noteTokened(ctx context.Context) {
 
 // fill puts the last attempt's account on the record, and drops the token
 // counts, estimated or not, of a request whose backend reports none, so that
-// no cost is priced from them.
+// no cost is priced from them. An agy turn's reported tokens are the record's,
+// in place of what the route read and estimated, once the handler has received
+// them (noteTokened; a client gone before the usage frame keeps none, issue
+// #2001's review) (issue #2106).
 func (s *served) fill(record *Usage) {
 	record.AccountID = s.id
+
+	if s.agy != nil && !s.untokened {
+		if reported := s.agy.tokens.Load(); reported != nil {
+			record.Tokens = *reported
+
+			return
+		}
+	}
 
 	if s.untokened {
 		record.Tokens = Tokens{}

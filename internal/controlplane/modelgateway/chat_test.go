@@ -581,6 +581,47 @@ func TestUsageIsEstimatedWhenTheProviderReportsNone(t *testing.T) {
 	assert.Equal(t, int64((len(chunkText)+len(chunkFinish))/4), u.Tokens.Completion)
 }
 
+// Scenario (PR #2136 review): an OpenAI-compatible provider that is not agy ends its stream with a usage of zeros,
+// as LocalAI v4.2.6 does for a request with tools (mudler/LocalAI#9927). The zeros are not a count: the record is
+// estimated from the bytes, as before issue #2106, and a priced alias gets a cost, through chat completions and
+// through Messages translated to chat. Only agy's reported zeros are kept (TestAgyTurnReportingAZeroCountIsNotEstimated).
+func TestAnAllZeroUsageFromAProviderThatIsNotAgyIsEstimated(t *testing.T) {
+	t.Parallel()
+
+	zeros := `{"id":"c1","object":"chat.completion.chunk","choices":[],` +
+		`"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}}`
+	p, _ := provider(t, stream(frame(chunkText), frame(chunkFinish), frame(zeros), frameDone))
+	g := newChatGateway(t, modelgateway.Config{}, p)
+
+	// gpt-4o is in the price book, so the alias's request is priced.
+	_, err := g.svc.ApplyModel(t.Context(), "name: gpt-4o\ntargets:\n  - {provider: p1, model: up-1}\n")
+	require.NoError(t, err)
+
+	_, key, err := g.svc.AddKey(t.Context(), "priced", []string{"gpt-4o"}, nil)
+	require.NoError(t, err)
+
+	for _, ask := range []struct{ path, body string }{
+		{"/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`},
+		{"/v1/messages", `{"model":"gpt-4o","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, ask.path, strings.NewReader(ask.body))
+		req.Header.Set("Authorization", "Bearer "+key)
+
+		rec := httptest.NewRecorder()
+		g.mux.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+		u := g.lastUsage(t)
+		assert.True(t, u.Tokens.Estimated, ask.path)
+		assert.Equal(t, int64(len(ask.body)/4), u.Tokens.Prompt, ask.path)
+		assert.Positive(t, u.Tokens.Completion, ask.path)
+
+		if assert.NotNil(t, u.CostMicros, ask.path) {
+			assert.Positive(t, *u.CostMicros, ask.path)
+		}
+	}
+}
+
 // Scenario: the provider's stream stops without a finish reason or an end
 // mark (it crashed), or goes silent. The client is told the answer ended
 // early instead of taking half an answer for a whole one, and the record says
