@@ -666,12 +666,22 @@ func agyUsage(u *nodeproto.Usage) map[string]any {
 		return nil
 	}
 
-	prompt := u.Input + u.CacheRead + u.CacheWrite
+	t := agyTokens(*u)
 
 	return map[string]any{
-		"prompt_tokens": prompt, "completion_tokens": u.Output, "total_tokens": prompt + u.Output,
-		"prompt_tokens_details":       map[string]any{"cached_tokens": u.CacheRead},
-		"completion_tokens_details":   map[string]any{"reasoning_tokens": u.Reasoning},
-		"cache_creation_input_tokens": u.CacheWrite,
+		"prompt_tokens": t.Prompt, "completion_tokens": t.Completion, "total_tokens": t.Prompt + t.Completion,
+		"prompt_tokens_details":       map[string]any{"cached_tokens": t.Cached},
+		"completion_tokens_details":   map[string]any{"reasoning_tokens": t.Reasoning},
+		"cache_creation_input_tokens": t.CacheWrite,
+	}
+}
+
+// agyTokens is an agy turn's usage as the gateway counts a request's tokens, for its own agy turns and a native agy
+// worker's (issue #2118) alike: the prompt is the input with the cache's reads and writes, the reasoning a part of
+// the output.
+func agyTokens(u nodeproto.Usage) Tokens {
+	return Tokens{
+		Prompt: u.Input + u.CacheRead + u.CacheWrite, Completion: u.Output, Cached: u.CacheRead,
+		CacheWrite: u.CacheWrite, Reasoning: u.Reasoning,
 	}
 }

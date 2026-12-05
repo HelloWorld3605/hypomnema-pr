@@ -323,7 +323,7 @@ SELECT EXISTS (
     SELECT 1 FROM dispatches d
     WHERE d.conversation_id = @conversation_id
       AND (EXISTS (SELECT 1 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
-                   WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account')
+                   WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account' AND u.source = 'gateway')
            OR EXISTS (SELECT 1 FROM dispatch_usage du
                       WHERE du.dispatch_id = d.id AND du.prompt_tokens + du.completion_tokens > 0)));
 
@@ -334,7 +334,7 @@ SELECT DISTINCT c.runtime, CAST(d.model AS TEXT) AS model
 FROM dispatches d JOIN conversations c ON c.id = d.conversation_id
 WHERE d.task_id = @task_id AND d.model IS NOT NULL
   AND (EXISTS (SELECT 1 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
-               WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account')
+               WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account' AND u.source = 'gateway')
        OR EXISTS (SELECT 1 FROM dispatch_usage du
                   WHERE du.dispatch_id = d.id AND du.prompt_tokens + du.completion_tokens > 0));
 
@@ -345,7 +345,7 @@ WHERE d.task_id = @task_id AND d.model IS NOT NULL
 -- https://www.sqlite.org/optoverview.html#manual_control_of_query_plans_using_cross_join).
 SELECT d.model, CAST(max(u.created_at) AS INTEGER) AS answered_at
 FROM dispatches d CROSS JOIN gateway_keys k ON k.dispatch_id = d.id CROSS JOIN gateway_usage u ON u.key_id = k.id
-WHERE d.created_at >= @since AND u.outcome = 'ok' AND d.model IS NOT NULL
+WHERE d.created_at >= @since AND u.outcome = 'ok' AND u.source = 'gateway' AND d.model IS NOT NULL
 GROUP BY d.model;
 
 -- name: MarkAccountFreed :exec

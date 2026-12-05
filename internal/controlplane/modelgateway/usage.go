@@ -111,6 +111,9 @@ type Usage struct {
 	CreatedAt time.Time
 	// started is when the gateway received the request, for TTFT.
 	started time.Time
+	// Source says who reported the row (issue #2118): UsageSourceGateway for a request the gateway served, UsageSourceWorker for
+	// a turn of a worker that called its model from its node.
+	Source UsageSource
 	// failure is the network failure of the attempt just made, which MovedOnReason keeps if the request moves on.
 	failure string
 	// trackTPM says this key has a configured TPM limit so recordUsage updates the in-memory sliding window.
@@ -380,6 +383,7 @@ func usageOf(r store.ListGatewayUsageRow) Usage {
 		CoolingCode:   CoolingCode(r.CoolingCode),
 		MovedOnReason: r.MovedOnReason,
 		Refusal:       r.Refusal,
+		Source:        UsageSource(r.Source),
 		CreatedAt:     time.UnixMilli(r.CreatedAt).UTC(),
 	}
 }

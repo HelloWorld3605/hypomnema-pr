@@ -149,6 +149,18 @@ VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @o
         @audio_ms, @characters, @web_searches, @images, @ttft_ms, @video_id, @video_rev, @cooling_code,
         @refusal, @moved_on_reason, @now);
 
+-- name: InsertWorkerUsage :execrows
+-- A turn of a worker that called its model from its node (issue #2118), under an id its Dispatch and turn make, so a
+-- report sent again writes nothing: none when the row is there.
+INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
+                           prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
+                           account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
+                           source, created_at)
+VALUES (@id, @key_id, @model, @provider, @upstream_model, 0, 1, 'ok', 0,
+        @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, 0, @duration_ms,
+        @account_id, '', @cache_write_tokens, 0, @cost_micros, @priced_model, 'worker', @created_at)
+ON CONFLICT (id) DO NOTHING;
+
 -- name: AddGatewayUsageDaily :exec
 -- One request added to the daily ledger (issue #856), in the transaction that writes its row: its UTC day, and the
 -- caller its key counts under, as UsageByKey groups them, without the key.
@@ -339,6 +351,7 @@ WHERE u.created_at >= @since
   AND (CAST(@model AS TEXT) = '' OR u.model = CAST(@model AS TEXT))
   AND (CAST(@key_id AS TEXT) = '' OR u.key_id = CAST(@key_id AS TEXT))
   AND (CAST(@account_id AS TEXT) = '' OR u.account_id = CAST(@account_id AS TEXT))
+  AND (CAST(@source AS TEXT) = '' OR u.source = CAST(@source AS TEXT))
   AND (
     CAST(@search AS TEXT) = ''
     OR INSTR(LOWER(u.model), LOWER(CAST(@search AS TEXT))) > 0

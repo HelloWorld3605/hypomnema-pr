@@ -6075,6 +6075,18 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   part costs twice the input (Anthropic's one-hour rate, LiteLLM's `cache_creation_input_token_cost_above_1hr`;
   models.dev has none) and the rest of the write `cache_write`, the five-minute rate. Rows recorded before keep 0
   and their cost. The Usage page's request shows the part next to the cache written.
+  Since migration 00259 (issue #2118) a row also holds who reported it (`source`): `gateway` for a
+  request the gateway served, as every row before, and `worker` for a turn of a native agy worker, which calls its
+  model from its node with no gateway between (above). A worker row is written from the node's `turn_usage` report
+  (`modelgateway.RecordWorkerTurn`) under the id `gwu_<dispatch>_<turn>`, once (`ON CONFLICT DO NOTHING`, the daily
+  ledger added to only when the row is new): the Dispatch's key (`DispatchUsageKey`), the model
+  `<provider>/<model>` of the account's runtime's provider (`antigravity-subscription` when the owner keeps none), the
+  account, the turn's tokens as the gateway counts its own agy turns' (the prompt is the input with the cache's reads
+  and writes) and their cost from the same price book, outcome `ok`, status 0. So the Usage page's totals, its models,
+  keys and accounts, and the account's 90-day ledger count them; `GET /gateway/usage/requests` gives `source` and
+  filters by it (`source=gateway|worker`), and the page shows it as a column and a filter. A Task's and a Run's
+  gateway requests, and the queries that ask whether a model answered, read the `gateway` rows alone: a worker's
+  turns are in its Dispatch's reported usage (with their reasoning tokens), which equals the sum of its rows.
   Since migration 00116 (issue #723, decisions 3.1 to 3.4) a row also holds its web searches (`web_searches`: 1 for
   an answered `web/search`, and a model's own, read from Anthropic's `usage.server_tool_use.web_search_requests`
   on the Messages route and counted as the Responses route's `web_search_call` output items, by id, as LiteLLM
@@ -8601,8 +8613,14 @@ Node (`internal/node`):
   URL/network target, and `think`) are auto-answered with `allow_once` alone (never `allow_always`). Every other
   permission or choice is raised through the worker's bridge question path to the coordinator (or owner) and canceled
   with `session/cancel` and a recorded failure reason if refused or unanswered within 165 s (`agyPermissionDeadline`,
-  omp). The Finished usage is the `usage` of agy's `session/prompt` result, thought tokens as reasoning (issue #1996);
-  none from an agy that sends no `usage`. Each `agent_message_chunk` is classified on its own as it
+  omp). Each `session/prompt` result's `usage` (a Dispatch sends more than one prompt for a deferred-status nudge,
+  #2044, or a late ask's answer, #2077) is one turn: the node reports it as it ends (`turn_usage`, turn n numbered
+  from 1 and kept across an adoption, under the report id `rep_<dispatch>_u<n>` so a replay is one report, held until
+  the Dispatch's start is acknowledged; omp `step-writer.ts:92-108` writes each step's usage as it ends), and the
+  Finished usage is the sum of the turns, thought tokens as reasoning (issue #2118; until then it was the last turn's
+  alone, #1996). The numbers are what the turn consumed, not the context's size. None from an agy that sends no
+  `usage`. The control plane records each turn of a Dispatch whose Conversation signs in with an account other than
+  the gateway's as a `gateway_usage` row of source `worker` (below). Each `agent_message_chunk` is classified on its own as it
   arrives (`agy.ChunkFailure`, reusing the gateway's quota/provider-failure `"⚠"` rules, anchored single-line `"⚠"`
   account/auth/ban banners, plus Orca's and Hermes's anchored non-`"⚠"` vendor notices, bounded by 2048-byte and
   whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`

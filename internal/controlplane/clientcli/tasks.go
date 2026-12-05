@@ -573,8 +573,13 @@ func usageLine(u openapi.WorkUsage) string {
 	}
 
 	if r := u.Reported; r.Input+r.Output+r.CacheRead+r.CacheWrite > 0 {
-		parts = append(parts, fmt.Sprintf("reported by the runtime: in %d, cache read %d, cache write %d, out %d, no cost",
-			r.Input, r.CacheRead, r.CacheWrite, r.Output))
+		out := fmt.Sprintf("out %d", r.Output)
+		if r.Reasoning != nil && *r.Reasoning > 0 {
+			out += fmt.Sprintf(" (reasoning %d)", *r.Reasoning)
+		}
+
+		parts = append(parts, fmt.Sprintf("reported by the runtime: in %d, cache read %d, cache write %d, %s, no cost",
+			r.Input, r.CacheRead, r.CacheWrite, out))
 	}
 
 	return strings.Join(parts, "; ")
