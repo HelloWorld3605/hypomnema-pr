@@ -34,6 +34,9 @@ func memoryDir(ctx context.Context, bot, profile, agent *string) (memorystore.Di
 		}
 
 		return memorystore.BotDir(b), nil
+	case p == "planner":
+		return memorystore.Dir{}, fmt.Errorf("%w: profile planner was renamed to architect; use architect instead",
+			orchestration.ErrNotFound)
 	default:
 		return memorystore.AgentDir(p), nil
 	}

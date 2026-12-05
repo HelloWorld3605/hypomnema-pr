@@ -216,6 +216,8 @@ func TestIsAgentDiagnostic(t *testing.T) {
 		{"PONG", false},
 		{"The ⚠ symbol means warning", false},
 		{"⚠ INTERNAL (code 500): one\n\nsecond paragraph of prose", false},
+		{"⚠ HTTP 403 Forbidden", true},
+		{"⚠ Note: token count 1403000 exceeded", false},
 		{"", false},
 	}
 
@@ -270,6 +272,27 @@ func TestChunkFailure(t *testing.T) {
 		{"anchored quota exhausted banner", "⚠ quota exhausted for this account", nodeproto.AgyErrQuota},
 		{"anchored sign-in banner", "⚠ needs sign-in: run agy to log in", nodeproto.AgyErrAuth},
 		{"anchored no-license banner", "⚠ You do not have a valid license of this product.", nodeproto.AgyErrPolicy},
+		{
+			"context overflow with 429 in token count stays failed",
+			"⚠ agent executor error: generating and executing: Error 400, " +
+				"Message: The input token count (4291234) exceeds the maximum number of tokens allowed (1048576)., " +
+				"Status: INVALID_ARGUMENT",
+			nodeproto.AgyErrFailed,
+		},
+		{
+			"context overflow with 401 in token count stays failed",
+			"⚠ agent executor error: generating and executing: Error 400, " +
+				"Message: The input token count (1040100) exceeds the maximum number of tokens allowed (1048576)., " +
+				"Status: INVALID_ARGUMENT",
+			nodeproto.AgyErrFailed,
+		},
+		{
+			"context overflow with 403 in token count stays failed",
+			"⚠ agent executor error: generating and executing: Error 400, " +
+				"Message: The input token count (1403000) exceeds the maximum number of tokens allowed (1048576)., " +
+				"Status: INVALID_ARGUMENT",
+			nodeproto.AgyErrFailed,
+		},
 	}
 
 	for _, tt := range tests {
@@ -532,12 +555,6 @@ func TestLaunchIsolatesTheAccountsHome(t *testing.T) {
 	assert.Contains(t, line, "GEMINI_API_KEY= ")
 	assert.Contains(t, line, "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22")
 
-	// The gateway's agy turns keep everything in the account's home: only the native worker is pointed at the node
-	// user's caches (issue #2079).
-	assert.Contains(t, line, "env XDG_CACHE_HOME="+filepath.Join(home, ".cache")+"\n")
-	for _, name := range []string{"GOMODCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "pnpm_config_store_dir"} {
-		assert.Contains(t, line, "env "+name+"="+os.Getenv(name)+"\n", name)
-	}
 	spec := launchSpec("agy", &AccountDir{Root: home})
 	for _, e := range spec.env {
 		assert.False(t, strings.HasPrefix(e, "GOOGLE_API_KEY="), e)
@@ -699,13 +716,37 @@ func TestVersionAtLeast(t *testing.T) {
 }
 
 func TestClassifyError(t *testing.T) {
+	t.Parallel()
+
 	for msg, want := range map[string]error{
 		"401 unauthorized":                 ErrAuth,
+		"Error 401: invalid credentials":   ErrAuth,
+		"statusCode: 401":                  ErrAuth,
 		"quota exhausted 429":              ErrQuota,
+		"Error 429: too many requests":     ErrQuota,
+		"request failed (code 429)":        ErrQuota,
+		"HTTP 403 Forbidden":               ErrPolicy,
+		"request failed with status 403":   ErrPolicy,
 		"account disabled policy":          ErrPolicy,
 		"acp error -32000: Authentication": ErrAuth,
 	} {
-		assert.ErrorIs(t, classifyError(errors.New(msg)), want, msg)
+		require.ErrorIs(t, classifyError(errors.New(msg)), want, msg)
+	}
+
+	// Token counts or identifiers embedding 429/401/403 must not be misread as HTTP status codes.
+	for _, msg := range []string{
+		"Error 400, Message: The input token count (4291234) exceeds the maximum number of tokens allowed (1048576)., Status: INVALID_ARGUMENT",
+		"Error 400, Message: The input token count (1042900) exceeds the maximum number of tokens allowed (1048576)., Status: INVALID_ARGUMENT",
+		"Error 400, Message: The input token count (401234) exceeds the maximum number of tokens allowed (1048576)., Status: INVALID_ARGUMENT",
+		"Error 400, Message: The input token count (1403000) exceeds the maximum number of tokens allowed (1048576)., Status: INVALID_ARGUMENT",
+		"Error 400: request id 8429001 failed",
+	} {
+		orig := errors.New(msg)
+		got := classifyError(orig)
+		assert.Equal(t, orig, got, msg)
+		require.NotErrorIs(t, got, ErrQuota, msg)
+		require.NotErrorIs(t, got, ErrAuth, msg)
+		require.NotErrorIs(t, got, ErrPolicy, msg)
 	}
 }
 

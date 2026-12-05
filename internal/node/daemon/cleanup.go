@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,7 +27,13 @@ type Maintenance struct {
 	// diskguard.ErrStopUnproven saying why for an ended Dispatch whose stop is not proven (issue #1705).
 	Stopped       func(id string, missingOK bool) error
 	CleanTemp     func(ctx context.Context, id string) error
+	CleanRunDir   func(ctx context.Context, id string) error
 	CleanWorktree func(ctx context.Context, path string, hasRepo bool, stopped func() bool) error
+	// RunDirRetention and RunDirMaxBytes override the settled run-directory GC defaults when positive (issue #2082).
+	RunDirRetention time.Duration
+	RunDirMaxBytes  int64
+	// Now overrides time.Now in cleanup passes when set (for deterministic tests).
+	Now func() time.Time
 	// TrimCaches frees room on the worktree volume and reports whether it is still below its floor.
 	TrimCaches func(ctx context.Context, whileIdle func(func())) (blocked bool)
 	// CacheAges measures the build caches by age, for the record of a pass that left the node blocked or of a
@@ -40,16 +45,6 @@ type Maintenance struct {
 	// Leftovers counts what Dispatches that are not live left running, for a dry run only; live says the node holds a
 	// Dispatch that has not ended (issue #1705, D5). Nil: nothing is counted.
 	Leftovers func(ctx context.Context, live func(id string) bool) Leftovers
-	// SettledRuns lists the run directories of settled Dispatches that may be freed, and TrimRun frees one, when the
-	// worktree volume is still below its floor after the caches' trim (issue #2079). Nil: no run directory is freed.
-	SettledRuns func() []SettledRun
-	TrimRun     func(ctx context.Context, id string) error
-}
-
-// SettledRun is a settled Dispatch's run directory: its shim wrote its exit at Settled, and its journal was sent.
-type SettledRun struct {
-	ID      string
-	Settled time.Time
 }
 
 func (d *Daemon) maintain(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck) {
@@ -90,9 +85,9 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 		if err == nil {
 			d.cleanTemps(guarded, &r)
 			d.cleanConversationTemps(guarded, &r)
+			d.cleanRunDirs(guarded, &r)
 			if r.DryRun {
 				r.notLookedAt(ClassGoCache, "a dry run trims no cache")
-				r.notLookedAt(ClassRunDir, "a dry run frees no run directory")
 				// What the last real trim found, which a heartbeat's recovery clears (issue #1517).
 				d.diskMu.Lock()
 				r.Blocked = d.diskBlocked
@@ -105,9 +100,11 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 	if err != nil {
 		d.cleanupWarning(ctx, d.cfg.WorktreeRoot, err)
 		r.notLookedAt(ClassDispatchTemp, "no protections from the control plane")
+		if d.cfg.Maintenance.CleanRunDir != nil {
+			r.notLookedAt(ClassDispatchRun, "no protections from the control plane")
+		}
 		r.notLookedAt(ClassConversationTemp, "no protections from the control plane")
 		r.notLookedAt(ClassGoCache, "no protections from the control plane")
-		r.notLookedAt(ClassRunDir, "no protections from the control plane")
 	}
 	if r.DryRun {
 		d.countLeftovers(ctx, &r)
@@ -157,58 +154,11 @@ func (d *Daemon) trimCaches(ctx context.Context, r *CleanupReport) bool {
 	d.diskMu.Unlock()
 
 	blocked := d.cfg.Maintenance.TrimCaches(ctx, func(prune func()) { d.whileIdle(ctx, prune, r) })
-	if blocked && d.trimRuns(ctx, r) {
-		blocked = !d.cfg.Disk(ctx).AllowsWork()
-	}
 
 	d.diskMu.Lock()
 	d.diskBlocked = blocked && d.diskRecoveries == before
 	d.diskMu.Unlock()
 	return blocked
-}
-
-// trimRuns frees the run directories of settled Dispatches, oldest settled first, while the worktree volume is below
-// its floor after the caches' trim, and stops as soon as it is not, as the trim stops at its target (issue #2079). A
-// Dispatch the node's state still holds keeps its directory, as one the runner follows or whose stop is not proven
-// does (TrimRun). It reports whether it freed any.
-func (d *Daemon) trimRuns(ctx context.Context, r *CleanupReport) bool {
-	m := d.cfg.Maintenance
-	if m.SettledRuns == nil || m.TrimRun == nil || d.cfg.Disk == nil {
-		return false
-	}
-	below := func() bool {
-		space := d.cfg.Disk(ctx)
-		return ctx.Err() == nil && space.FreeBytes != nil && *space.FreeBytes < space.FloorBytes
-	}
-	root := m.ShimRoot
-	if !below() || !diskguard.RealDir(root) || !diskguard.SameVolume(root, diskguard.ExistingDir(d.cfg.WorktreeRoot)) {
-		return false
-	}
-	held, err := d.db.List(ctx)
-	if err != nil {
-		r.notLookedAt(ClassRunDir, "the node's state could not be read")
-		return false
-	}
-	runs := m.SettledRuns()
-	slices.SortFunc(runs, func(a, b SettledRun) int {
-		return cmp.Or(a.Settled.Compare(b.Settled), cmp.Compare(a.ID, b.ID))
-	})
-	freed := false
-	for _, run := range runs {
-		if !below() {
-			break
-		}
-		if slices.ContainsFunc(held, func(h statedb.Dispatch) bool { return h.ID == run.ID }) {
-			r.kept(ClassRunDir, run.ID, KeepInUse)
-			continue
-		}
-		path := filepath.Join(root, run.ID)
-		_, bytes := diskguard.TreeSize(ctx, path)
-		err := m.TrimRun(ctx, run.ID)
-		d.outcome(ctx, r, ClassRunDir, run.ID, path, bytes, err)
-		freed = freed || err == nil
-	}
-	return freed
 }
 
 func (d *Daemon) cleanWorktrees(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck,

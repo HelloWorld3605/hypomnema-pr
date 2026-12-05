@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/agy"
-	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/shared/agentconfig"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
@@ -167,15 +166,19 @@ func prepareOpencode(l launch) ([]string, []string, error) {
 
 	env := []string{"OPENCODE_CONFIG=" + configFile}
 
-	for name, sub := range map[string]string{
-		"XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache",
+	// Keep config, data and state isolated per Conversation; XDG_CACHE_HOME stays on the node's shared cache root
+	// from runner.SharedCacheEnv so build/package caches are shared across runtimes.
+	for _, entry := range [][2]string{
+		{"XDG_CONFIG_HOME", "config"},
+		{"XDG_DATA_HOME", "data"},
+		{"XDG_STATE_HOME", "state"},
 	} {
-		dir := filepath.Join(l.Dir, sub)
+		dir := filepath.Join(l.Dir, entry[1])
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, nil, fmt.Errorf("making opencode's %s directory: %w", sub, err)
+			return nil, nil, fmt.Errorf("making opencode's %s directory: %w", entry[1], err)
 		}
 
-		env = append(env, name+"="+dir)
+		env = append(env, entry[0]+"="+dir)
 	}
 
 	// The last three are Orca's: no fetch of the models list, no project
@@ -188,10 +191,6 @@ func prepareOpencode(l launch) ([]string, []string, error) {
 // launches `agy acp` on it as the gateway's agy turns do (internal/node/agy launchSpec, 9router-go's agy-acp): the
 // home in HOME, the file token store, no browser, its updater off, and no approval asked. The worker's rules travel
 // in its first prompt, as every runtime's do; no GEMINI.md is written.
-//
-// What the worker builds keeps the node user's caches, as the node's other workers do: Go's build and module caches,
-// golangci-lint's, npm's cache and pnpm's store are named after agy's home, so each Conversation does not start them
-// empty in its own home (issue #2079; diskguard.SharedCacheEnv). agy's own sign-in and state stay in its home.
 func prepareAgy(l launch) ([]string, []string, error) {
 	if l.Credentials == nil {
 		return nil, nil, errors.New("the offer carries no token pair of an Antigravity account: " +
@@ -201,10 +200,6 @@ func prepareAgy(l launch) ([]string, []string, error) {
 	args, env, err := agy.WorkerHome(l.Dir, *l.Credentials, l.Now)
 	if err != nil {
 		return nil, nil, fmt.Errorf("readying agy's home: %w", err)
-	}
-
-	if home, err := os.UserHomeDir(); err == nil {
-		env = append(env, diskguard.SharedCacheEnv(home)...)
 	}
 
 	return args, env, nil

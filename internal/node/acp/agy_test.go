@@ -19,7 +19,6 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/agy"
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
-	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
@@ -168,59 +167,6 @@ func TestAFollowUpOfAnAgyWorkerLoadsItsSession(t *testing.T) {
 	assert.Contains(t, said, "session/load s-7")
 	assert.NotContains(t, said, "session/new")
 	assert.Contains(t, said, "set_model gemini-4-neon-high")
-}
-
-// Scenario: issue #2079. Two native agy workers of two Conversations on one node build with the node user's own Go
-// build and module caches, golangci-lint's, npm's and pnpm's, the same for both, where the node's disk guard looks;
-// before, each started them empty in its Conversation's home (5 GB a worker). agy's own HOME and cache folder stay
-// the Conversation's, which hold its sign-in and state.
-func TestNativeAgyWorkersShareTheNodeUsersCaches(t *testing.T) {
-	t.Parallel()
-
-	g := newAgyRig(t, "worker")
-	first := g.dispatch("")
-	second := g.dispatch("")
-	second.ID, second.Offer.DispatchID, second.Offer.ConversationID = "dsp_2", "dsp_2", "cnv_2"
-	g.run(first)
-	g.run(second)
-
-	user, err := os.UserHomeDir()
-	require.NoError(t, err)
-	want := map[string]string{}
-	for _, kv := range diskguard.SharedCacheEnv(user) {
-		name, value, _ := strings.Cut(kv, "=")
-		want[name] = value
-	}
-	require.Contains(t, want, "GOMODCACHE")
-
-	var workers []map[string]string
-	for line := range strings.SplitSeq(g.said(), "\n") {
-		if rest, ok := strings.CutPrefix(line, "start "); ok {
-			_, home, _ := strings.Cut(rest, " HOME=")
-			home, _, _ = strings.Cut(home, " ")
-			workers = append(workers, map[string]string{"HOME": home})
-		}
-		if rest, ok := strings.CutPrefix(line, "env "); ok && len(workers) > 0 {
-			name, value, _ := strings.Cut(rest, "=")
-			workers[len(workers)-1][name] = value
-		}
-	}
-	require.Len(t, workers, 2)
-
-	for i, conversation := range []string{"cnv_1", "cnv_2"} {
-		home := filepath.Join(g.rt.Home, "conversations", conversation, "agy")
-		seen := workers[i]
-		assert.Equal(t, home, seen["HOME"], "agy keeps its own home")
-		assert.Equal(t, filepath.Join(home, ".cache"), seen["XDG_CACHE_HOME"], "agy keeps its own cache folder")
-		for _, name := range []string{
-			"GOCACHE", "GOMODCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "pnpm_config_store_dir",
-		} {
-			assert.Equal(t, want[name], seen[name], "%s of the worker of %s", name, conversation)
-			assert.NotContains(t, seen[name], filepath.Join(g.rt.Home, "conversations"), name)
-		}
-	}
-	assert.Equal(t, workers[0]["GOCACHE"], workers[1]["GOCACHE"], "one Go build cache for both")
-	assert.Equal(t, workers[0]["GOMODCACHE"], workers[1]["GOMODCACHE"], "one module cache for both")
 }
 
 // Scenario: how an agy worker that does not finish ends. agy says a used-up quota or a banned account in a line after
@@ -592,6 +538,36 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 			env:             []string{"FAKE_AGY_BANNER=" + overflowBanner},
 			wantContextOver: true,
 		},
+		"context overflow reply with 429 in token count does not rest account": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=⚠ agent executor error: generating and executing: Error 400, " +
+					"Message: The input token count (4291234) exceeds the maximum number of tokens allowed (1048576)., " +
+					"Status: INVALID_ARGUMENT",
+			},
+			wantContextOver: true,
+		},
+		"context overflow reply with 401 in token count does not need auth": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=⚠ agent executor error: generating and executing: Error 400, " +
+					"Message: The input token count (401234) exceeds the maximum number of tokens allowed (1048576)., " +
+					"Status: INVALID_ARGUMENT",
+			},
+			wantContextOver: true,
+		},
+		"context overflow reply with 403 in token count does not rest account": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=⚠ agent executor error: generating and executing: Error 400, " +
+					"Message: The input token count (1403000) exceeds the maximum number of tokens allowed (1048576)., " +
+					"Status: INVALID_ARGUMENT",
+			},
+			wantContextOver: true,
+		},
 		"ordinary tool error rpc sets neither": {
 			mode:    "prompt-error",
 			session: "s-7",
@@ -666,6 +642,7 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 			require.Len(t, r.finished, 1)
 			f := r.finished[0]
 			assert.Equal(t, "worker_error", f.Class, f.Summary)
+			assert.Empty(t, f.CoolingCode, f.Summary)
 			assert.Equal(t, c.wantResume, f.ResumeFailed, f.Summary)
 			assert.Equal(t, c.wantContextOver, f.ContextOverflow, f.Summary)
 		})
@@ -1284,4 +1261,25 @@ func TestAnAgyWorkerNudgesDeferredStatusTurns(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(said, "prompt s-1 "), "finished turn must not be nudged")
 		assert.NotContains(t, said, wantNudge)
 	})
+}
+
+// Scenario (issue #2057): once session/prompt has been sent, a backgrounded run_command that stays silent longer than
+// agyStartupDeadline is followed to completion without triggering the gap 3 startup timeout or the gap 9 deferral
+// nudge.
+func TestAnAgyBackgroundCommandOutlivesStartupDeadline(t *testing.T) {
+	t.Parallel()
+
+	g := newAgyRig(t, "worker-background-command", "FAKE_AGY_PROMPT_DELAY=700ms")
+	g.rt.startupDeadline = 300 * time.Millisecond
+
+	r := g.run(g.dispatch(""))
+
+	assert.Equal(t, []string{"shim s-1"}, r.started)
+	require.Len(t, r.finished, 1)
+	assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+	assert.Equal(t, "BG_DONE_MARKER", r.finished[0].Summary)
+
+	said := g.said()
+	assert.Equal(t, 1, strings.Count(said, "prompt s-1 "), "backgrounded command must not be nudged")
+	assert.NotContains(t, said, agy.DeferredStatusNudgePrompt)
 }

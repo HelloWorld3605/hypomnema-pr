@@ -20,14 +20,24 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+	"github.com/kl3inIT/hypomnema/internal/node/workertools"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
-// The test binary plays three parts: the tests, the shim (`shim --dir D`),
-// and a fake agent (FAKE_ACP set) that speaks ACP on its input and output.
+// The test binary plays four parts: the tests, the shim (`shim --dir D`),
+// the MCP tools server (`mcp --dir D`), and a fake agent (FAKE_ACP set) that
+// speaks ACP on its input and output.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 4 && os.Args[1] == "shim" && os.Args[2] == "--dir" {
 		if err := shim.Main(context.Background(), os.Args[3]); err != nil {
+			os.Exit(2)
+		}
+
+		os.Exit(0)
+	}
+
+	if len(os.Args) == 4 && os.Args[1] == "mcp" && os.Args[2] == "--dir" {
+		if err := workertools.Serve(context.Background(), os.Stdin, os.Stdout, os.Args[3]); err != nil {
 			os.Exit(2)
 		}
 
@@ -71,14 +81,6 @@ func fakeAgent(mode string) int {
 	//nolint:gosec // fixed names in the cwd
 	_ = os.WriteFile("env.txt", []byte(os.Getenv(keyVariable)+"\n"+os.Getenv("PI_CODING_AGENT_DIR")+"\n"+
 		os.Getenv("OPENCODE_CONFIG")), 0o600)
-	var caches []string
-	for _, name := range []string{
-		"GOCACHE", "GOMODCACHE", "GOLANGCI_LINT_CACHE", "npm_config_cache", "pnpm_config_store_dir",
-	} {
-		caches = append(caches, name+"="+os.Getenv(name))
-	}
-	//nolint:gosec // fixed names in the cwd
-	_ = os.WriteFile("caches.txt", []byte(strings.Join(caches, "\n")), 0o600)
 
 	out := json.NewEncoder(os.Stdout)
 	in := bufio.NewScanner(os.Stdin)
@@ -372,30 +374,6 @@ func (g *rig) run(runtime, session string) *reporter {
 	r.wait(g.t)
 
 	return r
-}
-
-// Scenario: issue #2079 changes the native agy worker's caches only. An omp or opencode worker, which runs under the
-// node user's own HOME, is given no cache variable but what the node's own environment passes on (GOCACHE).
-func TestGatewayACPWorkersAreGivenNoCacheVariables(t *testing.T) {
-	t.Parallel()
-
-	for _, agent := range []string{"omp", "opencode"} {
-		t.Run(agent, func(t *testing.T) {
-			t.Parallel()
-
-			g := newRig(t, "success")
-			g.run(agent, "")
-
-			for kv := range strings.SplitSeq(g.file("caches.txt"), "\n") {
-				name, value, _ := strings.Cut(kv, "=")
-				want := ""
-				if name == "GOCACHE" {
-					want = os.Getenv(name)
-				}
-				assert.Equal(t, want, value, "%s of %s", name, agent)
-			}
-		})
-	}
 }
 
 // Scenario: an omp worker's turn that succeeds. omp is started in ACP mode

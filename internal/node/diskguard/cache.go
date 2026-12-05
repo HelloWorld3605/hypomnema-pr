@@ -52,8 +52,29 @@ var unconfirmedCaches sync.Map
 
 // cacheRoot is a cache of Go's layout and the README that confirms it.
 type cacheRoot struct {
-	path   string
-	readme string
+	path    string
+	readme  string
+	managed bool
+}
+
+// SharedCacheRoot is the node's shared build-cache root under nodeHome (<nodeHome>/cache), on the same filesystem as
+// default worktrees (<nodeHome>/worktrees) so pnpm hardlinks/reflinks stay zero-copy (OpenClaw crabbox-hydrate.yml).
+func SharedCacheRoot(nodeHome string) string {
+	if nodeHome == "" {
+		return ""
+	}
+
+	return filepath.Join(filepath.Clean(nodeHome), "cache")
+}
+
+// SharedCacheDir is one named cache directory under the node's shared cache root, or "" when nodeHome is empty.
+func SharedCacheDir(nodeHome, name string) string {
+	root := SharedCacheRoot(nodeHome)
+	if root == "" {
+		return ""
+	}
+
+	return filepath.Join(root, name)
 }
 
 type Caches struct {
@@ -91,7 +112,7 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	}
 
 	space, _ := c.space(ctx)
-	if space.FreeBytes == nil || *space.FreeBytes >= space.TrimBytes {
+	if (space.FreeBytes == nil || *space.FreeBytes >= space.TrimBytes) && !space.LowInodes() {
 		return false
 	}
 	volume := c.worktreeVolume()
@@ -100,8 +121,8 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 			return false
 		}
 		space, target := c.space(ctx)
-		return space.FreeBytes != nil && *space.FreeBytes < target &&
-			SameVolume(volume, c.worktreeVolume())
+		below := (space.FreeBytes != nil && *space.FreeBytes < target) || space.LowInodes()
+		return below && SameVolume(volume, c.worktreeVolume())
 	}
 
 	// Without Go's own answer the module cache, which is never trimmed, is not known for sure, so neither cache of
@@ -115,17 +136,31 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	if err == nil {
 		roots = c.defaultCaches(ctx, locations)
 	}
-	guarded := WithProtection(ctx, module)
+	protected := []string{module}
+	if sharedMod := SharedCacheDir(c.NodeHome, "go-mod"); sharedMod != "" {
+		protected = append(protected, sharedMod)
+	}
+	guarded := WithProtection(ctx, protected...)
 	trim := func(age time.Duration) {
 		for _, root := range roots {
 			c.trimGoCache(guarded, root, volume, age, needsRoom)
 		}
 	}
 	trim(goCacheAge)
-	if RealDir(c.UserHome) {
-		c.Logger.WarnContext(ctx, "worktree volume is below the disk trim threshold",
-			slog.String("event", "node.disk_pressure"), slog.Int64("free_bytes", *space.FreeBytes),
-			slog.Int64("floor_bytes", space.FloorBytes), slog.Int64("trim_bytes", space.TrimBytes))
+	if RealDir(c.UserHome) || RealDir(c.NodeHome) {
+		attrs := []any{
+			slog.String("event", "node.disk_pressure"),
+			slog.Int64("floor_bytes", space.FloorBytes),
+			slog.Int64("trim_bytes", space.TrimBytes),
+		}
+		if space.FreeBytes != nil {
+			attrs = append(attrs, slog.Int64("free_bytes", *space.FreeBytes))
+		}
+		if space.FreeInodes != nil {
+			attrs = append(attrs, slog.Uint64("free_inodes", *space.FreeInodes),
+				slog.Uint64("floor_inodes", space.FloorInodes))
+		}
+		c.Logger.WarnContext(ctx, "worktree volume is below the disk trim threshold", attrs...)
 
 		if needsRoom() {
 			whileIdle(func() {
@@ -139,7 +174,7 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	}
 	// The 2-hour pass is the low-disk trigger's own (issue #1017): it starts only while the volume is still below
 	// its trim threshold, and then stops at the target as the first pass does.
-	if after, _ := c.space(ctx); after.FreeBytes != nil && *after.FreeBytes < after.TrimBytes {
+	if after, _ := c.space(ctx); (after.FreeBytes != nil && *after.FreeBytes < after.TrimBytes) || after.LowInodes() {
 		trim(youngCacheAge)
 	}
 
@@ -151,28 +186,52 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	return true
 }
 
-// defaultCaches are the caches the guard trims: Go's and golangci-lint's, each only at the place its tool uses for
-// the worker's user when nothing names another, os.UserCacheDir()/go-build (cmd/go/internal/cache/default.go:80-88
-// at go1.27.4) and os.UserCacheDir()/golangci-lint (golangci-lint's internal/go/cache/default.go:78-86 at v2.15.0).
-// A cache named elsewhere, by GOCACHE, Go's env file or GOLANGCI_LINT_CACHE, may be a directory of the owner's that
-// a mistaken setting points at, so it is left whole and said once (issue #1017).
+// defaultCaches are the caches the guard trims: Go's and golangci-lint's, at the node's shared cache root
+// (<nodeHome>/cache/{go-build,golangci-lint}) and at the place each tool uses for the worker's user when nothing names
+// another, os.UserCacheDir()/go-build (cmd/go/internal/cache/default.go:80-88 at go1.27.4) and
+// os.UserCacheDir()/golangci-lint (golangci-lint's internal/go/cache/default.go:78-86 at v2.15.0). A cache named
+// elsewhere, by GOCACHE, Go's env file or GOLANGCI_LINT_CACHE, may be a directory of the owner's that a mistaken
+// setting points at, so it is left whole and said once (issue #1017).
 func (c Caches) defaultCaches(ctx context.Context, named []string) []cacheRoot {
-	build, lint, err := toolCaches()
-	if err != nil {
-		c.Logger.WarnContext(ctx, "could not locate the worker's cache directory", slog.Any("error", err))
-		return nil
+	var roots []cacheRoot
+	addRoot := func(root cacheRoot) {
+		root.path = filepath.Clean(root.path)
+		if idx := slices.IndexFunc(roots, func(existing cacheRoot) bool { return existing.path == root.path }); idx >= 0 {
+			if root.managed {
+				roots[idx].managed = true
+			}
+			return
+		}
+		roots = append(roots, root)
 	}
-	roots := []cacheRoot{{path: build, readme: goCacheReadme}, {path: lint, readme: lintCacheReadme}}
+
+	if c.NodeHome != "" && filepath.IsAbs(c.NodeHome) {
+		addRoot(cacheRoot{path: SharedCacheDir(c.NodeHome, "go-build"), readme: goCacheReadme, managed: true})
+		addRoot(cacheRoot{path: SharedCacheDir(c.NodeHome, "golangci-lint"), readme: lintCacheReadme, managed: true})
+	}
+
+	base, err := os.UserCacheDir()
+	if err != nil || !filepath.IsAbs(base) {
+		if len(roots) == 0 {
+			c.Logger.WarnContext(ctx, "could not locate the worker's cache directory", slog.Any("error", err))
+			return nil
+		}
+	} else {
+		addRoot(cacheRoot{path: filepath.Join(base, "go-build"), readme: goCacheReadme})
+		addRoot(cacheRoot{path: filepath.Join(base, "golangci-lint"), readme: lintCacheReadme})
+	}
+
 	if lint := os.Getenv("GOLANGCI_LINT_CACHE"); filepath.IsAbs(lint) {
 		named = append(named, filepath.Clean(lint))
 	}
 	for _, path := range named {
-		if path == roots[0].path || path == roots[1].path {
+		clean := filepath.Clean(path)
+		if slices.ContainsFunc(roots, func(root cacheRoot) bool { return root.path == clean }) {
 			continue
 		}
-		if _, said := unconfirmedCaches.LoadOrStore(path, true); !said {
+		if _, said := unconfirmedCaches.LoadOrStore(clean, true); !said {
 			c.Logger.WarnContext(ctx, "not trimming a cache outside its tool's default place",
-				slog.String("event", "node.cache_not_default"), slog.String("path", path))
+				slog.String("event", "node.cache_not_default"), slog.String("path", clean))
 		}
 	}
 	return roots
@@ -221,30 +280,6 @@ func (c Caches) fallbackGoCaches(paths []string, cause error) ([]string, string,
 	if dir, err := os.UserCacheDir(); err == nil && filepath.IsAbs(dir) {
 		paths = append(paths, filepath.Join(dir, "go-build"))
 	}
-	settings := goEnvFile(c.UserHome)
-	if build := settings["GOCACHE"]; filepath.IsAbs(build) {
-		paths = append(paths, filepath.Clean(build))
-	}
-	return slices.Compact(paths), goModuleCache(c.UserHome, settings), cause
-}
-
-// toolCaches are Go's build cache and golangci-lint's at the place each tool uses for the worker's user when nothing
-// names another: os.UserCacheDir()/go-build (cmd/go/internal/cache/default.go:80-88 at go1.27.4) and
-// os.UserCacheDir()/golangci-lint (golangci-lint's internal/go/cache/default.go:78-86 at v2.15.0).
-func toolCaches() (goBuild, lint string, err error) {
-	base, err := os.UserCacheDir()
-	if err != nil {
-		return "", "", err
-	}
-	if !filepath.IsAbs(base) {
-		return "", "", fmt.Errorf("the user's cache directory is not absolute: %s", base)
-	}
-	return filepath.Join(base, "go-build"), filepath.Join(base, "golangci-lint"), nil
-}
-
-// goEnvFile is what the worker's Go configuration file, GOENV or os.UserConfigDir()/go/env, sets: the file `go env
-// -w` writes (cmd/go/internal/cfg/cfg.go, EnvFile).
-func goEnvFile(home string) map[string]string {
 	settings := make(map[string]string)
 	file := os.Getenv("GOENV")
 	if file == "" {
@@ -252,95 +287,39 @@ func goEnvFile(home string) map[string]string {
 			file = filepath.Join(dir, "go", "env")
 		}
 	}
-	if file == "" || file == "off" {
-		return settings
-	}
-	if !filepath.IsAbs(file) {
-		file = filepath.Join(home, file)
-	}
-	info, err := os.Stat(file) //nolint:gosec // the worker's Go configuration
-	if err != nil || !info.Mode().IsRegular() {
-		return settings
-	}
-	data, err := os.ReadFile(file) //nolint:gosec // the worker's Go configuration
-	if err != nil {
-		return settings
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if key, value, ok := strings.Cut(line, "="); ok {
-			settings[key] = strings.TrimRight(value, "\r")
+	if file != "" && file != "off" {
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(c.UserHome, file)
+		}
+		info, err := os.Stat(file) //nolint:gosec // the worker's Go configuration
+		if err == nil && info.Mode().IsRegular() {
+			data, readErr := os.ReadFile(file) //nolint:gosec // the worker's Go configuration
+			if readErr == nil {
+				for line := range strings.SplitSeq(string(data), "\n") {
+					if key, value, ok := strings.Cut(line, "="); ok {
+						settings[key] = strings.TrimRight(value, "\r")
+					}
+				}
+			}
 		}
 	}
-	return settings
-}
-
-// goModuleCache is Go's module cache for the worker's user, as Go resolves it: GOMODCACHE, from the environment or
-// the configuration file settings, else the first GOPATH's pkg/mod, else home/go/pkg/mod (`go help gopath`,
-// `go help environment`).
-func goModuleCache(home string, settings map[string]string) string {
+	if build := settings["GOCACHE"]; filepath.IsAbs(build) {
+		paths = append(paths, filepath.Clean(build))
+	}
 	if module := os.Getenv("GOMODCACHE"); filepath.IsAbs(module) {
-		return filepath.Clean(module)
+		return slices.Compact(paths), filepath.Clean(module), cause
 	}
 	if module := settings["GOMODCACHE"]; filepath.IsAbs(module) {
-		return filepath.Clean(module)
+		return slices.Compact(paths), filepath.Clean(module), cause
 	}
 	gopath := os.Getenv("GOPATH")
 	if gopath == "" {
 		gopath = settings["GOPATH"]
 	}
 	if dirs := filepath.SplitList(gopath); len(dirs) > 0 && filepath.IsAbs(dirs[0]) {
-		return filepath.Join(dirs[0], "pkg", "mod")
+		return slices.Compact(paths), filepath.Join(dirs[0], "pkg", "mod"), cause
 	}
-	return filepath.Join(home, "go", "pkg", "mod")
-}
-
-// SharedCacheEnv are the variables that point a worker run under a HOME of its own, the native agy worker's (issue
-// #2079), at the node user's own caches, where the node's other workers keep theirs: Go's build cache and module
-// cache, golangci-lint's cache, npm's cache and pnpm's store, each where its tool puts it for the node user, home
-// being that user's home. Go's build cache and golangci-lint's are the ones the trim watches (defaultCaches) unless
-// the node's environment or Go's configuration names others, which the node's other workers then use too, and the
-// pnpm store is the one it prunes (pnpmStore). Go's build cache "is safe for concurrent invocations of the go
-// command" (`go help cache`), and Go fills its module cache under a lock of each module version
-// (cmd/go/internal/modfetch/fetch.go:183-192 at go1.27.4). nil when home is not an absolute path.
-func SharedCacheEnv(home string) []string {
-	if !filepath.IsAbs(home) {
-		return nil
-	}
-	settings := goEnvFile(home)
-	build, lint, err := toolCaches()
-	if err != nil {
-		build, lint = "", ""
-	}
-	if configured := settings["GOCACHE"]; filepath.IsAbs(configured) {
-		build = filepath.Clean(configured)
-	}
-	if configured := os.Getenv("GOCACHE"); filepath.IsAbs(configured) {
-		build = filepath.Clean(configured)
-	}
-	if configured := os.Getenv("GOLANGCI_LINT_CACHE"); filepath.IsAbs(configured) {
-		lint = filepath.Clean(configured)
-	}
-	var env []string
-	if build != "" {
-		env = append(env, "GOCACHE="+build)
-	}
-	if lint != "" {
-		env = append(env, "GOLANGCI_LINT_CACHE="+lint)
-	}
-	return append(env, "GOMODCACHE="+goModuleCache(home, settings), "npm_config_cache="+npmCache(home),
-		"pnpm_config_store_dir="+pnpmStore(home))
-}
-
-// npmCache is npm's cache for the user of home, where npm puts it when nothing names another: ~/.npm, or
-// %LocalAppData%\npm-cache on Windows (npm's config definitions, `cache`).
-func npmCache(home string) string {
-	if runtime.GOOS == "windows" {
-		if local := os.Getenv("LocalAppData"); filepath.IsAbs(local) {
-			return filepath.Join(local, "npm-cache")
-		}
-		return filepath.Join(home, "AppData", "Local", "npm-cache")
-	}
-	return filepath.Join(home, ".npm")
+	return slices.Compact(paths), filepath.Join(c.UserHome, "go", "pkg", "mod"), cause
 }
 
 func (c Caches) trimGoCache(ctx context.Context, root cacheRoot, worktreeVolume string, age time.Duration,
@@ -349,7 +328,11 @@ func (c Caches) trimGoCache(ctx context.Context, root cacheRoot, worktreeVolume 
 	if !RealDir(root.path) || !SameVolume(worktreeVolume, root.path) {
 		return
 	}
-	protected, err := deletionIdentities(ctx, root.path, c.NodeHome, "", false)
+	allowed := ""
+	if root.managed {
+		allowed = root.path
+	}
+	protected, err := deletionIdentities(ctx, root.path, c.NodeHome, allowed, false)
 	if err == nil {
 		err = trimGo(ctx, worktreeVolume, root.path, root.readme, time.Now().Add(-age), needsRoom, protected)
 	}
@@ -584,22 +567,54 @@ func isHex(name string, size int) bool {
 	return true
 }
 
+type pnpmStoreTarget struct {
+	path    string
+	allowed string
+}
+
+func (c Caches) pnpmStores() []pnpmStoreTarget {
+	var targets []pnpmStoreTarget
+	if c.NodeHome != "" && filepath.IsAbs(c.NodeHome) {
+		shared := SharedCacheDir(c.NodeHome, "pnpm-store")
+		targets = append(targets, pnpmStoreTarget{path: shared, allowed: shared})
+	}
+	if c.UserHome != "" {
+		userStore := filepath.Clean(pnpmStore(c.UserHome))
+		if !slices.ContainsFunc(targets, func(t pnpmStoreTarget) bool { return t.path == userStore }) {
+			targets = append(targets, pnpmStoreTarget{path: userStore})
+		}
+	}
+	return targets
+}
+
 func (c Caches) prunePnpm(ctx context.Context, worktreeVolume string) error {
 	exe, err := exec.LookPath(filepath.Join(c.UserHome, ".local", "bin", "pnpm"))
 	if err != nil {
 		exe, err = exec.LookPath("pnpm")
 	}
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // pnpm is optional on a node without JS/TS repos
 	}
 
+	var errs []error
+	for _, target := range c.pnpmStores() {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := c.prunePnpmStore(ctx, exe, target.path, target.allowed, worktreeVolume); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (c Caches) prunePnpmStore(ctx context.Context, exe, store, allowed, worktreeVolume string) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	store := pnpmStore(c.UserHome)
 	if !RealDir(store) || !SameVolume(worktreeVolume, store) {
 		return nil
 	}
-	if err := Protect(ctx, store, c.NodeHome, ""); err != nil {
+	if err := Protect(ctx, store, c.NodeHome, allowed); err != nil {
 		return err
 	}
 
@@ -639,7 +654,7 @@ func (c Caches) prunePnpm(ctx context.Context, worktreeVolume string) error {
 		current, err := os.Lstat(store)
 		opened, statErr := handle.Stat()
 		if err == nil && statErr == nil && os.SameFile(current, opened) {
-			if retained, err := deletionProtection(ctx, cache, c.NodeHome, ""); err == nil {
+			if retained, err := deletionProtection(ctx, cache, c.NodeHome, allowed); err == nil {
 				_ = removeAt(ctx, root, cacheName, mount, cacheInfo, retained)
 			}
 		}
@@ -664,7 +679,7 @@ func (c Caches) prunePnpm(ctx context.Context, worktreeVolume string) error {
 	if err := CheckCacheTree(ctx, store); err != nil {
 		return err
 	}
-	if err := Protect(ctx, store, c.NodeHome, ""); err != nil {
+	if err := Protect(ctx, store, c.NodeHome, allowed); err != nil {
 		return err
 	}
 	current, err := os.Lstat(store)
@@ -700,7 +715,11 @@ func (c Caches) pnpm(ctx context.Context, handle *os.File, exe, store, cache, ac
 	cmd.Dir = c.UserHome
 	corepack := os.Getenv("COREPACK_HOME")
 	if corepack == "" {
-		corepack = filepath.Join(c.UserHome, ".cache", "node", "corepack")
+		if shared := SharedCacheDir(c.NodeHome, "corepack"); shared != "" && RealDir(shared) {
+			corepack = shared
+		} else {
+			corepack = filepath.Join(c.UserHome, ".cache", "node", "corepack")
+		}
 	}
 	cmd.Env = []string{
 		"HOME=" + c.UserHome, "PATH=" + c.WorkerPath(), "COREPACK_HOME=" + corepack,

@@ -19,6 +19,7 @@ import (
 // (hermes_cli/worktree_sweep.py:213,290; issue #1472, section 7).
 const (
 	ClassDispatchTemp     = "dispatch-temp"
+	ClassDispatchRun      = "dispatch-run"
 	ClassWorktree         = "worktree"
 	ClassConversationTemp = "conversation-temp"
 	ClassGoCache          = "go-cache"
@@ -26,9 +27,6 @@ const (
 	ClassPnpmStore = "pnpm-store"
 	// ClassLeftovers is the dry run's count of what Dispatches that are not live left running (issue #1705, D5).
 	ClassLeftovers = "leftovers"
-	// ClassRunDir is a settled Dispatch's run directory, its journal with it, freed while the volume is below its
-	// floor (issue #2079).
-	ClassRunDir = "run-dir"
 
 	KeepInUse   = "in-use"
 	KeepOpenRun = "open-run"
