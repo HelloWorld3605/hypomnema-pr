@@ -3,13 +3,14 @@ import { useMutation, useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { cn } from "cn"
 import { ArrowDown, X } from "lucide-react"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react"
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
 import "@/api/client"
 import { getTaskDiffOptions } from "@/api/generated/@tanstack/react-query.gen"
 import { followUpTask, forwardQuestion, reopenTask } from "@/api/generated/sdk.gen"
 import type { Dispatch } from "@/api/generated/types.gen"
+import { PanelErrorBoundary } from "@/components/panel-error-boundary"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -38,9 +39,13 @@ import { firstLine } from "@/lib/text"
 
 import { LiveMessageComposer } from "./live-message-composer"
 import { useCancelTask, useRefreshTasks } from "./task-actions"
-import { TaskChangesTab } from "./task-changes"
 import { TaskCheckpoints } from "./task-checkpoints"
 import { Transcript } from "./transcript"
+
+// TaskChangesTab pulls in @pierre/diffs; lazy-load it so /chats, /grid, and /team do not pay for it up front.
+const TaskChangesTab = lazy(() =>
+  import("./task-changes").then((module) => ({ default: module.TaskChangesTab })),
+)
 
 type PanelTab = "transcript" | "changes"
 
@@ -65,7 +70,11 @@ export function TaskPanel({ taskId, onClose }: { taskId?: string; onClose: () =>
             activeTab === "changes" ? "max-w-[68rem]" : "max-w-[46rem]",
           )}
         >
-          {taskId && <PanelBody taskId={taskId} activeTab={activeTab} onTabChange={setActiveTab} />}
+          {taskId && (
+            <PanelErrorBoundary name="Task panel" resetKey={taskId}>
+              <PanelBody taskId={taskId} activeTab={activeTab} onTabChange={setActiveTab} />
+            </PanelErrorBoundary>
+          )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -163,13 +172,23 @@ function PanelBody({
       )}
 
       {effectiveTab === "changes" ? (
-        <TaskChangesTab
-          key={task.id}
-          taskId={task.id}
-          runStatus={run.status}
-          taskStatus={task.status}
-          canSteerLive={canSendLive}
-        />
+        <PanelErrorBoundary name="Changes" resetKey={task.id}>
+          <Suspense
+            fallback={
+              <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+                <Spinner />
+              </div>
+            }
+          >
+            <TaskChangesTab
+              key={task.id}
+              taskId={task.id}
+              runStatus={run.status}
+              taskStatus={task.status}
+              canSteerLive={canSendLive}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       ) : (
         <>
           {/* The panel opens at a running worker's newest step and follows it (Omnigent's Conversation, with

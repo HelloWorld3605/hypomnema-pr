@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import { CircleCheck, ChevronRight, Inbox, Search, Settings } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
 import { ErrorAlert } from "@/components/error-alert"
 import { PageHeader, PageHeading } from "@/components/page-header"
@@ -198,43 +198,45 @@ export function InboxScreen({
     if (beyond) select(beyond)
   }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || editable(e.target)) return
+  const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || editable(e.target)) return
 
-      switch (e.key) {
-        case "j":
+    switch (e.key) {
+      case "j":
+        e.preventDefault()
+        step(1)
+        break
+      case "k":
+        e.preventDefault()
+        step(-1)
+        break
+      case "e":
+        if (current && actionsOf(current, now).includes("done")) {
           e.preventDefault()
-          step(1)
-          break
-        case "k":
+          actions.run(current, "done")
+        }
+        break
+      case "c":
+        if (current?.kind === "todo" && current.todo.draft) {
           e.preventDefault()
-          step(-1)
-          break
-        case "e":
-          if (current && actionsOf(current, now).includes("done")) {
-            e.preventDefault()
-            actions.run(current, "done")
-          }
-          break
-        case "c":
-          if (current?.kind === "todo" && current.todo.draft) {
-            e.preventDefault()
-            actions.run(current, "copy")
-          }
-          break
-        case "Escape":
-          if (phone && current) {
-            e.preventDefault()
-            select(undefined)
-          }
-          break
-      }
+          actions.run(current, "copy")
+        }
+        break
+      case "Escape":
+        if (phone && current) {
+          e.preventDefault()
+          select(undefined)
+        }
+        break
     }
+  })
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => onKeyDown(e)
     window.addEventListener("keydown", onKey)
 
     return () => window.removeEventListener("keydown", onKey)
-  })
+  }, [])
 
   const list = (
     <section

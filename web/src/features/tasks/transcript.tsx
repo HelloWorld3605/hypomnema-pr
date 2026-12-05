@@ -62,7 +62,7 @@ export function Transcript({
   live: boolean
   worked?: string
 }) {
-  const transcript = useTranscript(dispatchId)
+  const transcript = useTranscript(dispatchId, live)
   const list = useMemo(() => rows(transcript.items), [transcript.items])
   const [unfolded, setUnfolded] = useState(false)
 

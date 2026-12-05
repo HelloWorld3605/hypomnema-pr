@@ -152,3 +152,77 @@ test("steered message notices render in the live transcript", async () => {
   expect(note).toHaveTextContent("Focus on handlers.go first.")
   expect(note).toHaveTextContent("Skip docs.")
 })
+
+test("a settled dispatch reads once and does not long-poll", async () => {
+  const urls: string[] = []
+  vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const request = input as Request
+    urls.push(request.url)
+    return Promise.resolve(
+      new Response(JSON.stringify({ data: kept.slice(0, 1), has_more: false }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    )
+  })
+
+  render(<Transcript dispatchId="dsp_settled" live={false} />)
+
+  await screen.findByText("I will run the tests.")
+  await new Promise((resolve) => setTimeout(resolve, 20))
+
+  expect(urls).toHaveLength(1)
+  expect(new URL(urls[0]!).searchParams.has("wait")).toBe(false)
+})
+
+test("a live dispatch stops long-polling once it settles", async () => {
+  const requests: { url: string; aborted: boolean }[] = []
+  let settleCatchupResolved = false
+
+  vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const request = input as Request
+    const query = new URL(request.url).searchParams
+    const entry = { url: request.url, aborted: false }
+    requests.push(entry)
+
+    if (query.has("before")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: kept.slice(0, 1), has_more: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+    }
+
+    if (query.has("wait")) {
+      return new Promise<Response>((_resolve, reject) => {
+        request.signal.addEventListener("abort", () => {
+          entry.aborted = true
+          reject(new Error("aborted"))
+        })
+      })
+    }
+
+    settleCatchupResolved = true
+    return Promise.resolve(
+      new Response(
+        JSON.stringify({ data: [item(2, { text: "Final settled message." })], has_more: false }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    )
+  })
+
+  const { rerender } = render(<Transcript dispatchId="dsp_live_to_settled" live />)
+  await screen.findByText("I will run the tests.")
+  await vi.waitFor(() =>
+    expect(requests.some((r) => new URL(r.url).searchParams.has("wait"))).toBe(true),
+  )
+
+  rerender(<Transcript dispatchId="dsp_live_to_settled" live={false} />)
+
+  expect(await screen.findByText("Final settled message.")).toBeInTheDocument()
+  expect(settleCatchupResolved).toBe(true)
+  const waitCalls = requests.filter((r) => new URL(r.url).searchParams.has("wait"))
+  expect(waitCalls).toHaveLength(1)
+  expect(waitCalls[0]?.aborted).toBe(true)
+})

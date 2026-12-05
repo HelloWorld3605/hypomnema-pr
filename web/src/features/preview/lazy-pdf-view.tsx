@@ -1,5 +1,7 @@
 import { lazy, Suspense, type ComponentProps } from "react"
 
+import { PanelErrorBoundary } from "@/components/panel-error-boundary"
+
 import type { PdfView } from "./pdf-view"
 import { PreviewCanvas, PreviewSkeleton } from "./preview-surface"
 
@@ -11,14 +13,16 @@ const Reader = lazy(() => import("./pdf-view").then((module) => ({ default: modu
 // LazyPdfView is the pdf.js reader, with page-shaped placeholders while its code arrives.
 export function LazyPdfView(props: ComponentProps<typeof PdfView>) {
   return (
-    <Suspense
-      fallback={
-        <PreviewCanvas>
-          <PreviewSkeleton />
-        </PreviewCanvas>
-      }
-    >
-      <Reader {...props} />
-    </Suspense>
+    <PanelErrorBoundary name="PDF viewer">
+      <Suspense
+        fallback={
+          <PreviewCanvas>
+            <PreviewSkeleton />
+          </PreviewCanvas>
+        }
+      >
+        <Reader {...props} />
+      </Suspense>
+    </PanelErrorBoundary>
   )
 }
