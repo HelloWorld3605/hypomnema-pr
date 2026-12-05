@@ -946,6 +946,11 @@ func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPull
 			continue
 		}
 
+		if errors.Is(err, errReadBefore) {
+			// Its read failed in an earlier part of the pass, which said so (issue #2101).
+			continue
+		}
+
 		if err != nil {
 			errs = append(errs, fmt.Errorf("reading the pull request %s of an ended task: %w", row.URL, err))
 

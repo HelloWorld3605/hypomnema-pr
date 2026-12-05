@@ -51,11 +51,24 @@ type lookupRead struct {
 	err error
 }
 
+// errReadBefore marks a failed read of a pull request that an earlier part of the pass made and said already: the
+// part that asks again skips it without saying it twice.
+var errReadBefore = errors.New("read before in this pass")
+
 // rememberReads wraps read so that what it answers about a pull request is kept in reads, by its URL without case:
 // the pass then reads one pull request once, whichever of its parts asks, even when the read failed. A branch that
-// has no open pull request says nothing of the one read first (FindRequest's hint).
+// has no open pull request says nothing of the one read first (FindRequest's hint). A read of the exact pull request
+// (a hint and no branch, as the review stall's and the ended Tasks' parts ask) whose earlier read in the pass failed
+// answers that failure again, marked errReadBefore, without asking the host. One whose earlier read succeeded is
+// read again: its part guards what it settles with what the store said right before its own read (issue #1843).
 func rememberReads(read ReadPullRequest, reads map[string]lookupRead) ReadPullRequest {
 	return func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		if f.Hint != nil && f.Branch == "" {
+			if got, ok := reads[strings.ToLower(requestURL(f.Kind, *f.Hint))]; ok && got.err != nil {
+				return githost.Request{}, githost.RequestState{}, fmt.Errorf("%w: %w", errReadBefore, got.err)
+			}
+		}
+
 		r, st, err := read(ctx, f)
 
 		switch {
@@ -265,6 +278,20 @@ func (s *Service) readRunPullRequest(ctx context.Context, read ReadPullRequest, 
 	var errs []error
 
 	for i, row := range g.runs {
+		// What the store said before the pass read anything guards a read made by any part of it: a pull_request
+		// event written since, such as the App's closed then reopened, makes the read stale, and it is neither kept
+		// on the lookup nor settled (issue #1843). The next read is fresh.
+		stale, err := s.pullRequestChangedSince(ctx, row, g.befores[i])
+		if err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		if stale {
+			continue
+		}
+
 		if err := s.recordPullRequestState(ctx, row.RunID, row.TaskID, row.DispatchID, row.URL, got.st,
 			false); err != nil {
 			errs = append(errs, err)
@@ -276,7 +303,17 @@ func (s *Service) readRunPullRequest(ctx context.Context, read ReadPullRequest, 
 			continue
 		}
 
-		// What the store said before the pass read anything guards a read made by any part of it.
+		waiting, err := waitsForOwner(ctx, s.read(), row.RunID)
+		if err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		if waiting {
+			continue
+		}
+
 		if _, err := s.settleEndedTaskPullRequest(ctx, row, got.st, g.befores[i]); err != nil {
 			errs = append(errs, err)
 		}
@@ -285,9 +322,51 @@ func (s *Service) readRunPullRequest(ctx context.Context, read ReadPullRequest, 
 	return errors.Join(errs...)
 }
 
+// pullRequestChangedSince reports whether a pull_request event of row's Run about its URL, or of its Dispatch, was
+// written since before was taken, as settleEndedTaskPullRequest checks it (issue #1843).
+func (s *Service) pullRequestChangedSince(ctx context.Context, row endedTaskPullRequest, before endedPRRead,
+) (bool, error) {
+	if !before.checked {
+		return false, nil
+	}
+
+	latest, err := s.read().PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
+		RunID: nullString(row.RunID), Url: row.URL,
+	})
+	if err != nil {
+		return false, fmt.Errorf("reading what run %s's pull request %s did: %w", row.RunID, row.URL, err)
+	}
+
+	if latest != before.latestState {
+		return true, nil
+	}
+
+	states, err := s.read().PullRequestStatesOf(ctx, store.PullRequestStatesOfParams{
+		TaskID: nullString(row.TaskID), DispatchID: nullString(row.DispatchID),
+	})
+	if err != nil {
+		return false, fmt.Errorf("reading what task %s's pull request did: %w", row.TaskID, err)
+	}
+
+	return len(states) != before.eventCount, nil
+}
+
+// waitsForOwner reports whether the Run waits for the owner's decision on a review stall (maxReviewRounds incorrect
+// verdicts): this path then settles none of its pull requests, and leaves them to what the owner decides; once
+// the Run's work goes on, the next read settles them (review round 2 of PR #2103). Such a Run stays open whatever
+// its pull requests did (reviewHoldsRun).
+func waitsForOwner(ctx context.Context, q *store.Queries, runID string) (bool, error) {
+	stall, err := activeReviewStall(ctx, q, runID)
+	if err != nil {
+		return false, err
+	}
+
+	return stall != nil && stall.WaitingForOwner, nil
+}
+
 // settleFoundClosedPullRequest settles, without reading the host, the pull request at url that the App's merged or
-// closed delivery names, on the newest Dispatch of each open Run that found it and has not seen it merged or closed,
-// with the escalation readRunPullRequests writes. It says how many it settled.
+// closed delivery names, on the newest Dispatch of each open Run that found it, has not seen it merged or closed and
+// does not wait for the owner (waitsForOwner), with the escalation readRunPullRequests writes. It says how many it settled.
 func (s *Service) settleFoundClosedPullRequest(ctx context.Context, url string, st githost.RequestState,
 ) (int, error) {
 	rows, err := s.read().ListUnsettledPullRequestLookups(ctx, math.MaxInt64)
@@ -306,6 +385,17 @@ func (s *Service) settleFoundClosedPullRequest(ctx context.Context, url string, 
 
 	for _, g := range lookupGroups(rows, 1) {
 		for _, row := range g.runs {
+			waiting, err := waitsForOwner(ctx, s.read(), row.RunID)
+			if err != nil {
+				errs = append(errs, err)
+
+				continue
+			}
+
+			if waiting {
+				continue
+			}
+
 			written, err := s.settleEndedTaskPullRequest(ctx, row, st, endedPRRead{})
 			if err != nil {
 				errs = append(errs, err)

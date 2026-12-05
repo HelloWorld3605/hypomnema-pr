@@ -112,6 +112,6 @@ func TestATokenTheAppFailsToMakeIsNotAMissingToken(t *testing.T) {
 		Kind: githost.GitHub, Repo: repo, Hint: &hint,
 	})
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, orchestration.ErrCannotFollow, "the App's token failed to be made: %v", err)
+	require.NotErrorIs(t, err, orchestration.ErrCannotFollow, "the App's token failed to be made: %v", err)
 	assert.NotErrorIs(t, err, githost.ErrRequestGone)
 }

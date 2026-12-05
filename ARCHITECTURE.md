@@ -418,9 +418,11 @@ sequenceDiagram
   open one again after 2 minutes and a failed read after 10 (Coder's `defaultBatchSize`, `DiffStatusTTL` and
   `NoTokenBackoff`, `coderd/x/gitsync/worker.go:22,36`, `gitsync.go:25`), each read once a pass whichever part of
   it reads, and a merge or a close is written as the same escalation on the newest Dispatch of the Run that found
-  it, with no follow-up, guarded by what the store said before the pass read anything (the App's merged or closed
-  delivery settles such a lookup too, so a reopening makes it open again); a read that succeeds anywhere in the pass
-  starts its tries over, a 5xx, 429 or timeout is no try, and one that shows 12 times in a row that the pull request
+  it, with no follow-up, guarded by what the store said before the pass read anything (a stale read is neither
+  kept on the lookup nor settled; the App's merged or closed delivery settles such a lookup too, so a reopening
+  makes it open again); neither settles one of a Run waiting for the owner on a review stall, which stays open
+  anyway; a read that succeeds anywhere in the pass starts its tries over, a 5xx, 429 or timeout (also when the
+  App's installation token cannot be made) is no try, and one that shows 12 times in a row that the pull request
   cannot be read (no token, HTTP 404 or 410, GitHub's `NOT_FOUND`: `githost.ErrRequestGone`) is marked unreadable
   on `pull_request_lookups`
   (`next_read_at`, `read_tries`, `unreadable_at`), no longer holds the Run, and is named in its `run.finished`
