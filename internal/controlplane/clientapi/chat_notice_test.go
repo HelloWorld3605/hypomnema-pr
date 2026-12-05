@@ -74,9 +74,10 @@ func TestShownChatMessageHumanizesSystemNotices(t *testing.T) {
 		{
 			name: "display_text is preferred over legacy humanization for former main chat",
 			msg: orchestration.ChatMessage{
-				Role:        orchestration.ChatSystem,
-				Kind:        orchestration.ChatWake,
-				Text:        "Runs run_01abc, run_02def moved to chat cht_main99, the Bot's main chat now; their events wake that chat.",
+				Role: orchestration.ChatSystem,
+				Kind: orchestration.ChatWake,
+				Text: "Runs run_01abc, run_02def moved to chat cht_main99, " +
+					"the Bot's main chat now; their events wake that chat.",
 				DisplayText: "2 Runs moved to the main chat",
 			},
 			want: "2 Runs moved to the main chat",
