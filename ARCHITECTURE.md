@@ -2834,8 +2834,17 @@ flowchart LR
   one at a time while a gateway Dispatch of it has no answer (`asksAlone`). Each Dispatch records the chain and
   entry it ran with; pins, the author's vendor, approved service requests and safety refusals hold as before, and a
   profile's fallbacks (issue #1336) are read from its current version the same way.
-  All entries share their role's profile version and memory. See [role routing](docs/role-routing.md) for the
-  mapping, owner commands, metrics and migration path for existing profiles and Bots.
+  All entries share their role's profile version and memory. Each entry runs with its own effort (issue #2155):
+  the `effort` it names in the routing, else its role's default (`profilestore.RoleEffort`: architect and reviewer
+  xhigh, implementer medium, explorer low, every quick low), read from the routing as it is when the entry runs
+  (`RoleEntryEffortTx`); a Task's own effort overrides it. Applying a routing refuses an effort the entry's runtime or
+  model does not take (`CheckRoleEntryTx`: Codex nothing above xhigh, agy and opencode none, the model's levels from
+  models.dev through `prices.Efforts`) and one that disagrees with the level an Antigravity variant's name states
+  (`-low|-medium|-high|-xhigh`); at run time the effort is normalized to the nearest level at or below it that the
+  entry takes (`EntryEffortTx`, `ClampEffort`), and a variant runs at its own level. The Dispatch records the effort
+  it ran with; `GET /role-routing/chains` gives each entry's `effort`, and the Agents page shows it beside each
+  model. See [role routing](docs/role-routing.md) for the mapping, owner commands, metrics and migration path for
+  existing profiles and Bots.
 - Legacy profiles (the domain store `orchestration/profilestore` keeps profiles, their versions, the role routing and
   the providers and models they name, reached through `Service.Profiles()`, issue #1241; issue #42, after Omnara's
   agent configs): a profile is a YAML document
@@ -3044,7 +3053,7 @@ flowchart LR
   with the profile's effort and version. Such a Task is the profile's, not a role's: its offer is not
   `role_routed` (`roleRouted`, which says where the chain came from, kept apart from the Dispatch's
   `chain_entry`), so a writer stays a writer and may publish on every model of it, and a role's chain, a role
-  profile's Task or a `review_of`, takes the role's effort. While the gateway cools the model, or every account of its runtime cools
+  profile's Task or a `review_of`, takes its entry's effort or the role's default (issue #2155). While the gateway cools the model, or every account of its runtime cools
   down, the next entry that can run is placed (`placeRoleBackup`). Only a Task that names no runtime or model of
   its own has a chain; with no entry that can run, the Task waits as before. Until 2026-11-28 the list named
   backup profiles, under whose own version a Task ran (issue #171); a Dispatch made then that is still open keeps

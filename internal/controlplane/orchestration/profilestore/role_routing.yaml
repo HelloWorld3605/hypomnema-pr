@@ -1,3 +1,7 @@
+# An entry may name the effort it runs with, `effort: xhigh` (issue #2155). One without takes its role's default:
+# architect and reviewer xhigh, implementer medium, explorer low, every role's quick low (profilestore RoleEffort),
+# normalized when it runs to the nearest level at or below it that its runtime and model take. An Antigravity variant
+# (-low, -medium, -high, -xhigh) states its own.
 implementer:
   broad: &opus_first
     - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}

@@ -9097,7 +9097,6 @@ type RoleMetric struct {
 
 // RoleRoutingChain defines model for RoleRoutingChain.
 type RoleRoutingChain struct {
-	Effort  string             `json:"effort"`
 	Entries []RoleRoutingEntry `json:"entries"`
 	Kind    TaskKind           `json:"kind"`
 }
@@ -9117,7 +9116,10 @@ type RoleRoutingEntry struct {
 	CoolingUntil *time.Time `json:"cooling_until,omitempty"`
 
 	// DisplayName The model's full display name from its vendor list or models.dev catalog, when known.
-	DisplayName  *string               `json:"display_name,omitempty"`
+	DisplayName *string `json:"display_name,omitempty"`
+
+	// Effort The effort a Task that names none runs this entry with: the entry's own or its role's default, normalized to what its runtime and model take (issue #2155). Absent when they take none.
+	Effort       *string               `json:"effort,omitempty"`
 	Model        string                `json:"model"`
 	Provider     string                `json:"provider"`
 	ProviderKind *string               `json:"provider_kind,omitempty"`

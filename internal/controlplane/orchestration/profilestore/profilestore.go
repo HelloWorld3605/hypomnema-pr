@@ -246,6 +246,7 @@ var legacyTypeNames = map[string]string{
 	"profilestore.providerSource": "orchestration.providerSource",
 	"profilestore.roleRouting":    "orchestration.roleRouting",
 	"profilestore.RoleEntry":      "orchestration.roleEntry",
+	"profilestore.ChainEntry":     "orchestration.roleEntry",
 }
 
 // qualifiedName is a package-qualified Go type name inside a type, such as profilestore.RoleEntry in

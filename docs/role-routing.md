@@ -6,6 +6,25 @@ replace it with `hypomnema roles routing-apply <file>`: every entry is validated
 catalog before the whole mapping is stored. The built-in mapping can refer to models that a server has not yet
 discovered; an unavailable model is reported on the Task, not silently substituted.
 
+Each entry may name the effort it runs with (issue #2155), as every rung of an oh-my-opencode chain names its own
+reasoning level:
+
+```yaml
+architect:
+  broad:
+    - {runtime: claude, provider: claude-subscription, model: claude-fable-5-2, effort: xhigh}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5, effort: max}
+```
+
+An entry without `effort` takes its role's default: architect and reviewer `xhigh`, implementer `medium` (broad and
+narrow), explorer `low`, and every role's `quick` chain `low`. So a mapping written before entries had efforts still
+applies. `routing-apply` refuses an effort the entry's runtime or model does not take (Codex has nothing above
+`xhigh`; agy and opencode are given no effort; a model's levels come from models.dev) and names the levels it takes.
+An Antigravity variant (`gemini-4-neon-low|medium|high|xhigh`) states its own level, so its entry runs at that level
+and an `effort` that disagrees is refused. When a Task runs, the effort is lowered to the nearest level the entry
+takes, or none when it takes none at or below it; a Task that names its own effort still overrides the entry's.
+`hypomnema roles routing --chains` and the Agents page show the effort beside each model.
+
 While trying omp, Sonnet leads the `quick` implementer and explorer chains. For the owner's trial, run three to
 five explicitly pinned omp/DeepSeek Tasks with these roles before moving it to the head. If the provider no longer
 offers a model, or no worker advertises the runtime, leave that entry unavailable and report the reason. The
