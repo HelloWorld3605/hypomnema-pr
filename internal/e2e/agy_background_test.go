@@ -58,18 +58,18 @@ var fakeAgyBinary = sync.OnceValues(func() (string, error) {
 	out, err := exec.CommandContext(context.Background(), "go", "build", "-o", path,
 		"../node/agy/testdata/fakeagy").CombinedOutput()
 	if err != nil {
-		return "", &fakeAgyBuildErr{err: err, out: string(out)}
+		return "", &fakeAgyBuildError{err: err, out: string(out)}
 	}
 
 	return path, nil
 })
 
-type fakeAgyBuildErr struct {
+type fakeAgyBuildError struct {
 	err error
 	out string
 }
 
-func (e *fakeAgyBuildErr) Error() string {
+func (e *fakeAgyBuildError) Error() string {
 	return "building fakeagy: " + e.err.Error() + ": " + e.out
 }
 
@@ -233,7 +233,7 @@ func (w *agyE2EWorld) startTask() (orchestration.Task, string) {
 func (w *agyE2EWorld) said() string {
 	w.t.Helper()
 
-	raw, err := os.ReadFile(w.log) //nolint:gosec // The test's own temp log file.
+	raw, err := os.ReadFile(w.log)
 	if err != nil {
 		return ""
 	}

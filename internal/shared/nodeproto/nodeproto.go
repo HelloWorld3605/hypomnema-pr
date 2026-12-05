@@ -1156,6 +1156,16 @@ type Stopped struct {
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
 }
 
+// DispatchHeartbeat is the optional payload of a ReportHeartbeat report (issue #2057; earlier nodes send none).
+// BackgroundWork reports that the worker's turn is actively waiting on an in-turn non-daemon backgrounded command
+// (agy 1.5.10+ keeps session/prompt open while a run_command runs in the background; Orca
+// antigravity-dialect.ts:253-254) so the control plane refreshes progress_at instead of escalating StallAfter during
+// a silent command. Omitted when false so older control planes receive the exact empty heartbeat payload; a control
+// plane that does not read it ignores it.
+type DispatchHeartbeat struct {
+	BackgroundWork bool `json:"background_work,omitempty"`
+}
+
 // Started is the payload of a started report.
 type Started struct {
 	ProcessRef    string      `json:"process_ref"`

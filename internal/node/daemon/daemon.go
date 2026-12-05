@@ -106,6 +106,13 @@ type Runner interface {
 	ItemsAcked(ack nodeproto.ItemsAck)
 }
 
+// BackgroundWorkChecker is optionally implemented by a Runner that tracks in-turn non-daemon backgrounded commands
+// (issue #2057). When it reports true for a Dispatch, renewLeases tags its ReportHeartbeat with BackgroundWork so
+// the control plane refreshes progress_at instead of escalating StallAfter during a silent command.
+type BackgroundWorkChecker interface {
+	WorkingInBackground(id string) bool
+}
+
 // Config is what the daemon needs to reach its control plane.
 type Config struct {
 	// URL is the control plane's base URL, such as https://hypomnema.example.
@@ -812,9 +819,18 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 		return err
 	}
 
+	checker, _ := d.runner.(BackgroundWorkChecker)
+
 	for _, h := range held {
 		if h.State == statedb.StateAccepted && !reattaching[h.ID] {
-			d.ephemeralReport(nodeproto.Report{Kind: nodeproto.ReportHeartbeat, DispatchID: h.ID, Epoch: h.Epoch})
+			var payload json.RawMessage
+			if checker != nil && checker.WorkingInBackground(h.ID) {
+				payload = mustJSON(nodeproto.DispatchHeartbeat{BackgroundWork: true})
+			}
+
+			d.ephemeralReport(nodeproto.Report{
+				Kind: nodeproto.ReportHeartbeat, DispatchID: h.ID, Epoch: h.Epoch, Payload: payload,
+			})
 		}
 	}
 
