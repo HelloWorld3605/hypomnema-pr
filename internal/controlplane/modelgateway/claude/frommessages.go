@@ -594,51 +594,6 @@ type ChatUsage struct {
 		ReasoningTokens int64 `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-
-	// counted says the usage held a count, a 0 among them (issue #2106).
-	counted bool
-}
-
-// UnmarshalJSON reads a usage and notes whether it held a count.
-func (u *ChatUsage) UnmarshalJSON(b []byte) error {
-	type plain ChatUsage
-
-	var p plain
-	if err := json.Unmarshal(b, &p); err != nil {
-		return err
-	}
-
-	*u = ChatUsage(p)
-	u.counted = HasCount(b)
-
-	return nil
-}
-
-// Counted says the usage held a count: the provider reported it, 0 or not, and it is not to be estimated.
-func (u *ChatUsage) Counted() bool { return u != nil && u.counted }
-
-// HasCount says an OpenAI usage object holds prompt_tokens, completion_tokens or total_tokens, a 0 among them; a
-// null is none. Hermes reports a turn's usage on the same test (acp_adapter/server.py:1072, "any(result.get(k) is
-// not None for k in (prompt_tokens, completion_tokens, total_tokens))"), and 9router-go keeps an explicitly reported
-// 0 as reported, never an estimate (internal/handlers/chat/usage_trailing.go:172-187).
-func HasCount(raw []byte) bool {
-	var counts struct {
-		Prompt     json.RawMessage `json:"prompt_tokens"`
-		Completion json.RawMessage `json:"completion_tokens"`
-		Total      json.RawMessage `json:"total_tokens"`
-	}
-
-	if json.Unmarshal(raw, &counts) != nil {
-		return false
-	}
-
-	for _, c := range []json.RawMessage{counts.Prompt, counts.Completion, counts.Total} {
-		if len(c) > 0 && !bytes.Equal(c, []byte("null")) {
-			return true
-		}
-	}
-
-	return false
 }
 
 // Cached is the part of the prompt read from a cache.

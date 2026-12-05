@@ -6038,8 +6038,8 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
 - Each request served is one row of `gateway_usage`: the key, the model, the target whose reply or error was kept, how many
   were tried, the outcome (`ok`, `upstream_error`, `transport_error`, `truncated`, `client_gone`, `no_account`),
   the HTTP status, the duration, and the tokens the provider reported (prompt, completion, cached, reasoning; the largest
-  seen in a stream). When it reported none they are bytes divided by four and marked as estimated; a usage that holds
-  `prompt_tokens`, `completion_tokens` or `total_tokens` is reported, its zeros too, and never estimated (issue #2106).
+  seen in a stream). A prompt or completion count it reported as none or 0 is bytes divided by four, marked as
+  estimated; only an agy turn's reported tokens are kept as reported, its zeros too, and never estimated (issue #2106).
   `no_account` is counted separately in the Models usage report; it is not a provider failure or part of Answered.
   Since migration 00058 a row also holds the subscription account of the recorded attempt (`account_id`, empty for an
   API provider; noted on the request's context by the loop over accounts) and, for a request that failed, the

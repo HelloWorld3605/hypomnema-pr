@@ -397,6 +397,8 @@ func (s *Server) agyAnswer(
 	now := s.svc.clock.Now()
 	t := newAgyTranslation(s.svc.newID("chatcmpl"), now.Unix(), call.model)
 	model := call.upstream.Model
+	// Taken on the handler's goroutine; the translation of a stream runs on its own (issue #2106).
+	report := agyReportOf(ctx)
 
 	upstream := &http.Response{
 		StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}},
@@ -404,7 +406,15 @@ func (s *Server) agyAnswer(
 	}
 
 	return s.translated(ctx, call, upstream, translation{
-		event: t.event, finished: t.finished, completion: t.completion,
+		event: func(data []byte) [][]byte {
+			chunks := t.event(data)
+			if t.tokens != nil && report != nil {
+				report.tokens.Store(t.tokens)
+			}
+
+			return chunks
+		},
+		finished: t.finished, completion: t.completion,
 		failed: func() bool { return t.failure != nil },
 		release: func() {
 			stream.Close()
@@ -529,6 +539,8 @@ type agyTranslation struct {
 	failure   *nodeproto.AgyError
 	// usage is what the turn consumed, as OpenAI's usage object; nil when agy reported none (issue #1996).
 	usage map[string]any
+	// tokens is the same as the gateway records it, its zeros kept (issue #2106); nil when agy reported none.
+	tokens *Tokens
 }
 
 func newAgyTranslation(id string, created int64, model string) *agyTranslation {
@@ -583,6 +595,11 @@ func (t *agyTranslation) event(data []byte) [][]byte {
 		}
 
 		out := [][]byte{t.chunk(map[string]any{}, t.finish)}
+
+		if ev.Tokens != nil {
+			tokens := agyTokens(*ev.Tokens)
+			t.tokens = &tokens
+		}
 
 		if t.usage = agyUsage(ev.Tokens); t.usage != nil {
 			// A frame of its own with no choices, which the relay keeps from a client that did not ask for it.
