@@ -7,9 +7,12 @@ import { cn } from "@/lib/utils"
 
 import { effortLabel, runtimeName } from "./profiles-state"
 import {
+  type ChainGroup,
+  chainGroupLabel,
   entryModelIsId,
   entryModelTitle,
   entryUnavailable,
+  groupChains,
   taskKindLabel,
 } from "./role-routing-state"
 
@@ -17,6 +20,15 @@ import {
 // and ordered fallbacks follows oh-my-opencode (docs/guide/agent-model-matching.md:94-104: "The first rung your
 // connected providers can serve wins"); dimming unavailable entries with the Accounts page's states follows
 // web/src/features/models/models-screen.tsx and models-state.ts.
+
+// groupEffort is the effort of the kinds a chain serves: one value when they agree, else one per kind.
+function groupEffort(group: ChainGroup) {
+  const [first = "", ...rest] = group.efforts
+  if (rest.every((e) => e === first)) return `${effortLabel(first)} effort`
+  return group.kinds
+    .map((k, i) => `${taskKindLabel(k)} ${effortLabel(group.efforts[i] ?? "")}`)
+    .join(" · ")
+}
 
 function CardEntryRow({ entry, index }: { entry: RoleRoutingEntry; index: number }) {
   const title = entryModelTitle(entry)
@@ -63,20 +75,20 @@ export function RoleRoutingCardChains({ chains }: { chains: RoleRoutingChain[] }
       data-testid="role-routing-chains"
       className="flex flex-col gap-3 border-t border-border/60 px-5 pt-3 pb-4"
     >
-      {chains.map((chain) => (
+      {groupChains(chains).map((group) => (
         <section
-          key={chain.kind}
-          aria-label={`${taskKindLabel(chain.kind)} chain`}
+          key={group.kinds.join("-")}
+          aria-label={`${chainGroupLabel(group, chains.length)} chain`}
           className="flex flex-col gap-1.5"
         >
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-xs font-medium text-foreground">{taskKindLabel(chain.kind)}</h3>
-            <span className="text-xs text-muted-foreground">
-              {effortLabel(chain.effort)} effort
-            </span>
+            <h3 className="text-xs font-medium text-foreground">
+              {chainGroupLabel(group, chains.length)}
+            </h3>
+            <span className="text-right text-xs text-muted-foreground">{groupEffort(group)}</span>
           </div>
           <ol className="flex flex-col gap-1.5">
-            {chain.entries.map((entry, index) => (
+            {group.entries.map((entry, index) => (
               <CardEntryRow
                 key={`${entry.runtime}/${entry.provider}/${entry.model}`}
                 entry={entry}
@@ -95,20 +107,22 @@ export function RoleRoutingCardChains({ chains }: { chains: RoleRoutingChain[] }
 export function RoleRoutingTableSummary({ chains }: { chains: RoleRoutingChain[] }) {
   return (
     <div className="flex flex-col gap-1">
-      {chains.map((chain) => {
-        const primary = chain.entries[0]
+      {groupChains(chains).map((group) => {
+        const primary = group.entries[0]
         if (!primary) return null
         const unavailable = entryUnavailable(primary)
-        const extra = chain.entries.length - 1
+        const extra = group.entries.length - 1
+        const label =
+          group.kinds.length === chains.length && chains.length > 1
+            ? "All"
+            : group.kinds.map(taskKindLabel).join(", ")
 
         return (
           <div
-            key={chain.kind}
+            key={group.kinds.join("-")}
             className={cn("flex items-center gap-1.5 text-xs", unavailable && "opacity-70")}
           >
-            <span className="w-11 shrink-0 text-muted-foreground">
-              {taskKindLabel(chain.kind)}:
-            </span>
+            <span className="shrink-0 text-muted-foreground">{label}:</span>
             <ModelMark name={primary.model} className="size-3.5 shrink-0" />
             <span className={cn("truncate", entryModelIsId(primary) && "font-mono")}>
               {entryModelTitle(primary)}
@@ -197,22 +211,22 @@ export function RoleRoutingDetail({
           data-testid="role-routing-chains"
           className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card"
         >
-          {chains.map((chain) => (
+          {groupChains(chains).map((group) => (
             <section
-              key={chain.kind}
-              aria-label={`${taskKindLabel(chain.kind)} chain`}
+              key={group.kinds.join("-")}
+              aria-label={`${chainGroupLabel(group, chains.length)} chain`}
               className="flex flex-col"
             >
               <header className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3.5 py-2">
                 <h3 className="text-xs font-semibold text-foreground">
-                  {taskKindLabel(chain.kind)}
+                  {chainGroupLabel(group, chains.length)}
                 </h3>
-                <span className="text-xs text-muted-foreground">
-                  {effortLabel(chain.effort)} effort
+                <span className="text-right text-xs text-muted-foreground">
+                  {groupEffort(group)}
                 </span>
               </header>
               <ol className="divide-y divide-border/60">
-                {chain.entries.map((entry, index) => (
+                {group.entries.map((entry, index) => (
                   <DetailEntryRow
                     key={`${entry.runtime}/${entry.provider}/${entry.model}`}
                     entry={entry}

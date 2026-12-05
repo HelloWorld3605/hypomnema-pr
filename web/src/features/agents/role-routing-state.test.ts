@@ -3,9 +3,11 @@ import { describe, expect, test } from "vitest"
 import type { RoleRoutingRole } from "@/api/generated/types.gen"
 
 import {
+  chainGroupLabel,
   entryModelIsId,
   entryModelTitle,
   entryUnavailable,
+  groupChains,
   roleChainsOf,
   taskKindLabel,
 } from "./role-routing-state"
@@ -118,6 +120,43 @@ describe("role-routing-state", () => {
       label: "Resting",
       tone: "warning",
       why: undefined,
+    })
+  })
+
+  describe("groupChains", () => {
+    const opus = {
+      runtime: "claude",
+      provider: "claude-subscription",
+      model: "claude-opus-5-5",
+      state: "ready" as const,
+    }
+    const neon = {
+      runtime: "agy",
+      provider: "antigravity-subscription",
+      model: "gemini-4-neon-medium",
+      state: "ready" as const,
+    }
+
+    test("one chain for every kind is one group with each kind's effort", () => {
+      const groups = groupChains([
+        { kind: "broad", effort: "high", entries: [opus, neon] },
+        { kind: "narrow", effort: "medium", entries: [opus, neon] },
+        { kind: "quick", effort: "low", entries: [opus, neon] },
+      ])
+      expect(groups).toHaveLength(1)
+      expect(groups.map((g) => g.kinds)[0]).toEqual(["broad", "narrow", "quick"])
+      expect(groups.map((g) => g.efforts)[0]).toEqual(["high", "medium", "low"])
+      expect(groups.map((g) => chainGroupLabel(g, 3))).toEqual(["All Task kinds"])
+    })
+
+    test("different chains keep a group each, and two equal kinds share one", () => {
+      const groups = groupChains([
+        { kind: "broad", effort: "high", entries: [opus, neon] },
+        { kind: "narrow", effort: "medium", entries: [neon, opus] },
+        { kind: "quick", effort: "low", entries: [opus, neon] },
+      ])
+      expect(groups.map((g) => g.kinds)).toEqual([["broad", "quick"], ["narrow"]])
+      expect(groups.map((g) => chainGroupLabel(g, 3))).toEqual(["Broad · Quick", "Narrow"])
     })
   })
 })
