@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -44,6 +45,17 @@ func OpenSessions(ctx context.Context, path string, logger *slog.Logger) (*Sessi
 		return nil, fmt.Errorf("whatsapp: %s holds the owner's session, never a channel's", path)
 	}
 
+	// Nor under another name: a hard link to the owner's file beside it is the same file (a symlink is refused by
+	// sqlite.Open). Inference, from PR #2184's review: no reference keeps two sessions files apart.
+	same, err := sameFile(path, filepath.Join(filepath.Dir(path), OwnerSessionsFile))
+	if err != nil {
+		return nil, err
+	}
+
+	if same {
+		return nil, fmt.Errorf("whatsapp: %s is the owner's %s, never a channel's", path, OwnerSessionsFile)
+	}
+
 	db, container, err := openSessions(ctx, path, logger)
 	if err != nil {
 		return nil, err
@@ -53,6 +65,26 @@ func OpenSessions(ctx context.Context, path string, logger *slog.Logger) (*Sessi
 		closeDB: db.Close, container: container, log: logger,
 		connect: func(ctx context.Context, c *whatsmeow.Client) error { return c.ConnectContext(ctx) },
 	}, nil
+}
+
+// sameFile says whether a and b are one file; a file that does not exist is no other.
+func sameFile(a, b string) (bool, error) {
+	infos := make([]os.FileInfo, 0, 2)
+
+	for _, p := range []string{a, b} {
+		info, err := os.Stat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+
+		if err != nil {
+			return false, fmt.Errorf("whatsapp: inspecting %s: %w", p, err)
+		}
+
+		infos = append(infos, info)
+	}
+
+	return os.SameFile(infos[0], infos[1]), nil
 }
 
 // Close closes the sessions file; disconnect the clients first.
