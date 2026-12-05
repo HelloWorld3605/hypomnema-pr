@@ -215,20 +215,23 @@ test("the sidebar lists the Bots, each opening its main chat", async ({ page }) 
   await page.goto("/")
   await openMenu(page)
 
-  // The places are the daily ones; the agents and the machines are in Settings (issue #857).
+  // Inbox sits at the top of Places, New chat is the compact "+" header link, and secondary places live in More.
+  await expect(page.getByRole("link", { name: "New chat" })).toBeVisible()
   await expect(page.getByRole("navigation", { name: "Places" }).getByRole("link")).toHaveText([
-    "New chat",
     "Inbox",
+  ])
+  await page.getByRole("button", { name: /^More/ }).click()
+  await expect(page.getByRole("navigation", { name: "More" }).getByRole("link")).toHaveText([
     "Team",
     "Routines",
     "Meetings",
     "Studio",
     "Bots",
   ])
+  await page.getByRole("button", { name: /^More/ }).click()
 
-  await expect(botRow(page, "coordinator")).toContainText("Moved the menu under the logo")
-  await expect(botRow(page, "coordinator")).toContainText("Working")
-  await expect(botRow(page, "researcher")).toContainText("Compare the gateways")
+  await expect(botRow(page, "coordinator")).toContainText("Working…")
+  await expect(bots(page).getByTestId("working-ring")).toHaveCount(1)
   await expect(botRow(page, "researcher")).toContainText("Needs you")
   await expect(bots(page).getByTestId("needs-you-dot")).toHaveCount(1)
   await expect(botRow(page, "reporter")).toContainText("Weekly usage summary")
@@ -246,6 +249,11 @@ test("the sidebar lists the Bots, each opening its main chat", async ({ page }) 
   await botRow(page, "coordinator").click()
   await expect(page).toHaveURL(/\/chats\/cht_2$/)
   await expect(page.getByText("about Fix the header layout")).toBeVisible()
+  // Clicking the active Bot's header chip jumps to its profile/settings page (Rakazo chat-header.tsx:70-99).
+  await page.getByRole("link", { name: "coordinator settings" }).click()
+  await expect(page).toHaveURL(/\/bots\/coordinator$/)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/chats\/cht_2$/)
 
   await openMenu(page)
   await botRow(page, "researcher").click()
@@ -413,9 +421,11 @@ test("a Bot's row shows its main chat's newest line as the Bot answers", async (
   // stream, which answers once the list was read.
   await page.route("**/api/v1/chats", async (route) => {
     listed++
-    const now = chats.map((c) =>
-      c.id === "cht_2" && replied ? { ...c, last_line: "The menu is under the logo now" } : c,
-    )
+    const now = chats.map((c) => {
+      if (c.id === "cht_1") return { ...c, working: false }
+      if (c.id === "cht_2" && replied) return { ...c, last_line: "The menu is under the logo now" }
+      return c
+    })
     await route.fulfill({ contentType: "application/json", body: JSON.stringify({ data: now }) })
   })
   await page.route("**/api/v1/chats/cht_2/stream*", async (route) => {

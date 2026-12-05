@@ -928,10 +928,8 @@ test("the Studio lists, filters, searches and pages its takes and videos", async
   await page.goto("/")
 
   if (phone) await page.getByRole("button", { name: "Menu" }).click()
-  await page
-    .getByRole("navigation", { name: "Places" })
-    .getByRole("link", { name: "Studio" })
-    .click()
+  await page.getByRole("button", { name: /^More/ }).click()
+  await page.getByRole("navigation", { name: "More" }).getByRole("link", { name: "Studio" }).click()
   await expect(page).toHaveURL(/\/studio$/)
   await expect(page.getByRole("heading", { name: "Studio" })).toBeVisible()
 
