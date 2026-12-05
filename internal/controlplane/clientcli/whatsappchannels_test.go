@@ -83,8 +83,10 @@ func (s *whatsAppChannelSettings) Code(context.Context, string, string) (wachann
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// The phone scans once the CLI read the code a second time: it reads again only after it drew the first
+	// answer, so the new code is on the screen before completing the linking stops the reading.
 	s.reads++
-	if s.reads == 1 {
+	if s.reads == 2 {
 		close(s.read)
 	}
 

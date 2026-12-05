@@ -37,7 +37,9 @@ import (
 const textLimit = 4000
 
 // keptMessages is how many messages a connection remembers, to quote, mark and download one (OpenClaw quotes
-// only a message it still has cached, whatsapp.md:476). Inference: neither reference names a number.
+// only a message it still has cached, whatsapp.md:476). OpenClaw's quoted-message cache keeps 500 entries for 10
+// minutes (extensions/whatsapp/src/quoted-message.ts:39-40); this one keeps more and for no set time, as it also
+// holds the message a long turn's mark is taken off at its end and the files it downloads.
 const keptMessages = 1000
 
 // The marks, as reactions: the eyes OpenClaw acknowledges a message with (messages.ackReaction,
