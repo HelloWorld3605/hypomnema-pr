@@ -412,6 +412,8 @@ func (s *Service) usageByAccount(ctx context.Context, q *store.Queries, since ti
 
 // UsageRequestsFilter narrows a page of gateway requests (learned from OmniRoute RequestLoggerV2.tsx).
 type UsageRequestsFilter struct {
+	// Source filters by who reported the row (issue #2118); a stub until the implementation.
+	Source     UsageSource
 	FailedOnly bool
 	Status     string
 	Provider   string

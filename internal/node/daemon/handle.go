@@ -557,3 +557,6 @@ func (w *Worker) end(ctx context.Context, kind string, payload any) error {
 
 	return nil
 }
+
+// TurnUsage is a stub until issue #2118's implementation: it reports nothing.
+func (w *Worker) TurnUsage(context.Context, nodeproto.TurnUsage) error { return nil }

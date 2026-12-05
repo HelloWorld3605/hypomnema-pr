@@ -217,6 +217,7 @@ type reporter struct {
 	asks      []recordedAsk
 	withdrawn []string
 	finished  []nodeproto.Finished
+	turns     []nodeproto.TurnUsage
 	exited    int
 	stopped   int
 	asked     chan recordedAsk
@@ -271,6 +272,15 @@ func (r *reporter) AnswerReceived(context.Context, string) error             { r
 func (r *reporter) MessageAcked(context.Context, nodeproto.MessageAck) error { return nil }
 
 func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error { return nil }
+
+func (r *reporter) TurnUsage(_ context.Context, u nodeproto.TurnUsage) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.turns = append(r.turns, u)
+
+	return nil
+}
 
 func (r *reporter) Finished(_ context.Context, f nodeproto.Finished) error {
 	r.mu.Lock()

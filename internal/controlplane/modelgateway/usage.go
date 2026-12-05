@@ -55,6 +55,8 @@ type Tokens struct {
 
 // Usage is the record of one request the gateway served.
 type Usage struct {
+	// Source says who reported the row (issue #2118); a stub until the implementation.
+	Source  UsageSource
 	ID      string
 	KeyID   string
 	KeyName string

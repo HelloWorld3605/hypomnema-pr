@@ -1264,3 +1264,6 @@ var agyQuotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted y
 	`model|RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached|quota`)
 
 func agyUsedUp(message string) bool { return agyQuotaWords.MatchString(message) }
+
+// addTurn is a stub until issue #2118's implementation: it counts nothing.
+func (t *turn) addTurn(nodeproto.Usage) nodeproto.TurnUsage { return nodeproto.TurnUsage{} }

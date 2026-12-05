@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -134,6 +135,62 @@ func TestAnAgyWorkerReportsTheTurnsTokens(t *testing.T) {
 	require.Len(t, r.finished, 1)
 	assert.Equal(t, &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8},
 		r.finished[0].Usage)
+}
+
+// Issue #2118: each session/prompt of a native agy Dispatch is a turn that reports what it consumed as it ends; here
+// the first turn only defers to the background and the nudge on the same session (#2044) is the second. Each turn is
+// reported with its number, time and usage, and the Dispatch's usage is their sum, not the last turn's, whether the
+// worker called finish or stopped without it.
+func TestAnAgyWorkerReportsEachTurnsTokens(t *testing.T) {
+	t.Parallel()
+
+	const usages = `FAKE_AGY_TURN_USAGES=[` +
+		`{"inputTokens":100,"outputTokens":20,"cachedReadTokens":30,"cachedWriteTokens":5,"thoughtTokens":8},` +
+		`{"inputTokens":40,"outputTokens":7,"cachedReadTokens":300,"cachedWriteTokens":0,"thoughtTokens":3}]`
+
+	first := nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8}
+	second := nodeproto.Usage{Input: 40, Output: 7, CacheRead: 300, Reasoning: 3}
+
+	for _, mode := range []string{"worker-status-then-finish", "worker-status-then-work"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+
+			g := newAgyRig(t, mode, usages)
+			r := g.run(g.dispatch(""))
+
+			require.Len(t, r.finished, 1)
+			assert.Equal(t, &nodeproto.Usage{Input: 140, Output: 27, CacheRead: 330, CacheWrite: 5, Reasoning: 11},
+				r.finished[0].Usage, "the Dispatch's usage is the sum of its turns")
+
+			r.mu.Lock()
+			turns := slices.Clone(r.turns)
+			r.mu.Unlock()
+
+			assert.Equal(t, []nodeproto.TurnUsage{
+				{Turn: 1, At: g.now, Usage: first},
+				{Turn: 2, At: g.now, Usage: second},
+			}, turns, "each turn is reported as it ends")
+		})
+	}
+}
+
+// Issue #2118: a daemon that restarts adopts its worker with the count of turns ended so far and their sum, so its
+// next turn takes the next number and a turn reported again keeps its own.
+func TestAnAdoptedAgyWorkerKeepsCountingItsTurns(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	rt := &ACPRuntime{Now: func() time.Time { return now }}
+	before := &turn{rt: rt, signsIn: true}
+	before.addTurn(nodeproto.Usage{Input: 10, Output: 2})
+	before.addTurn(nodeproto.Usage{Input: 5, CacheRead: 7})
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+
+	third := after.addTurn(nodeproto.Usage{Output: 1})
+	assert.Equal(t, nodeproto.TurnUsage{Turn: 3, At: now, Usage: nodeproto.Usage{Output: 1}}, third)
+	assert.Equal(t, &nodeproto.Usage{Input: 15, Output: 3, CacheRead: 7}, after.Result().Usage)
 }
 
 // Scenario: an agy worker's turn that succeeds. agy runs from the node with no gateway: `agy acp` on a home of the

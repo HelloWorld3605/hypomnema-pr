@@ -306,7 +306,23 @@ func main() {
 	}
 }
 
+// ends counts the session/prompt results sent, for FAKE_AGY_TURN_USAGES.
+var ends int
+
 func end(id, stop string) {
+	outMu.Lock()
+	ends++
+	n := ends
+	outMu.Unlock()
+
+	// FAKE_AGY_TURN_USAGES is a JSON array of usage blocks, the nth for the nth session/prompt result (issue #2118).
+	var usages []json.RawMessage
+	if json.Unmarshal([]byte(os.Getenv("FAKE_AGY_TURN_USAGES")), &usages) == nil && n <= len(usages) {
+		write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q,"usage":%s}}`, id, stop, usages[n-1])
+
+		return
+	}
+
 	// FAKE_AGY_TURN_USAGE is the usage block of a session/prompt result, as agy 1.5.x reports it.
 	if u := os.Getenv("FAKE_AGY_TURN_USAGE"); u != "" {
 		write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q,"usage":%s}}`, id, stop, u)

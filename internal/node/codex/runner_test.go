@@ -166,6 +166,8 @@ func (r *reporter) MessageAcked(context.Context, nodeproto.MessageAck) error { r
 
 func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error { return nil }
 
+func (r *reporter) TurnUsage(context.Context, nodeproto.TurnUsage) error { return nil }
+
 func (r *reporter) Finished(_ context.Context, f nodeproto.Finished) error {
 	r.mu.Lock()
 	r.finished = append(r.finished, f)
