@@ -165,7 +165,7 @@ func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opt
 	s.meetings = meetingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicMeetings)).WithReadDB(s.readDB)
 	s.github = githubstore.New(s.db, s.clock, s.notify.signalFor(TopicGitHub)).WithReadDB(s.readDB)
 	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicInbox)).WithReadDB(s.readDB).
-		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID)
+		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID).WithOnCreated(s.onInboxItemCreated)
 	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicProfiles)).WithReadDB(s.readDB).
 		WithPlacement(profilePlacement{s})
 	s.alerting = alertingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicAlerting)).WithReadDB(s.readDB)

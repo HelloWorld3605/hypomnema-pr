@@ -379,7 +379,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}}
 	// The owner's GitHub App (issue #1262): its installations' tokens stand in for the owner's on the repositories
 	// it is installed on, and its events end the waits for CI.
-	app := githubapp.New(svc, secrets, cfg.PublicURL, &http.Client{Timeout: 30 * time.Second}, logger)
+	app := githubapp.New(svc, secrets, cfg.PublicURL, &http.Client{Timeout: 30 * time.Second}, logger).
+		WithRoutineEvents(func(ctx context.Context, ev routinestore.IncomingEvent) error {
+			_, err := svc.TriggerRoutineEvent(ctx, ev)
+
+			return err
+		})
 	tokens.app = app
 	// GitHub's deliveries, signed with the App's secret, which is their only credential.
 	mux.HandleFunc("POST "+githubapp.EventsPath, app.ServeEvents)

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
 
@@ -434,4 +435,139 @@ func TestEventPromptFencing(t *testing.T) {
 	assert.True(t, strings.HasSuffix(notice, "\n````"))
 	// Truncated so total length does not blow past MaxEventTextLength + metadata overhead.
 	assert.Less(t, len(notice), routinestore.MaxEventTextLength+400)
+}
+
+func TestInboxItemCreatedTriggersRoutine(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+
+	_, err := w.s.SaveServiceConnection(t.Context(), Connection{
+		Integration: "google", Label: "work", Account: "owner@example.com", Secret: "sec-google",
+	}, nil)
+	require.NoError(t, err)
+	_, err = w.s.SaveServiceConnection(t.Context(), Connection{
+		Integration: "zalo", Label: "main", Account: "0900", Secret: "sec-zalo",
+	}, nil)
+	require.NoError(t, err)
+
+	r := w.routine(eventOnlySpec("gmail-inbox-watcher", routinestore.EventTrigger{
+		Source: routinestore.EventSourceInbox,
+		Kind:   routinestore.InboxEventItemCreated,
+		In:     []string{inboxstore.FromGmail},
+	}))
+
+	w.advance(time.Second)
+
+	botActor := inboxstore.Actor{Kind: inboxstore.Bot, ID: DefaultBotID}
+
+	// A Zalo item does not match the Gmail-filtered trigger.
+	_, err = w.s.Inbox().Create(t.Context(), botActor, inboxstore.NewTodo{
+		Title:    "Reply on Zalo",
+		Assignee: inboxstore.Assignee{Kind: inboxstore.Me},
+		State:    inboxstore.Proposed,
+		Source: inboxstore.Source{
+			Kind:    inboxstore.FromZalo,
+			Account: "main",
+			ID:      "zalo-chat-1",
+			Quote:   "Can you check this?",
+			Ref:     &inboxstore.Link{Kind: inboxstore.LinkZaloMessage, Ref: "msg-1"},
+		},
+	})
+	require.NoError(t, err)
+
+	runs, err := w.s.Routines().ListRoutineRuns(t.Context(), r.ID, 10)
+	require.NoError(t, err)
+	assert.Empty(t, runs)
+
+	// A Gmail item triggers the Routine automatically via inboxstore OnCreated.
+	item, err := w.s.Inbox().Create(t.Context(), botActor, inboxstore.NewTodo{
+		Title:          "Urgent invoice from vendor",
+		Notes:          "Needs approval today",
+		Assignee:       inboxstore.Assignee{Kind: inboxstore.Me},
+		State:          inboxstore.Proposed,
+		IdempotencyKey: "gmail-item-1",
+		Source: inboxstore.Source{
+			Kind:    inboxstore.FromGmail,
+			Account: "work",
+			ID:      "thread-42",
+			Quote:   "Please approve invoice #99",
+			Ref:     &inboxstore.Link{Kind: inboxstore.LinkMail, Ref: "msg-99"},
+		},
+	})
+	require.NoError(t, err)
+
+	runs, err = w.s.Routines().ListRoutineRuns(t.Context(), r.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, routinestore.StartedByEvent, runs[0].StartedBy)
+	require.NotNil(t, runs[0].Event)
+	assert.Equal(t, routinestore.EventSourceInbox, runs[0].Event.Source)
+	assert.Equal(t, routinestore.InboxEventItemCreated, runs[0].Event.Kind)
+	assert.Equal(t, "inbox:"+item.ID, runs[0].Event.Key)
+	assert.Equal(t, item.ID, runs[0].Event.Subject)
+	assert.Equal(t, inboxstore.FromGmail, runs[0].Event.Place)
+	assert.Contains(t, runs[0].Event.Text, "Urgent invoice from vendor")
+	assert.Contains(t, runs[0].Event.Text, "Please approve invoice #99")
+
+	// Finish the run and replay with the same idempotency key: must not trigger a second run.
+	_, err = w.s.FinishRoutineRun(t.Context(), runs[0].ID, routinestore.RunResult{State: routinestore.RunSucceeded})
+	require.NoError(t, err)
+
+	replayed, err := w.s.Inbox().Create(t.Context(), botActor, inboxstore.NewTodo{
+		Title:          "Urgent invoice from vendor",
+		Notes:          "Needs approval today",
+		Assignee:       inboxstore.Assignee{Kind: inboxstore.Me},
+		State:          inboxstore.Proposed,
+		IdempotencyKey: "gmail-item-1",
+		Source: inboxstore.Source{
+			Kind:    inboxstore.FromGmail,
+			Account: "work",
+			ID:      "thread-42",
+			Quote:   "Please approve invoice #99",
+			Ref:     &inboxstore.Link{Kind: inboxstore.LinkMail, Ref: "msg-99"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, item.ID, replayed.ID)
+
+	runs, err = w.s.Routines().ListRoutineRuns(t.Context(), r.ID, 10)
+	require.NoError(t, err)
+	assert.Len(t, runs, 1, "idempotent replay must not re-emit inbox.item_created")
+}
+
+func TestNextPendingRoutineEventFlush(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+
+	_, ok, err := w.s.NextPendingRoutineEventFlush(t.Context())
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	w.routine(eventOnlySpec("debounced", routinestore.EventTrigger{
+		Source:          routinestore.EventSourceGitHub,
+		Kind:            routinestore.GitHubEventPRPushed,
+		DebounceSeconds: 30,
+		MaxWaitSeconds:  120,
+	}))
+
+	w.advance(time.Second)
+	now := w.clock.Now()
+
+	res, err := w.s.TriggerRoutineEvent(t.Context(), routinestore.IncomingEvent{
+		Source:     routinestore.EventSourceGitHub,
+		Kind:       routinestore.GitHubEventPRPushed,
+		Key:        "del-next-flush",
+		Subject:    "kl3inIT/hypomnema#5",
+		OccurredAt: now,
+	})
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.Equal(t, EventOutcomeDebounced, res[0].Outcome)
+
+	next, ok, err := w.s.NextPendingRoutineEventFlush(t.Context())
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, now.Add(30*time.Second).Truncate(time.Millisecond), next)
 }
