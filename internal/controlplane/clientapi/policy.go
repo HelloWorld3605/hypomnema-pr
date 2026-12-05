@@ -60,6 +60,7 @@ var policies = map[string]policy{
 	"CancelRun":                  {scope: scopeRun},
 	"CreateTasks":                {scope: scopeRun},
 	"GetRoleRouting":             {},
+	"GetRoleRoutingChains":       {},
 	"PutRoleRouting":             {scope: scopeOwner},
 	"GetRoleMetrics":             {scope: scopeOwner},
 	"ListTasks":                  {},

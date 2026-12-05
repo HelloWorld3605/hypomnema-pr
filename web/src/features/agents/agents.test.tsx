@@ -12,7 +12,7 @@ import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
-import type { Model, Profile, Skill } from "@/api/generated/types.gen"
+import type { Model, Profile, RoleRoutingRole, Skill } from "@/api/generated/types.gen"
 
 import { AgentsScreen } from "./agents-screen"
 import { NewAgentScreen, ProfileScreen } from "./profile-screen"
@@ -86,6 +86,7 @@ function server(
     restored?: { name: string; versionId: string }[]
     apply?: (name: string, source: string) => Response
     skills?: Skill[]
+    roleRouting?: RoleRoutingRole[]
   } = {},
 ) {
   const applied: { name: string; source: string }[] = []
@@ -97,6 +98,9 @@ function server(
 
     if (request.method === "GET" && path === "/profiles") return json({ data: profiles })
     if (request.method === "GET" && path === "/models") return json({ data: models })
+    if (request.method === "GET" && path === "/role-routing/chains") {
+      return json({ roles: opts.roleRouting ?? [] })
+    }
 
     // An agent's memory (issue #21): the writer's, read and replaced by the owner.
     const memoryOf = /^\/profiles\/([^/]+)\/memory$/.exec(path)
@@ -708,6 +712,122 @@ test("an agent is duplicated into the new agent's form", async () => {
   await vi.waitFor(() => expect(applied).toHaveLength(1))
   expect(applied[0]?.name).toBe("reviewer-copy-3")
   expect(applied[0]?.source).toContain("  name: claude-opus-5-5\n  effort: high\n")
+})
+
+// Scenario (issue #2021): role-routed agents show their broad, narrow and quick chains from GET /role-routing/chains
+// on both their card and their detail page, with Primary on the first entry and dimmed states on unavailable providers.
+test("role-routed cards and detail show each Task kind's chain and unavailable provider states", async () => {
+  const roleRouting: RoleRoutingRole[] = [
+    {
+      role: "implementer",
+      chains: [
+        {
+          kind: "broad",
+          effort: "high",
+          entries: [
+            {
+              runtime: "claude",
+              provider: "claude-subscription",
+              model: "claude-opus-5-5",
+              state: "ready",
+            },
+            {
+              runtime: "codex",
+              provider: "codex-subscription",
+              model: "gpt-6.2-sol",
+              state: "no_account",
+            },
+          ],
+        },
+        {
+          kind: "narrow",
+          effort: "medium",
+          entries: [
+            {
+              runtime: "omp",
+              provider: "qoder",
+              model: "cmodel",
+              display_name: "Cantus",
+              state: "cooling",
+              cooling_until: new Date(Date.now() + 60 * 60_000).toISOString(),
+              cooling_code: "usage_limit",
+              cooling_reason: "5-hour window used",
+            },
+          ],
+        },
+        {
+          kind: "quick",
+          effort: "low",
+          entries: [
+            {
+              runtime: "omp",
+              provider: "opencode-go",
+              model: "deepseek-v4.1-flash",
+              display_name: "DeepSeek V4.1 Flash 1017",
+              state: "disabled",
+            },
+          ],
+        },
+      ],
+    },
+  ]
+
+  server(
+    [
+      profile("implementer", {
+        runtime: "",
+        available: undefined,
+        source: "name: implementer\ndescription: Implements an assigned change.\n",
+      }),
+    ],
+    { roleRouting },
+  )
+  open("/settings/agents")
+
+  const card = await agent("implementer")
+  const broad = await within(card).findByRole("region", { name: "Broad chain" })
+  const broadEntries = within(broad).getAllByTestId("routing-entry")
+  expect(broadEntries).toHaveLength(2)
+  expect(broadEntries[0]).toHaveTextContent("Claude Opus 5.5")
+  expect(broadEntries[0]).toHaveTextContent("Primary")
+  expect(broadEntries[0]).toHaveTextContent("Claude Code")
+  expect(broadEntries[0]).not.toHaveClass("opacity-70")
+
+  expect(broadEntries[1]).toHaveTextContent("GPT-6.2-Sol")
+  expect(broadEntries[1]).toHaveTextContent("Codex")
+  expect(broadEntries[1]).toHaveTextContent("No account")
+  expect(broadEntries[1]).toHaveClass("opacity-70")
+
+  const narrow = within(card).getByRole("region", { name: "Narrow chain" })
+  expect(narrow).toHaveTextContent("Cantus")
+  expect(narrow).toHaveTextContent(/Usage limit, resets /)
+
+  const quick = within(card).getByRole("region", { name: "Quick chain" })
+  expect(quick).toHaveTextContent("DeepSeek V4.1 Flash 1017")
+  expect(quick).not.toHaveTextContent("deepseek-v4.1-flash")
+  expect(quick).toHaveTextContent("Off")
+
+  expect(card).not.toHaveTextContent("Role routing")
+
+  // Table view shows each kind's primary model instead of "Role routing".
+  await userEvent.click(screen.getByRole("button", { name: "table" }))
+  const row = screen.getByTestId("agent")
+  expect(row).toHaveTextContent("Broad:Claude Opus 5.5+1")
+  expect(row).toHaveTextContent("Narrow:Cantus")
+  expect(row).toHaveTextContent("Quick:DeepSeek V4.1 Flash 1017")
+  expect(row).not.toHaveTextContent("Role routing")
+
+  // Detail page shows the same three chains read-only with the CLI hint.
+  await userEvent.click(within(row).getByRole("link", { name: "implementer" }))
+  const detailChains = await screen.findByTestId("role-routing-chains")
+  expect(within(detailChains).getByRole("region", { name: "Broad chain" })).toHaveTextContent(
+    "claude-subscription",
+  )
+  expect(within(detailChains).getByRole("region", { name: "Narrow chain" })).toHaveTextContent(
+    "Cantus",
+  )
+  expect(within(detailChains).getByRole("region", { name: "Quick chain" })).toHaveTextContent("Off")
+  expect(screen.getByText(/hypomnema roles routing-apply/)).toBeInTheDocument()
 })
 
 // Scenario (issue #2065): architect is a role-routed profile; planner is no longer accepted for role routing.

@@ -123,6 +123,7 @@ func NewOpenCodeGo(base string, clock platform.Clock) *OpenCodeGo {
 // console/api/models.mdx: the same models.dev fields).
 type openCodeModel struct {
 	ID   string `json:"id"`
+	Name string `json:"name"`
 	Type string `json:"type"`
 	// Status is models.dev's status, "deprecated" for a model on its way out (OpenCode Free's list leaves one out).
 	Status string                     `json:"status"`
@@ -188,6 +189,7 @@ func (m openCodeModel) served() (ServedModel, bool) {
 
 	return ServedModel{
 		Name: m.ID, Remaining: -1, Window: m.Limit.Context, Output: m.Limit.Output, Wire: wire, Free: m.free(),
+		DisplayName: m.Name,
 	}, true
 }
 

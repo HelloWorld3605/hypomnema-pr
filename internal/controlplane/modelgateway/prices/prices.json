@@ -2,6 +2,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-fable-5",
+    "name": "Claude Fable 5",
     "input": 10000000,
     "output": 50000000,
     "cache_read": 1000000,
@@ -24,6 +25,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-fable-5-1",
+    "name": "Claude Fable 5.1",
     "input": 10000000,
     "output": 50000000,
     "cache_read": 250000,
@@ -46,6 +48,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-fable-5-2",
+    "name": "Claude Fable 5.2",
     "input": 8000000,
     "output": 40000000,
     "cache_read": 200000,
@@ -68,6 +71,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-haiku-4-5",
+    "name": "Claude Haiku 4.5 (latest)",
     "input": 1000000,
     "output": 5000000,
     "cache_read": 100000,
@@ -83,6 +87,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-haiku-4-5-20251001",
+    "name": "Claude Haiku 4.5",
     "input": 1000000,
     "output": 5000000,
     "cache_read": 100000,
@@ -98,6 +103,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-haiku-5-5",
+    "name": "Claude Haiku 5.5",
     "input": 100000,
     "output": 500000,
     "cache_read": 10000,
@@ -120,6 +126,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-opus-4-5",
+    "name": "Claude Opus 4.5 (latest)",
     "input": 5000000,
     "output": 25000000,
     "cache_read": 500000,
@@ -140,6 +147,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-opus-4-5-20251101",
+    "name": "Claude Opus 4.5",
     "input": 5000000,
     "output": 25000000,
     "cache_read": 500000,
@@ -160,6 +168,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-opus-4-6",
+    "name": "Claude Opus 4.6",
     "input": 5000000,
     "output": 25000000,
     "cache_read": 500000,
@@ -181,6 +190,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-opus-4-7",
+    "name": "Claude Opus 4.7",
     "input": 5000000,
     "output": 25000000,
     "cache_read": 500000,
@@ -203,6 +213,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-opus-4-8",
+    "name": "Claude Opus 4.8",
     "input": 5000000,
     "output": 25000000,
     "cache_read": 500000,
@@ -225,6 +236,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-opus-5",
+    "name": "Claude Opus 5",
     "input": 5000000,
     "output": 25000000,
     "cache_read": 500000,
@@ -247,6 +259,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-opus-5-5",
+    "name": "Claude Opus 5.5",
     "input": 4000000,
     "output": 20000000,
     "cache_read": 200000,
@@ -299,6 +312,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-sonnet-4-6",
+    "name": "Claude Sonnet 4.6",
     "input": 3000000,
     "output": 15000000,
     "cache_read": 300000,
@@ -320,6 +334,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-sonnet-5",
+    "name": "Claude Sonnet 5",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 200000,
@@ -342,6 +357,7 @@
   {
     "vendor": "anthropic",
     "model": "claude-sonnet-5-5",
+    "name": "Claude Sonnet 5.5",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 100000,
@@ -364,6 +380,7 @@
   {
     "vendor": "google",
     "model": "deep-research-max-preview-04-2026",
+    "name": "Deep Research Max Preview (Apr-21-2026)",
     "input": 2000000,
     "output": 12000000,
     "cache_read": 200000,
@@ -379,6 +396,7 @@
   {
     "vendor": "google",
     "model": "deep-research-preview-04-2026",
+    "name": "Deep Research Preview (Apr-21-2026)",
     "input": 2000000,
     "output": 12000000,
     "cache_read": 200000,
@@ -394,6 +412,7 @@
   {
     "vendor": "google",
     "model": "gemini-2.5-flash",
+    "name": "Gemini 2.5 Flash",
     "input": 300000,
     "output": 2500000,
     "cache_read": 30000,
@@ -409,6 +428,7 @@
   {
     "vendor": "google",
     "model": "gemini-2.5-flash-image",
+    "name": "Nano Banana",
     "input": 300000,
     "output": 2500000,
     "cache_read": null,
@@ -424,6 +444,7 @@
   {
     "vendor": "google",
     "model": "gemini-2.5-flash-lite",
+    "name": "Gemini 2.5 Flash-Lite",
     "input": 100000,
     "output": 400000,
     "cache_read": 10000,
@@ -439,6 +460,7 @@
   {
     "vendor": "google",
     "model": "gemini-2.5-flash-preview-tts",
+    "name": "Gemini 2.5 Flash Preview TTS",
     "input": 500000,
     "output": 10000000,
     "cache_read": null,
@@ -453,6 +475,7 @@
   {
     "vendor": "google",
     "model": "gemini-2.5-pro",
+    "name": "Gemini 2.5 Pro",
     "input": 1250000,
     "output": 10000000,
     "cache_read": 125000,
@@ -468,6 +491,7 @@
   {
     "vendor": "google",
     "model": "gemini-2.5-pro-preview-tts",
+    "name": "Gemini 2.5 Pro Preview TTS",
     "input": 1000000,
     "output": 20000000,
     "cache_read": null,
@@ -482,6 +506,7 @@
   {
     "vendor": "google",
     "model": "gemini-3-flash-preview",
+    "name": "Gemini 3 Flash Preview",
     "input": 500000,
     "output": 3000000,
     "cache_read": 50000,
@@ -503,6 +528,7 @@
   {
     "vendor": "google",
     "model": "gemini-3-pro-image",
+    "name": "Nano Banana Pro",
     "input": 2000000,
     "output": 12000000,
     "cache_read": null,
@@ -522,6 +548,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.1-flash-image",
+    "name": "Nano Banana 2",
     "input": 500000,
     "output": 3000000,
     "cache_read": null,
@@ -541,6 +568,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.1-flash-lite",
+    "name": "Gemini 3.1 Flash Lite",
     "input": 250000,
     "output": 1500000,
     "cache_read": 25000,
@@ -562,6 +590,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.1-flash-lite-image",
+    "name": "Nano Banana 2 Lite",
     "input": 250000,
     "output": 1500000,
     "cache_read": null,
@@ -581,6 +610,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.1-flash-live-preview",
+    "name": "Gemini 3.1 Flash Live Preview",
     "input": 750000,
     "output": 4500000,
     "cache_read": null,
@@ -602,6 +632,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.1-flash-tts-preview",
+    "name": "Gemini 3.1 Flash TTS Preview",
     "input": 1000000,
     "output": 20000000,
     "cache_read": null,
@@ -616,6 +647,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.1-pro-preview",
+    "name": "Gemini 3.1 Pro Preview",
     "input": 2000000,
     "output": 12000000,
     "cache_read": 200000,
@@ -636,6 +668,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.1-pro-preview-customtools",
+    "name": "Gemini 3.1 Pro Preview Custom Tools",
     "input": 2000000,
     "output": 12000000,
     "cache_read": 200000,
@@ -656,6 +689,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.5-flash",
+    "name": "Gemini 3.5 Flash",
     "input": 1500000,
     "output": 9000000,
     "cache_read": 150000,
@@ -677,6 +711,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.5-flash-lite",
+    "name": "Gemini 3.5 Flash Lite",
     "input": 300000,
     "output": 2500000,
     "cache_read": 30000,
@@ -698,6 +733,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.5-live-translate-preview",
+    "name": "Gemini 3.5 Live Translate Preview",
     "input": 3500000,
     "output": 21000000,
     "cache_read": null,
@@ -709,6 +745,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.6-flash",
+    "name": "Gemini 3.6 Flash",
     "input": 750000,
     "output": 3750000,
     "cache_read": 75000,
@@ -730,6 +767,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.7-flash",
+    "name": "Gemini 3.7 Flash",
     "input": 750000,
     "output": 3750000,
     "cache_read": 75000,
@@ -750,6 +788,7 @@
   {
     "vendor": "google",
     "model": "gemini-3.8-flash",
+    "name": "Gemini 3.8 Flash",
     "input": 750000,
     "output": 3750000,
     "cache_read": 75000,
@@ -770,6 +809,7 @@
   {
     "vendor": "google",
     "model": "gemini-4-argon",
+    "name": "Gemini 4 Argon",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 100000,
@@ -790,6 +830,7 @@
   {
     "vendor": "google",
     "model": "gemini-4-carbon",
+    "name": "Gemini 4 Carbon",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 100000,
@@ -810,6 +851,7 @@
   {
     "vendor": "google",
     "model": "gemini-4-hydrogen",
+    "name": "Gemini 4 Hydrogen",
     "input": 1500000,
     "output": 7500000,
     "cache_read": 75000,
@@ -831,6 +873,7 @@
   {
     "vendor": "google",
     "model": "gemini-4-neon",
+    "name": "Gemini 4 Neon",
     "input": 3000000,
     "output": 15000000,
     "cache_read": 150000,
@@ -852,6 +895,7 @@
   {
     "vendor": "google",
     "model": "gemini-embedding-001",
+    "name": "Gemini Embedding 001",
     "input": 150000,
     "output": 0,
     "cache_read": null,
@@ -866,6 +910,7 @@
   {
     "vendor": "google",
     "model": "gemini-embedding-2",
+    "name": "Gemini Embedding 2",
     "input": 200000,
     "output": 0,
     "cache_read": null,
@@ -881,6 +926,7 @@
   {
     "vendor": "google",
     "model": "gemini-flash-latest",
+    "name": "Gemini Flash Latest",
     "input": 750000,
     "output": 3750000,
     "cache_read": 75000,
@@ -901,6 +947,7 @@
   {
     "vendor": "google",
     "model": "gemini-flash-lite-latest",
+    "name": "Gemini Flash-Lite Latest",
     "input": 300000,
     "output": 2500000,
     "cache_read": 30000,
@@ -922,6 +969,7 @@
   {
     "vendor": "google",
     "model": "gemini-pro-latest",
+    "name": "Gemini Pro Latest",
     "input": 2000000,
     "output": 12000000,
     "cache_read": 200000,
@@ -942,6 +990,7 @@
   {
     "vendor": "google",
     "model": "gemma-4-26b-a4b-it",
+    "name": "Gemma 4 26B A4B IT",
     "input": 0,
     "output": 0,
     "cache_read": null,
@@ -957,6 +1006,7 @@
   {
     "vendor": "google",
     "model": "gemma-4-31b-it",
+    "name": "Gemma 4 31B IT",
     "input": 0,
     "output": 0,
     "cache_read": null,
@@ -972,6 +1022,7 @@
   {
     "vendor": "google",
     "model": "lyria-3-clip-preview",
+    "name": "Lyria 3 Clip Preview",
     "input": null,
     "output": null,
     "cache_read": null,
@@ -987,6 +1038,7 @@
   {
     "vendor": "google",
     "model": "lyria-3-pro-preview",
+    "name": "Lyria 3 Pro Preview",
     "input": null,
     "output": null,
     "cache_read": null,
@@ -1015,6 +1067,7 @@
   {
     "vendor": "openai",
     "model": "gpt-4.1",
+    "name": "GPT-4.1",
     "input": 2000000,
     "output": 8000000,
     "cache_read": 500000,
@@ -1030,6 +1083,7 @@
   {
     "vendor": "openai",
     "model": "gpt-4.1-mini",
+    "name": "GPT-4.1 mini",
     "input": 400000,
     "output": 1600000,
     "cache_read": 100000,
@@ -1045,6 +1099,7 @@
   {
     "vendor": "openai",
     "model": "gpt-4o",
+    "name": "GPT-4o",
     "input": 2500000,
     "output": 10000000,
     "cache_read": 1250000,
@@ -1060,6 +1115,7 @@
   {
     "vendor": "openai",
     "model": "gpt-4o-2024-08-06",
+    "name": "GPT-4o (2024-08-06)",
     "input": 2500000,
     "output": 10000000,
     "cache_read": 1250000,
@@ -1075,6 +1131,7 @@
   {
     "vendor": "openai",
     "model": "gpt-4o-2024-11-20",
+    "name": "GPT-4o (2024-11-20)",
     "input": 2500000,
     "output": 10000000,
     "cache_read": 1250000,
@@ -1090,6 +1147,7 @@
   {
     "vendor": "openai",
     "model": "gpt-4o-mini",
+    "name": "GPT-4o mini",
     "input": 150000,
     "output": 600000,
     "cache_read": 75000,
@@ -1105,6 +1163,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5",
+    "name": "GPT-5",
     "input": 1250000,
     "output": 10000000,
     "cache_read": 125000,
@@ -1126,6 +1185,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5-mini",
+    "name": "GPT-5 Mini",
     "input": 250000,
     "output": 2000000,
     "cache_read": 25000,
@@ -1147,6 +1207,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5-nano",
+    "name": "GPT-5 Nano",
     "input": 50000,
     "output": 400000,
     "cache_read": 5000,
@@ -1168,6 +1229,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5-pro",
+    "name": "GPT-5 Pro",
     "input": 15000000,
     "output": 120000000,
     "cache_read": null,
@@ -1186,6 +1248,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.1",
+    "name": "GPT-5.1",
     "input": 1250000,
     "output": 10000000,
     "cache_read": 125000,
@@ -1207,6 +1270,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.2",
+    "name": "GPT-5.2",
     "input": 1750000,
     "output": 14000000,
     "cache_read": 175000,
@@ -1229,6 +1293,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.2-pro",
+    "name": "GPT-5.2 Pro",
     "input": 21000000,
     "output": 168000000,
     "cache_read": null,
@@ -1249,6 +1314,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.3-codex",
+    "name": "GPT-5.3 Codex",
     "input": 1750000,
     "output": 14000000,
     "cache_read": 175000,
@@ -1271,6 +1337,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.4",
+    "name": "GPT-5.4",
     "input": 2500000,
     "output": 15000000,
     "cache_read": 250000,
@@ -1293,6 +1360,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.4-mini",
+    "name": "GPT-5.4 mini",
     "input": 750000,
     "output": 4500000,
     "cache_read": 75000,
@@ -1315,6 +1383,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.4-nano",
+    "name": "GPT-5.4 nano",
     "input": 200000,
     "output": 1250000,
     "cache_read": 20000,
@@ -1337,6 +1406,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.4-pro",
+    "name": "GPT-5.4 Pro",
     "input": 30000000,
     "output": 180000000,
     "cache_read": null,
@@ -1357,6 +1427,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.5",
+    "name": "GPT-5.5",
     "input": 5000000,
     "output": 30000000,
     "cache_read": 500000,
@@ -1379,6 +1450,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.5-pro",
+    "name": "GPT-5.5 Pro",
     "input": 30000000,
     "output": 180000000,
     "cache_read": null,
@@ -1399,6 +1471,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.6",
+    "name": "GPT-5.6",
     "input": 4000000,
     "output": 20000000,
     "cache_read": 400000,
@@ -1422,6 +1495,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.6-luna",
+    "name": "GPT-5.6 Luna",
     "input": 200000,
     "output": 1200000,
     "cache_read": 20000,
@@ -1445,6 +1519,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.6-sol",
+    "name": "GPT-5.6 Sol",
     "input": 4000000,
     "output": 20000000,
     "cache_read": 400000,
@@ -1468,6 +1543,7 @@
   {
     "vendor": "openai",
     "model": "gpt-5.6-terra",
+    "name": "GPT-5.6 Terra",
     "input": 2000000,
     "output": 12000000,
     "cache_read": 200000,
@@ -1491,6 +1567,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6-astra",
+    "name": "GPT-6 Astra",
     "input": 10000000,
     "output": 50000000,
     "cache_read": 1000000,
@@ -1513,6 +1590,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6-astra-healthcare",
+    "name": "GPT-6 Astra Healthcare",
     "input": 10000000,
     "output": 50000000,
     "cache_read": 1000000,
@@ -1535,6 +1613,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6-luna",
+    "name": "GPT-6 Luna",
     "input": 100000,
     "output": 500000,
     "cache_read": 10000,
@@ -1558,6 +1637,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6-sol",
+    "name": "GPT-6 Sol",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 200000,
@@ -1581,6 +1661,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6.1-sol",
+    "name": "GPT-6.1 Sol",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 100000,
@@ -1603,6 +1684,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6.1-sol-healthcare",
+    "name": "GPT-6.1 Sol Healthcare",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 100000,
@@ -1625,6 +1707,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6.1-terra",
+    "name": "GPT-6.1 Terra",
     "input": 1000000,
     "output": 5000000,
     "cache_read": 50000,
@@ -1648,6 +1731,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6.2-astra",
+    "name": "GPT-6.2 Astra",
     "input": 8000000,
     "output": 40000000,
     "cache_read": 400000,
@@ -1670,6 +1754,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6.2-astra-healthcare",
+    "name": "GPT-6.2 Astra Healthcare",
     "input": 8000000,
     "output": 40000000,
     "cache_read": 400000,
@@ -1692,6 +1777,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6.2-sol",
+    "name": "GPT-6.2 Sol",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 100000,
@@ -1714,6 +1800,7 @@
   {
     "vendor": "openai",
     "model": "gpt-6.2-sol-healthcare",
+    "name": "GPT-6.2 Sol Healthcare",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 100000,
@@ -1736,6 +1823,7 @@
   {
     "vendor": "openai",
     "model": "gpt-daybreak-blue-latest",
+    "name": "Daybreak Blue",
     "input": 4000000,
     "output": 20000000,
     "cache_read": 400000,
@@ -1759,6 +1847,7 @@
   {
     "vendor": "openai",
     "model": "gpt-daybreak-red-latest",
+    "name": "Daybreak Red",
     "input": 12500000,
     "output": 75000000,
     "cache_read": 1250000,
@@ -1795,6 +1884,7 @@
   {
     "vendor": "openai",
     "model": "o3",
+    "name": "o3",
     "input": 2000000,
     "output": 8000000,
     "cache_read": 500000,
@@ -1815,6 +1905,7 @@
   {
     "vendor": "openai",
     "model": "o3-pro",
+    "name": "o3-pro",
     "input": 20000000,
     "output": 80000000,
     "cache_read": null,
@@ -1835,6 +1926,7 @@
   {
     "vendor": "openai",
     "model": "text-embedding-3-large",
+    "name": "text-embedding-3-large",
     "input": 130000,
     "output": 0,
     "cache_read": null,
@@ -1849,6 +1941,7 @@
   {
     "vendor": "openai",
     "model": "text-embedding-3-small",
+    "name": "text-embedding-3-small",
     "input": 20000,
     "output": 0,
     "cache_read": null,
@@ -1863,6 +1956,7 @@
   {
     "vendor": "openai",
     "model": "text-embedding-ada-002",
+    "name": "text-embedding-ada-002",
     "input": 100000,
     "output": 0,
     "cache_read": null,
@@ -1877,6 +1971,7 @@
   {
     "vendor": "opencode-go",
     "model": "beam-free",
+    "name": "Beam Free",
     "input": 0,
     "output": 0,
     "cache_read": 0,
@@ -1898,6 +1993,7 @@
   {
     "vendor": "opencode-go",
     "model": "cat-jam-free",
+    "name": "Cat Jam Free",
     "input": 0,
     "output": 0,
     "cache_read": 0,
@@ -1919,6 +2015,7 @@
   {
     "vendor": "opencode-go",
     "model": "claude-haiku-5-5",
+    "name": "Claude Haiku 5.5",
     "input": 100000,
     "output": 500000,
     "cache_read": 10000,
@@ -1941,6 +2038,7 @@
   {
     "vendor": "opencode-go",
     "model": "crouton-alpha-free",
+    "name": "Crouton Alpha Free",
     "input": 0,
     "output": 0,
     "cache_read": 0,
@@ -1964,6 +2062,7 @@
   {
     "vendor": "opencode-go",
     "model": "deepseek-v4-pro",
+    "name": "DeepSeek V4 Pro",
     "input": 660000,
     "output": 1980000,
     "cache_read": 22000,
@@ -1982,6 +2081,7 @@
   {
     "vendor": "opencode-go",
     "model": "deepseek-v4.1-flash",
+    "name": "DeepSeek V4.1 Flash 1017",
     "input": 150000,
     "output": 600000,
     "cache_read": 3000,
@@ -2002,6 +2102,7 @@
   {
     "vendor": "opencode-go",
     "model": "gemini-4-argon",
+    "name": "Gemini 4 Argon",
     "input": 4000000,
     "output": 20000000,
     "cache_read": 200000,
@@ -2022,6 +2123,7 @@
   {
     "vendor": "opencode-go",
     "model": "gemini-4-argon-contributor",
+    "name": "Gemini 4 Argon Contributor",
     "input": 4000000,
     "output": 20000000,
     "cache_read": 200000,
@@ -2042,6 +2144,7 @@
   {
     "vendor": "opencode-go",
     "model": "glm-5.2",
+    "name": "GLM-5.2",
     "input": 1400000,
     "output": 4400000,
     "cache_read": 260000,
@@ -2060,6 +2163,7 @@
   {
     "vendor": "opencode-go",
     "model": "glm-5.3",
+    "name": "GLM-5.3",
     "input": 1400000,
     "output": 4400000,
     "cache_read": 260000,
@@ -2079,6 +2183,7 @@
   {
     "vendor": "opencode-go",
     "model": "glm-5.3-flash",
+    "name": "GLM-5.3-Flash",
     "input": 150000,
     "output": 500000,
     "cache_read": 30000,
@@ -2099,6 +2204,7 @@
   {
     "vendor": "opencode-go",
     "model": "gpt-5.6-luna",
+    "name": "GPT-5.6 Luna",
     "input": 200000,
     "output": 1200000,
     "cache_read": 20000,
@@ -2122,6 +2228,7 @@
   {
     "vendor": "opencode-go",
     "model": "gpt-6-luna",
+    "name": "GPT-6 Luna",
     "input": 100000,
     "output": 500000,
     "cache_read": 10000,
@@ -2145,6 +2252,7 @@
   {
     "vendor": "opencode-go",
     "model": "grok-4.7",
+    "name": "Grok 4.7",
     "input": 2000000,
     "output": 6000000,
     "cache_read": 500000,
@@ -2166,6 +2274,7 @@
   {
     "vendor": "opencode-go",
     "model": "hungerg-free",
+    "name": "HungerG Free",
     "input": 0,
     "output": 0,
     "cache_read": 0,
@@ -2181,6 +2290,7 @@
   {
     "vendor": "opencode-go",
     "model": "hy3",
+    "name": "Hy3",
     "input": 140000,
     "output": 580000,
     "cache_read": 35000,
@@ -2200,6 +2310,7 @@
   {
     "vendor": "opencode-go",
     "model": "hy4",
+    "name": "Hy4",
     "input": 834000,
     "output": 2501000,
     "cache_read": 42000,
@@ -2219,6 +2330,7 @@
   {
     "vendor": "opencode-go",
     "model": "hy4-flash-free",
+    "name": "Hy4 flash Free",
     "input": 0,
     "output": 0,
     "cache_read": 0,
@@ -2238,6 +2350,7 @@
   {
     "vendor": "opencode-go",
     "model": "hy4-preview",
+    "name": "Hy4 preview",
     "input": 834000,
     "output": 2501000,
     "cache_read": 42000,
@@ -2256,6 +2369,7 @@
   {
     "vendor": "opencode-go",
     "model": "iceman-contributor-free",
+    "name": "Iceman Contributor Free",
     "input": 0,
     "output": 0,
     "cache_read": 0,
@@ -2285,6 +2399,7 @@
   {
     "vendor": "opencode-go",
     "model": "kimi-k3",
+    "name": "Kimi K3",
     "input": 3000000,
     "output": 15000000,
     "cache_read": 300000,
@@ -2303,6 +2418,7 @@
   {
     "vendor": "opencode-go",
     "model": "kimi-k3.1-pro",
+    "name": "Kimi K3.1 Pro",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 200000,
@@ -2323,6 +2439,7 @@
   {
     "vendor": "opencode-go",
     "model": "longcat-2.0",
+    "name": "LongCat-2.0",
     "input": 300000,
     "output": 1200000,
     "cache_read": 6000,
@@ -2337,6 +2454,7 @@
   {
     "vendor": "opencode-go",
     "model": "longcat-2.5",
+    "name": "LongCat-2.5",
     "input": 300000,
     "output": 1200000,
     "cache_read": 6000,
@@ -2352,6 +2470,7 @@
   {
     "vendor": "opencode-go",
     "model": "longcat-2.5-free",
+    "name": "LongCat 2.5 Free",
     "input": 0,
     "output": 0,
     "cache_read": 0,
@@ -2367,6 +2486,7 @@
   {
     "vendor": "opencode-go",
     "model": "longcat-2.5-preview-free",
+    "name": "LongCat 2.5 Preview Free",
     "input": 0,
     "output": 0,
     "cache_read": 0,
@@ -2382,6 +2502,7 @@
   {
     "vendor": "opencode-go",
     "model": "mimo-v2.5",
+    "name": "MiMo V2.5",
     "input": 140000,
     "output": 280000,
     "cache_read": 2800,
@@ -2397,6 +2518,7 @@
   {
     "vendor": "opencode-go",
     "model": "mimo-v2.5-pro",
+    "name": "MiMo V2.5 Pro",
     "input": 435000,
     "output": 870000,
     "cache_read": 3625,
@@ -2411,6 +2533,7 @@
   {
     "vendor": "opencode-go",
     "model": "mimo-v2.6-flash",
+    "name": "MiMo-V2.6-Flash",
     "input": 140000,
     "output": 280000,
     "cache_read": 2800,
@@ -2426,6 +2549,7 @@
   {
     "vendor": "opencode-go",
     "model": "mimo-v2.6-pro",
+    "name": "MiMo-V2.6-Pro",
     "input": 435000,
     "output": 870000,
     "cache_read": 3625,
@@ -2441,6 +2565,7 @@
   {
     "vendor": "opencode-go",
     "model": "minimax-m2.7",
+    "name": "MiniMax-M2.7",
     "input": 300000,
     "output": 1200000,
     "cache_read": 60000,
@@ -2455,6 +2580,7 @@
   {
     "vendor": "opencode-go",
     "model": "minimax-m3",
+    "name": "MiniMax-M3",
     "input": 300000,
     "output": 1200000,
     "cache_read": 60000,
@@ -2470,6 +2596,7 @@
   {
     "vendor": "opencode-go",
     "model": "minimax-m3.1-flash",
+    "name": "MiniMax M3.1 Flash",
     "input": 150000,
     "output": 600000,
     "cache_read": 15000,
@@ -2492,6 +2619,7 @@
   {
     "vendor": "opencode-go",
     "model": "minimax-m3.1-flash-free",
+    "name": "MiniMax M3.1 Flash Free",
     "input": 0,
     "output": 0,
     "cache_read": 0,
@@ -2514,6 +2642,7 @@
   {
     "vendor": "opencode-go",
     "model": "muse-spark-1.2-contributor",
+    "name": "Muse Spark 1.2 Contributor",
     "input": 100000,
     "output": 200000,
     "cache_read": 2000,
@@ -2536,6 +2665,7 @@
   {
     "vendor": "opencode-go",
     "model": "muse-spark-1.3-contributor",
+    "name": "Muse Spark 1.3 Contributor",
     "input": 100000,
     "output": 200000,
     "cache_read": 2000,
@@ -2558,6 +2688,7 @@
   {
     "vendor": "opencode-go",
     "model": "qwen3.7-plus",
+    "name": "Qwen3.7 Plus",
     "input": 400000,
     "output": 1600000,
     "cache_read": 40000,
@@ -2573,6 +2704,7 @@
   {
     "vendor": "opencode-go",
     "model": "qwen3.8-flash",
+    "name": "Qwen3.8 Flash",
     "input": 150000,
     "output": 470000,
     "cache_read": 16000,
@@ -2593,6 +2725,7 @@
   {
     "vendor": "opencode-go",
     "model": "qwen3.8-max",
+    "name": "Qwen3.8 Max",
     "input": 2000000,
     "output": 6000000,
     "cache_read": 250000,
@@ -2613,6 +2746,7 @@
   {
     "vendor": "opencode-go",
     "model": "qwen4-max",
+    "name": "Qwen4 Max",
     "input": 1500000,
     "output": 4500000,
     "cache_read": 75000,
@@ -2633,6 +2767,7 @@
   {
     "vendor": "opencode-go",
     "model": "space-bunny",
+    "name": "Space Bunny",
     "input": 150000,
     "output": 600000,
     "cache_read": 30000,
@@ -2655,6 +2790,7 @@
   {
     "vendor": "opencode-go",
     "model": "step-5-preview",
+    "name": "Step 5 Preview",
     "input": 1000000,
     "output": 2700000,
     "cache_read": 100000,
@@ -2675,6 +2811,7 @@
   {
     "vendor": "opencode-go",
     "model": "step-5-preview-free",
+    "name": "Step 5 Preview Free",
     "input": 0,
     "output": 0,
     "cache_read": 0,

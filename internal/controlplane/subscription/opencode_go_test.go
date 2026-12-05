@@ -168,6 +168,31 @@ func TestAGoKeySaysItsModelsAndTheirWires(t *testing.T) {
 	assert.Equal(t, []string{"beam-free", "glm-5.3", "gpt-6-luna", "hungerg-free", "kimi-k3", "minimax-m3"}, names)
 }
 
+// Scenario: Go's model list carries full display names (models.dev fields, issue #2021).
+func TestGoKeepsDisplayNamesFromModelList(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/inference/go/v1/models" {
+			http.NotFound(rw, r)
+			return
+		}
+		rw.Header().Set("Content-Type", "application/json")
+		_, _ = rw.Write([]byte(`{"object":"list","data":[
+			{"id":"deepseek-v4.1-flash","name":"DeepSeek V4.1 Flash 1017","type":"chat",
+			 "limit":{"context":1000000,"output":384000},
+			 "api":{"chat-completions":{"base_url":"https://opencode.ai/inference/go/openai/v1"}}}
+		]}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	vendor := subscription.NewOpenCodeGo(srv.URL, &fakeClock{now: t0})
+	models, err := vendor.Models(t.Context(), subscription.Token{AccessToken: "sk-go-1"})
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	assert.Equal(t, "DeepSeek V4.1 Flash 1017", models[0].DisplayName)
+}
+
 // Scenario: Go's list prices each model (issue #1424). A model priced 0 in and out is free; one priced, one the list
 // gives no price, whatever its name says, and one the list does not have are not.
 func TestGoSaysWhichOfItsModelsAreFree(t *testing.T) {
