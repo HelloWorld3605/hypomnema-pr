@@ -182,19 +182,17 @@ func (s *Server) agyAttempt(ctx context.Context, call chatCall, token AccountTok
 	model := call.upstream.Model
 	accountID := token.AccountID
 
-	if entered, resp, err := s.antigravityEnter(ctx, accountID, model); !entered {
-		return resp, err
+	if entered, resp := s.antigravityEnter(ctx, accountID, model); !entered {
+		return resp, nil
 	}
 
-	release := sync.OnceFunc(func() { s.antigravity.leave(accountID) })
-
-	resp, failure, err := s.agyServe(ctx, call, token, release)
+	resp, failure, err := s.agyServe(ctx, call, token)
 	if err == nil && failure != nil && failure.Kind == nodeproto.AgyErrAuth {
 		refused := s.agyFailureResponse(failure)
 
 		resp, err = s.retryRefusedAccount(ctx, refused, &token, listedModel(model), true,
 			func(fresh AccountToken) (*http.Response, error) {
-				again, f, err := s.agyServe(ctx, call, fresh, release)
+				again, f, err := s.agyServe(ctx, call, fresh)
 				failure = f
 
 				if err == nil && f != nil {
@@ -208,20 +206,13 @@ func (s *Server) agyAttempt(ctx context.Context, call chatCall, token AccountTok
 			// Refused again, or not renewed: what an auth failure calls for.
 			drain(resp)
 
-			// The place is kept until the refusal is recorded, so the request next in line sees the account rest.
-			defer release()
-
 			return s.agyRefused(ctx, token, model, failure), nil
 		}
 	} else if err == nil && failure != nil {
-		defer release()
-
 		return s.agyRefused(ctx, token, model, failure), nil
 	}
 
 	if err != nil {
-		release()
-
 		if errors.Is(err, ErrAccountResting) {
 			return antigravityResting(), nil
 		}
@@ -243,7 +234,7 @@ func (s *Server) agyFailureResponse(f *nodeproto.AgyError) *http.Response {
 // reached is passed over. It returns the answer once the first event shows the turn is alive, or the failure the
 // node reported before it, or no node's 503.
 func (s *Server) agyServe(
-	ctx context.Context, call chatCall, token AccountToken, release func(),
+	ctx context.Context, call chatCall, token AccountToken,
 ) (*http.Response, *nodeproto.AgyError, error) {
 	creds, err := s.agyCredentials(ctx, token)
 	if err != nil {
@@ -308,12 +299,10 @@ func (s *Server) agyServe(
 			return nil, first.Error, nil
 		}
 
-		resp, err := s.agyAnswer(ctx, call, token, node, stream, first, release)
+		resp, err := s.agyAnswer(ctx, call, token, node, stream, first)
 
 		return resp, nil, err
 	}
-
-	release()
 
 	if busy != nil {
 		return openAIError(http.StatusServiceUnavailable, typeServer, "agy_busy",
@@ -366,7 +355,6 @@ func (s *Server) agyCredentials(ctx context.Context, token AccountToken) (nodepr
 // agyAnswer is the answer of a turn whose first event came: the node's events as a stream the translation reads.
 func (s *Server) agyAnswer(
 	ctx context.Context, call chatCall, token AccountToken, node string, stream AgyStream, first nodeproto.AgyEvent,
-	release func(),
 ) (*http.Response, error) {
 	reader, writer := io.Pipe()
 
@@ -409,7 +397,6 @@ func (s *Server) agyAnswer(
 		release: func() {
 			stream.Close()
 			s.agy.leave(node, token.AccountID)
-			release()
 		},
 		opened:    func() { s.accountState.served(token.AccountID) },
 		succeeded: func() { s.antigravityVerified(ctx, token) },

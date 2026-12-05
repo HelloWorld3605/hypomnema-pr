@@ -800,9 +800,9 @@ func (s *Server) antigravityImages(ctx context.Context, req ImageRequest) (Image
 	return ImageResult{}, s.failureOf(resp, err, "no Antigravity account is logged in")
 }
 
-// antigravityImage makes the images under one account: within its requests
-// in flight (antigravityState, as chat), with the IDE's user agent, its
-// token refreshed once when refused.
+// antigravityImage makes the images under one account, with the IDE's user
+// agent, its token refreshed once when refused. As chat, an account takes any
+// number of requests at once (issue #1959).
 func (s *Server) antigravityImage(
 	ctx context.Context, token AccountToken, prompt string, opts antigravity.ImageOptions,
 ) (antigravity.ImageAnswer, *http.Response, error) {
@@ -824,25 +824,12 @@ func (s *Server) antigravityImage(
 
 	switch _, entry := s.admit(ctx, token.AccountID, imageModel); entry {
 	case antigravityEntered:
-	case antigravityGone:
-		return antigravity.ImageAnswer{}, nil, ctx.Err()
-	case antigravityTimedOut:
-		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "queue_timeout",
-			"the request waited its turn on the Antigravity account too long", time.Second), nil
 	case antigravityWorker:
 		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "rate_limit_exceeded",
 			"a native agy worker runs the Antigravity account", time.Second), nil
 	default:
 		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "rate_limit_exceeded",
-			"the Antigravity account's queue of requests is full or its quota rests", time.Second), nil
-	}
-
-	defer s.antigravity.leave(token.AccountID)
-
-	// It may have waited while the account's image quota began to rest: the next account serves it.
-	if until, resting := s.imageRests.resting(key, s.svc.clock.Now()); resting {
-		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "image_rate_limited",
-			"the account's image quota rests", until.Sub(s.svc.clock.Now())), nil
+			"the Antigravity account's image quota rests", time.Second), nil
 	}
 
 	send := func(token AccountToken) (*http.Response, error) {

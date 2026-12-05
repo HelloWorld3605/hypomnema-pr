@@ -419,8 +419,8 @@ func (p *placement) checkAccount(runtime, id string) error {
 }
 
 // agyWorkersPerAccount is how many workers that sign in themselves run under one account at once: an Antigravity
-// account takes 3 requests in flight, the 4th is refused (owner, 2026-12-05; 9router-go
-// internal/handlers/chat/antigravity_connlimit.go:17-29, issue #2067).
+// account runs at most 3 native agy workers (owner, 2026-12-05, issues #2067 and #1959; the number from 9router-go's
+// probe, internal/handlers/chat/antigravity_connlimit.go:17-29). The model gateway's own requests have no limit.
 const agyWorkersPerAccount = 3
 
 // accountsOf is the runtime of the accounts a worker of the runtime runs under, and whether the control plane keeps

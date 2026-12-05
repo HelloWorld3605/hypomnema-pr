@@ -7,11 +7,9 @@ import (
 	"time"
 )
 
-// An Antigravity account that runs a native agy worker (issue #1956) is busy for the gateway while it does: Google
-// sees one session of the account at a time, as 9router-go holds one request in flight an account
-// (antigravity_connlimit.go, from its probe of 2026-11-17) and Orca keeps a single agy login a machine
-// (antigravity-accounts.mdx). The worker takes the account's one place; the gateway's turns go to another account.
-// The gateway queues each account's requests (#1959); an account a worker runs is refused, not queued behind it.
+// An Antigravity account that runs a native agy worker (issue #1956) is left alone by the gateway while it does (owner,
+// 2026-12-04): its requests go to another account. Apart from that the gateway counts no requests in flight on an
+// account (owner, 2026-12-05, issue #1959).
 
 // AgyWorkers says which Antigravity accounts run a native agy worker now; the orchestration's unsettled Dispatches
 // say it.
@@ -19,21 +17,18 @@ type AgyWorkers interface {
 	AgyWorkerAccounts(ctx context.Context) ([]string, error)
 }
 
-// admit is antigravityState.enter for a request of the gateway's: an account an agy worker runs is refused, before
-// the request queues and again after its wait, as the worker holds the account's one place (owner, 2026-12-04).
+// admit says whether a request of the gateway's may go to an account on a model now: not while the model rests, nor
+// while an agy worker runs the account (owner, 2026-12-04).
 func (s *Server) admit(ctx context.Context, account, model string) (time.Time, antigravityEntry) {
 	if s.agyWorkerRuns(ctx, account) {
 		return time.Time{}, antigravityWorker
 	}
 
-	until, entry := s.antigravity.enter(ctx, account, model, s.svc.clock.Now)
-	if entry == antigravityEntered && s.agyWorkerRuns(ctx, account) {
-		s.antigravity.leave(account)
-
-		return time.Time{}, antigravityWorker
+	if until := s.antigravity.cooling(account, model, s.svc.clock.Now()); !until.IsZero() {
+		return until, antigravityCooling
 	}
 
-	return until, entry
+	return time.Time{}, antigravityEntered
 }
 
 func (s *Server) agyWorkerRuns(ctx context.Context, account string) bool {

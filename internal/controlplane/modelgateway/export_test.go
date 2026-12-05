@@ -50,30 +50,7 @@ func (s *Server) ShortenProviderHeaderTimeouts(stream, whole time.Duration) {
 	}
 }
 
-// SetAntigravityQueueWait shortens how long a request waits its turn on an Antigravity account, for tests.
-func (s *Server) SetAntigravityQueueWait(d time.Duration) {
-	s.antigravity.mu.Lock()
-	defer s.antigravity.mu.Unlock()
-
-	s.antigravity.queueWait = d
-}
-
-// AntigravityQueued is how many requests wait their turn on an Antigravity account, for tests.
-func (s *Server) AntigravityQueued(account string) int {
-	s.antigravity.mu.Lock()
-	defer s.antigravity.mu.Unlock()
-
-	if slot := s.antigravity.slots[account]; slot != nil {
-		return len(slot.queue)
-	}
-
-	return 0
-}
-
-// AntigravityHeld says whether a request holds an Antigravity account's place, for tests.
-func (s *Server) AntigravityHeld(account string) bool {
-	s.antigravity.mu.Lock()
-	defer s.antigravity.mu.Unlock()
-
-	return s.antigravity.slots[account] != nil
+// AntigravityModelRest is until when, and why, a model of an Antigravity account rests, for tests.
+func (s *Server) AntigravityModelRest(account, model string) Rest {
+	return s.antigravity.modelReset(account, model)
 }
