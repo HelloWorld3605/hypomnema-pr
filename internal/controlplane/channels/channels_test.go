@@ -1850,9 +1850,9 @@ func (w *world) quiet(notices, chats int) {
 // says nothing there, even to the owner. Once the owner switches it on, a
 // message that mentions the bot is a message of the group's one chat with
 // the coordinator, opened with the sender's name; a message that does not
-// mention it, or mentions everyone, gets no answer and is kept as context for
-// the next question (issue #2153; OpenClaw's pending group history). The
-// answer quotes the question in the group, with no link to the web client.
+// mention it, or mentions everyone, is left alone and not recorded, nor kept
+// as context for the next question as a WhatsApp group's is (issue #2153).
+// The answer quotes the question in the group, with no link to the web client.
 // The group's chat is a group's, so the Bot's memory stays out of it.
 func TestTheBotAnswersInAGroupTheOwnerSwitchedOn(t *testing.T) {
 	t.Parallel()
@@ -1861,7 +1861,7 @@ func TestTheBotAnswersInAGroupTheOwnerSwitchedOn(t *testing.T) {
 	w.web = "https://hyp.example/"
 	w.start()
 	w.lark.groups = []channels.Group{{ChatID: team, Name: "Maps team"}}
-	w.lark.names[ownerID] = "Đạt [admin]" + string(rune(7)) + string(rune(10))
+	w.lark.names[ownerID] = "Test Owner [admin]" + string(rune(7)) + string(rune(10))
 	w.setUp(channelstore.ChannelOwner)
 
 	w.waitGroups(t, team+" (Maps team): off")
@@ -1881,11 +1881,9 @@ func TestTheBotAnswersInAGroupTheOwnerSwitchedOn(t *testing.T) {
 		channels.Mention{Key: "@_user_10", PersonID: linhID, Name: "Linh"}))
 	chat := w.chatOf(team)
 	require.Eventually(t, func() bool { return len(w.texts(chat)) == 1 }, eventual, tick)
-	assert.Equal(t, []string{"owner: [Chat messages since your last reply - for context]\n" +
-		"[Đạt admin]: lunch at noon\n[Đạt admin]: @all hello everyone\n\n" +
-		"[Current message - respond to this]\n[Đạt admin]: what did @Linh ship?"}, w.texts(chat),
+	assert.Equal(t, []string{"owner: [Test Owner admin]: what did @Linh ship?"}, w.texts(chat),
 		"the bot's mention is taken out, another's is named, the name is a plain label, and what the group said "+
-			"before comes first as context")
+			"without asking the bot stays out")
 
 	group, err := w.orch.Channels().IsChannelGroupChat(t.Context(), chat)
 	require.NoError(t, err)
