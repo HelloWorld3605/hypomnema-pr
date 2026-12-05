@@ -137,3 +137,44 @@ func TestAnEntryReplacedWithAnotherEntrysTextIsDatedByThatWrite(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []memorystore.Entry{{Text: "Reviews on Fridays.", UpdatedAt: day(4)}}, m.Entries)
 }
+
+// Scenario (issue #2176 review, the reverse): the first of two entries is replaced with the text of the second. The
+// first, which the write changed, is dated by it; the second, which it did not touch, keeps its date.
+func TestAnEntryReplacedWithTheTextOfALaterEntryIsDatedByThatWrite(t *testing.T) {
+	t.Parallel()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 9, 0, 0, 0, time.UTC) }
+	clock := &fakeClock{now: day(4)}
+	svc := orchestration.New(db, clock, func(prefix string) string { return prefix + "_1" })
+	s := svc.Memories()
+	ctx := t.Context()
+
+	_, err = s.SetOwnerMemory(ctx, "Works in UTC+7.\nReviews on Fridays.")
+	require.NoError(t, err)
+	_, err = svc.SetBotMemory(ctx, orchestration.DefaultBotID, "Kim runs QA.\nDeploys on Tuesdays.")
+	require.NoError(t, err)
+
+	clock.now = day(6)
+	_, err = s.ChangeOwnerMemory(ctx,
+		memorystore.Op{Kind: memorystore.Replace, Match: "UTC+7", Text: "Reviews on Fridays."})
+	require.NoError(t, err)
+	_, err = svc.ChangeBotMemory(ctx, orchestration.DefaultBotID,
+		orchestration.MemoryOp{Kind: memorystore.Replace, Match: "Kim", Text: "Deploys on Tuesdays."})
+	require.NoError(t, err)
+
+	m, err := s.OwnerMemory(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []memorystore.Entry{
+		{Text: "Reviews on Fridays.", UpdatedAt: day(6)}, {Text: "Reviews on Fridays.", UpdatedAt: day(4)},
+	}, m.Entries)
+
+	b, err := svc.GetBot(ctx, orchestration.DefaultBotID)
+	require.NoError(t, err)
+	assert.Equal(t, []memorystore.Entry{
+		{Text: "Deploys on Tuesdays.", UpdatedAt: day(6)}, {Text: "Deploys on Tuesdays.", UpdatedAt: day(4)},
+	}, b.MemoryEntries)
+}
