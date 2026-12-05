@@ -1,6 +1,7 @@
 package diskguard
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,8 +33,27 @@ const (
 	// (issue #1017): an entry used in the last 2 hours is kept, with the same mtimeInterval of slack Go's trim adds,
 	// so a build in progress keeps what it uses.
 	youngCacheAge = 2*time.Hour + mtimeInterval
-	goCacheBatch  = 128
+	// goCacheBatch is how many Go cache entries are unlinked between free-space checks.
+	goCacheBatch = 128
 )
+
+// regenerableSharedCaches are the node-shared caches under <nodeHome>/cache that do not have a
+// specialized trimmer (unlike go-build, golangci-lint, and pnpm-store) and are safe to evict
+// oldest-first by mtime under disk pressure while skipping files modified within the last hour
+// (ccache src/ccache/storage/local/localstorage.cpp:351-416; act_runner act/artifactcache/handler.go:1265-1341).
+// go-mod is intentionally excluded and kept protected.
+var regenerableSharedCaches = []string{
+	"uv",
+	"pip",
+	"npm",
+	"ccache",
+	"xdg",
+	"corepack",
+	"cargo",
+	"rustup",
+	"uv-python",
+	"ms-playwright",
+}
 
 // The first line of the README Go and golangci-lint write in a cache they use (cmd/go/internal/cache/default.go:28,
 // 47-50 at go1.27.4; golangci-lint's internal/go/cache/default.go:26,45-48 at v2.15.0). A directory is trimmed only
@@ -136,7 +156,10 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	if err == nil {
 		roots = c.defaultCaches(ctx, locations)
 	}
-	protected := []string{module}
+	var protected []string
+	if module != "" {
+		protected = append(protected, module)
+	}
 	if sharedMod := SharedCacheDir(c.NodeHome, "go-mod"); sharedMod != "" {
 		protected = append(protected, sharedMod)
 	}
@@ -176,6 +199,9 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	// its trim threshold, and then stops at the target as the first pass does.
 	if after, _ := c.space(ctx); (after.FreeBytes != nil && *after.FreeBytes < after.TrimBytes) || after.LowInodes() {
 		trim(youngCacheAge)
+	}
+	if needsRoom() {
+		c.trimSharedCaches(guarded, volume, needsRoom)
 	}
 
 	current, _ := c.space(ctx)
@@ -728,4 +754,252 @@ func (c Caches) pnpm(ctx context.Context, handle *os.File, exe, store, cache, ac
 		"TMPDIR=" + cache, "TEMP=" + cache, "TMP=" + cache,
 	}
 	return cmd, nil
+}
+
+type sharedCacheHandle struct {
+	name      string
+	path      string
+	root      *os.Root
+	mount     mountID
+	protected []os.FileInfo
+	touched   bool
+}
+
+type sharedCacheEntry struct {
+	cache *sharedCacheHandle
+	rel   []string
+	info  fs.FileInfo
+}
+
+// trimSharedCaches performs mtime-sorted LRU eviction across all regenerable shared caches under
+// <nodeHome>/cache (excluding go-mod, go-build, golangci-lint, and pnpm-store) until needsRoom
+// becomes false, always skipping files modified within the last hour (mtimeInterval) so active
+// builds are never disrupted (ccache localstorage.cpp:351-416; act_runner artifactcache/handler.go:1265-1341).
+func (c Caches) trimSharedCaches(ctx context.Context, worktreeVolume string, needsRoom func() bool) {
+	if c.NodeHome == "" || !filepath.IsAbs(c.NodeHome) || !needsRoom() {
+		return
+	}
+	expectedMount, err := volume(worktreeVolume)
+	if err != nil {
+		return
+	}
+
+	var handles []*sharedCacheHandle
+	defer func() {
+		for _, h := range handles {
+			_ = h.root.Close()
+		}
+	}()
+
+	var candidates []sharedCacheEntry
+	for _, name := range regenerableSharedCaches {
+		if ctx.Err() != nil {
+			return
+		}
+		dir := SharedCacheDir(c.NodeHome, name)
+		if dir == "" || !RealDir(dir) || !SameVolume(worktreeVolume, dir) {
+			continue
+		}
+		protected, err := deletionIdentities(ctx, dir, c.NodeHome, dir, false)
+		if err != nil {
+			if c.Logger != nil {
+				c.Logger.WarnContext(ctx, "could not inspect shared cache for trimming",
+					slog.String("path", dir), slog.Any("error", err))
+			}
+			continue
+		}
+		root, err := OpenRealDir(dir)
+		if err != nil {
+			if c.Logger != nil {
+				c.Logger.WarnContext(ctx, "could not open shared cache for trimming",
+					slog.String("path", dir), slog.Any("error", err))
+			}
+			continue
+		}
+		mount, err := volumeAt(root, ".")
+		if err != nil || mount != expectedMount {
+			_ = root.Close()
+			continue
+		}
+		h := &sharedCacheHandle{
+			name:      name,
+			path:      dir,
+			root:      root,
+			mount:     mount,
+			protected: protected,
+		}
+		handles = append(handles, h)
+		candidates = scanSharedCacheDir(ctx, h, root, nil, candidates)
+	}
+
+	if len(candidates) == 0 {
+		return
+	}
+
+	slices.SortFunc(candidates, func(a, b sharedCacheEntry) int {
+		if c := a.info.ModTime().Compare(b.info.ModTime()); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.cache.name, b.cache.name); c != 0 {
+			return c
+		}
+		return cmp.Compare(strings.Join(a.rel, "/"), strings.Join(b.rel, "/"))
+	})
+
+	cutoff := time.Now().Add(-mtimeInterval)
+	for _, entry := range candidates {
+		if ctx.Err() != nil || !needsRoom() {
+			break
+		}
+		if !entry.info.ModTime().Before(cutoff) {
+			break
+		}
+		if err := removeSharedCacheEntry(ctx, entry); err != nil && !os.IsNotExist(err) {
+			if c.Logger != nil {
+				c.Logger.WarnContext(ctx, "could not remove shared cache entry",
+					slog.String("cache", entry.cache.name), slog.Any("error", err))
+			}
+		} else if err == nil {
+			entry.cache.touched = true
+		}
+	}
+
+	for _, h := range handles {
+		if ctx.Err() != nil {
+			return
+		}
+		if h.touched {
+			pruneEmptyCacheDirs(ctx, h, h.root)
+		}
+	}
+}
+
+func scanSharedCacheDir(ctx context.Context, h *sharedCacheHandle, dir *os.Root, prefix []string,
+	candidates []sharedCacheEntry,
+) []sharedCacheEntry {
+	if ctx.Err() != nil {
+		return candidates
+	}
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return candidates
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return candidates
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := entry.Name()
+		info, err := dir.Lstat(name)
+		if err != nil || sameIdentity(info, h.protected) || checkMountAt(dir, name, h.mount) != nil {
+			continue
+		}
+		rel := append(slices.Clone(prefix), name)
+		if info.IsDir() {
+			child, err := openChild(dir, name)
+			if err != nil {
+				continue
+			}
+			if opened, err := child.Stat("."); err == nil && os.SameFile(info, opened) &&
+				checkMountAt(child, ".", h.mount) == nil {
+				candidates = scanSharedCacheDir(ctx, h, child, rel, candidates)
+			}
+			_ = child.Close()
+			continue
+		}
+		if info.Mode().IsRegular() {
+			candidates = append(candidates, sharedCacheEntry{cache: h, rel: rel, info: info})
+		}
+	}
+	return candidates
+}
+
+func removeSharedCacheEntry(ctx context.Context, entry sharedCacheEntry) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if len(entry.rel) == 0 {
+		return nil
+	}
+	h := entry.cache
+	parent := h.root
+	var opened []*os.Root
+	defer func() {
+		for i := len(opened) - 1; i >= 0; i-- {
+			_ = opened[i].Close()
+		}
+	}()
+	for _, seg := range entry.rel[:len(entry.rel)-1] {
+		if err := checkMountAt(parent, seg, h.mount); err != nil {
+			return err
+		}
+		child, err := openChild(parent, seg)
+		if err != nil {
+			return err
+		}
+		opened = append(opened, child)
+		if err := checkMountAt(child, ".", h.mount); err != nil {
+			return err
+		}
+		parent = child
+	}
+	fileName := entry.rel[len(entry.rel)-1]
+	info, err := parent.Lstat(fileName)
+	if err != nil {
+		return err
+	}
+	if !unchangedCacheEntry(info, entry.info) || sameIdentity(info, h.protected) {
+		return nil
+	}
+	if err := checkMountAt(parent, fileName, h.mount); err != nil {
+		return err
+	}
+	if err := parent.Remove(fileName); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			if pInfo, statErr := parent.Stat("."); statErr == nil && pInfo.Mode().Perm()&0o200 == 0 {
+				if ownerWritable(parent, pInfo) == nil {
+					return parent.Remove(fileName)
+				}
+			}
+		}
+		return err
+	}
+	return nil
+}
+
+// pruneEmptyCacheDirs removes empty subdirectories beneath dir bottom-up, never removing dir itself.
+func pruneEmptyCacheDirs(ctx context.Context, h *sharedCacheHandle, dir *os.Root) {
+	if ctx.Err() != nil {
+		return
+	}
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
+		if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		info, err := dir.Lstat(name)
+		if err != nil || !info.IsDir() || sameIdentity(info, h.protected) || checkMountAt(dir, name, h.mount) != nil {
+			continue
+		}
+		child, err := openChild(dir, name)
+		if err != nil {
+			continue
+		}
+		if opened, err := child.Stat("."); err == nil && os.SameFile(info, opened) &&
+			checkMountAt(child, ".", h.mount) == nil {
+			pruneEmptyCacheDirs(ctx, h, child)
+		}
+		_ = child.Close()
+		// Remove succeeds only if the directory is now empty.
+		_ = dir.Remove(name)
+	}
 }

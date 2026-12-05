@@ -46,6 +46,11 @@ type Maker struct {
 	// the worker does (issue #895).
 	TempDir   string
 	Isolation tempns.Isolation
+	// CacheEnv gives the repository's setup script the node's shared cache
+	// environment variables (runner.SharedCacheEnv) so setup commands write
+	// caches under <nodeHome>/cache instead of $HOME (OpenClaw
+	// crabbox-hydrate.yml:85-107; OpenHands control-openhands.mjs:695-705).
+	CacheEnv []string
 	// GitTimeout is an optional total limit for each Git command. Zero means no limit.
 	GitTimeout time.Duration
 	// GitGrace overrides the termination grace period.

@@ -32,6 +32,10 @@ type Maintenance struct {
 	// RunDirRetention and RunDirMaxBytes override the settled run-directory GC defaults when positive (issue #2082).
 	RunDirRetention time.Duration
 	RunDirMaxBytes  int64
+	// ConversationRetention and ConversationMaxBytes override the inactive conversation-directory GC defaults
+	// when positive (OpenClaw store-maintenance.ts:26-34,82-120; Hermes session_reaper.py:217-272).
+	ConversationRetention time.Duration
+	ConversationMaxBytes  int64
 	// Now overrides time.Now in cleanup passes when set (for deterministic tests).
 	Now func() time.Time
 	// TrimCaches frees room on the worktree volume and reports whether it is still below its floor.
@@ -85,6 +89,7 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 		if err == nil {
 			d.cleanTemps(guarded, &r)
 			d.cleanConversationTemps(guarded, &r)
+			d.cleanConversationDirs(guarded, &r)
 			d.cleanRunDirs(guarded, &r, keptWorktreeDispatches)
 			if r.DryRun {
 				r.notLookedAt(ClassGoCache, "a dry run trims no cache")
@@ -104,6 +109,7 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 			r.notLookedAt(ClassDispatchRun, "no protections from the control plane")
 		}
 		r.notLookedAt(ClassConversationTemp, "no protections from the control plane")
+		r.notLookedAt(ClassConversationDir, "no protections from the control plane")
 		r.notLookedAt(ClassGoCache, "no protections from the control plane")
 	}
 	if r.DryRun {
@@ -406,8 +412,10 @@ func worktreeID(path nodeproto.WorktreePath) string {
 	return path.RunID + "/" + path.TaskID
 }
 
-// whileIdle runs the pnpm store's prune only while no worker runs: no Dispatch is live and every one's worker is
-// proven stopped. One whose stop is not proven goes in the report r, with why (issue #1705).
+// whileIdle runs the pnpm store's prune only while no worker is actually running: no Dispatch is live in
+// state.db and no dsp_* directory reports an active in-use worker (ErrInUse without ErrStopUnproven).
+// Historical pre-identity or stop-unproven dsp_* directories do not wedge pnpm store prune
+// (act_runner internal/app/run/runner.go:207-225,254-289).
 func (d *Daemon) whileIdle(ctx context.Context, prune func(), r *CleanupReport) {
 	if !d.diskWorkers.TryLock() {
 		return
@@ -432,7 +440,10 @@ func (d *Daemon) whileIdle(ctx context.Context, prune func(), r *CleanupReport) 
 		}
 		if err := d.cfg.Maintenance.Stopped(entry.Name(), false); err != nil {
 			if errors.Is(err, diskguard.ErrStopUnproven) {
-				d.stopUnproven(ctx, r, ClassPnpmStore, entry.Name(), err)
+				continue
+			}
+			if r != nil {
+				r.kept(ClassPnpmStore, entry.Name(), KeepInUse)
 			}
 			return
 		}
