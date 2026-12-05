@@ -4,6 +4,7 @@ import type { RoleRoutingRole } from "@/api/generated/types.gen"
 
 import {
   chainGroupLabel,
+  entryEffort,
   entryModelIsId,
   entryModelTitle,
   entryUnavailable,
@@ -20,7 +21,6 @@ describe("role-routing-state", () => {
         chains: [
           {
             kind: "broad",
-            effort: "high",
             entries: [
               {
                 runtime: "claude",
@@ -30,8 +30,8 @@ describe("role-routing-state", () => {
               },
             ],
           },
-          { kind: "narrow", effort: "medium", entries: [] },
-          { kind: "quick", effort: "low", entries: [] },
+          { kind: "narrow", entries: [] },
+          { kind: "quick", entries: [] },
         ],
       },
     ]
@@ -137,26 +137,43 @@ describe("role-routing-state", () => {
       state: "ready" as const,
     }
 
-    test("one chain for every kind is one group with each kind's effort", () => {
+    test("one chain for every kind, at the same efforts, is one group", () => {
       const groups = groupChains([
-        { kind: "broad", effort: "high", entries: [opus, neon] },
-        { kind: "narrow", effort: "medium", entries: [opus, neon] },
-        { kind: "quick", effort: "low", entries: [opus, neon] },
+        { kind: "broad", entries: [opus, neon] },
+        { kind: "narrow", entries: [opus, neon] },
+        { kind: "quick", entries: [opus, neon] },
       ])
       expect(groups).toHaveLength(1)
       expect(groups.map((g) => g.kinds)[0]).toEqual(["broad", "narrow", "quick"])
-      expect(groups.map((g) => g.efforts)[0]).toEqual(["high", "medium", "low"])
       expect(groups.map((g) => chainGroupLabel(g, 3))).toEqual(["All Task kinds"])
     })
 
     test("different chains keep a group each, and two equal kinds share one", () => {
       const groups = groupChains([
-        { kind: "broad", effort: "high", entries: [opus, neon] },
-        { kind: "narrow", effort: "medium", entries: [neon, opus] },
-        { kind: "quick", effort: "low", entries: [opus, neon] },
+        { kind: "broad", entries: [opus, neon] },
+        { kind: "narrow", entries: [neon, opus] },
+        { kind: "quick", entries: [opus, neon] },
       ])
       expect(groups.map((g) => g.kinds)).toEqual([["broad", "quick"], ["narrow"]])
       expect(groups.map((g) => chainGroupLabel(g, 3))).toEqual(["Broad · Quick", "Narrow"])
     })
+
+    // Scenario (issue #2155): the same models at another effort are another chain, so the kinds keep their own
+    // groups and each shows its entries' efforts.
+    test("the same models at another effort keep their own group", () => {
+      const groups = groupChains([
+        { kind: "broad", entries: [{ ...opus, effort: "xhigh" }, neon] },
+        { kind: "narrow", entries: [{ ...opus, effort: "xhigh" }, neon] },
+        { kind: "quick", entries: [{ ...opus, effort: "low" }, neon] },
+      ])
+      expect(groups.map((g) => g.kinds)).toEqual([["broad", "narrow"], ["quick"]])
+    })
+  })
+
+  // Scenario (issue #2155): each entry names the effort it runs with; one whose runtime and model take none names none.
+  test("an entry's effort reads as its badge", () => {
+    expect(entryEffort({ effort: "xhigh" })).toBe("Extra High effort")
+    expect(entryEffort({ effort: "medium" })).toBe("Medium effort")
+    expect(entryEffort({})).toBeNull()
   })
 })

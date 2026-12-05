@@ -174,6 +174,20 @@ func Find(kind string, models ...string) (Model, bool) {
 	return find(kind, func(m Model) bool { return m.Vendor != "opencode-go" }, models)
 }
 
+// Efforts returns the reasoning effort levels models.dev gives a model under the provider's vendors, OpenCode Go's
+// rows included (issue #2155): a role routing entry's effort is checked against them, as oh-my-opencode checks a
+// rung's reasoning against the model's metadata (packages/model-core/src/model-settings-compatibility.ts:71-104,
+// 72bd9757). ok is false when models.dev gives the model none.
+func Efforts(kind, model string) ([]string, bool) {
+	if kind == "opencode_free" {
+		kind = "opencode_go"
+	}
+
+	m, ok := find(kind, func(m Model) bool { return len(m.Efforts) > 0 }, []string{model})
+
+	return m.Efforts, ok
+}
+
 // DisplayName returns the full display name models.dev gives a model under the provider's vendors (issue #2021).
 // OpenCode Free shares OpenCode Go's catalog entries when its live list has not been read yet.
 func DisplayName(kind string, models ...string) (string, bool) {
