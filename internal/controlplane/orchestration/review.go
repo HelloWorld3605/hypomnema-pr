@@ -293,7 +293,8 @@ func (s *Service) followReviewStallRequests(ctx context.Context, read ReadPullRe
 
 		_, state, err := read(ctx, FollowedRequest{Kind: kind, Repo: r.Repo, Hint: &r})
 		switch {
-		case errors.Is(err, ErrCannotFollow), errors.Is(err, githost.ErrNoRequest):
+		case errors.Is(err, ErrCannotFollow), errors.Is(err, githost.ErrNoRequest), errors.Is(err, errReadBefore):
+			// errReadBefore: the part of the pass that read it said its failure (issue #2101).
 		case err != nil:
 			errs = append(errs, fmt.Errorf("reading pull request %s for its review stall to-do: %w", pr, err))
 		case state.Status == githost.RequestMerged:

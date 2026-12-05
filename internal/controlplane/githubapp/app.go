@@ -859,6 +859,8 @@ func (a *App) PRCreateTokenOfDispatch(ctx context.Context, dispatchID string) (a
 
 // FindRequest finds and reads a followed pull request (githost.FindRequest) with the App's token, when the App covers
 // its repository, so the control plane's own reads count against the App's limit; false when it does not cover it.
+// False with an error: it covers the repository, but its token could not be made (GitHub answered a 5xx, say), and
+// the caller may read it another way; that error says nothing of the pull request (issue #2101).
 func (a *App) FindRequest(ctx context.Context, kind githost.Kind, repo githost.Repo, branch string,
 	hint *githost.Request,
 ) (githost.Request, githost.RequestState, bool, error) {
@@ -868,15 +870,16 @@ func (a *App) FindRequest(ctx context.Context, kind githost.Kind, repo githost.R
 
 	token, ok, err := a.TokenFor(ctx, repo.Host, repo.Path)
 	if err != nil || !ok {
-		return githost.Request{}, githost.RequestState{}, false, nil
+		return githost.Request{}, githost.RequestState{}, false, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, gitHubRead)
 	defer cancel()
 
 	r, st, err := githost.FindRequest(ctx, a.client.HTTP, kind, repo, branch, hint, token.Value)
-	if err != nil && !errors.Is(err, githost.ErrNoRequest) {
-		// What GitHub answers may repeat the token: it never reaches a log.
+	if err != nil && strings.Contains(err.Error(), token.Value) {
+		// What GitHub answers may repeat the token: it never reaches a log. An error without it keeps what it is,
+		// such as githost.ErrRequestGone (issue #2101).
 		err = errors.New(strings.ReplaceAll(err.Error(), token.Value, "[token]"))
 	}
 

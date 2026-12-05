@@ -634,13 +634,30 @@ func pullRequestWakeText(e store.Event, p map[string]any) string {
 type ReadPullRequest func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error)
 
 // FollowPullRequests reads each pull request to follow once and settles it (with found false, only the branches
-// whose pull request was not found yet). A branch without one is noted, so its lookup window runs from its first
+// whose pull request was not found yet). With found, it then reads the pull requests of open Runs no other part of
+// the pass reads (readRunPullRequests, issue #2101). A branch without one is noted, so its lookup window runs from its first
 // lookup; a pull request found is kept. A read that fails leaves that pull request for the next pass; its error is
 // returned with the others, joined, after every one was tried.
 func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, found bool) error {
 	follow, err := s.PullRequestsToFollow(ctx, found)
 	if err != nil {
 		return err
+	}
+
+	// The minute's pass reads one pull request once, whichever of its parts asks, and what the store says of the
+	// pull requests of open Runs to read is taken before it reads anything (issue #2101).
+	var (
+		reads = map[string]lookupRead{}
+		due   []lookupGroup
+		now   = s.clock.Now().UnixMilli()
+	)
+
+	if found {
+		read = rememberReads(read, reads)
+
+		if due, err = s.runPullRequestsDue(ctx, now); err != nil {
+			return err
+		}
 	}
 
 	var errs []error
@@ -722,6 +739,8 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 		if _, err := s.settleEndedTaskPullRequests(ctx, read); err != nil {
 			errs = append(errs, err)
 		}
+
+		errs = append(errs, s.readRunPullRequests(ctx, read, reads, due, now))
 	}
 
 	return errors.Join(errs...)
@@ -757,6 +776,10 @@ func (s *Service) SettleClosedPullRequest(ctx context.Context, r githost.Request
 ) (int, error) {
 	if st.Status != githost.RequestMerged && st.Status != githost.RequestClosed {
 		return 0, nil
+	}
+
+	if err := s.notePullRequestStateChanged(ctx, r); err != nil {
+		return 0, err
 	}
 
 	if st.Status == githost.RequestMerged {
@@ -806,9 +829,39 @@ func (s *Service) SettleClosedPullRequest(ctx context.Context, r githost.Request
 		}
 
 		settled += ended
+
+		// The pull request found by any other Dispatch of an open Run, as the minute's pass would settle it on its
+		// next read (issue #2101): a reopening then finds it settled closed and makes it open again, and a read made
+		// meanwhile is stale.
+		found, err := s.settleFoundClosedPullRequest(ctx, requestURL(kind, r), st)
+		if err != nil {
+			return settled, err
+		}
+
+		settled += found
 	}
 
 	return settled, nil
+}
+
+// notePullRequestStateChanged keeps on the lookups of r that the App said it merged, closed or reopened, so a read
+// of it that began before is stale, whether or not an escalation is written (issue #2101).
+func (s *Service) notePullRequestStateChanged(ctx context.Context, r githost.Request) error {
+	kind, known := registeredKind(ctx, s.read())(r.Repo.Host)
+	if !known {
+		return nil
+	}
+
+	url := requestURL(kind, r)
+
+	err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		return q.NotePullRequestStateChanged(ctx, url)
+	})
+	if err != nil {
+		return fmt.Errorf("noting what the App said of pull request %s: %w", url, err)
+	}
+
+	return nil
 }
 
 // endedTaskPullRequest is a pull request found for a Dispatch of a Task that ended other than succeeded (issue
@@ -851,6 +904,11 @@ type endedPRRead struct {
 	checked     bool
 	latestState string
 	eventCount  int
+	// changesChecked: stateChanges is what PullRequestStateChanges said before the read, so a merged, closed or
+	// reopened delivery of the App's that wrote no escalation (its Run waited for the owner) still makes the read
+	// stale (issue #2101, review round 3 of PR #2103).
+	changesChecked bool
+	stateChanges   int64
 }
 
 // settleEndedTaskPullRequests reads the pull requests of ended Dispatches once and settles the ones that merged or
@@ -919,6 +977,11 @@ func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPull
 			// Not read here, as the followed pass says once: the Run stays open for the coordinator or the owner.
 			seen[key] = true
 
+			continue
+		}
+
+		if errors.Is(err, errReadBefore) {
+			// Its read failed in an earlier part of the pass, which said so (issue #2101).
 			continue
 		}
 
@@ -1049,6 +1112,17 @@ func (s *Service) settleEndedTaskPullRequest(ctx context.Context, row endedTaskP
 			}
 
 			if len(states) != before.eventCount {
+				return nil
+			}
+		}
+
+		if before.changesChecked {
+			changes, err := q.PullRequestStateChanges(ctx, row.URL)
+			if err != nil {
+				return fmt.Errorf("reading what the App said of pull request %s: %w", row.URL, err)
+			}
+
+			if changes != before.stateChanges {
 				return nil
 			}
 		}
