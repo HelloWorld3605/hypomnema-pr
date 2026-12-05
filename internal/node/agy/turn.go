@@ -387,7 +387,7 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 			cancelPrompt()
 
 			// The canceled prompt's answer carries what the turn consumed (Hermes acp_adapter/server.py:1071-1079
-			// answers stopReason "cancelled" with its usage), so it is read for that usage, waiting at most
+			// answers a canceled prompt with its usage), so it is read for that usage, waiting at most
 			// cancelGrace as for a client that left (9router-go internal/acp/agy/turn.go:376-384; omp waits for
 			// the same answer, host.ts:637-658). The updates that come before it are the canceled prompt's own.
 			if u := canceledUsage(promptResult, promptErr, client); u != nil {
@@ -418,7 +418,9 @@ func canceledUsage(result <-chan json.RawMessage, failed <-chan error, client *C
 		select {
 		case res := <-result:
 			return FinalUsage(res)
-		case <-failed:
+		case err := <-failed:
+			_ = err // A canceled prompt's failure says nothing of its usage.
+
 			return nil
 		case <-client.done:
 			return nil
