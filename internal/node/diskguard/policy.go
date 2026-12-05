@@ -12,14 +12,19 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
+// DefaultFloorInodes is the minimum free inode count required before refusing new work or trimming caches
+// (elastic-ci-stack bk-check-disk-space.sh:4-55; issue #2082).
+const DefaultFloorInodes uint64 = 250_000
+
 type Policy struct {
-	FloorBytes    int64 `json:"floor_bytes"`
-	TrimPercent   int   `json:"trim_percent"`
-	TargetPercent int   `json:"target_percent"`
+	FloorBytes    int64  `json:"floor_bytes"`
+	TrimPercent   int    `json:"trim_percent"`
+	TargetPercent int    `json:"target_percent"`
+	FloorInodes   uint64 `json:"floor_inodes,omitempty"`
 }
 
 func DefaultPolicy() Policy {
-	return Policy{FloorBytes: 5 << 30, TrimPercent: 15, TargetPercent: 20}
+	return Policy{FloorBytes: 5 << 30, TrimPercent: 15, TargetPercent: 20, FloorInodes: DefaultFloorInodes}
 }
 
 func (p Policy) Validate() error {
@@ -31,8 +36,13 @@ func (p Policy) Validate() error {
 }
 
 func (p Policy) Measure(ctx context.Context, path string) (nodeproto.DiskSpace, int64) {
-	space := nodeproto.DiskSpace{FloorBytes: p.FloorBytes, TrimBytes: p.FloorBytes}
-	usage, err := disk.UsageWithContext(ctx, ExistingDir(path))
+	space := nodeproto.DiskSpace{
+		FloorBytes:  p.FloorBytes,
+		TrimBytes:   p.FloorBytes,
+		FloorInodes: p.FloorInodes,
+	}
+	dir := ExistingDir(path)
+	usage, err := disk.UsageWithContext(ctx, dir)
 	if err != nil || usage.Total == 0 {
 		return space, p.FloorBytes
 	}
@@ -40,6 +50,9 @@ func (p Policy) Measure(ctx context.Context, path string) (nodeproto.DiskSpace, 
 	total := int64(min(usage.Total, 1<<63-1))
 	free := int64(min(usage.Free, usage.Total, 1<<63-1))
 	space.FreeBytes = &free
+	if _, freeInodes, ok := volumeInodes(dir); ok {
+		space.FreeInodes = &freeInodes
+	}
 	space.SampleAt = time.Now().UnixMilli()
 	space.TrimBytes = max(p.FloorBytes, share(total, p.TrimPercent))
 
