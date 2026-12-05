@@ -41,9 +41,8 @@ func newAgyWorld(t *testing.T, accounts int) (*world, []Account) {
 
 // Scenario: agy Tasks under an Antigravity subscription (issue #1956). Each runs under one of the control plane's
 // Antigravity accounts, which no gateway stands in for: the Dispatch names the model as Google does, and the
-// Conversation the account. An account runs at most 3 agy workers at once, on any node (owner, 2026-12-05; #2067),
-// and the gateway reads it as busy meanwhile: a fourth Task waits, as for a cooling account, until a worker ends,
-// then takes the account it freed.
+// Conversation the account. An account runs at most 3 agy workers at once, on any node (owner, 2026-12-05; #2067):
+// a fourth Task waits, as for a cooling account, until a worker ends, then takes the account it freed.
 func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 	t.Parallel()
 
@@ -66,10 +65,6 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 		assert.Equal(t, "agy", conv.Runtime)
 		assert.Equal(t, accounts[0].ID, conv.AccountRef)
 	}
-
-	held, err := w.s.AgyWorkerAccounts(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, []string{accounts[0].ID}, held, "the gateway counts the account busy, once")
 
 	profile, err := w.s.Profiles().GetProfile(t.Context(), "agy-worker")
 	require.NoError(t, err)

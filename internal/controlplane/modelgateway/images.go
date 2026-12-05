@@ -822,14 +822,9 @@ func (s *Server) antigravityImage(
 
 	imageModel := ModelImagePrefix + antigravity.ImageModel
 
-	switch _, entry := s.admit(ctx, token.AccountID, imageModel); entry {
-	case antigravityEntered:
-	case antigravityWorker:
+	if until := s.antigravity.cooling(token.AccountID, imageModel, now); !until.IsZero() {
 		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "rate_limit_exceeded",
-			"a native agy worker runs the Antigravity account", time.Second), nil
-	default:
-		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "rate_limit_exceeded",
-			"the Antigravity account's image quota rests", time.Second), nil
+			"the Antigravity account's image quota rests", until.Sub(now)), nil
 	}
 
 	send := func(token AccountToken) (*http.Response, error) {

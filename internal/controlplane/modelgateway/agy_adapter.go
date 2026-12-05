@@ -182,7 +182,7 @@ func (s *Server) agyAttempt(ctx context.Context, call chatCall, token AccountTok
 	model := call.upstream.Model
 	accountID := token.AccountID
 
-	if entered, resp := s.antigravityEnter(ctx, accountID, model); !entered {
+	if resp := s.antigravityModelRests(accountID, model); resp != nil {
 		return resp, nil
 	}
 

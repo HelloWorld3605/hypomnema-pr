@@ -715,7 +715,6 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Egress:             egressResolver,
 		EgressRelayProxy:   relayProxy.URL,
 		Agy:                agy,
-		AgyWorkers:         svc,
 	})
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the

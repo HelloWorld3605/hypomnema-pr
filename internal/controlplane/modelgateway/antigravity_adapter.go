@@ -82,15 +82,6 @@ func newAntigravityState(manifestURL string, now func() time.Time) *antigravityS
 	}
 }
 
-// antigravityEntry is how admit ended.
-type antigravityEntry int
-
-const (
-	antigravityEntered antigravityEntry = iota
-	antigravityCooling                  // the model waits: until says when
-	antigravityWorker                   // a native agy worker runs the account
-)
-
 // cooling is until when a model of an account waits, zero when it is free.
 func (a *antigravityState) cooling(account, model string, now time.Time) time.Time {
 	a.mu.Lock()
@@ -170,21 +161,19 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 	return resp, nil
 }
 
-// antigravityEnter says whether a request may go to an account now; else the answer to give: 429 when the model rests
-// or a native agy worker runs the account. Nothing waits: an account takes any number of requests at once (owner,
-// 2026-12-05, issue #1959).
-func (s *Server) antigravityEnter(ctx context.Context, accountID, model string) (entered bool, resp *http.Response) {
-	until, entry := s.admit(ctx, accountID, model)
-	switch entry {
-	case antigravityEntered:
-		return true, nil
-	case antigravityWorker:
-		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
-			"a native agy worker runs the Antigravity account", time.Second)
-	default:
-		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
-			"the Antigravity account's quota for this model is used up", until.Sub(s.svc.clock.Now()))
+// antigravityModelRests is the 429 for a request to an account whose model rests, nil when it may go now. Nothing
+// else holds it back: an account takes any number of requests at once, and so does an account a native agy worker
+// runs (owner, 2026-12-05, issue #1959).
+func (s *Server) antigravityModelRests(accountID, model string) *http.Response {
+	now := s.svc.clock.Now()
+
+	until := s.antigravity.cooling(accountID, model, now)
+	if until.IsZero() {
+		return nil
 	}
+
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
+		"the Antigravity account's quota for this model is used up", until.Sub(now))
 }
 
 // antigravityAttempt serves a request under one account.
@@ -194,7 +183,7 @@ func (s *Server) antigravityAttempt(
 	model := call.upstream.Model
 	accountID := token.AccountID
 
-	if entered, resp := s.antigravityEnter(ctx, accountID, model); !entered {
+	if resp := s.antigravityModelRests(accountID, model); resp != nil {
 		return resp, nil
 	}
 

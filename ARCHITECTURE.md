@@ -4962,7 +4962,7 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   rests that model of the account for the wait Google names (or the waits above) and the request moves to the next
   account, as CLIProxyAPI, opencode-antigravity-auth, omp and the Hermes plugins do; 9router-go's serial slot of one
   request an account with a queue (`internal/handlers/chat/antigravity_connlimit.go`) is not followed. An account a
-  native agy worker runs is refused (`429 rate_limit_exceeded`), and the next account serves. The node (`internal/node/agy`) writes the pair as agy's file token store into the
+  native agy worker runs takes the gateway's requests too. The node (`internal/node/agy`) writes the pair as agy's file token store into the
   account's own home (`<node home>/agy/<account>`, `HOME`/`XDG_*` there, `SSH_CONNECTION` set to force the file store,
   no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, every `GOOGLE_*`, `GEMINI_API_KEY` and `AGY_ACP_*` removed), keeps
   one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --agent hypomnema-relay --dangerously-skip-permissions --log-file <home>/acp.log`
@@ -8563,9 +8563,9 @@ Node (`internal/node`):
   `not_before` if later), a Task on a role chain goes down its chain as from a rate-limited entry (`placeRoleBackup`),
   whether or not the agy hosts are full too; a Task whose entry still has an account with room waits for a host
   (`nodes_full`) on its own model. The gateway's own Antigravity requests (direct, agy
-  turns and images) leave an account that runs any agy worker alone meanwhile, refused (`Server.admit` reads
-  `modelgateway.AgyWorkers`); the gateway counts no requests in flight, and the 3 an account are agy workers only (owner,
-  2026-12-05, issue #1959). Before writing credentials
+  turns and images) go to an account whether or not agy workers run under it, and a 429 moves them to the next account;
+  the gateway counts no requests in flight, and the 3 an account are agy workers only (owner, 2026-12-05, issue
+  #1959). Before writing credentials
   or starting `agy acp`, `Prepare` runs `agy --version` once offline (`agy.CheckWorkerVersion`) and refuses versions
   below `1.5.15` (`agy.WorkerMinimumVersion`, Orca's `outdatedBelow` — older releases end turns while subagents run)
   or unparseable versions with `agy.ErrBinary` (`start_failed`). The node writes the pair
