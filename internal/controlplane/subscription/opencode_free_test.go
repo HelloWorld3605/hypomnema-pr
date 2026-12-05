@@ -98,6 +98,23 @@ func TestOpenCodeFreeListsTheFreeChatModels(t *testing.T) {
 // Scenario: issue #1764. The window and largest output OpenCode's public list gives a free model are what the gateway
 // serves it with, as OpenCode Go's list gives a Go model's (issue #854): known once the list was read, and unknown
 // for a model the list gives no limit, one it does not name, or before any read.
+func TestOpenCodeFreeKeepsDisplayNamesFromPublicList(t *testing.T) {
+	t.Parallel()
+
+	namedList := `{"object":"list","data":[
+		{"id":"big-pickle","name":"Big Pickle","type":"chat","api":{"chat-completions":{}},
+		 "limit":{"context":200000,"output":32000},"cost":{"text":{"input":{"price":0},"output":{"price":0}}}}
+	]}`
+	free := NewOpenCodeFree((&publicList{body: namedList}).serve(t))
+	models, err := free.Models(t.Context())
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	assert.Equal(t, "Big Pickle", models[0].DisplayName)
+}
+
+// Scenario: issue #1764. The window and largest output OpenCode's public list gives a free model are what the gateway
+// serves it with, as OpenCode Go's list gives a Go model's (issue #854): known once the list was read, and unknown
+// for a model the list gives no limit, one it does not name, or before any read.
 func TestOpenCodeFreeGivesTheWindowItsListGives(t *testing.T) {
 	t.Parallel()
 

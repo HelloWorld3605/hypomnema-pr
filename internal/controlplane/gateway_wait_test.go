@@ -99,3 +99,30 @@ func TestAnOpenCodeFreeModelTakesTheWindowOpenCodesListGives(t *testing.T) {
 	_, _, ok = gatewayServedLimits(limitsByRuntime{}, nil)(t.Context(), profilestore.ProviderOpenCodeFree, "big-pickle")
 	assert.False(t, ok, "no reader, nothing known")
 }
+
+type namesByRuntime map[string]string
+
+func (n namesByRuntime) ServedDisplayName(_ context.Context, runtime, model string) (string, bool) {
+	got, ok := n[runtime+"/"+model]
+
+	return got, ok
+}
+
+// Scenario (issue #2021, PR #2028 review P1): gatewayServedName returns display names for OpenCode Go as well as
+// Qoder (not Qoder alone).
+func TestGatewayServedNameCoversOpenCodeGoAndQoder(t *testing.T) {
+	t.Parallel()
+
+	served := gatewayServedName(namesByRuntime{
+		"qoder/cmodel":                    "Cantus",
+		"opencode_go/deepseek-v4.1-flash": "DeepSeek V4.1 Flash 1017",
+	})
+
+	name, ok := served(t.Context(), profilestore.ProviderQoder, "cmodel")
+	assert.True(t, ok)
+	assert.Equal(t, "Cantus", name)
+
+	name, ok = served(t.Context(), profilestore.ProviderOpenCodeGo, "deepseek-v4.1-flash")
+	assert.True(t, ok)
+	assert.Equal(t, "DeepSeek V4.1 Flash 1017", name)
+}

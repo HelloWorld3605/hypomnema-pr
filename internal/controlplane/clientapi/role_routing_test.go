@@ -164,9 +164,11 @@ reviewer:
 	assert.Equal(t, openapi.RoleRoutingEntryReady, impl[1].Entries[1].State)
 
 	// Quick: opencode-go -> disabled; claude-sonnet -> ready.
+	// opencode-go/deepseek-v4.1-flash carries its full catalog display name even when Go accounts are disabled.
 	assert.Equal(t, openapi.TaskKind("quick"), impl[2].Kind)
 	assert.Equal(t, "low", impl[2].Effort)
 	require.Len(t, impl[2].Entries, 2)
+	assert.Equal(t, "DeepSeek V4.1 Flash 1017", val(impl[2].Entries[0].DisplayName))
 	assert.Equal(t, openapi.RoleRoutingEntryDisabled, impl[2].Entries[0].State)
 	assert.Equal(t, openapi.RoleRoutingEntryReady, impl[2].Entries[1].State)
 
@@ -176,4 +178,20 @@ reviewer:
 	require.Len(t, roles[3].Chains[0].Entries, 2)
 	assert.Equal(t, "gpt-6.2-sol", roles[3].Chains[0].Entries[0].Model)
 	assert.Equal(t, "claude-opus-5-5", roles[3].Chains[0].Entries[1].Model)
+}
+
+// Scenario (issue #2021, PR #2028 review P1): before any role routing has been applied to the database,
+// GET /role-routing/chains returns an empty roles list rather than falling back to the embedded DefaultRoleRouting.
+func TestRoleRoutingChainsReturnsEmptyWithoutStoredMapping(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	owner, _ := w.token("owner", bearertoken.Owner)
+
+	resp, err := owner.GetRoleRoutingChainsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode(), string(resp.Body))
+	require.NotNil(t, resp.JSON200)
+	assert.Empty(t, resp.JSON200.Roles, "must not read embedded DefaultRoleRouting when DB has no stored mapping")
 }
