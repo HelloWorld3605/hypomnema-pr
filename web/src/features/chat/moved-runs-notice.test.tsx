@@ -57,4 +57,37 @@ describe("moved-Runs notice", () => {
     expect(note).toHaveTextContent("1 Run moved to the main chat")
     expect(note.textContent).not.toMatch(/run_|cht_/)
   })
+
+  test("renders pre-migration stored new-main notice without display_text and without internal ids", () => {
+    renderNotice({
+      seq: 12,
+      chat_id: "cht_new1",
+      role: "system",
+      kind: "wake",
+      text:
+        "Runs run_aaa, run_bbb moved here from chat cht_old1 when this chat became the Bot's main chat; " +
+        "this chat coordinates them now and their events wake it. Read each one's current Tasks, unanswered " +
+        "questions and review evidence before acting: hypomnema runs show <run> --json",
+      created_at: "2026-12-04T10:00:00Z",
+    })
+
+    const note = screen.getByRole("note", { name: "Update from the control plane" })
+    expect(note).toHaveClass("text-2xs", "text-muted-foreground")
+    expect(note.textContent).not.toMatch(/run_|cht_/)
+  })
+
+  test("renders pre-migration stored former-main notice without display_text and without internal ids", () => {
+    renderNotice({
+      seq: 13,
+      chat_id: "cht_old1",
+      role: "system",
+      kind: "wake",
+      text: "Runs run_aaa, run_bbb moved to chat cht_new1, the Bot's main chat now; their events wake that chat.",
+      created_at: "2026-12-04T10:00:00Z",
+    })
+
+    const note = screen.getByRole("note", { name: "Update from the control plane" })
+    expect(note).toHaveClass("text-2xs", "text-muted-foreground")
+    expect(note.textContent).not.toMatch(/run_|cht_/)
+  })
 })
