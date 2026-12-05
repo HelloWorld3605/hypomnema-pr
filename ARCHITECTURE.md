@@ -4947,7 +4947,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, every `GOOGLE_*`, `GEMINI_API_KEY` and `AGY_ACP_*` removed), keeps
   one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --agent hypomnema-relay --dangerously-skip-permissions --log-file <home>/acp.log`
   worker per account home (with `--ide-mcp-port <port>` when the turn carries client tools, served over a loopback TCP
-  NDJSON MCP bridge adapted from omp `mcp-bridge.ts`, requiring `nc` on `PATH`; at most four workers, idle 5 minutes,
+  NDJSON MCP bridge adapted from omp `mcp-bridge.ts`; new machines install `netcat-openbsd` in first boot so `nc` is on
+  `PATH`, and on upgraded or minimal nodes without system `nc`, `hypomnema-node` puts an owner-only `nc` wrapper
+  calling its loopback-only `agy-nc` subcommand on `agy`'s `PATH`; at most four workers, idle 5 minutes,
   handshake 30 s, 32 waiters for 30 s; a changed token pair or changed tool set replaces the worker; a second turn of
   the account waits up to 30 s for its worker, then answers busy, which the gateway passes over), writes the flat relay
   agent (`<home>/.gemini/config/agents/hypomnema-relay.md`, omp's frontmatter, removing any legacy directory form),

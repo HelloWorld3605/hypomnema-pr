@@ -54,6 +54,9 @@ type TurnOptions struct {
 	Credentials Credentials
 	// MCPTools are the client's tools on the loopback bridge; none makes the turn text only.
 	MCPTools []MCPTool
+	// FallbackNC is the hypomnema-node executable used to supply a loopback-only `nc` wrapper when system `nc`
+	// is missing from PATH. Empty preserves the fail-fast `nc` check.
+	FallbackNC string
 }
 
 // runTurn runs one prompt on a warm worker of the account and gives what it shows to onEvent until the turn ends.
@@ -765,15 +768,21 @@ func stripped(key string) bool {
 
 // acp is `agy acp` on the account's home as the gateway relay agent. The client's tools are served over
 // --ide-mcp-port when present (oh-my-pi host.ts:885-894) and approved without a prompt: they run at the client, and
-// the bridge only hands their calls back.
-func (c commandSpec) acp(ideMCPPort int) *exec.Cmd {
+// the bridge only hands their calls back. When extraPathDir is non-empty, it is prepended to PATH so agy finds
+// the fallback `nc` wrapper on nodes without system netcat.
+func (c commandSpec) acp(ideMCPPort int, extraPathDir string) *exec.Cmd {
 	args := append(acpArgs(c.dir.Root, relayAgentName), "--log-file", c.dir.logFile())
 	if ideMCPPort > 0 {
 		args = append(args, "--ide-mcp-port", strconv.Itoa(ideMCPPort))
 	}
 
+	env := c.env
+	if extraPathDir != "" {
+		env = withPathDir(env, extraPathDir)
+	}
+
 	cmd := exec.Command(c.bin, args...) //nolint:gosec,noctx // agy's own path; the pool owns the process.
-	cmd.Dir, cmd.Env = c.dir.Root, c.env
+	cmd.Dir, cmd.Env = c.dir.Root, env
 
 	return cmd
 }

@@ -244,14 +244,24 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 	}
 
 	var (
-		bridge *MCPBridge
-		port   int
+		bridge   *MCPBridge
+		port     int
+		ncBinDir string
 	)
 
 	if len(opts.MCPTools) > 0 {
 		// agy connects to --ide-mcp-port by spawning `nc 127.0.0.1 <port>` (oh-my-pi host.ts:877).
+		// Prefer system nc (installed by firstboot on new machines); on upgraded or minimal nodes without
+		// nc on PATH, fall back to an owner-only wrapper invoking `hypomnema-node agy-nc`.
 		if _, err := exec.LookPath("nc"); err != nil {
-			return fmt.Errorf("%w: agy needs nc (netcat) on PATH for its tool bridge: %w", ErrBinary, err)
+			if opts.FallbackNC == "" {
+				return fmt.Errorf("%w: agy needs nc (netcat) on PATH for its tool bridge: %w", ErrBinary, err)
+			}
+
+			ncBinDir, err = writeFallbackNC(e.dir.Root, opts.FallbackNC)
+			if err != nil {
+				return fmt.Errorf("%w: preparing fallback nc for agy tool bridge: %w", ErrBinary, err)
+			}
 		}
 
 		var err error
@@ -267,7 +277,7 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), poolHandshakeTTL)
 	defer cancel()
 
-	client, err := Start(p.command(bin, e.dir).acp(port))
+	client, err := Start(p.command(bin, e.dir).acp(port, ncBinDir))
 	if err != nil {
 		_ = bridge.Close()
 

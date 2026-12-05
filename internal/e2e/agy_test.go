@@ -139,7 +139,8 @@ func TestAnAgyToolTurnRunsWithoutSystemNC(t *testing.T) {
 	require.NoError(t, err, string(out))
 
 	//nolint:gosec // The test's own scripted agy.
-	out, err = exec.CommandContext(t.Context(), "go", "build", "-o", agyBin, "../node/agy/testdata/fakeagy").CombinedOutput()
+	out, err = exec.CommandContext(t.Context(), "go", "build", "-o", agyBin,
+		"../node/agy/testdata/fakeagy").CombinedOutput()
 	require.NoError(t, err, string(out))
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})

@@ -30,7 +30,10 @@ type Service struct {
 	// Home is where each account's own home is kept: <Home>/<account>.
 	Home string
 	// Binary finds agy: the node's own copy, or the one on the PATH.
-	Binary  func() (string, error)
+	Binary func() (string, error)
+	// NodeExe is the running hypomnema-node binary, used to provide a loopback-only `nc` fallback on PATH
+	// for `agy --ide-mcp-port` when the machine lacks system `nc` (upgraded or minimal nodes; PR #2030 P1).
+	NodeExe string
 	Logger  *slog.Logger
 	pool    *Pool
 	manager *Manager
@@ -110,7 +113,8 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 
 	opts := TurnOptions{
 		AccountRoot: root, Credentials: req.Credentials,
-		MCPTools: ToolsFromOpenAI(chat.Tools),
+		MCPTools:   ToolsFromOpenAI(chat.Tools),
+		FallbackNC: s.NodeExe,
 	}
 
 	var sendErr error

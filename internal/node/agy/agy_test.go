@@ -1171,7 +1171,7 @@ func TestPoolReusesOrReplacesWorkerByToolsAndRequiresNC(t *testing.T) {
 	assert.Equal(t, "bash", third[0].ToolCall.Name)
 	assert.Equal(t, 2, strings.Count(readLog(t, log), "start acp"), "changed tools respawn agy")
 
-	// Without nc on PATH, a tool turn fails unavailable (ErrBinary) rather than running without client tools.
+	// Without nc on PATH and without a fallback NodeExe, a tool turn fails unavailable (ErrBinary).
 	sNoNC, _ := newTestService(t, "flat-only")
 	t.Setenv("PATH", t.TempDir())
 
@@ -1180,4 +1180,42 @@ func TestPoolReusesOrReplacesWorkerByToolsAndRequiresNC(t *testing.T) {
 	require.Equal(t, nodeproto.AgyFailed, failed[0].Kind)
 	assert.Equal(t, nodeproto.AgyErrUnavailable, failed[0].Error.Kind)
 	assert.Contains(t, failed[0].Error.Message, "nc")
+}
+
+// MainNC is the loopback-only TCP stdio relay for `hypomnema-node agy-nc`: it must relay NDJSON MCP messages
+// cleanly (including draining responses after stdin half-close) and refuse non-loopback hosts or bad ports.
+func TestMainNCRelaysLoopbackAndRefusesRemoteHosts(t *testing.T) {
+	t.Parallel()
+
+	for _, bad := range [][]string{
+		nil,
+		{"127.0.0.1"},
+		{"127.0.0.1", "80", "extra"},
+		{"example.com", "80"},
+		{"8.8.8.8", "53"},
+		{"192.168.1.1", "8080"},
+		{"127.0.0.1", "0"},
+		{"127.0.0.1", "70000"},
+		{"127.0.0.1", "notaport"},
+	} {
+		err := MainNC(t.Context(), bad, strings.NewReader(""), io.Discard)
+		require.Error(t, err, "args=%v", bad)
+	}
+
+	bridge, err := StartMCPBridge(t.Context(), []MCPTool{{Name: "read", InputSchema: map[string]any{"type": "object"}}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = bridge.Close() })
+
+	req := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n" +
+		"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
+
+	var out strings.Builder
+	require.NoError(t, MainNC(t.Context(), []string{"127.0.0.1", strconv.Itoa(bridge.Port())},
+		strings.NewReader(req), &out))
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 2, out.String())
+	assert.Contains(t, lines[0], `"hypomnema-client-tools"`)
+	assert.Contains(t, lines[1], `"read"`)
+	assert.True(t, bridge.Listed())
 }
