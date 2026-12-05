@@ -832,8 +832,8 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, req chatRequest, 
 			Usage json.RawMessage `json:"usage"`
 		}
 
-		if json.Unmarshal(body, &answer) == nil {
-			record.Tokens.merge(answer.Usage)
+		if json.Unmarshal(body, &answer) == nil && record.Tokens.merge(answer.Usage) {
+			noteTokened(r.Context())
 		}
 
 		record.Tokens.estimate(len(req.raw), len(body))
@@ -949,9 +949,9 @@ func (s *Server) relayStream(
 		usageOnly := false
 
 		if json.Unmarshal(payload, &chunk) == nil {
-			hasUsage := len(chunk.Usage) > 0 && string(chunk.Usage) != "null"
+			hasUsage := record.Tokens.merge(chunk.Usage)
 			if hasUsage {
-				record.Tokens.merge(chunk.Usage)
+				noteTokened(r.Context())
 			}
 
 			usageOnly = hasUsage && len(chunk.Choices) == 0

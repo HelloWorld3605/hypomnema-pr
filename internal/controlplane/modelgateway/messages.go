@@ -541,6 +541,10 @@ func (s *Server) relayFromChat(
 		_, _ = w.Write(answer) // The client went away; nothing is left to tell it.
 
 		record.Outcome = OutcomeOK
+		if usage != nil {
+			noteTokened(r.Context())
+		}
+
 		record.Tokens = chatTokens(usage)
 		record.Tokens.estimate(len(call.raw), len(body))
 
@@ -629,7 +633,12 @@ func (s *Server) relayFromChat(
 		record.Outcome, record.Error = OutcomeTruncated, idle.endReason(scanner.Err(), "the chat stream's end marker")
 	}
 
-	record.Tokens = chatTokens(stream.Usage())
+	usage := stream.Usage()
+	if usage != nil {
+		noteTokened(r.Context())
+	}
+
+	record.Tokens = chatTokens(usage)
 	record.Tokens.estimate(len(call.raw), sent)
 }
 
@@ -638,7 +647,10 @@ func chatTokens(u *claude.ChatUsage) Tokens {
 		return Tokens{}
 	}
 
-	return Tokens{Prompt: u.PromptTokens, Completion: u.CompletionTokens, Cached: u.Cached()}
+	return Tokens{
+		Prompt: u.PromptTokens, Completion: u.CompletionTokens, Cached: u.Cached(),
+		CacheWrite: u.CacheCreationInputTokens, CacheWrite1h: u.CacheWrite1h(), Reasoning: u.Reasoning(),
+	}
 }
 
 // badMessagesError is a body that cannot be passed on: the client's to fix.

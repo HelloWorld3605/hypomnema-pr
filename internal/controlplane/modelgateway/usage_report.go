@@ -54,7 +54,8 @@ func noteUntokened(ctx context.Context) {
 	}
 }
 
-// noteTokened notes that the attempt's backend reported tokens after all: an agy turn's usage (issue #1996).
+// noteTokened notes that the handler synchronously received reported tokens from the attempt's backend, such as an
+// agy turn's usage (issue #1996).
 func noteTokened(ctx context.Context) {
 	if s, ok := ctx.Value(servedKey{}).(*served); ok {
 		s.untokened = false

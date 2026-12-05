@@ -406,15 +406,7 @@ func (s *Server) agyAnswer(
 	}
 
 	return s.translated(ctx, call, upstream, translation{
-		event: func(data []byte) [][]byte {
-			chunks := t.event(data)
-			if t.usage != nil {
-				noteTokened(ctx) // agy reported tokens: the record keeps them.
-			}
-
-			return chunks
-		},
-		finished: t.finished, completion: t.completion,
+		event: t.event, finished: t.finished, completion: t.completion,
 		failed: func() bool { return t.failure != nil },
 		release: func() {
 			stream.Close()

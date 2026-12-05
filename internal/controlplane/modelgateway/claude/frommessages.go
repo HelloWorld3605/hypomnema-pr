@@ -509,7 +509,15 @@ type ChatUsage struct {
 	CompletionTokens int64 `json:"completion_tokens"`
 	PromptDetails    *struct {
 		CachedTokens int64 `json:"cached_tokens"`
+		// CacheCreationTokenDetails is the one-hour part of the cache write (issue #448).
+		CacheCreationTokenDetails *struct {
+			Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens"`
+		} `json:"cache_creation_token_details"`
 	} `json:"prompt_tokens_details"`
+	CompletionDetails *struct {
+		ReasoningTokens int64 `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 }
 
 // Cached is the part of the prompt read from a cache.
@@ -519,6 +527,24 @@ func (u *ChatUsage) Cached() int64 {
 	}
 
 	return u.PromptDetails.CachedTokens
+}
+
+// CacheWrite1h is the one-hour part of the cache write.
+func (u *ChatUsage) CacheWrite1h() int64 {
+	if u == nil || u.PromptDetails == nil || u.PromptDetails.CacheCreationTokenDetails == nil {
+		return 0
+	}
+
+	return u.PromptDetails.CacheCreationTokenDetails.Ephemeral1hInputTokens
+}
+
+// Reasoning is the reasoning part of the completion.
+func (u *ChatUsage) Reasoning() int64 {
+	if u == nil || u.CompletionDetails == nil {
+		return 0
+	}
+
+	return u.CompletionDetails.ReasoningTokens
 }
 
 // messagesUsage is a chat usage as Messages counts it: input without what
