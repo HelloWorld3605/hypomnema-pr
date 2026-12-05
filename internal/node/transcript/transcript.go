@@ -89,6 +89,17 @@ func Sent(dir string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+// left says the forwarder is done with the run directory dir: its journal is marked sent, by the forwarder or by the
+// node's GC, which marks it before it frees the directory and then also writes shim.TrimmedFile (issue #2099). A
+// directory the GC freed keeps no journal to read and takes no cursor.
+func left(dir string) bool {
+	if Sent(dir) {
+		return true
+	}
+	info, err := os.Lstat(filepath.Join(dir, shim.TrimmedFile))
+	return err == nil && info.Mode().IsRegular()
+}
+
 // FormatOf is the format the journal under dir names; "" when it names none.
 func FormatOf(dir string) string {
 	raw, _ := os.ReadFile(filepath.Join(dir, formatFile)) //nolint:gosec // the runner's own directory
@@ -176,14 +187,20 @@ func (f *Forwarder) scan() {
 		id := e.Name()
 		present[id] = true
 
-		if f.finished[id] || f.transcripts[id] != nil {
+		if f.finished[id] {
 			continue
 		}
 
+		// A journal followed already is left too once it is marked sent: the node's GC marks one it frees, which the
+		// forwarder may still follow (review round 1 of PR #2090).
 		dir := f.dir(id)
-		if _, err := os.Stat(filepath.Join(dir, sentDone)); err == nil {
-			f.finished[id] = true
+		if left(dir) {
+			f.leave(id)
 
+			continue
+		}
+
+		if f.transcripts[id] != nil {
 			continue
 		}
 
@@ -211,6 +228,12 @@ func (f *Forwarder) scan() {
 // step sends the transcript's next batch unless one is on its way. f.mu is held.
 func (f *Forwarder) step(ctx context.Context, s *transcript) {
 	if f.Send == nil || s.unknown || (s.flight != nil && time.Since(s.flight.at) < resendAfter) {
+		return
+	}
+
+	if left(s.dir) {
+		f.leave(s.id)
+
 		return
 	}
 
@@ -278,6 +301,13 @@ func (f *Forwarder) ItemsAcked(ack nodeproto.ItemsAck) {
 
 	ctx := context.Background()
 
+	// A directory the node's GC freed meanwhile takes no cursor and sends no more (review round 1 of PR #2090).
+	if left(s.dir) {
+		f.leave(s.id)
+
+		return
+	}
+
 	switch ack.Status {
 	case nodeproto.AckRejected:
 		f.Logger.WarnContext(ctx, "the control plane refused a worker's transcript",
@@ -299,8 +329,13 @@ func (f *Forwarder) ItemsAcked(ack nodeproto.ItemsAck) {
 func (f *Forwarder) finish(s *transcript) {
 	_ = os.WriteFile(filepath.Join(s.dir, sentDone), nil, 0o600)
 
-	delete(f.transcripts, s.id)
-	f.finished[s.id] = true
+	f.leave(s.id)
+}
+
+// leave forgets the transcript of id, which is not read again. f.mu is held.
+func (f *Forwarder) leave(id string) {
+	delete(f.transcripts, id)
+	f.finished[id] = true
 }
 
 func (s *transcript) save() {

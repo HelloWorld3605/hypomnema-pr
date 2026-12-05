@@ -159,7 +159,7 @@ func (s *Supervisor) CleanTemp(ctx context.Context, id string) error {
 
 // CleanRunDir frees a settled Dispatch's run directory (<home>/run/<dspID>) once its worker is proven stopped, with
 // the same stop proof, holder stop, mount safety and dry run as CleanTemp (act_runner runner.go:175-289; issue
-// #2082). It keeps the directory with two marks (daemon.FreedRunEntry): the journal's sent mark, written when the
+// #2082). It keeps the directory with two marks (daemon.FreedRunEntries): the journal's sent mark, written when the
 // forwarder had not, since a freed journal has nothing more to send, and shim.TrimmedFile, written synced right
 // after the proof and before anything goes. A later check of the same Dispatch reads the mark as its proof (proven):
 // a worktree's removal checks every Dispatch the control plane accepted there and takes a missing run directory for

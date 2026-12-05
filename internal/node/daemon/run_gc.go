@@ -32,10 +32,16 @@ const (
 // which stands for its stop proof, and the journal's sent mark, which keeps the transcript forwarder away.
 func FreedRunEntries() []string { return []string{shim.TrimmedFile, transcriptSentDone} }
 
+// trimmedRun says the run directory dir has its trim mark: its freeing began, after its worker was proven stopped.
+func trimmedRun(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, shim.TrimmedFile))
+	return err == nil && info.Mode().IsRegular()
+}
+
 // freedRun says the run directory dir was freed already: it holds its trim mark and nothing but FreedRunEntries. One
-// whose freeing stopped half-way still holds more, and a later pass finishes it.
+// whose freeing stopped half-way still holds more, and the next pass finishes it (cleanRunDirs).
 func freedRun(dir string) bool {
-	if info, err := os.Lstat(filepath.Join(dir, shim.TrimmedFile)); err != nil || !info.Mode().IsRegular() {
+	if !trimmedRun(dir) {
 		return false
 	}
 	entries, err := os.ReadDir(dir)
@@ -84,7 +90,10 @@ func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport) {
 		now = d.cfg.Maintenance.Now()
 	}
 
-	var candidates []runDirCandidate
+	// half are run directories whose freeing began and stopped half-way: their marks, written first, made them look
+	// new, so neither the retention nor the size budget would pick them. They were chosen already: the pass finishes
+	// them first, whatever their age, and counts them in no budget (review round 1 of PR #2090).
+	var half, candidates []runDirCandidate
 	for _, id := range listedDirs(d.cfg.Maintenance.ShimRoot, "dsp") {
 		if ctx.Err() != nil {
 			return
@@ -96,6 +105,10 @@ func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport) {
 		}
 		dir := filepath.Join(d.cfg.Maintenance.ShimRoot, id)
 		if freedRun(dir) {
+			continue
+		}
+		if trimmedRun(dir) {
+			half = append(half, runDirCandidate{id: id, path: dir, bytes: runDirSize(ctx, dir)})
 			continue
 		}
 		modTime, ok := runDirModTime(dir)
@@ -112,7 +125,7 @@ func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport) {
 		})
 	}
 
-	for _, c := range selectRunDirsToRemove(candidates, now, retention, maxBytes) {
+	for _, c := range append(half, selectRunDirsToRemove(candidates, now, retention, maxBytes)...) {
 		if ctx.Err() != nil {
 			return
 		}
