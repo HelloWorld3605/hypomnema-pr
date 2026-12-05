@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -22,27 +21,23 @@ import (
 // that serves Gemini, Claude and gpt-oss models from a Google account the
 // owner logged in on the control plane. The translation is package
 // antigravity's; this file is the call itself and what an account's health
-// needs: the project and the IDE's user agent, a limit on requests in
-// flight, a model that waits for its quota, and an account Google suspended.
+// needs: the project and the IDE's user agent, a model that waits for its
+// quota, and an account Google suspended.
 //
 // Antigravity's terms name this use as a breach that may end the account;
 // the owner chose to build it knowing that. The call sends what the
 // references and Google's own client send, with nothing added to pass for the
 // IDE beyond its user agent. Followed: Google's Gemini CLI
 // (utils/googleQuotaErrors.ts, the kinds of 429), omp and the opencode
-// plugin (their waits), 9router-go (the limit of requests in flight,
-// internal/connlimit; a suspended account, providers/errorclassify.go).
+// plugin (their waits), 9router-go (a suspended account,
+// providers/errorclassify.go). An account has no limit on requests in flight:
+// CLIProxyAPI, the opencode plugin, omp and the Hermes plugins cap none and
+// cool down and rotate on a 429; 9router-go's serial slot
+// (internal/handlers/chat/antigravity_connlimit.go) is not followed (owner,
+// 2026-12-05, issue #1959).
 
 const (
 	antigravityRuntime = "antigravity"
-	// An account runs one request at once; up to antigravityQueueDepth more
-	// wait their turn, each at most antigravityQueueWait, and the rest are
-	// refused. Parallel calls on one account were answered 429
-	// RESOURCE_EXHAUSTED, which parks the account for every model; in
-	// sequence they never fail (9router-go internal/handlers/chat/
-	// antigravity_connlimit.go, issue #1959).
-	antigravityQueueDepth = 8
-	antigravityQueueWait  = 2 * time.Minute
 	// How long a model of an account waits when the backend does not say:
 	// omp's and the opencode plugin's numbers.
 	antigravityQuotaWait = 30 * time.Minute
@@ -65,16 +60,16 @@ type antigravitySubscription struct{}
 func (antigravitySubscription) declared() bool { return false }
 
 // antigravityState is what the gateway remembers of Antigravity accounts
-// while it runs: the models that wait, and the requests in flight. It is in
-// memory, as in every reference: a restart forgets it and the backend says it
-// again.
+// while it runs: the models that wait. It is in memory, as in every
+// reference: a restart forgets it and the backend says it again. It keeps no
+// count of requests in flight: an account takes any number at once, and a 429
+// rests its model and moves the request to the next account (owner,
+// 2026-12-05, issue #1959).
 type antigravityState struct {
 	identity *cloudcode.Identity
 
-	mu        sync.Mutex
-	waiting   map[string]Rest             // account and quota group (gemini, 3p, all) to when it is free, and why it waits
-	slots     map[string]*antigravitySlot // account to the request running and those waiting
-	queueWait time.Duration
+	mu      sync.Mutex
+	waiting map[string]Rest // account and quota group (gemini, 3p, all) to when it is free, and why it waits
 	// refusals are request bodies Antigravity refused with 429, by fingerprint, until when they are answered
 	// locally instead of sent again (issue #1841).
 	refusals map[string]antigravityRefusal
@@ -83,51 +78,11 @@ type antigravityState struct {
 func newAntigravityState(manifestURL string, now func() time.Time) *antigravityState {
 	return &antigravityState{
 		identity: cloudcode.NewIdentity(manifestURL, now), waiting: map[string]Rest{},
-		slots: map[string]*antigravitySlot{}, queueWait: antigravityQueueWait,
 		refusals: map[string]antigravityRefusal{},
 	}
 }
 
-// antigravitySlot is one account's single place and the requests waiting for it, in arrival order.
-type antigravitySlot struct {
-	queue []chan struct{} // each is closed when the place passes to its request
-}
-
-// antigravityEntry is how enter ended.
-type antigravityEntry int
-
-const (
-	antigravityEntered antigravityEntry = iota
-	antigravityCooling                  // the model waits: until says when
-	antigravityQueueFull
-	antigravityTimedOut // it waited its whole time and the place did not come
-	antigravityGone     // the client went away
-	antigravityWorker   // a native agy worker runs the account
-)
-
-// enter takes the account's place for a request on a model: at once when it is free, else after the requests ahead
-// of it, or it says why not (the model waits, the queue is full, the client left).
-func (a *antigravityState) enter(
-	ctx context.Context, account, model string, now func() time.Time,
-) (until time.Time, result antigravityEntry) {
-	if until = a.cooling(account, model, now()); !until.IsZero() {
-		return until, antigravityCooling
-	}
-
-	if result = a.acquire(ctx, account); result != antigravityEntered {
-		return time.Time{}, result
-	}
-
-	// It may have waited while the model began to rest: the next account serves it.
-	if until = a.cooling(account, model, now()); !until.IsZero() {
-		a.leave(account)
-
-		return until, antigravityCooling
-	}
-
-	return time.Time{}, antigravityEntered
-}
-
+// cooling is until when a model of an account waits, by its quota group, zero when it is free.
 func (a *antigravityState) cooling(account, model string, now time.Time) time.Time {
 	return a.groupRest(account, antigravityQuotaGroup(model), now).Until
 }
@@ -168,88 +123,6 @@ func (a *antigravityState) groupRest(account string, group agyQuotaGroup, now ti
 	}
 
 	return best
-}
-
-func (a *antigravityState) acquire(ctx context.Context, account string) antigravityEntry {
-	a.mu.Lock()
-
-	slot := a.slots[account]
-	if slot == nil {
-		a.slots[account] = &antigravitySlot{}
-		a.mu.Unlock()
-
-		return antigravityEntered
-	}
-
-	if len(slot.queue) >= antigravityQueueDepth {
-		a.mu.Unlock()
-
-		return antigravityQueueFull
-	}
-
-	turn := make(chan struct{})
-	slot.queue = append(slot.queue, turn)
-	a.mu.Unlock()
-
-	// A request that must wait first frees the places of other accounts it still holds for its breaker outcome:
-	// held while it waits, two requests moving on to each other's account would wait for each other to the timeout
-	// (review of PR #1978).
-	freeHeldSlots(ctx)
-
-	timer := time.NewTimer(a.queueWait)
-	defer timer.Stop()
-
-	select {
-	case <-turn:
-		return antigravityEntered
-	case <-ctx.Done():
-	case <-timer.C:
-	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	select {
-	case <-turn:
-		// The place passed just now: it is this request's.
-		return antigravityEntered
-	default:
-	}
-
-	if slot := a.slots[account]; slot != nil {
-		slot.queue = slices.DeleteFunc(slot.queue, func(c chan struct{}) bool { return c == turn })
-	}
-
-	if ctx.Err() == nil {
-		return antigravityTimedOut
-	}
-
-	return antigravityGone
-}
-
-// leave gives the account's place to the request that has waited longest, or frees it.
-func (a *antigravityState) leave(account string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	a.passLocked(account)
-}
-
-func (a *antigravityState) passLocked(account string) {
-	slot := a.slots[account]
-	if slot == nil {
-		return
-	}
-
-	if len(slot.queue) == 0 {
-		delete(a.slots, account)
-
-		return
-	}
-
-	next := slot.queue[0]
-	slot.queue = slot.queue[1:]
-	close(next)
 }
 
 func (a *antigravityState) wait(account, model string, rest Rest) {
@@ -314,32 +187,19 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 	return resp, nil
 }
 
-// antigravityEnter takes the account's place for a request, waiting its turn. It says entered once the request
-// may go; else the answer to give: 429 when the model rests, the queue is full or a native agy worker runs the
-// account, an error when the client left.
-func (s *Server) antigravityEnter(
-	ctx context.Context, accountID, model string,
-) (entered bool, resp *http.Response, err error) {
-	until, entry := s.admit(ctx, accountID, model)
-	switch entry {
-	case antigravityEntered:
-		return true, nil, nil
-	case antigravityCooling:
-		// The clock is read after the wait: the time it spent in the queue is not the model's rest.
-		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
-			"the Antigravity account's quota for this model is used up", until.Sub(s.svc.clock.Now())), nil
-	case antigravityGone:
-		return false, nil, ctx.Err()
-	case antigravityTimedOut:
-		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "queue_timeout",
-			"the request waited its turn on the Antigravity account too long", time.Second), nil
-	case antigravityWorker:
-		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
-			"a native agy worker runs the Antigravity account", time.Second), nil
-	default:
-		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "queue_full",
-			"the Antigravity account's queue of requests is full", time.Second), nil
+// antigravityModelRests is the 429 for a request to an account whose model rests, nil when it may go now. Nothing
+// else holds it back: an account takes any number of requests at once, and so does an account a native agy worker
+// runs (owner, 2026-12-05, issue #1959).
+func (s *Server) antigravityModelRests(accountID, model string) *http.Response {
+	now := s.svc.clock.Now()
+
+	until := s.antigravity.cooling(accountID, model, now)
+	if until.IsZero() {
+		return nil
 	}
+
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
+		"the Antigravity account's quota for this model is used up", until.Sub(now))
 }
 
 // antigravityAttempt serves a request under one account.
@@ -349,19 +209,8 @@ func (s *Server) antigravityAttempt(
 	model := call.upstream.Model
 	accountID := token.AccountID
 
-	if entered, resp, err := s.antigravityEnter(ctx, accountID, model); !entered {
-		return resp, err
-	}
-
-	release := sync.OnceFunc(func() { s.antigravity.leave(accountID) })
-
-	// The breaker was read before the wait; it may have opened while this request queued, so it is read again
-	// now that the place is held (review of PR #1978).
-	if retryAfter, open := s.modelBreakers.blocked(call.upstream.Provider, model); open {
-		release()
-
-		return openAIError(http.StatusServiceUnavailable, typeServer, codeModelCircuitOpen,
-			"the model's circuit breaker is open", retryAfter), nil
+	if resp := s.antigravityModelRests(accountID, model); resp != nil {
+		return resp, nil
 	}
 
 	built, err := antigravity.BuildRequest(call.req.raw, antigravity.Options{
@@ -369,8 +218,6 @@ func (s *Server) antigravityAttempt(
 		SystemReplacements: s.svc.antigravityReplacements(ctx),
 	})
 	if err != nil {
-		release()
-
 		// A request that cannot be translated is the client's to fix: it
 		// gets a 400, not a failover.
 		return openAIError(http.StatusBadRequest, typeInvalidRequest, "invalid_request", err.Error(), 0), nil
@@ -386,7 +233,6 @@ func (s *Server) antigravityAttempt(
 	}
 
 	if err != nil {
-		slotsAfterOutcome(ctx, release)
 		if errors.Is(err, ErrAccountResting) {
 			// Marked meanwhile by another request (issue #822): the next account serves this one.
 			return antigravityResting(), nil
@@ -398,10 +244,6 @@ func (s *Server) antigravityAttempt(
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 		_ = resp.Body.Close()
-
-		// The place is kept until the refusal is recorded, so the request next in line sees the account rest.
-		// The breaker is told the outcome before the next request takes the place (slotsAfterOutcome).
-		defer slotsAfterOutcome(ctx, release)
 
 		failure := antigravity.ParseFailure(resp.StatusCode, body)
 		if failure.Status == http.StatusTooManyRequests {
@@ -435,9 +277,8 @@ func (s *Server) antigravityAttempt(
 
 	return s.translated(ctx, call, resp, translation{
 		event: stream.Event, finished: stream.Finished, completion: stream.Completion,
-		failed:  func() bool { return stream.Failed() != nil },
-		release: release,
-		opened:  func() { s.accountState.served(token.AccountID) },
+		failed: func() bool { return stream.Failed() != nil },
+		opened: func() { s.accountState.served(token.AccountID) },
 		// A 200 is not yet a success: the mark of an account to verify is
 		// cleared only once its answer has ended well (issue #822), and so is
 		// the appeal link of one Google suspended (issue #1841).
