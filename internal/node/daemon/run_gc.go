@@ -3,16 +3,19 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 const (
@@ -37,8 +40,9 @@ type runDirCandidate struct {
 
 // cleanRunDirs removes settled Dispatch run directories (<nodeHome>/run/<dspID>) older than the retention TTL
 // or exceeding the total size budget (oldest first), only for directories matching the dsp_* ID pattern whose
-// worker is proven stopped (act_runner runner.go:175-289, config.example.yaml:12-18,62-73; issue #2082).
-func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport) {
+// worker is proven stopped and whose managed worktree is no longer on disk (act_runner runner.go:175-289,
+// config.example.yaml:12-18,62-73; issue #2082).
+func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport, keptWorktreeDispatches map[string]struct{}) {
 	if d.cfg.Maintenance.CleanRunDir == nil || d.cfg.Maintenance.ShimRoot == "" {
 		return
 	}
@@ -71,7 +75,13 @@ func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport) {
 		}) {
 			continue
 		}
+		if _, kept := keptWorktreeDispatches[id]; kept {
+			continue
+		}
 		dir := filepath.Join(d.cfg.Maintenance.ShimRoot, id)
+		if d.runDirWorktreePresent(dir) {
+			continue
+		}
 		modTime, ok := runDirModTime(dir)
 		if !ok {
 			continue
@@ -189,4 +199,61 @@ func runDirSize(ctx context.Context, dir string) int64 {
 		return nil
 	})
 	return total
+}
+
+func keepDispatches(kept map[string]struct{}, ids []string) {
+	if kept == nil {
+		return
+	}
+	for _, id := range ids {
+		kept[id] = struct{}{}
+	}
+}
+
+// runDirWorktreePresent reports whether dir's spec.json references a managed worktree
+// (<WorktreeRoot>/<runID>/<taskID>) that still exists on disk. Preserving the run directory while its
+// worktree remains on disk keeps its stop-proof files intact until cleanWorktrees removes the worktree.
+func (d *Daemon) runDirWorktreePresent(dir string) bool {
+	if d.cfg.WorktreeRoot == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, shim.SpecFile)) //nolint:gosec // the daemon's own run directory
+	if err != nil {
+		return false
+	}
+	var spec struct {
+		Dir string `json:"dir"`
+	}
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return false
+	}
+	wtPath, ok := managedWorktreePath(spec.Dir, d.cfg.WorktreeRoot, d.worktreeScanRoot())
+	if !ok {
+		return false
+	}
+	_, err = os.Lstat(wtPath)
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+// managedWorktreePath returns the on-disk path of a managed worktree (<root>/<runID>/<taskID>) when specDir
+// points to one under worktreeRoot or scanRoot. Custom worktrees outside the managed root return ("", false).
+func managedWorktreePath(specDir, worktreeRoot, scanRoot string) (string, bool) {
+	if specDir == "" || worktreeRoot == "" {
+		return "", false
+	}
+	cleanSpec := filepath.Clean(specDir)
+	for _, root := range []string{filepath.Clean(worktreeRoot), filepath.Clean(scanRoot)} {
+		if root == "" || root == "." {
+			continue
+		}
+		rel, err := filepath.Rel(root, cleanSpec)
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		parts := strings.Split(rel, string(filepath.Separator))
+		if len(parts) == 2 && platform.IsID("run", parts[0]) && platform.IsID("tsk", parts[1]) {
+			return filepath.Join(scanRoot, parts[0], parts[1]), true
+		}
+	}
+	return "", false
 }
