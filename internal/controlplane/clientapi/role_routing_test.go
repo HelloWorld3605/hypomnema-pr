@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
@@ -180,18 +181,72 @@ reviewer:
 	assert.Equal(t, "claude-opus-5-5", roles[3].Chains[0].Entries[1].Model)
 }
 
-// Scenario (issue #2021, PR #2028 review P1): before any role routing has been applied to the database,
-// GET /role-routing/chains returns an empty roles list rather than falling back to the embedded DefaultRoleRouting.
-func TestRoleRoutingChainsReturnsEmptyWithoutStoredMapping(t *testing.T) {
+// Scenario (issue #2021, PR #2028 review round 3 P1): on a fresh DB before any routing-apply save,
+// GET /role-routing/chains returns the same effective default chains that GET /role-routing and the router use;
+// after PUT /role-routing saves a custom mapping, GET /role-routing/chains returns the saved mapping, not the default.
+func TestRoleRoutingChainsMatchesEffectiveDefaultBeforeSaveAndStoredAfterSave(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	ctx := t.Context()
 	owner, _ := w.token("owner", bearertoken.Owner)
 
+	// Fresh DB: GET /role-routing and GET /role-routing/chains must agree on the default chain.
+	yamlResp, err := owner.GetRoleRoutingWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, yamlResp.StatusCode(), string(yamlResp.Body))
+	require.NotNil(t, yamlResp.JSON200)
+
+	var expected map[string]map[string][]profilestore.RoleEntry
+	require.NoError(t, yaml.Unmarshal([]byte(yamlResp.JSON200.Source), &expected))
+
 	resp, err := owner.GetRoleRoutingChainsWithResponse(ctx)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode(), string(resp.Body))
 	require.NotNil(t, resp.JSON200)
-	assert.Empty(t, resp.JSON200.Roles, "must not read embedded DefaultRoleRouting when DB has no stored mapping")
+	require.Len(t, resp.JSON200.Roles, len(profilestore.Roles),
+		"fresh DB must return the effective default chains matching GET /role-routing")
+
+	for _, r := range resp.JSON200.Roles {
+		for _, c := range r.Chains {
+			wantEntries := expected[r.Role][string(c.Kind)]
+			require.Len(t, c.Entries, len(wantEntries), "%s/%s", r.Role, c.Kind)
+			for i, want := range wantEntries {
+				assert.Equal(t, want.Runtime, c.Entries[i].Runtime, "%s/%s#%d", r.Role, c.Kind, i+1)
+				assert.Equal(t, want.Provider, c.Entries[i].Provider, "%s/%s#%d", r.Role, c.Kind, i+1)
+				assert.Equal(t, want.Model, c.Entries[i].Model, "%s/%s#%d", r.Role, c.Kind, i+1)
+			}
+		}
+	}
+
+	// Default chain includes opencode-go/deepseek-v4.1-flash on implementer/quick with its full catalog name.
+	implQuick := resp.JSON200.Roles[0].Chains[2].Entries
+	require.GreaterOrEqual(t, len(implQuick), 2)
+	assert.Equal(t, "deepseek-v4.1-flash", implQuick[1].Model)
+	assert.Equal(t, "DeepSeek V4.1 Flash 1017", val(implQuick[1].DisplayName))
+
+	// Reverse: after saving a custom mapping, GET /role-routing/chains returns the saved mapping, not the default.
+	savedYAML := `implementer:
+  broad: &saved
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.1-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
+  narrow: *saved
+  quick: *saved
+architect: {broad: *saved, narrow: *saved, quick: *saved}
+explorer: {broad: *saved, narrow: *saved, quick: *saved}
+reviewer: {broad: *saved, narrow: *saved, quick: *saved}
+`
+	put, err := owner.PutRoleRoutingWithResponse(ctx, openapi.Source{Source: savedYAML})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNoContent, put.StatusCode(), string(put.Body))
+
+	afterResp, err := owner.GetRoleRoutingChainsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, afterResp.StatusCode(), string(afterResp.Body))
+	require.NotNil(t, afterResp.JSON200)
+	require.Len(t, afterResp.JSON200.Roles, len(profilestore.Roles))
+	implBroad := afterResp.JSON200.Roles[0].Chains[0].Entries
+	require.Len(t, implBroad, 2)
+	assert.Equal(t, "gpt-6.1-sol", implBroad[0].Model, "saved chain replaces default")
+	assert.Equal(t, "claude-sonnet-5-5", implBroad[1].Model)
 }

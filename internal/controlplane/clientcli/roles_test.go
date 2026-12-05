@@ -29,16 +29,19 @@ func TestRolesRoutingAndItsOldSpellingFromTheCLI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, out, old, "the old spelling prints the same")
 
-	// Before any mapping is stored in the database, --chains returns empty (never falling back to embedded YAML).
-	emptyChains, err := w.cmd(t, "roles", "routing", "--chains")
+	// On a fresh DB before any routing-apply, --chains agrees with `roles routing` on the effective default chains.
+	defaultChains, err := w.cmd(t, "roles", "routing", "--chains")
 	require.NoError(t, err)
-	assert.Empty(t, emptyChains)
+	assert.Contains(t, defaultChains, "implementer/broad\t#1\tclaude\tclaude-subscription/claude-opus-5-5\t")
+	assert.Contains(t, defaultChains, "architect/broad\t#1\tclaude\tclaude-subscription/claude-opus-5-5\t")
+	assert.Contains(t, defaultChains, "implementer/quick\t#2\tomp\topencode-go/DeepSeek V4.1 Flash 1017\t")
+	assert.Contains(t, defaultChains, "reviewer/quick\t#1\tcodex\tcodex-subscription/gpt-6.2-sol\t")
 
-	// Once a mapping is stored via routing-apply, --chains prints the stored chains.
+	// Reverse: once a custom mapping is stored via routing-apply, --chains prints the saved chains, not the default.
 	storedYAML := `implementer:
   broad: &chain
-    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
     - {runtime: codex, provider: codex-subscription, model: gpt-6.1-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
   narrow: *chain
   quick: *chain
 architect: {broad: *chain, narrow: *chain, quick: *chain}
@@ -50,8 +53,9 @@ reviewer: {broad: *chain, narrow: *chain, quick: *chain}
 
 	chains, err := w.cmd(t, "roles", "routing", "--chains")
 	require.NoError(t, err)
-	assert.Contains(t, chains, "implementer/broad\t#1\t")
-	assert.Contains(t, chains, "reviewer/quick\t#1\t")
+	assert.Contains(t, chains, "implementer/broad\t#1\tcodex\tcodex-subscription/gpt-6.1-sol\t")
+	assert.NotContains(t, chains, "claude-opus-5-5")
+	assert.Contains(t, chains, "reviewer/quick\t#1\tcodex\tcodex-subscription/gpt-6.1-sol\t")
 
 	_, err = w.cmd(t, "roles", "metrics")
 	require.NoError(t, err)
