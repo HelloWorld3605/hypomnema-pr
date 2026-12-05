@@ -584,3 +584,100 @@ func usageLine(u openapi.WorkUsage) string {
 
 	return strings.Join(parts, "; ")
 }
+
+func tasksCommands() []command {
+	return []command{
+		{
+			name: "tasks create", args: "<run_id>", min: 1, max: 1,
+			summary: "add Tasks to a Run, from a file of {\"tasks\": [...]} or one Task from flags",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("file", "", `a JSON file {"tasks": [...]}, or - for standard input`)
+				fs.String("ref", "task", "the Task's name within this request")
+				fs.String("profile", "", "the Task's profile (default implementer)")
+				fs.String("spec", "", "the Task's spec")
+				fs.String("spec-file", "", "read the spec from this file, or - for standard input")
+				fs.String("depends-on", "", "comma-separated refs or Task ids it depends on")
+				fs.String("kind", "", "broad (default), narrow or quick")
+				fs.String("review-of", "", "id of the succeeded Task whose work this reviewer checks")
+				fs.String("continues", "", "id of a Task whose branch and pull request this Task continues")
+				fs.String("start-from", "", "branch the worktree starts from instead of the Run's base")
+				fs.String("pr-base", "", "with --start-from: start_from (default, stacked) or run_base")
+				fs.String("runtime", "", "runtime, instead of the profile's")
+				fs.String("model", "", "model as <provider>/<model>, such as opencode-go/deepseek-v4-pro, instead of "+
+					"the profile's")
+				fs.String("effort", "", "effort, instead of the profile's")
+				fs.String("key", "", "idempotency key; repeat a create whose result was lost with the same key")
+				jsonFlag(fs)
+			},
+			run: tasksCreate,
+		},
+		{
+			name: "tasks list", summary: "the Tasks in flight, as the board shows them: every open Run's, and those just ended",
+			flags: func(fs *flag.FlagSet) {
+				fs.Duration("since", 0, "how far back ended Tasks of other Runs go (default 24h)")
+				fs.Int("limit", 0, "how many (default 200)")
+				jsonFlag(fs)
+			},
+			run: tasksList,
+		},
+		{
+			name: "tasks show", args: "<task_id>", min: 1, max: 1, summary: "a Task with its latest Dispatch and result",
+			flags: jsonFlag, run: tasksShow,
+		},
+		{
+			name: "tasks transcript", args: "<task_id>", min: 1, max: 1,
+			summary: "what the Task's worker said and did in its latest attempt",
+			flags: func(fs *flag.FlagSet) {
+				fs.Int64("after", 0, "only the items after this seq")
+				fs.Bool("follow", false, "keep printing items as the worker goes on, until it ends")
+				jsonFlag(fs)
+			},
+			run: tasksTranscript,
+		},
+		{
+			name: "tasks cancel", args: "<task_id>", min: 1, max: 1,
+			summary: "cancel a Task; a running worker is stopped first", flags: jsonFlag, run: tasksCancel,
+		},
+		{
+			name: "tasks end-stop", args: "<task_id>", min: 1, max: 1,
+			summary: "end, as canceled, a Task whose worker's stop could not be confirmed; never retried (owner)",
+			flags:   jsonFlag, run: tasksEndStop,
+		},
+		{
+			name: "tasks reopen", args: "<task_id>", min: 1, max: 1,
+			summary: "give a failed Task, or one waiting for a login, a new start", flags: jsonFlag, run: tasksReopen,
+		},
+		{
+			name: "tasks follow-up", args: "<task_id> [note]", min: 1, max: -1,
+			summary: "ask more of a succeeded Task's worker; it continues its own conversation, branch and pull request",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("note-file", "", "read the note from this file, or - for standard input")
+				jsonFlag(fs)
+			},
+			run: tasksFollowUp,
+		},
+		{
+			name: "tasks send", args: "<task_id> [message]", min: 1, max: -1,
+			summary: "send a message to a Task's worker: steer it live while running or queue a follow-up",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("mode", "", "auto (default), steer, follow_up or restart")
+				fs.String("message-file", "", "read the message from this file, or - for standard input")
+				fs.String("client-msg-id", "", "idempotency id; repeating a send with the same id returns the existing message")
+				jsonFlag(fs)
+			},
+			run: tasksSend,
+		},
+		{
+			name: "tasks checkpoints", args: "<task_id>", min: 1, max: 1,
+			summary: "list turn-level hidden Git checkpoints captured for a Task",
+			flags:   jsonFlag,
+			run:     tasksCheckpoints,
+		},
+		{
+			name: "tasks rewind", args: "<task_id> <checkpoint_id>", min: 2, max: 2,
+			summary: "safely rewind a Task's worktree to a captured checkpoint without rewriting HEAD",
+			flags:   jsonFlag,
+			run:     tasksRewind,
+		},
+	}
+}

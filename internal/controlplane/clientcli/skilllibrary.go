@@ -493,3 +493,52 @@ func skillSlug(name string) string {
 
 	return strings.Trim(s, "-")
 }
+
+func skillLibraryCommands() []command {
+	return []command{
+		{
+			name: "skills list", summary: "the skills the owner added, each at its newest revision",
+			flags: jsonFlag, run: skillsList,
+		},
+		{
+			name: "skills show", args: "<skill>", min: 1, max: 1, summary: "a skill the owner added, with every revision",
+			flags: jsonFlag, run: skillsShow,
+		},
+		{
+			name:    "skills add",
+			summary: "add a skill, or its next revision, from a public GitHub repository or an archive (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("github", "", "owner/repo[/path][@ref]; no ref is the default branch")
+				fs.String("skill", "", "with --github owner/repo, the skill's name, as `skills search` gives it, "+
+					"instead of its folder")
+				fs.String("file", "", "a zip or a gzipped tar with SKILL.md at its root or in its one folder")
+				jsonFlag(fs)
+			},
+			run: skillsAdd,
+		},
+		{
+			name: "skills search", args: "<words>", min: 1, max: -1, summary: "search the skills on skills.sh (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("owner", "", "only the skills of this GitHub owner")
+				jsonFlag(fs)
+			},
+			run: skillsSearch,
+		},
+		{
+			name: "skills sync", summary: "put the skills a bot gets in a folder, for pi's --skill (the launcher's)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("bot", "", "the bot")
+				fs.String("dir", "", "the folder; a skill the bot no longer gets is taken out of it")
+			},
+			run: skillsSync,
+		},
+		{
+			name: "skills everyone", args: "<skill> on|off", min: 2, max: 2,
+			summary: "give a skill to every worker and Bot, or take it back (owner)", flags: jsonFlag, run: skillsEveryone,
+		},
+		{
+			name: "skills rm", args: "<skill>", min: 1, max: 1, summary: "remove a skill and its revisions (owner)",
+			flags: jsonFlag, run: skillsRemove,
+		},
+	}
+}

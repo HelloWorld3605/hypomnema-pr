@@ -151,3 +151,38 @@ func alertingFindings(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		}
 	})
 }
+
+func alertingCommands() []command {
+	return []command{
+		{
+			name: "alerting sources", summary: "the alerting sources: on or off, health, Connection, Bot, last read " +
+				"that succeeded apart from the last attempt, and paid requests today against the cap (owner)",
+			flags: jsonFlag, run: alertingSources,
+		},
+		{
+			name: "alerting sources set", args: "<source>", min: 1, max: 1,
+			summary: "switch an alerting source on or off and name the Connection it reads and the bot a new or " +
+				"escalated finding wakes; switching on reads nothing at once (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("on", false, "switch the source on: its first read comes on its schedule")
+				fs.Bool("off", false, "switch the source off")
+				fs.String("connection", "", "the Connection it reads as <integration>:<label>, such as aws:main-read")
+				fs.String("bot", "", "the bot a new or escalated finding wakes, by id or name")
+				fs.Bool("no-bot", false, "wake no bot: the card goes alone")
+				jsonFlag(fs)
+			},
+			run: alertingSourceSet,
+		},
+		{
+			name: "alerting findings", summary: "the alerting findings: fingerprint, severity, state, title, starts and " +
+				"ends, and the last notice (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("open", false, "only the open ones, the oldest first (default)")
+				fs.Bool("all", false, "the resolved ones too, the newest first, up to 500")
+				fs.String("source", "", "only this source's, such as aws-cost")
+				jsonFlag(fs)
+			},
+			run: alertingFindings,
+		},
+	}
+}

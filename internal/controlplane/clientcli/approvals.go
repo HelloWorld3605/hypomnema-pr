@@ -216,3 +216,46 @@ func integrationsActionsSet(ctx context.Context, e *env, fs *flag.FlagSet) error
 
 	return e.print(fs, resp.JSON200, func() { printAction(e, *resp.JSON200) })
 }
+
+func approvalsCommands() []command {
+	return []command{
+		{
+			name: "integrations actions", args: "<integration>:<label>", min: 1, max: 1,
+			summary: "what agents may do with an account, action by action, and whether the account can (owner)",
+			flags:   jsonFlag,
+			run:     integrationsActions,
+		},
+		{
+			name: "integrations check", args: "<integration>:<label>", min: 1, max: 1,
+			summary: "read again at the service what an account can really do, and list what it cannot (owner)",
+			flags:   jsonFlag, run: integrationsCheck,
+		},
+		{
+			name: "integrations actions set", args: "<integration>:<label> <action> allow|ask|never", min: 3, max: 3,
+			summary: "let an action run on its own, ask you each time, or never run (owner)", flags: jsonFlag,
+			run: integrationsActionsSet,
+		},
+		{
+			name: "approvals", summary: "the requests agents made to your accounts that wait for your answer (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("status", "pending", "pending, approved, rejected or all")
+				jsonFlag(fs)
+			},
+			run: approvalsList,
+		},
+		{
+			name: "approvals approve", args: "<approval_id>", min: 1, max: 1,
+			summary: "let a request run (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("session", false, "also stop asking for this action for the rest of the Run or the chat")
+				fs.Bool("routine", false, "also stop asking for this action in the later runs of the routine that asked")
+				jsonFlag(fs)
+			},
+			run: approvalsApprove,
+		},
+		{
+			name: "approvals reject", args: "<approval_id>", min: 1, max: 1, summary: "refuse a request (owner)",
+			flags: jsonFlag, run: approvalsReject,
+		},
+	}
+}

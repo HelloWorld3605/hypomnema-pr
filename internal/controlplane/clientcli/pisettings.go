@@ -96,3 +96,14 @@ func piSettingsOf(models piModelsFile) piSettingsFile {
 
 	return settings
 }
+
+func piSettingsCommands() []command {
+	return []command{
+		{
+			name: "pi-settings", args: "<models.json>", min: 1, max: 1, offline: true,
+			summary: "pi's settings.json for the models of a models.json: compaction scaled to each window, grep, " +
+				"find and ls on; the launcher writes it",
+			run: piSettings,
+		},
+	}
+}

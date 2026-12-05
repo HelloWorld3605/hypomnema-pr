@@ -238,3 +238,51 @@ func webOrder(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, resp.JSON200, func() { e.printChain(resp.JSON200) })
 }
+
+func webCommands() []command {
+	return []command{
+		{
+			name: "web search", args: "<query>", min: 1, max: -1,
+			summary: "search the web: each result's title, address, date and snippet, and which provider answered",
+			flags: func(fs *flag.FlagSet) {
+				fs.Int("max-results", 0, "how many results, 1 to 20 (default 5)")
+				fs.String("provider", "", "ask only this provider: "+strings.Join(websearch.Providers(), ", ")+
+					" (default: the first that answers)")
+				jsonFlag(fs)
+			},
+			run: webSearch,
+		},
+		{
+			name: "web fetch", args: "<url>", min: 1, max: 1,
+			summary: "read a public web page as markdown, at most 20,000 characters",
+			flags:   jsonFlag, run: webFetch,
+		},
+		{
+			name: "web providers", summary: "the web search providers in the order a search tries them, with each one's state",
+			flags: jsonFlag, run: webProviders,
+		},
+		{
+			name: "web providers set", args: "<provider> on|off", min: 2, max: 2,
+			summary: "switch a web search provider on or off (owner)", flags: jsonFlag, run: webProvidersSet,
+		},
+		{
+			name: "web keys add", args: "<provider>", min: 1, max: 1,
+			summary: "keep one more API key of exa, firecrawl, parallel, tavily or tinyfish in the vault (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("key-file", "", "the file holding the key, or - for standard input")
+				jsonFlag(fs)
+			},
+			run: webKeysAdd,
+		},
+		{
+			name: "web keys rm", args: "<provider> <name>", min: 2, max: 2,
+			summary: "remove one of a provider's keys from the vault, by its name (owner)",
+			flags:   jsonFlag, run: webKeysRemove,
+		},
+		{
+			name: "web order", args: "<provider>...", min: 5, max: 5,
+			summary: "the order a search tries the keyed providers in, each named once (owner)",
+			flags:   jsonFlag, run: webOrder,
+		},
+	}
+}

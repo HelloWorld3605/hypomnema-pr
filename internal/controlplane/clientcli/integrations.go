@@ -472,3 +472,41 @@ func integrationsDialAddress(ctx context.Context, e *env, fs *flag.FlagSet) erro
 		}
 	})
 }
+
+func integrationsCommands() []command {
+	return []command{
+		{
+			name: "integrations chats", args: "<integration>:<label> on|off", min: 2, max: 2,
+			summary: "let the coordinator use an account in chats, and give it to its Runs, or stop it; first chosen " +
+				"while connecting, with --chats (owner)",
+			flags: jsonFlag, run: integrationsChats,
+		},
+		{
+			name: "integrations proxy", args: "<integration>:<label> <proxy>|off", min: 2, max: 2,
+			summary: "send an account's requests to its service through a proxy, such as socks5://127.0.0.1:1055 for a " +
+				"service in a private network, or off to send them direct (owner)",
+			flags: jsonFlag, run: integrationsProxy,
+		},
+		{
+			name: "integrations dial-address", args: "<integration>:<label> <host[:port]>|off", min: 2, max: 2,
+			summary: "dial an account's service at another address while its name and certificate stay the service's, " +
+				"as curl's --resolve: a temporary way round a name that does not resolve; off dials the name (owner)",
+			flags: jsonFlag, run: integrationsDialAddress,
+		},
+	}
+}
+
+func integrationsClientCommands() []command {
+	return []command{
+		{
+			name: "integrations client set", args: "<integration>", min: 1, max: 1,
+			summary: "keep the OAuth client a service signs in with, from the JSON file the service gave; an app such " +
+				"as lark has none, each account is connected with its own (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("client-file", "", "the client's JSON file, or - for standard input")
+				jsonFlag(fs)
+			},
+			run: integrationsClientSet,
+		},
+	}
+}

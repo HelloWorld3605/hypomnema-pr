@@ -992,3 +992,109 @@ func botsRestore(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, resp.JSON200, func() { printBot(e, resp.JSON200) })
 }
+
+func botsCommands() []command {
+	return []command{
+		{
+			name: "bots list", summary: "the bots: each a model, instructions and a memory", flags: jsonFlag, run: botsList,
+		},
+		{
+			name: "bots show", args: "<bot>", min: 1, max: 1, summary: "a bot's model, instructions and memory",
+			flags: jsonFlag, run: botsShow,
+		},
+		{
+			name: "bots set", args: "<bot>", min: 1, max: 1,
+			summary: "change a bot's settings, or make a bot of that name; what is left out stays (owner, or the main bot)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("provider", "", "the provider of the model; or name both in --model as <provider>/<model>")
+				fs.String("model", "", "the model pi runs for the bot, as <provider>/<model> or with --provider; empty "+
+					"for pi's default")
+				fs.String("fallbacks", "", "ordered gateway models as provider/model, separated by commas, tried when the "+
+					"Bot's model is out of capacity, limited, refused or out of credits; empty clears them")
+				fs.String("effort", "", "the reasoning effort: low, medium, high, xhigh or max")
+				fs.String("instructions-file", "", "a file with what the bot is and how it behaves, or - for standard input")
+				fs.String("persona-file", "", "--instructions-file under its name until 2026-11-28, kept for one release")
+				fs.String("skills", "", "the skills the bot gets beside those for everyone, separated by commas; \"\" for none")
+				fs.String("skills-off", "", "the skills for everyone the bot does not get, separated by commas; \"\" for none")
+				fs.String("preset", "", "tool family preset: full (default) or report")
+				fs.String("tools", "", "additional Hypomnema tools or families, separated by commas; \"\" for none")
+				fs.String("tools-off", "", "the Hypomnema tools the bot does not get, names or families separated by commas; "+
+					"\"\" for none")
+				fs.String("connections", "", "only these connections, integration:label separated by commas; \"\" for none")
+				fs.Bool("all-connections", false, "every connection the owner switched on for chats")
+				fs.String("workers", "", "only these worker profiles, separated by commas; \"\" for none")
+				fs.Bool("all-workers", false, "every worker profile")
+				fs.String("superset-dashboards", "", "only these dashboards of a Superset connection, label=number or "+
+					"slug separated by commas, such as prod=8,9; label= for none, label=all for every one")
+				fs.String("tool-display", "", "what its chats show of its tool calls: off (none), on (each tool's name) "+
+					"or full (arguments, output and time as well)")
+				fs.String("owner-accounts", "", "what it may do with the owner's own accounts (owner only): use, or read, "+
+					"which refuses every write and send through his Lark sign-in, Google, Zalo and WhatsApp")
+				fs.Int("guarantee", 0, "its guaranteed share of the room, in workers across every node: 1 to 64 (4 for a "+
+					"new bot); it may use more when the others leave room free")
+				fs.String("repos", "", "the repositories whose work it owns, as runs create --repo takes them, separated "+
+					"by commas; \"\" for none (owner only): a Run created on one goes to its chat, and a repository has "+
+					"one owning bot")
+				fs.String("look-around", "", "on or off (owner only): a few times a day, 8 AM to 8 PM, the bot reads what "+
+					"waits on the owner and suggests up to five next steps in his Inbox; on for the main bot by default")
+				fs.String("look-around-every", "", "how often it looks around: 4h (8, 12, 16 and 20 o'clock) or 2h")
+				fs.String("look-around-focus", "", "what it looks for, in your words; \"\" for anything waiting on you")
+				fs.String("look-around-zone", "", "the IANA zone of its hours, such as Asia/Ho_Chi_Minh; \"\" for the "+
+					"control plane's")
+				jsonFlag(fs)
+			},
+			run: botsSet,
+		},
+		{
+			name: "bots look", args: "<bot>", min: 1, max: 1,
+			summary: "a bot's Look around: its setting, its next look and its last looks; --now looks around at once (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("now", false, "look around now, on or off; a look within an hour before a slot stands in for it")
+				jsonFlag(fs)
+			},
+			run: botsLook,
+		},
+		{
+			name: "bots versions", args: "<bot>", min: 1, max: 1,
+			summary: "a bot's saved settings, newest first, with who saved each and when",
+			flags:   jsonFlag, run: botsVersions,
+		},
+		{
+			name: "bots restore", args: "<bot> <version id>", min: 2, max: 2,
+			summary: "save one of a bot's versions again; its name and memory stay (owner, or the main bot)",
+			flags:   jsonFlag, run: botsRestore,
+		},
+		{
+			name: "bots rename", args: "<bot> <new name>", min: 2, max: 2,
+			summary: "give a bot another name; its id, chats, routines and channels stay (owner, or the main bot)",
+			flags:   jsonFlag, run: botsRename,
+		},
+		{
+			name: "bots rm", args: "<bot>", min: 1, max: 1,
+			summary: "remove a bot that has no chats and no memory (owner, or the main bot)",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("force", false, "also remove its chats and its memory (owner)")
+				jsonFlag(fs)
+			},
+			run: botsRemove,
+		},
+		{
+			name: "bots prompt", args: "<bot>", min: 1, max: 1,
+			summary: "what pi is given about a bot when it starts for a chat: the instructions and the memory",
+			flags: func(fs *flag.FlagSet) {
+				fs.Bool("group", false, "for the chat of a Lark group: without the memory, and saying who writes there")
+			},
+			run: botsPrompt,
+		},
+	}
+}
+
+func modelKeyCommands() []command {
+	return []command{
+		{
+			name:    "model-key",
+			summary: "the model gateway's key of the chat pi runs for; pi's models.json runs this at each request",
+			run:     modelKey,
+		},
+	}
+}

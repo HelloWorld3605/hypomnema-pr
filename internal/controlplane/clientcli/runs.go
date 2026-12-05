@@ -441,3 +441,64 @@ func firstLine(s string) string {
 
 	return line
 }
+
+func runsCommands() []command {
+	return []command{
+		{
+			name: "runs create", args: "[objective]", max: -1, summary: "create a Run with a chat to continue it",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("repo", "", "repository the work happens in: a registered name, owner/name, or its URL")
+				fs.String("base", "", "branch the worktrees start from (default main)")
+				fs.String("chat", "", "the chat to wake, kept whatever bot owns the repository (default: in a bot's "+
+					"chat, that chat when its bot owns the repository, or owns none and no bot owns it; else the main "+
+					"chat of the bot that owns the repository; else the main bot's main chat)")
+				fs.String("objective-file", "", "read the objective from this file, or - for standard input")
+				fs.String("key", "", "idempotency key; repeat a create whose result was lost with the same key")
+				fs.String("use", "", "accounts the workers may use, as integration:label separated by commas, such as google:work")
+				jsonFlag(fs)
+			},
+			run: runsCreate,
+		},
+		{
+			name: "runs adopt", args: "<run_id>", min: 1, max: 1,
+			summary: "assign an open Run without a chat to a coordinator (owner only)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("chat", "", "the chat to wake (default: the main Bot's main chat)")
+				jsonFlag(fs)
+			},
+			run: runsAdopt,
+		},
+		{
+			name: "runs list", summary: "Runs, newest first",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("status", "", "open, finished or canceled")
+				fs.String("chat", "", "only the Runs made from this chat")
+				fs.Int("limit", 20, "how many")
+				jsonFlag(fs)
+			},
+			run: runsList,
+		},
+		{
+			name: "runs show", args: "<run_id>", min: 1, max: 1,
+			summary: "a Run with its Tasks and each Task's latest Dispatch", flags: jsonFlag, run: runsShow,
+		},
+		{
+			name: "runs finish", args: "<run_id>", min: 1, max: 1, summary: "close a Run whose Tasks have all ended",
+			flags: jsonFlag, run: runsFinish,
+		},
+		{
+			name: "runs cancel", args: "<run_id>", min: 1, max: 1,
+			summary: "cancel a Run and stop its unfinished Tasks", flags: jsonFlag, run: runsCancel,
+		},
+		{
+			name: "runs wait", args: "<run_id>", min: 1, max: 1,
+			summary: "wait until something in the Run needs its coordinator, then print it and the next step",
+			flags: func(fs *flag.FlagSet) {
+				fs.Int64("after", 0, "the after value the previous wait printed")
+				fs.Duration("timeout", 0, "give up after this long (0: wait until something happens)")
+				jsonFlag(fs)
+			},
+			run: runsWait,
+		},
+	}
+}

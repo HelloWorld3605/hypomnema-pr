@@ -137,3 +137,26 @@ func videosMusicRemove(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, map[string]any{"deleted": id}, func() { e.printf("deleted music track %s\n", id) })
 }
+
+func videoMusicCommands() []command {
+	return []command{
+		{
+			name: "videos music list", summary: "the music library a video's music is chosen from, with its quota (owner)",
+			flags: jsonFlag, run: videosMusicList,
+		},
+		{
+			name: "videos music add", args: "<file>", min: 1, max: 1, long: true,
+			summary: "upload a track to the music library: mp3, m4a, wav, flac or ogg, 10 s to 20 min, at most 64 MB (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("name", "", "the track's name (default the file's name without its extension)")
+				jsonFlag(fs)
+			},
+			run: videosMusicAdd,
+		},
+		{
+			name: "videos music rm", args: "<music_id>", min: 1, max: 1,
+			summary: "delete a track of the music library; refused while a revision being made has it (owner)",
+			flags:   jsonFlag, run: videosMusicRemove,
+		},
+	}
+}

@@ -221,3 +221,36 @@ func ParseAnswer(options []openapi.Option, text string) (openapi.Answer, error) 
 
 	return openapi.Answer{}, fmt.Errorf("%w: pick one of the following options:%s", ErrUsage, choices.String())
 }
+
+func questionsCommands() []command {
+	return []command{
+		{
+			name: "questions", summary: "open questions from workers",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("to", "owner", "owner or coordinator")
+				fs.String("run", "", "only this Run's")
+				fs.String("chat", "", "only those of the Runs made from this chat")
+				fs.String("status", "open", "open, answered or canceled")
+				jsonFlag(fs)
+			},
+			run: questionsList,
+		},
+		{
+			name: "questions show", args: "<question_id>", min: 1, max: 1, summary: "one question with its options",
+			flags: jsonFlag, run: questionsShow,
+		},
+		{
+			name: "questions forward", args: "<question_id>", min: 1, max: 1,
+			summary: "pass a question asked of the coordinator to the owner", flags: jsonFlag, run: questionsForward,
+		},
+		{
+			name: "answer", args: "<question_id> [answer]", min: 1, max: -1,
+			summary: "answer a question: an option's number or label, or text",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("text-file", "", "read the answer from this file, or - for standard input")
+				jsonFlag(fs)
+			},
+			run: answer,
+		},
+	}
+}

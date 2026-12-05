@@ -452,3 +452,125 @@ func gitSSHKey(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, resp.JSON200, func() { e.printf("%s\n", resp.JSON200.PublicKey) })
 }
+
+func hostsCommands() []command {
+	return []command{
+		{
+			name: "hosts list", summary: "the git hosts a Run can be on", flags: jsonFlag, run: hostsList,
+		},
+		{
+			name: "hosts add", args: "<host>", min: 1, max: 1,
+			summary: "declare a company's git server, by its name or URL (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("kind", "gitlab", "github or gitlab")
+				jsonFlag(fs)
+			},
+			run: hostsAdd,
+		},
+	}
+}
+
+func hostsConnectCommands() []command {
+	return []command{
+		{
+			name: "hosts rm", args: "<host>", min: 1, max: 1,
+			summary: "forget a declared host and its token; no open Run or registered repository may be on it (owner)",
+			flags:   jsonFlag, run: hostsRemove,
+		},
+		{
+			name: "integrations list", summary: "the services Hypomnema works with and the accounts connected to each",
+			flags: jsonFlag, run: integrationsList,
+		},
+		{
+			name: "integrations connect", args: "<integration>", min: 1, max: 1,
+			summary: "connect an account under a label: a git host with a token read from a file, a service such as " +
+				"google by signing in, an app of lark with its app_id and app_secret read from a file, yourself at lark " +
+				"through one of its apps (--as-user --app work), superset with its address, a user name and a password " +
+				"read from a file, a role of an aws account with its ARN and the key that assumes it (owner)",
+			// A sign-in as yourself waits until the code was entered.
+			long: true,
+			flags: func(fs *flag.FlagSet) {
+				fs.String("label", "default", "the name of this account, such as work")
+				fs.String("token-file", "", "for a git host: the file holding the token, or - for standard input")
+				fs.String("app-file", "", "for an app such as lark: a JSON file with its app_id and app_secret, or - "+
+					"for standard input; without it, a label that exists is checked again")
+				fs.Bool("as-user", false, "for lark: sign in as yourself, by a code entered on any device; the "+
+					"account acts as you, for a Bot given it, on your own turn only")
+				fs.String("app", "", "with --as-user: the label of the app to sign in through, such as work")
+				fs.String("services", "", "for a service that signs in: what to connect, such as gmail:read,calendar "+
+					"(:read is read only)")
+				fs.String("url", "", "for superset: its address, such as https://superset.example.com")
+				fs.String("proxy", "", "for superset: the proxy its address is reached through, such as "+
+					"socks5://127.0.0.1:1055 (default: the one the label has, or none)")
+				fs.String("dial-address", "", "for superset: an address to dial instead of its host's, as curl's "+
+					"--resolve; temporary (default: the one the label has, or none)")
+				fs.String("user", "", "for superset: the account's user name")
+				fs.String("password-file", "", "for superset: the file holding the password, or - for standard input")
+				fs.String("role", "", "for aws: the role's ARN, such as arn:aws:iam::123456789012:role/hypomnema/read")
+				fs.String("key", "main", "for aws: the name of the key that assumes the role")
+				fs.String("key-file", "", "for aws, when the key is new or replaced: the access key file the AWS "+
+					"console gives (.csv), or a file with ACCESS_KEY_ID:SECRET_ACCESS_KEY, or - for standard input")
+				fs.String("chats", "", "on or off: whether your Bots may use the account in chats, as `integrations "+
+					"chats` sets it (default: a new account of your own, a phone you link or yourself at lark, starts "+
+					"on, every other off; one connected again keeps its own)")
+				jsonFlag(fs)
+			},
+			run: integrationsConnect,
+		},
+	}
+}
+
+func integrationsDisconnectCommands() []command {
+	return []command{
+		{
+			name: "integrations disconnect", args: "<integration>:<label>", min: 1, max: 1,
+			summary: "forget a connected account and its token (owner)",
+			flags:   jsonFlag, run: integrationsDisconnect,
+		},
+	}
+}
+
+func reposCommands() []command {
+	return []command{
+		{
+			name: "repos list", summary: "the repositories registered under a name, each with the bot whose chat takes " +
+				"its Runs", flags: jsonFlag, run: reposList,
+		},
+		{
+			name: "repos add", args: "<repo>", min: 1, max: 1,
+			summary: "register a repository (owner/name or its URL) under a name a Run can use (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("name", "", "the name (default: the last part of its path)")
+				fs.String("base", "", "branch worktrees start from when a Run names none")
+				fs.String("connection", "", "the label of the host's connected account work on it uses")
+				fs.String("ssh-url", "", "clone it over SSH from this address, with the key `hypomnema git ssh-key` "+
+					"shows, such as ssh://git@host:222/group/name.git")
+				fs.String("ssh-host-key-file", "", "with --ssh-url: the SSH host's keys as `ssh-keyscan -p <port> <host>` "+
+					"prints them, in a file or - for standard input; check the fingerprints it prints")
+				jsonFlag(fs)
+			},
+			run: reposAdd,
+		},
+		{
+			name: "repos set", args: "<name>", min: 1, max: 1,
+			summary: "change what a registered repository says; a flag given empty clears it (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("base", "", "branch worktrees start from when a Run names none")
+				fs.String("connection", "", "the label of the host's connected account work on it uses")
+				fs.String("ssh-url", "", "clone it over SSH from this address; empty clones it over HTTPS")
+				fs.String("ssh-host-key-file", "", "the SSH host's keys as `ssh-keyscan -p <port> <host>` prints them, "+
+					"in a file or - for standard input; check the fingerprints it prints")
+				jsonFlag(fs)
+			},
+			run: reposSet,
+		},
+		{
+			name: "git ssh-key", summary: "the public key nodes clone over SSH with, to add to the git host (owner)",
+			flags: jsonFlag, run: gitSSHKey,
+		},
+		{
+			name: "repos rm", args: "<name>", min: 1, max: 1, summary: "forget a registered repository (owner)",
+			flags: jsonFlag, run: reposRemove,
+		},
+	}
+}

@@ -96,3 +96,21 @@ func museAccountSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, resp.JSON200, func() { e.printf("Muse account %s is %s\n", account, state) })
 }
+
+func museCommands() []command {
+	return []command{
+		{
+			name:    "muse accounts",
+			summary: "the owner's Muse accounts in order, each with its state and usage, and the tools' switch (owner)",
+			flags:   jsonFlag, run: museAccounts,
+		},
+		{
+			name: "muse tools", args: "on|off", min: 1, max: 1,
+			summary: "switch the Muse tools of workers and Bots on or off (owner)", flags: jsonFlag, run: museTools,
+		},
+		{
+			name: "muse account set", args: "<account> on|off", min: 2, max: 2,
+			summary: "put a Muse account in use or out of it (owner)", flags: jsonFlag, run: museAccountSet,
+		},
+	}
+}

@@ -216,3 +216,13 @@ func valOr[T any](p *T, otherwise T) T {
 
 	return *p
 }
+
+func piModelsCommands() []command {
+	return []command{
+		{
+			name:    "pi-models",
+			summary: "pi's models.json: the providers that are the model gateway, with their models; the launcher writes it",
+			run:     piModels,
+		},
+	}
+}

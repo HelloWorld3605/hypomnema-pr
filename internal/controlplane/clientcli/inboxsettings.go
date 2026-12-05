@@ -209,3 +209,29 @@ func inboxSettingsMigrate(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			len(m.DropChats.Moved), len(m.DropChats.Kept), len(m.DropChats.Unknown))
 	})
 }
+
+func inboxSettingsCommands() []command {
+	return []command{
+		{
+			name:    "inbox settings",
+			summary: "show the owner's filter settings for the secretary triage pre-check (owner)",
+			flags:   jsonFlag,
+			run:     inboxSettings,
+		},
+		{
+			name:    "inbox settings set",
+			summary: "update the owner's filter settings for the secretary triage pre-check (owner)",
+			flags:   inboxSettingsSetFlags,
+			run:     inboxSettingsSet,
+		},
+		{
+			name:    "inbox settings migrate",
+			summary: "migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once (owner)",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("bot", "", "the Bot whose folder holds thu-ky/filters.json, by name or id (default the main Bot)")
+				jsonFlag(fs)
+			},
+			run: inboxSettingsMigrate,
+		},
+	}
+}

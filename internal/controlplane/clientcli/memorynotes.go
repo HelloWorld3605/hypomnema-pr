@@ -136,3 +136,24 @@ func notesRm(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, map[string]bool{"removed": true}, func() { e.printf("%s is removed\n", fs.Arg(0)) })
 }
+
+func memoryNotesCommands() []command {
+	return []command{
+		{
+			name: "memory ls", summary: "the notes of a bot's or a profile's memory, with their sizes",
+			flags: notesFlags, run: notesList,
+		},
+		{
+			name: "memory cat", args: "<path>", min: 1, max: 1, summary: "one note of a memory, such as /memories/x.md",
+			flags: notesFlags, run: notesCat,
+		},
+		{
+			name: "memory put", args: "<path> <file>", min: 2, max: 2,
+			summary: "write a note with a file's text, or - for standard input (owner)", flags: notesFlags, run: notesPut,
+		},
+		{
+			name: "memory rm", args: "<path>", min: 1, max: 1, summary: "remove one note of a memory (owner)",
+			flags: notesFlags, run: notesRm,
+		},
+	}
+}
