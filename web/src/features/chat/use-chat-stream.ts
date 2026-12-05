@@ -14,6 +14,7 @@ import type {
   QueuedChatMessageList,
 } from "@/api/generated/types.gen"
 import { everyCall } from "@/lib/query-keys"
+import { formatLiveToolPhrase, noteChatLiveStep } from "@/features/shell/sidebar-working-step-state"
 
 import { chatReducer, emptyChat, type ChatAction } from "./chat-state"
 
@@ -126,6 +127,20 @@ export function useChatStream(chatId: string) {
                 after = Math.max(after, action.message.seq)
                 if (action.message.role === "owner" || action.message.role === "coordinator")
                   lined()
+              } else if (action.type === "tool") {
+                noteChatLiveStep(
+                  chatId,
+                  action.activity.phase === "start"
+                    ? formatLiveToolPhrase(action.activity.name ?? "tool", action.activity.args)
+                    : undefined,
+                )
+              } else if (action.type === "delta") {
+                noteChatLiveStep(
+                  chatId,
+                  action.delta.kind === "thinking" ? "Thinking…" : "Replying…",
+                )
+              } else if (action.type === "state" && !action.working) {
+                noteChatLiveStep(chatId, undefined)
               }
               dispatch(action)
             },
@@ -149,6 +164,7 @@ export function useChatStream(chatId: string) {
     return () => {
       controller.abort()
       clearTimeout(relist)
+      noteChatLiveStep(chatId, undefined)
     }
   }, [chatId, queryClient])
 
