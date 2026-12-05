@@ -170,10 +170,12 @@ func (k Key) Reaches(e Endpoint) bool {
 
 // ProviderInfo is what the gateway needs to know of a provider.
 type ProviderInfo struct {
-	Name      string
-	Kind      string
-	BaseURL   string
-	APIKeyRef string
+	Name          string
+	Kind          string
+	BaseURL       string
+	APIKeyRef     string
+	APIType       string
+	CustomHeaders map[string]string
 	// Models are the names the provider offers.
 	Models []string
 	// Hidden are the names of Models the owner hid from the lists offered to clients (issue #1401).
@@ -208,6 +210,9 @@ type Service struct {
 	servedName func(ctx context.Context, kind, upstream string) (string, bool)
 	// ownerKeyMu serializes first-time creation of owner-scoped gateway keys (issue #1728).
 	ownerKeyMu sync.Mutex
+	// allowPrivateProviders permits localhost/private/LAN URLs in compatible-provider validation and discovery
+	// (configured for local/dev or tests). Cloud metadata IPs are always blocked.
+	allowPrivateProviders bool
 }
 
 // New returns a Service over an opened, migrated database. providers looks
@@ -250,14 +255,43 @@ func (s *Service) writeTx(ctx context.Context, fn func(tx *sql.Tx, now int64) er
 	return nil
 }
 
+type modelTargetSource struct {
+	Provider string `yaml:"provider"`
+	Model    string `yaml:"model"`
+}
+
 type modelSource struct {
-	Name       string `yaml:"name"`
-	Capability string `yaml:"capability"`
-	Targets    []struct {
-		Provider string `yaml:"provider"`
-		Model    string `yaml:"model"`
-	} `yaml:"targets"`
+	Name       string              `yaml:"name"`
+	Capability string              `yaml:"capability"`
+	Targets    []modelTargetSource `yaml:"targets"`
 	Attributes `yaml:",inline"`
+}
+
+// ApplyModelSpec stores a gateway-table model from structured fields (name, ordered targets, optional attributes),
+// encoding them to YAML and delegating to ApplyModel so validation and storage stay in one place.
+func (s *Service) ApplyModelSpec(
+	ctx context.Context, name string, targets []Target, attrs Attributes,
+) (Model, error) {
+	spec := modelSource{
+		Name:       name,
+		Capability: string(CapabilityChat),
+		Targets:    make([]modelTargetSource, 0, len(targets)),
+		Attributes: attrs,
+	}
+	for _, t := range targets {
+		spec.Targets = append(spec.Targets, modelTargetSource{Provider: t.Provider, Model: t.UpstreamModel})
+	}
+
+	var buf strings.Builder
+
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+
+	if err := errors.Join(enc.Encode(&spec), enc.Close()); err != nil {
+		return Model{}, fmt.Errorf("encoding model %q: %w", name, err)
+	}
+
+	return s.ApplyModel(ctx, buf.String())
 }
 
 // ApplyModel stores a model's YAML: its public name, what it does, where
@@ -356,14 +390,13 @@ func (s *Service) checkTarget(ctx context.Context, provider, model string) (stri
 	return p.Kind, nil
 }
 
-// subscriptionKinds are the providers whose accounts are logged in on the control plane: the gateway serves each
-// one's models under "<provider>/<model>" without a row in its table (issue #549), as 9router-go lists the models
-// of every active connection (internal/handlers/chat/models_list.go) and CLIProxyAPI's registry fills from its
-// logged-in accounts (internal/registry/model_registry.go). The table is left for a name made on purpose. OpenCode
-// Free has no account but is served the same way, from the list its hourly reading gives it (issue #1706).
+// subscriptionKinds are the providers whose models the gateway auto-exposes under "<provider>/<model>" without a
+// row in its table (issue #549): subscriptions, OpenCode Free, and compatible API providers (openai_compatible,
+// anthropic_compatible), as 9router-go lists the models of every active connection and compatible node
+// (internal/handlers/chat/models_list.go). The table is left for aliases and fallback combos.
 var subscriptionKinds = []string{
 	"claude_subscription", "codex_subscription", "antigravity_subscription", openCodeGoKind,
-	openCodeFreeKind, qoderKind,
+	openCodeFreeKind, qoderKind, "openai_compatible", "anthropic_compatible",
 }
 
 // subscriptionModel is the model a subscription offers under "<provider>/<model>", or ok false when the name is

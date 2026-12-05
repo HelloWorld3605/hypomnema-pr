@@ -1,4 +1,10 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { useState } from "react"
 
 import "@/api/client"
@@ -32,8 +38,12 @@ import {
   listProvidersQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import {
+  applyGatewayModel,
   applyProvider,
   bindAccountEgress,
+  deleteGatewayModel,
+  deleteProvider,
+  discoverProviderModels,
   getAccountLimits,
   hideProviderModel,
   setGatewayEgressNode,
@@ -41,8 +51,18 @@ import {
   setGatewayEgressProvider,
   showProviderModel,
   testAccountEgress,
+  validateProvider,
 } from "@/api/generated/sdk.gen"
-import type { AccountLimits, Audio, Decisions, Images, WebSearch } from "@/api/generated/types.gen"
+import type {
+  Account,
+  AccountLimits,
+  ApplyGatewayModelRequest,
+  Audio,
+  Decisions,
+  Images,
+  ValidateProviderRequest,
+  WebSearch,
+} from "@/api/generated/types.gen"
 import { callsOf, everyCall } from "@/lib/query-keys"
 
 import type { RequestLogsFilter } from "./request-logs-state"
@@ -106,11 +126,87 @@ export function useApplyProvider(provider: string) {
   })
 }
 
+// useSaveProvider creates or updates an API provider by name and refreshes the provider and model lists.
+export function useSaveProvider() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async ({ name, source }: { name: string; source: string }) =>
+      (await applyProvider({ path: { name }, body: { source }, throwOnError: true })).data,
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(
+          listProvidersQueryKey(),
+          listModelsQueryKey(),
+          listGatewayModelsQueryKey(),
+        ),
+      }),
+  })
+}
+
+// useDeleteProvider removes a provider and refreshes the provider and model lists.
+export function useDeleteProvider() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (name: string) => {
+      await deleteProvider({ path: { name }, throwOnError: true })
+    },
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(
+          listProvidersQueryKey(),
+          listModelsQueryKey(),
+          listGatewayModelsQueryKey(),
+        ),
+      }),
+  })
+}
+
+// useValidateProvider probes connectivity and credentials for a compatible provider.
+export function useValidateProvider() {
+  return useMutation({
+    mutationFn: async (body: ValidateProviderRequest) =>
+      (await validateProvider({ body, throwOnError: true })).data,
+  })
+}
+
+// useDiscoverProviderModels fetches upstream /models for a saved compatible provider.
+export function useDiscoverProviderModels(provider: string) {
+  return useMutation({
+    mutationFn: async () =>
+      (await discoverProviderModels({ path: { name: provider }, throwOnError: true })).data,
+  })
+}
+
 // useRefreshGatewayModels reads the gateway's models again after one changes: every cached read of their list.
 export function useRefreshGatewayModels() {
   const queryClient = useQueryClient()
 
   return () => queryClient.invalidateQueries({ queryKey: everyCall(listGatewayModelsQueryKey()) })
+}
+
+// useApplyGatewayModel creates or replaces a gateway-table model (alias / combo) and refreshes the gateway model list.
+export function useApplyGatewayModel() {
+  const refresh = useRefreshGatewayModels()
+
+  return useMutation({
+    mutationFn: async ({ model, body }: { model: string; body: ApplyGatewayModelRequest }) =>
+      (await applyGatewayModel({ path: { model }, body, throwOnError: true })).data,
+    onSuccess: refresh,
+  })
+}
+
+// useDeleteGatewayModel removes a gateway-table model and refreshes the gateway model list.
+export function useDeleteGatewayModel() {
+  const refresh = useRefreshGatewayModels()
+
+  return useMutation({
+    mutationFn: async (model: string) => {
+      await deleteGatewayModel({ path: { model }, throwOnError: true })
+    },
+    onSuccess: refresh,
+  })
 }
 
 export function useRefreshAccounts() {
@@ -125,6 +221,18 @@ export function useAccountLimits(accountId: string, enabled: boolean) {
     ...getAccountLimitsOptions({ path: { account_id: accountId } }),
     enabled,
     refetchInterval: 60_000,
+  })
+}
+
+// useAllAccountLimits reads the limits of every signed-in subscription account for the cross-provider overview,
+// sharing the exact generated query keys with ProviderScreen.
+export function useAllAccountLimits(accounts: Account[]) {
+  return useQueries({
+    queries: accounts.map((account) => ({
+      ...getAccountLimitsOptions({ path: { account_id: account.id } }),
+      enabled: account.sign_in === "active",
+      refetchInterval: 60_000,
+    })),
   })
 }
 

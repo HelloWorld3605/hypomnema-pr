@@ -4629,6 +4629,10 @@ export type GatewayModel = {
    */
   hidden: boolean;
   /**
+   * Whether this model is stored in the gateway's table (a custom alias or multi-target fallback chain) rather than auto-exposed from a subscription.
+   */
+  in_table?: boolean;
+  /**
    * Where it is served from, tried in order.
    */
   targets: Array<GatewayModelTarget>;
@@ -4713,6 +4717,14 @@ export type GatewayModelSettings = {
 
 export type GatewayModelList = {
   data: Array<GatewayModel>;
+};
+
+export type ApplyGatewayModelRequest = {
+  /**
+   * Ordered fallback targets tried in sequence.
+   */
+  targets: Array<GatewayModelTarget>;
+  attributes?: GatewayModelSettings;
 };
 
 export type AccountList = {
@@ -5690,12 +5702,22 @@ export type ProfileList = {
 
 export type Provider = {
   name: string;
-  kind: 'anthropic' | 'openai_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'opencode_go' | 'opencode_free' | 'openrouter' | 'qoder' | 'model_gateway';
+  kind: 'anthropic' | 'openai_compatible' | 'anthropic_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'opencode_go' | 'opencode_free' | 'openrouter' | 'qoder' | 'model_gateway';
   base_url?: string;
   /**
    * Where the API key is kept, by name; never the key.
    */
   api_key_ref?: string;
+  /**
+   * Wire protocol for openai_compatible providers (defaults to chat).
+   */
+  api_type?: 'chat' | 'responses';
+  /**
+   * Outbound custom HTTP headers for compatible providers (gateway-owned headers are blocked).
+   */
+  custom_headers?: {
+    [key: string]: string;
+  };
   models: Array<string>;
   /**
    * The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
@@ -5707,6 +5729,38 @@ export type Provider = {
 
 export type ProviderList = {
   data: Array<Provider>;
+};
+
+export type ValidateProviderRequest = {
+  kind: 'openai_compatible' | 'anthropic_compatible';
+  base_url: string;
+  api_type?: 'chat' | 'responses';
+  /**
+   * Optional inline API key used only for this test connection probe (never stored).
+   */
+  api_key?: string;
+  /**
+   * Optional Vault or environment key reference (e.g. vault:name) used when api_key is omitted.
+   */
+  api_key_ref?: string;
+  /**
+   * Optional model ID for minimal inference verification.
+   */
+  test_model?: string;
+  custom_headers?: {
+    [key: string]: string;
+  };
+};
+
+export type ValidateProviderResult = {
+  valid: boolean;
+  error?: string;
+  method?: string;
+  models_count?: number;
+};
+
+export type DiscoverModelsResult = {
+  models: Array<string>;
 };
 
 export type Model = {
@@ -11921,6 +11975,66 @@ export type ListGatewayModelsResponses = {
 
 export type ListGatewayModelsResponse = ListGatewayModelsResponses[keyof ListGatewayModelsResponses];
 
+export type DeleteGatewayModelData = {
+  body?: never;
+  path: {
+    /**
+     * The model's public name; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/gateway/models/{model}';
+};
+
+export type DeleteGatewayModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DeleteGatewayModelError = DeleteGatewayModelErrors[keyof DeleteGatewayModelErrors];
+
+export type DeleteGatewayModelResponses = {
+  /**
+   * The model was removed from the gateway's table.
+   */
+  204: void;
+};
+
+export type DeleteGatewayModelResponse = DeleteGatewayModelResponses[keyof DeleteGatewayModelResponses];
+
+export type ApplyGatewayModelData = {
+  body: ApplyGatewayModelRequest;
+  path: {
+    /**
+     * The model's public name; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/gateway/models/{model}';
+};
+
+export type ApplyGatewayModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ApplyGatewayModelError = ApplyGatewayModelErrors[keyof ApplyGatewayModelErrors];
+
+export type ApplyGatewayModelResponses = {
+  /**
+   * The model, its attributes resolved.
+   */
+  200: GatewayModel;
+};
+
+export type ApplyGatewayModelResponse = ApplyGatewayModelResponses[keyof ApplyGatewayModelResponses];
+
 export type SetGatewayModelAttributesData = {
   body: GatewayModelSettings;
   path: {
@@ -15682,6 +15796,31 @@ export type ListProvidersResponses = {
 
 export type ListProvidersResponse = ListProvidersResponses[keyof ListProvidersResponses];
 
+export type ValidateProviderData = {
+  body: ValidateProviderRequest;
+  path?: never;
+  query?: never;
+  url: '/providers/validate';
+};
+
+export type ValidateProviderErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ValidateProviderError = ValidateProviderErrors[keyof ValidateProviderErrors];
+
+export type ValidateProviderResponses = {
+  /**
+   * Validation result.
+   */
+  200: ValidateProviderResult;
+};
+
+export type ValidateProviderResponse = ValidateProviderResponses[keyof ValidateProviderResponses];
+
 export type DeleteProviderData = {
   body?: never;
   path: {
@@ -15735,6 +15874,33 @@ export type ApplyProviderResponses = {
 };
 
 export type ApplyProviderResponse = ApplyProviderResponses[keyof ApplyProviderResponses];
+
+export type DiscoverProviderModelsData = {
+  body?: never;
+  path: {
+    name: string;
+  };
+  query?: never;
+  url: '/providers/{name}/discover-models';
+};
+
+export type DiscoverProviderModelsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DiscoverProviderModelsError = DiscoverProviderModelsErrors[keyof DiscoverProviderModelsErrors];
+
+export type DiscoverProviderModelsResponses = {
+  /**
+   * Discovered model IDs.
+   */
+  200: DiscoverModelsResult;
+};
+
+export type DiscoverProviderModelsResponse = DiscoverProviderModelsResponses[keyof DiscoverProviderModelsResponses];
 
 export type ShowProviderModelData = {
   body?: never;

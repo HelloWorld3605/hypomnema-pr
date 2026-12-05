@@ -351,6 +351,56 @@ func (s *Server) ListGatewayModels(ctx context.Context, _ openapi.ListGatewayMod
 	return out, nil
 }
 
+// ApplyGatewayModel creates or replaces a gateway-table model (alias or fallback chain); only the owner.
+func (s *Server) ApplyGatewayModel(ctx context.Context, req openapi.ApplyGatewayModelRequestObject,
+) (openapi.ApplyGatewayModelResponseObject, error) {
+	if s.gatewayModels == nil {
+		return nil, fmt.Errorf("%w: this control plane runs no model gateway", orchestration.ErrUnavailable)
+	}
+
+	b := req.Body
+	targets := make([]modelgateway.Target, 0, len(b.Targets))
+	for _, t := range b.Targets {
+		targets = append(targets, modelgateway.Target{
+			Provider: t.Provider, UpstreamModel: t.UpstreamModel,
+		})
+	}
+
+	var attrs modelgateway.Attributes
+	if a := b.Attributes; a != nil {
+		attrs = modelgateway.Attributes{
+			ContextWindow: a.ContextWindow, MaxOutput: a.MaxOutput, Reasoning: a.Reasoning,
+			Input: words(val(a.Input)), Efforts: words(val(a.Efforts)),
+		}
+	}
+
+	m, err := s.gatewayModels.ApplyModelSpec(ctx, req.Model, targets, attrs)
+	if err != nil {
+		return nil, gatewayKeyError(err)
+	}
+
+	resolved, err := s.gatewayModels.Resolve(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.ApplyGatewayModel200JSONResponse(toGatewayModel(m, resolved)), nil
+}
+
+// DeleteGatewayModel removes a gateway-table model; only the owner.
+func (s *Server) DeleteGatewayModel(ctx context.Context, req openapi.DeleteGatewayModelRequestObject,
+) (openapi.DeleteGatewayModelResponseObject, error) {
+	if s.gatewayModels == nil {
+		return nil, fmt.Errorf("%w: this control plane runs no model gateway", orchestration.ErrUnavailable)
+	}
+
+	if err := s.gatewayModels.DeleteModel(ctx, req.Model); err != nil {
+		return nil, gatewayKeyError(err)
+	}
+
+	return openapi.DeleteGatewayModel204Response{}, nil
+}
+
 // SetGatewayModelAttributes sets the attributes a gateway model's YAML holds
 // (issue #367); one left out comes from models.dev again.
 func (s *Server) SetGatewayModelAttributes(ctx context.Context, req openapi.SetGatewayModelAttributesRequestObject,
@@ -377,8 +427,10 @@ func (s *Server) SetGatewayModelAttributes(ctx context.Context, req openapi.SetG
 }
 
 func toGatewayModel(m modelgateway.Model, r modelgateway.Resolved) openapi.GatewayModel {
+	inTable := m.Source != ""
 	out := openapi.GatewayModel{
 		Name: m.Name, UpdatedAt: m.UpdatedAt, Targets: []openapi.GatewayModelTarget{}, Hidden: m.Hidden,
+		InTable: &inTable,
 		Attributes: openapi.GatewayModelAttributes{
 			ContextWindow: openapi.GatewayModelTokens{
 				Value: r.ContextWindow.Value, Source: openapi.GatewayModelSource(r.ContextWindow.Source),
