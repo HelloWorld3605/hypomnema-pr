@@ -8487,9 +8487,11 @@ Node (`internal/node`):
   plane's active Antigravity accounts, by position, that does not cool and runs fewer than `agyWorkersPerAccount` (3)
   agy workers: an account runs up to three at once across nodes (issue #2067; `ListAccountsInWorkers`, one row an
   unsettled Dispatch). A Task finding none waits as for a cooling account, with the reason `<entry>: 3 of 3 busy on
-  each account`; busy is never a cooldown (no `account_cooldowns` row). After `EntryFullWait` (2 minutes) from when it
-  became ready (`tasks.updated_at`, which no pass rewrites, or its `not_before` if later), a Task on a role chain goes
-  down its chain as from a rate-limited entry (`placeRoleBackup`). The gateway's own Antigravity requests (direct, agy
+  each account` (`… busy on 1 account, 1 cooling` when some cool); busy is never a cooldown (no `account_cooldowns`
+  row). After `EntryFullWait` (2 minutes) from when it became ready (`tasks.updated_at`, which no pass rewrites, or its
+  `not_before` if later), a Task on a role chain goes down its chain as from a rate-limited entry (`placeRoleBackup`),
+  whether or not the agy hosts are full too; a Task whose entry still has an account with room waits for a host
+  (`nodes_full`) on its own model. The gateway's own Antigravity requests (direct, agy
   turns and images) leave an account that runs any agy worker alone meanwhile, refused as one at its limit of requests
   in flight (`modelgateway.AgyWorkers`); the scheduler does not count the gateway's requests in flight, which live in
   the gateway's memory (#1959). Before writing credentials

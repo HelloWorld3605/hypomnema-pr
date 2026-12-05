@@ -304,12 +304,13 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 				return err
 			}
 			// Its entry's accounts only run as many other workers as they may (issue #2067): it says so, and goes down
-			// its chain once it has waited EntryFullWait (placeRoleBackup).
-			full := spec == nil && reason == "" && !r.gateway && p.full(r.runtime)
+			// its chain once it has waited EntryFullWait (placeRoleBackup), whether or not its hosts are full too: the
+			// entry has no room before a host does. A wait that does not end by itself is left as it was.
+			full := spec == nil && resolvesByItself(reason) && !r.gateway && p.full(r.runtime)
 
 			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
 			// (issue #1336).
-			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount)
+			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount || full)
 			if triedChain {
 				spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, reason, &tried)
 				if err != nil {
@@ -321,7 +322,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 				cooling := p.gatewayCoolingUntil(r) != 0
 				if full {
 					// Its own entry frees when one of its workers ends, whatever its chain found.
-					reason = fullReason(r)
+					reason = p.fullReason(r)
 				}
 				shown := or(reason, ReasonAccountsCooling)
 				if full {

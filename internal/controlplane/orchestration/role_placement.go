@@ -65,14 +65,39 @@ func (p *placement) fullTooLong(task store.Task, r resolved) bool {
 	return !r.gateway && p.full(r.runtime) && p.now-waitingSince(task) >= EntryFullWait.Milliseconds()
 }
 
-// fullReason is why a Task waits on an entry that is full: "<entry>: 3 of 3 busy on each account", named as the
-// chain's other lines name their entries (entryName), or by its model off a chain (issue #2067).
-func fullReason(r resolved) string {
+// fullReason is why a Task waits on an entry that is full, true of each account it names: "<entry>: 3 of 3 busy on
+// each account", or "<entry>: 3 of 3 busy on 1 account, 1 cooling" when some cool, named as the chain's other lines
+// name their entries (entryName), or by its model off a chain (issue #2067).
+func (p *placement) fullReason(r resolved) string {
 	name := r.model
 	if r.chainIndex < len(r.chain) {
 		name = entryName(r.chain[r.chainIndex])
 	}
-	return fmt.Sprintf("%s: %d of %d busy on each account", name, agyWorkersPerAccount, agyWorkersPerAccount)
+	kind, _ := accountsOf(r.runtime)
+	busy, cooling := 0, 0
+	for _, a := range p.accounts {
+		if !workerAccount(r.runtime, a) {
+			continue
+		}
+		if _, ok := p.cooling[[2]string{kind, a.ID}]; ok {
+			cooling++
+		} else {
+			busy++
+		}
+	}
+	slots := fmt.Sprintf("%s: %d of %d busy on ", name, agyWorkersPerAccount, agyWorkersPerAccount)
+	if cooling == 0 {
+		return slots + "each account"
+	}
+	return fmt.Sprintf("%s%s, %d cooling", slots, plural(busy, "account"), cooling)
+}
+
+// plural is n and the noun, with an s unless n is 1.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // asksAlone reports whether a Task moved to an entry its chain did not have must wait for the Task that asks the
