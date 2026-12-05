@@ -47,11 +47,11 @@ const (
 	InstalledPath = "/api/v1/integrations/github/app/installed"
 )
 
-// Events are the events the App subscribes to (the comment's step 1): CI's end, a pull request's change, and the
-// conversations whose mentions of the App are its calls (issue #1232). GitHub sends an App its installation events
-// without a subscription.
+// Events are the events the App subscribes to (the comment's step 1): CI's end, a pull request's change, issues,
+// and the conversations whose mentions of the App are its calls (issues #1232, #1983). GitHub sends an App its
+// installation events without a subscription.
 var Events = []string{
-	"check_suite", "workflow_run", "pull_request", "issue_comment", "pull_request_review",
+	"check_suite", "workflow_run", "pull_request", "issues", "issue_comment", "pull_request_review",
 	"pull_request_review_comment",
 }
 

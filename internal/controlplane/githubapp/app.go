@@ -48,9 +48,10 @@ type App struct {
 	client Client
 	tokens *Tokens
 	// publicURL is the control plane's address as GitHub and the owner's browser reach it.
-	publicURL string
-	logger    *slog.Logger
-	now       func() time.Time
+	publicURL      string
+	logger         *slog.Logger
+	now            func() time.Time
+	onRoutineEvent RoutineEventHandler
 
 	mu     sync.Mutex
 	states map[string]time.Time
@@ -471,6 +472,8 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 	case "issue_comment", "pull_request_review_comment", "pull_request_review":
 		err = a.conversed(ctx, cred, ev)
 	}
+
+	err = errors.Join(err, a.dispatchRoutineEvents(ctx, cred, ev))
 
 	if err != nil {
 		a.logger.WarnContext(ctx, "acting on a GitHub delivery", slog.String("event", "githubapp.delivery_failed"),

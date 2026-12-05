@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"math"
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/storeutil"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
@@ -364,6 +367,61 @@ func (s *Service) FlushDueRoutineEvents(ctx context.Context) ([]routinestore.Sta
 	}
 
 	return started, nil
+}
+
+// NextPendingRoutineEventFlush returns the earliest flush time among pending debounced Routine events,
+// and false when none are pending (issue #1983).
+func (s *Service) NextPendingRoutineEventFlush(ctx context.Context) (time.Time, bool, error) {
+	rows, err := s.read().ListDuePendingRoutineEvents(ctx, math.MaxInt64)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("reading next pending routine event flush time: %w", err)
+	}
+
+	if len(rows) == 0 {
+		return time.Time{}, false, nil
+	}
+
+	return storeutil.Millis(rows[0].FlushAt), true, nil
+}
+
+// onInboxItemCreated emits an inbox.item_created Routine trigger event after a new Inbox item is committed.
+// Errors are logged best-effort so Inbox creation never fails if trigger admission errors (issue #1983).
+func (s *Service) onInboxItemCreated(ctx context.Context, item inboxstore.Todo) {
+	actor := item.CreatedBy.ID
+	if actor == "" {
+		actor = item.CreatedBy.Kind
+	}
+
+	var url string
+	if item.Source.Ref != nil && item.Source.Ref.Kind == inboxstore.LinkURL {
+		url = item.Source.Ref.Ref
+	}
+
+	var textParts []string
+	for _, part := range []string{item.Title, item.Source.Quote, item.Notes} {
+		if t := strings.TrimSpace(part); t != "" {
+			textParts = append(textParts, t)
+		}
+	}
+
+	ev := routinestore.IncomingEvent{
+		Source:     routinestore.EventSourceInbox,
+		Kind:       routinestore.InboxEventItemCreated,
+		Key:        "inbox:" + item.ID,
+		Subject:    item.ID,
+		OccurredAt: item.CreatedAt,
+		Actor:      actor,
+		ActorID:    item.CreatedBy.ID,
+		Place:      item.Source.Kind,
+		URL:        url,
+		Text:       strings.Join(textParts, "\n\n"),
+	}
+
+	if _, err := s.TriggerRoutineEvent(ctx, ev); err != nil {
+		slog.WarnContext(ctx, "triggering routine events for inbox item",
+			slog.String("event", "routines.inbox_trigger_failed"),
+			slog.String("item_id", item.ID), slog.Any("error", err))
+	}
 }
 
 // eventNotice formats the triggering event for a prompt Routine: trusted metadata outside a dynamic-backtick
