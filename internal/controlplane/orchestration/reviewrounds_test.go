@@ -329,3 +329,47 @@ func TestAnUnansweredQuestionWakesTheCoordinatorOnceThenGoesToTheOwner(t *testin
 	assert.Empty(t, undeliveredWakes(t, answered.world, answered.chat), "an answered question wakes nobody")
 	assert.Equal(t, AddressCoordinator, answered.question(q).AddressedTo)
 }
+
+// Scenario (review round 1 of PR #2098, P1 1): the author's spec forbids auto-merge. Its correct green head still
+// gets the follow-up, but the follow-up asks for auto-merge only if the spec permits it, as the review reference's
+// step 5 does, and tells a worker whose spec says not to turn it on to leave it off: never "turn it on now".
+func TestTheAutoMergeFollowUpKeepsTheSpecsCondition(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	author := w.author("narrow", "Fix it.\n\nDo not merge, and do not turn on auto-merge.")
+	w.verdict(firstHead, "Verdict: correct\nHead: "+firstHead+"\nEvidence: test-verified")
+	w.pr = green(firstHead, "")
+	w.follow()
+
+	sent := w.followUps(author.ID)
+	require.Len(t, sent, 1)
+	assert.Contains(t, sent[0].Note, "if your spec permits it")
+	assert.Contains(t, sent[0].Note, "says not to turn on auto-merge")
+	assert.NotContains(t, sent[0].Note, "turn on auto-merge now")
+}
+
+// Scenario (review round 1 of PR #2098, P1 2): head A was found incorrect, the author pushed head B, and B's review
+// found it correct; then A's review, sent a follow-up to review A again (the review reference's step 6), ended
+// later. The newest verdict of the pull request is A's, but B is the head read: B's correct verdict still gets its
+// one auto-merge follow-up, after a restart too.
+func TestALateReviewOfAnOlderHeadKeepsTheCurrentHeadsStep(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	author := w.author("narrow", "Fix it.")
+	older := w.verdict(firstHead, fixFinding)
+
+	w.advance(time.Minute)
+	w.verdict(secondHead, "Verdict: correct\nHead: "+secondHead+"\nEvidence: test-verified")
+
+	w.advance(time.Minute)
+	_, err := w.s.FollowUpTask(t.Context(), older.ID, AddressCoordinator, "The author answered; review it again.")
+	require.NoError(t, err)
+	finishReview(w.world, older.ID, "Verdict: correct\nHead: "+firstHead+"\nEvidence: test-verified", nil)
+
+	w.pr = green(secondHead, "")
+	w.followWith(w.restarted())
+	w.follow()
+	assert.Len(t, w.followUps(author.ID), 1, "the head read keeps its own verdict's step")
+}
