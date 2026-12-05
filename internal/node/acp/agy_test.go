@@ -1231,3 +1231,24 @@ func TestAnAgyWorkerNudgesDeferredStatusTurns(t *testing.T) {
 		assert.NotContains(t, said, wantNudge)
 	})
 }
+
+// Scenario (issue #2057): once session/prompt has been sent, a backgrounded run_command that stays silent longer than
+// agyStartupDeadline is followed to completion without triggering the gap 3 startup timeout or the gap 9 deferral
+// nudge.
+func TestAnAgyBackgroundCommandOutlivesStartupDeadline(t *testing.T) {
+	t.Parallel()
+
+	g := newAgyRig(t, "worker-background-command", "FAKE_AGY_PROMPT_DELAY=700ms")
+	g.rt.startupDeadline = 300 * time.Millisecond
+
+	r := g.run(g.dispatch(""))
+
+	assert.Equal(t, []string{"shim s-1"}, r.started)
+	require.Len(t, r.finished, 1)
+	assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+	assert.Equal(t, "BG_DONE_MARKER", r.finished[0].Summary)
+
+	said := g.said()
+	assert.Equal(t, 1, strings.Count(said, "prompt s-1 "), "backgrounded command must not be nudged")
+	assert.NotContains(t, said, agy.DeferredStatusNudgePrompt)
+}
