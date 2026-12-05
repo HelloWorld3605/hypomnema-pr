@@ -581,34 +581,44 @@ func TestUsageIsEstimatedWhenTheProviderReportsNone(t *testing.T) {
 	assert.Equal(t, int64((len(chunkText)+len(chunkFinish))/4), u.Tokens.Completion)
 }
 
-// Scenario (issue #2106): a provider's usage that holds a count is reported, a 0 among its counts, and is kept as it
-// is; a usage that holds no count is none, and the record is estimated.
-func TestAReportedZeroCountIsKeptAndAnEmptyUsageEstimated(t *testing.T) {
+// Scenario (PR #2136 review): an OpenAI-compatible provider that is not agy ends its stream with a usage of zeros,
+// as LocalAI v4.2.6 does for a request with tools (mudler/LocalAI#9927). The zeros are not a count: the record is
+// estimated from the bytes, as before issue #2106, and a priced alias gets a cost, through chat completions and
+// through Messages translated to chat. Only agy's reported zeros are kept (TestAgyTurnReportingAZeroCountIsNotEstimated).
+func TestAnAllZeroUsageFromAProviderThatIsNotAgyIsEstimated(t *testing.T) {
 	t.Parallel()
 
-	request := `{"model":"gpt","messages":[{"role":"user","content":"a question of some length"}]}`
+	zeros := `{"id":"c1","object":"chat.completion.chunk","choices":[],` +
+		`"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}}`
+	p, _ := provider(t, stream(frame(chunkText), frame(chunkFinish), frame(zeros), frameDone))
+	g := newChatGateway(t, modelgateway.Config{}, p)
 
-	for _, c := range []struct {
-		usage string
-		want  modelgateway.Tokens
-	}{
-		{`{"prompt_tokens":12,"completion_tokens":0}`, modelgateway.Tokens{Prompt: 12}},
-		{`{"total_tokens":0}`, modelgateway.Tokens{}},
-		{`{}`, modelgateway.Tokens{Prompt: int64(len(request) / 4), Estimated: true}},
-		{`{"prompt_tokens":null}`, modelgateway.Tokens{Prompt: int64(len(request) / 4), Estimated: true}},
+	// gpt-4o is in the price book, so the alias's request is priced.
+	_, err := g.svc.ApplyModel(t.Context(), "name: gpt-4o\ntargets:\n  - {provider: p1, model: up-1}\n")
+	require.NoError(t, err)
+
+	_, key, err := g.svc.AddKey(t.Context(), "priced", []string{"gpt-4o"}, nil)
+	require.NoError(t, err)
+
+	for _, ask := range []struct{ path, body string }{
+		{"/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`},
+		{"/v1/messages", `{"model":"gpt-4o","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
 	} {
-		body := `{"choices":[{"message":{"content":"hello there"}}],"usage":` + c.usage + `}`
-		p, _ := provider(t, plain(http.StatusOK, body))
-		g := newChatGateway(t, modelgateway.Config{}, p)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, ask.path, strings.NewReader(ask.body))
+		req.Header.Set("Authorization", "Bearer "+key)
 
-		_, _, answer := g.call(t, g.key, request)
+		rec := httptest.NewRecorder()
+		g.mux.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-		want := c.want
-		if want.Estimated {
-			want.Completion = int64(len(answer) / 4)
+		u := g.lastUsage(t)
+		assert.True(t, u.Tokens.Estimated, ask.path)
+		assert.Equal(t, int64(len(ask.body)/4), u.Tokens.Prompt, ask.path)
+		assert.Positive(t, u.Tokens.Completion, ask.path)
+
+		if assert.NotNil(t, u.CostMicros, ask.path) {
+			assert.Positive(t, *u.CostMicros, ask.path)
 		}
-
-		assert.Equal(t, want, g.lastUsage(t).Tokens, c.usage)
 	}
 }
 
