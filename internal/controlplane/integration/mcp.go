@@ -58,6 +58,9 @@ type MCPServer struct {
 	// Events is the owner's switch for the server's events (decision 20, mcpevents.go): nil keeps a label's own,
 	// and a new server starts off.
 	Events *bool
+	// Workers is the owner's switch that gives the server to every worker (PR 9; orchestration's
+	// connectionworkers.go): nil keeps a label's own, and a new server starts off.
+	Workers *bool
 }
 
 // MCPStatus is a server's Connection beside what was last read of it (decision 11).
@@ -85,6 +88,8 @@ type MCPStatus struct {
 	ToolsExclude []string
 	// Events is what the control plane holds of its events (decision 20); nil when it takes none.
 	Events *MCPEventsStatus
+	// Workers says the server is given to every worker (PR 9), the owner's switch.
+	Workers bool
 }
 
 // WithMCP sets the client remote MCP servers are spoken to with; without it, none can be added.
@@ -318,6 +323,10 @@ func (s *Service) saveMCP(ctx context.Context, d Definition, label, address, hos
 		saved, err = s.events.store.SetConnectionEvents(ctx, d.ID, label, *m.Events)
 	}
 
+	if err == nil && m.Workers != nil {
+		saved, err = s.store.SetConnectionWorkers(ctx, d.ID, label, *m.Workers)
+	}
+
 	if err == nil {
 		err = s.sealMCP(ctx, d, label, secret, sealed, existed)
 	}
@@ -360,6 +369,7 @@ func (s *Service) restoreMCP(ctx context.Context, d Definition, label string, pr
 	_, _ = s.store.SetConnectionTimeouts(ctx, d.ID, label, &previous.ConnectTimeout, &previous.CallTimeout)
 	_, _ = s.store.SetConnectionToolFilter(ctx, d.ID, label, &previous.ToolsInclude, &previous.ToolsExclude)
 	_ = s.store.SetConnectionSignInFailed(ctx, d.ID, label, previous.SignInFailed)
+	_, _ = s.store.SetConnectionWorkers(ctx, d.ID, label, previous.Workers)
 
 	if s.events != nil {
 		_, _ = s.events.store.SetConnectionEvents(ctx, d.ID, label, previous.Events)
@@ -570,6 +580,7 @@ func (s *Service) mcpView(ctx context.Context, d Definition, c orchestration.Con
 	status.ConnectTimeout, status.CallTimeout = c.ConnectTimeout, c.CallTimeout
 	status.ToolsInclude, status.ToolsExclude = slices.Clone(c.ToolsInclude), slices.Clone(c.ToolsExclude)
 	status.Events = s.eventsView(c)
+	status.Workers = c.Workers
 
 	if status.ConnectTimeout == 0 {
 		status.ConnectTimeout = mcpclient.DefaultConnectTimeout

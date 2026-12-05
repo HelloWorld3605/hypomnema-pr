@@ -219,7 +219,7 @@ func TestALegacyQueuedExitDoesNotGainTheConfirmation(t *testing.T) {
 	_, err := db.AddOffer(ctx, offer, accept)
 	require.NoError(t, err)
 	require.NoError(t, db.Done(ctx, accept.ReportID))
-	require.NoError(t, d.worker(offer.DispatchID).Exited(ctx))
+	require.NoError(t, d.worker(offer.DispatchID).Exited(ctx, nil))
 
 	pending, err := db.Pending(ctx)
 	require.NoError(t, err)

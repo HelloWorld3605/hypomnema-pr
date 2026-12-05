@@ -30,6 +30,9 @@ var (
 	// ErrRefusal is the model's refusal (stop reason refusal); 9router-go reads it as ErrPolicy, which here would
 	// take the account out of use for the request's content.
 	ErrRefusal = errors.New("the model refused the request")
+	// ErrNativeTool is agy starting one of its own tools: they run in the account's home, not at the client, so the
+	// turn ends (Hermes plugin design.md 3.4, which kills the run on the ACTIVE event).
+	ErrNativeTool = errors.New("agy started one of its own tools; only the client's tools may act")
 )
 
 // TurnEvent is one thing a turn shows: text, thinking or a call of a client's tool.
@@ -47,8 +50,6 @@ type TurnOptions struct {
 	Credentials Credentials
 	// MCPTools are the client's tools on the loopback bridge; none makes the turn text only.
 	MCPTools []MCPTool
-	// MCPSeeded are the results the client already sent, by tool name.
-	MCPSeeded map[string]string
 }
 
 // runTurn runs one prompt on a warm worker of the account and gives what it shows to onEvent until the turn ends.
@@ -69,7 +70,7 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 		mcpServers := []any{}
 
 		if len(opts.MCPTools) > 0 {
-			bridge, err = StartMCPBridge(ctx, opts.MCPTools, opts.MCPSeeded)
+			bridge, err = StartMCPBridge(ctx, opts.MCPTools)
 			if err != nil {
 				l.dirty = true
 
@@ -280,8 +281,15 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 			return true, classifyError(fmt.Errorf("agy: %s", text))
 		case UpdateDone:
 			return true, settle()
-		case UpdateIgnore, UpdateToolCall:
-			// agy calls the client's tools through the bridge; its tool_call updates are advisory.
+		case UpdateToolCall:
+			// agy calls the client's tools through the bridge, so its updates of those are advisory; one of
+			// agy's own tools acting on the node ends the turn.
+			if nativeToolStarted(note.Params, bridge) {
+				cancelPrompt()
+
+				return true, ErrNativeTool
+			}
+		case UpdateIgnore:
 		}
 
 		return false, nil
@@ -382,6 +390,58 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 	}
 }
 
+// nativeKinds are the ACP tool kinds that read, write or run something on the node. An MCP call is "other".
+var nativeKinds = map[string]bool{"read": true, "edit": true, "delete": true, "move": true, "search": true,
+	"execute": true, "fetch": true}
+
+// mcpToolTitle is how agy titles a call to the MCP server's tools: "call_mcp_tool" (Hermes) or
+// "mcp_ide-tools_<name>" (omp).
+var mcpToolTitle = regexp.MustCompile(`^(?:call_mcp_tool|mcp_ide-tools_\S+)$`)
+
+// nativeToolStarted says a tool_call update is one of agy's own tools: a kind that acts on the node whose title is
+// not an MCP call. Only the parsed title is compared, whole, never the payload.
+//
+// Adapted from oh-my-pi (MIT) packages/ai/src/providers/antigravity-cli/host.ts, #onUpdate: it takes an MCP call
+// by its title (MCP_TOOL_NAME) and ignores the rest of a tool_call.
+func nativeToolStarted(params json.RawMessage, bridge *MCPBridge) bool {
+	var outer struct {
+		Update json.RawMessage `json:"update"`
+	}
+
+	if json.Unmarshal(params, &outer) != nil {
+		return false
+	}
+
+	payload := params
+	if len(outer.Update) > 0 {
+		payload = outer.Update // the flat shape carries kind and title on params itself
+	}
+
+	var u struct {
+		Kind  string `json:"kind"`
+		Title string `json:"title"`
+	}
+
+	if json.Unmarshal(payload, &u) != nil || !nativeKinds[strings.ToLower(u.Kind)] {
+		return false
+	}
+
+	title := strings.TrimSpace(u.Title)
+	if mcpToolTitle.MatchString(title) {
+		return false
+	}
+
+	if bridge != nil {
+		for _, t := range bridge.tools {
+			if strings.EqualFold(title, t.Name) {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
 // noteSession is the session an update names, "" when it names none.
 func noteSession(params json.RawMessage) string {
 	var p struct {
@@ -473,6 +533,92 @@ func isAgentDiagnostic(text string) bool {
 		if strings.Contains(lower, marker) {
 			return true
 		}
+	}
+
+	return !blankLine.MatchString(t) && (googleRPCStatusError.MatchString(t) || executorOrRequestError.MatchString(t))
+}
+
+// warningFaultLead matches agy's own single-line "⚠" account, auth, ban and quota banners anchored right after "⚠ "
+// (9router-go's agy 1.5.x strings and live capture 2026-12-03), so streamed warning prose such as
+// "⚠ Note: check your quota setting before rerunning." is never misclassified.
+var warningFaultLead = regexp.MustCompile(`(?i)^\x{26a0} (?:` +
+	`needs sign[- ]in\b|needs setup\b|` +
+	`unauthorized(?::| |$)|invalid_grant\b|authentication (?:failed|required)\b|` +
+	`quota exhausted\b|` +
+	`(?:gemini|this service) has been disabled in this account\b|` +
+	`you do not have a valid license\b)`)
+
+// Non-"⚠" fault notices from agy: Orca's TURN_FAILURE_NOTICE (stablyai/orca@15a131ce,
+// src/main/acp/acp-dialects/antigravity-dialect.ts:206-210) and Hermes's vendor digests
+// (rhgo1749/hermes-antigravity-acp@73b8e7be, scripts/antigravity-acp-mux.py:35-50,108-131).
+// Each is anchored to the vendor's full prefix and bounded by maxNoticeLength and whole-line/blank-line guards
+// so prose like "Agent execution error: the quota retry is covered by tests." is never misclassified.
+const rejectedKeyNotice = "API key not valid. Please pass a valid API key."
+
+var (
+	// Orca TURN_FAILURE_NOTICE: single-line Gemini client creation failure.
+	orcaExecutionErrorNotice = regexp.MustCompile(`^Agent execution error: failed to create Gemini client: [^\n]*$`)
+	// Hermes _VENDOR_EXECUTION_PREFIX: exact vendor execution-error sentinel.
+	hermesExecutionErrorNotice = regexp.MustCompile(`^Agent execution error: Agent execution terminated due to error\.`)
+	// Hermes _VENDOR_CONNECTION_PREFIX (also covers Orca's "Failed to rebuild agent:" detail): exact server.py
+	// disconnect prefix, deliberately allowing any single-paragraph reason after the colon.
+	agentConnectionLostNotice = regexp.MustCompile(
+		`^Agent connection was lost and could not be re-established:(?: |$|\r?\n)`)
+	// Hermes _VENDOR_QUOTA_SIGNATURE (ccpa_connection/quota_errors.py): exact two-paragraph digest; any further
+	// blank line is prose.
+	usageLimitReachedNotice = regexp.MustCompile(
+		`^Usage Limit Reached\r?\n\r?\nYou have reached your current quota for this period\.`)
+)
+
+// isVendorFaultNotice says text is wholly one of agy's non-"⚠" fault notices (Orca, Hermes).
+func isVendorFaultNotice(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
+	t := strings.TrimSpace(text)
+	if t == "" {
+		return false
+	}
+
+	if t == rejectedKeyNotice {
+		return true
+	}
+
+	if loc := usageLimitReachedNotice.FindStringIndex(t); loc != nil {
+		return !blankLine.MatchString(t[loc[1]:])
+	}
+
+	if blankLine.MatchString(t) {
+		return false
+	}
+
+	return orcaExecutionErrorNotice.MatchString(t) ||
+		hermesExecutionErrorNotice.MatchString(t) ||
+		agentConnectionLostNotice.MatchString(t)
+}
+
+// isReplyNotice says a single reply chunk (or a whole turn's text) is wholly one of agy's fault notices: Orca's
+// quota and provider-failure "⚠" notices (shared with the gateway's isAgentDiagnostic), anchored single-line "⚠"
+// account/auth/ban banners, or Orca's and Hermes's non-"⚠" vendor notices. Every rule is anchored at the trimmed
+// chunk start and bounded by maxNoticeLength and whole-line/blank-line guards so streamed prose never cools an
+// account.
+func isReplyNotice(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
+	if isQuotaNotice(text) || isVendorFaultNotice(text) {
+		return true
+	}
+
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, "⚠") {
+		return false
+	}
+
+	if !strings.Contains(t, "\n") && warningFaultLead.MatchString(t) {
+		return true
 	}
 
 	return !blankLine.MatchString(t) && (googleRPCStatusError.MatchString(t) || executorOrRequestError.MatchString(t))
@@ -586,12 +732,16 @@ func homeEnv(home string) []string {
 	}
 }
 
-// acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, and no approval asked.
-func acpArgs(home string) []string {
-	return []string{
-		"acp", "--gemini-dir", filepath.Join(home, ".gemini"), "--app-data-dir", "antigravity-cli",
-		"--dangerously-skip-permissions",
+// acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, an optional custom agent
+// (only for gateway relay turns; native workers run agy's own agent loop as Orca's antigravity-acp-launch-spec.ts
+// does), and no approval asked.
+func acpArgs(home, agent string) []string {
+	args := []string{"acp", "--gemini-dir", filepath.Join(home, ".gemini"), "--app-data-dir", "antigravity-cli"}
+	if agent != "" {
+		args = append(args, "--agent", agent)
 	}
+
+	return append(args, "--dangerously-skip-permissions")
 }
 
 // noBrowser is a command that opens nothing.
@@ -623,7 +773,8 @@ func stripped(key string) bool {
 // acp is `agy acp` on the account's home. The client's tools are approved without a prompt: they run at the
 // client, and the bridge only hands their calls back.
 func (c commandSpec) acp() *exec.Cmd {
-	cmd := exec.Command(c.bin, acpArgs(c.dir.Root)...) //nolint:gosec,noctx // agy's own path; the pool owns the process.
+	//nolint:gosec,noctx // agy's own path; the pool owns the process.
+	cmd := exec.Command(c.bin, acpArgs(c.dir.Root, relayAgentName)...)
 	cmd.Dir, cmd.Env = c.dir.Root, c.env
 
 	return cmd

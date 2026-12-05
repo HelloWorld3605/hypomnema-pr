@@ -507,6 +507,11 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 		return Offer{}, err
 	}
 
+	uses, err := dispatchUses(ctx, q, splitUses(run.Uses))
+	if err != nil {
+		return Offer{}, err
+	}
+
 	return Offer{
 		ModelAPI:   api,
 		DispatchID: d.ID, TaskID: task.ID, RunID: run.ID, Profile: task.Profile, Instruction: instruction,
@@ -516,7 +521,7 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 		Base: run.Base.String, ConversationID: conv.ID, Worktree: conv.Worktree,
 		PushBranch: task.PushBranch.String, StartFrom: task.StartFrom.String, PRBase: task.PrBase.String,
 		Runtime: conv.Runtime, AccountRef: conv.AccountRef, CLISessionRef: conv.CliSessionRef.String,
-		Model: d.Model.String, Effort: d.Effort.String, Uses: splitUses(run.Uses), Skills: skills,
+		Model: d.Model.String, Effort: d.Effort.String, Uses: uses, Skills: skills,
 		Memory: memory.Text, OwnerMemory: owner.Text, MemoryNotes: notes, MemoryLimit: limit,
 	}, nil
 }

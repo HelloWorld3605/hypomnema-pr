@@ -41,22 +41,22 @@ func newAgyWorld(t *testing.T, accounts int) (*world, []Account) {
 
 // Scenario: agy Tasks under an Antigravity subscription (issue #1956). Each runs under one of the control plane's
 // Antigravity accounts, which no gateway stands in for: the Dispatch names the model as Google does, and the
-// Conversation the account. An account runs one agy worker at a time, on any node, and the gateway reads it as busy
-// meanwhile: a third Task waits, as for a cooling account, until a worker ends, then takes the account it freed.
+// Conversation the account. An account runs at most 3 agy workers at once, on any node (owner, 2026-12-05; #2067),
+// and the gateway reads it as busy meanwhile: a fourth Task waits, as for a cooling account, until a worker ends,
+// then takes the account it freed.
 func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 	t.Parallel()
 
-	w, accounts := newAgyWorld(t, 2)
+	w, accounts := newAgyWorld(t, 1)
 	made := w.tasks(
 		NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
 		NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
 		NewTask{Ref: "c", Profile: "agy-worker", Spec: "c"},
+		NewTask{Ref: "d", Profile: "agy-worker", Spec: "d"},
 	)
 
 	created := w.schedule().Created
-	require.Len(t, created, 2, "two accounts, two workers")
-
-	under := map[string]string{}
+	require.Len(t, created, 3, "one account, three workers")
 
 	for _, id := range created {
 		d := w.dispatchOf(id)
@@ -64,22 +64,18 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 
 		conv := w.conversation(d.ConversationID)
 		assert.Equal(t, "agy", conv.Runtime)
-		under[conv.AccountRef] = w.task(d.TaskID).Spec
+		assert.Equal(t, accounts[0].ID, conv.AccountRef)
 	}
-
-	assert.Len(t, under, 2, "one worker an account")
-	assert.Contains(t, under, accounts[0].ID)
-	assert.Contains(t, under, accounts[1].ID)
 
 	held, err := w.s.AgyWorkerAccounts(t.Context())
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{accounts[0].ID, accounts[1].ID}, held, "the gateway counts both busy")
+	assert.Equal(t, []string{accounts[0].ID}, held, "the gateway counts the account busy, once")
 
 	profile, err := w.s.Profiles().GetProfile(t.Context(), "agy-worker")
 	require.NoError(t, err)
 	require.NotNil(t, profile.Availability)
-	assert.Equal(t, ReasonAccountsCooling, profile.Availability.Reason, "both accounts run a worker")
-	assert.Nil(t, profile.Availability.At, "they free when their workers end, at no known time")
+	assert.Equal(t, ReasonAccountsCooling, profile.Availability.Reason, "the account runs its 3 workers")
+	assert.Nil(t, profile.Availability.At, "it frees when a worker ends, at no known time")
 
 	var waiting []string
 
@@ -89,10 +85,9 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []string{ReasonAccountsCooling}, waiting, "the third waits for an account, which frees by itself")
+	assert.Equal(t, []string{"gemini-4-neon-high: 3 of 3 busy on each account"}, waiting,
+		"the fourth waits for a slot, which frees by itself, and says its entry is full (issue #2067)")
 
-	first := w.dispatchOf(created[0])
-	freed := w.conversation(first.ConversationID).AccountRef
 	require.NoError(t, w.finish(w.begin(created[0]), success("done")))
 
 	next := w.schedule().Created
@@ -100,11 +95,7 @@ func TestAnAgyWorkerRunsUnderAnAntigravityAccountOfItsOwn(t *testing.T) {
 
 	d := w.dispatchOf(next[0])
 	assert.Empty(t, w.task(d.TaskID).WaitingReason)
-	assert.Equal(t, freed, w.conversation(d.ConversationID).AccountRef)
-
-	held, err = w.s.AgyWorkerAccounts(t.Context())
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{accounts[0].ID, accounts[1].ID}, held)
+	assert.Equal(t, accounts[0].ID, w.conversation(d.ConversationID).AccountRef)
 }
 
 // Scenario: an agy worker ends rate_limited with the cooling code agy's words gave (issue #1956). Its account, the
@@ -204,4 +195,92 @@ func TestAnAgyProfileNamesAnAntigravitySubscription(t *testing.T) {
 	accounts, ok := profilestore.SignsInWith("agy")
 	assert.True(t, ok)
 	assert.Equal(t, "antigravity", accounts)
+}
+
+// Scenario (issue #2023, gap 7): a resumed agy worker that reports ResumeFailed (lost or poisoned session) closes
+// its Conversation without tripping the breaker, and the next scheduled Dispatch opens a fresh Conversation in the
+// same worktree with no CLISessionRef, Handoff set, and the follow-up still attached. One that reports
+// ContextOverflow closes its Conversation with CloseContextOverflow and opens a fresh Conversation.
+func TestAnAgyWorkerReplacesLostOrContextFullSessionsOnNextTurn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("resume failed", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts := newAgyWorld(t, 1)
+		task := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "implement feature"})[0]
+
+		first := w.schedule().Created
+		require.Len(t, first, 1)
+		d1 := w.dispatchOf(first[0])
+		require.NoError(t, w.finish(w.begin(first[0]), success("initial work")))
+
+		// Queue a follow-up so the next Dispatch resumes d1's Conversation and session.
+		_, err := w.s.FollowUpTask(t.Context(), task.ID, AddressCoordinator, "fix edge case")
+		require.NoError(t, err)
+
+		second := w.schedule().Created
+		require.Len(t, second, 1)
+		d2 := w.dispatchOf(second[0])
+		assert.Equal(t, d1.ConversationID, d2.ConversationID)
+
+		c2 := w.accept(d2)
+		require.NoError(t, w.s.ReportStarted(t.Context(), w.again(c2), "pid:43@2", "sess_1"))
+		require.NoError(t, w.finish(c2, Outcome{
+			Class:        FailureWorkerError,
+			ResumeFailed: true,
+			Result:       Result{Summary: "stopped without finish: agy: Session not found", Exit: Exit{Kind: "exit"}},
+		}))
+
+		assert.Equal(t, ConversationClosed, w.conversation(d1.ConversationID).Status)
+		assert.Equal(t, TaskReady, w.task(task.ID).Status)
+		assert.Zero(t, w.task(task.ID).FailureCount)
+
+		third := w.schedule().Created
+		require.Len(t, third, 1)
+		d3 := w.dispatchOf(third[0])
+		assert.NotEqual(t, d1.ConversationID, d3.ConversationID)
+		assert.True(t, d3.Handoff)
+		assert.NotEmpty(t, d3.FollowUpID)
+		assert.Equal(t, w.conversation(d1.ConversationID).Worktree, w.conversation(d3.ConversationID).Worktree)
+		assert.Equal(t, accounts[0].ID, w.conversation(d3.ConversationID).AccountRef)
+
+		acc, err := w.s.AcceptDispatch(t.Context(), w.call(d3, 0))
+		require.NoError(t, err)
+		assert.Empty(t, acc.CLISessionRef, "replacement Conversation starts a fresh session, not a resume")
+		assert.Equal(t, "fix edge case", acc.FollowUp)
+	})
+
+	t.Run("context overflow", func(t *testing.T) {
+		t.Parallel()
+
+		w, _ := newAgyWorld(t, 1)
+		task := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "implement feature"})[0]
+
+		first := w.schedule().Created
+		require.Len(t, first, 1)
+		d1 := w.dispatchOf(first[0])
+		require.NoError(t, w.finish(w.begin(first[0]), Outcome{
+			Class:           FailureWorkerError,
+			ContextOverflow: true,
+			Result:          Result{Summary: "stopped without finish: input token count exceeds the maximum"},
+		}))
+
+		closed := w.conversation(d1.ConversationID)
+		assert.Equal(t, ConversationClosed, closed.Status)
+		assert.Equal(t, CloseContextOverflow, closed.CloseReason)
+		assert.Equal(t, 1, w.task(task.ID).FailureCount, "context overflow still counts toward the breaker")
+
+		w.advance(BackoffBase)
+		w.alive(Node{ID: d1.NodeID})
+
+		second := w.schedule().Created
+		require.Len(t, second, 1)
+		d2 := w.dispatchOf(second[0])
+		assert.NotEqual(t, d1.ConversationID, d2.ConversationID)
+
+		acc, err := w.s.AcceptDispatch(t.Context(), w.call(d2, 0))
+		require.NoError(t, err)
+		assert.Empty(t, acc.CLISessionRef, "next turn after context overflow opens a fresh session")
+	})
 }

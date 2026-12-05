@@ -105,7 +105,9 @@ func TestNoAccountUsageIsSeparateInExactAndLedgerPerformance(t *testing.T) {
 		assert.True(t, defined)
 		assert.InDelta(t, 1, answered, 0)
 	}
-	failed, _, err := gateway.svc.UsageRequests(t.Context(), "24h", true, 10, 0)
+	failed, _, err := gateway.svc.UsageRequests(
+		t.Context(), "24h", modelgateway.UsageRequestsFilter{FailedOnly: true}, 10, 0,
+	)
 	require.NoError(t, err)
 	assert.Empty(t, failed)
 }

@@ -28,6 +28,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/node/terminal"
+	"github.com/kl3inIT/hypomnema/internal/node/worktree"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
@@ -59,7 +60,7 @@ var errLeaseRefused = errors.New("the control plane refused a lease heartbeat")
 // daemon's.
 type Reporter interface {
 	ID() string
-	Started(ctx context.Context, processRef, cliSessionRef string) error
+	Started(ctx context.Context, processRef, cliSessionRef string, cp *nodeproto.Checkpoint) error
 	// Ask queues the question the worker asked as bridge question seq, under a report id derived from it (issue
 	// #1553, Q5), and returns that id.
 	Ask(ctx context.Context, seq int, a nodeproto.Ask) (string, error)
@@ -71,8 +72,8 @@ type Reporter interface {
 	MessageAcked(ctx context.Context, ack nodeproto.MessageAck) error
 	PublishedHead(ctx context.Context, head nodeproto.PublishedHead) error
 	Finished(ctx context.Context, f nodeproto.Finished) error
-	Exited(ctx context.Context) error
-	Stopped(ctx context.Context) error
+	Exited(ctx context.Context, cp *nodeproto.Checkpoint) error
+	Stopped(ctx context.Context, cp *nodeproto.Checkpoint) error
 }
 
 // Runner runs workers. Its methods return quickly, but for Start; what a
@@ -103,6 +104,13 @@ type Runner interface {
 	Withdrawn(id, reportID string) bool
 	// ItemsAcked passes on the control plane's answer to a transcript batch sent with SendItems.
 	ItemsAcked(ack nodeproto.ItemsAck)
+}
+
+// BackgroundWorkChecker is optionally implemented by a Runner that tracks in-turn non-daemon backgrounded commands
+// (issue #2057). When it reports true for a Dispatch, renewLeases tags its ReportHeartbeat with BackgroundWork so
+// the control plane refreshes progress_at instead of escalating StallAfter during a silent command.
+type BackgroundWorkChecker interface {
+	WorkingInBackground(id string) bool
 }
 
 // Config is what the daemon needs to reach its control plane.
@@ -158,6 +166,23 @@ type Config struct {
 	// Agy serves the model gateway's Antigravity turns with the official CLI (issue #1867); nil: the node answers
 	// that it has none.
 	Agy Agy
+	// Checkpoints diffs and restores hidden Git checkpoints in a worktree (issue #1980); nil: unsupported.
+	Checkpoints Checkpoints
+	// WorktreeDiff computes branch or working-tree diffs for a worktree (issue #1981); nil: unsupported.
+	WorktreeDiff WorktreeDiff
+}
+
+// Checkpoints performs hidden Git checkpoint diff and restore operations on a worktree (worktree.Maker).
+type Checkpoints interface {
+	DiffCheckpoints(ctx context.Context, path, fromRef, toRef string, maxBytes int) (worktree.CheckpointDiff, error)
+	RestoreCheckpoint(ctx context.Context, path, targetRef, preRewindRef string) (worktree.RestoreResult, error)
+}
+
+// WorktreeDiff computes changed-file summaries and bounded unified patches for a worktree (worktree.Maker).
+type WorktreeDiff interface {
+	DiffWorktree(
+		ctx context.Context, worktreePath, baseRef string, opts worktree.WorktreeDiffOptions,
+	) (worktree.WorktreeDiff, error)
 }
 
 // Agy serves one agy request (internal/node/agy.Service).
@@ -794,9 +819,18 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 		return err
 	}
 
+	checker, _ := d.runner.(BackgroundWorkChecker)
+
 	for _, h := range held {
 		if h.State == statedb.StateAccepted && !reattaching[h.ID] {
-			d.ephemeralReport(nodeproto.Report{Kind: nodeproto.ReportHeartbeat, DispatchID: h.ID, Epoch: h.Epoch})
+			var payload json.RawMessage
+			if checker != nil && checker.WorkingInBackground(h.ID) {
+				payload = mustJSON(nodeproto.DispatchHeartbeat{BackgroundWork: true})
+			}
+
+			d.ephemeralReport(nodeproto.Report{
+				Kind: nodeproto.ReportHeartbeat, DispatchID: h.ID, Epoch: h.Epoch, Payload: payload,
+			})
 		}
 	}
 

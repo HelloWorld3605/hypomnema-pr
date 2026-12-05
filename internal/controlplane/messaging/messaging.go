@@ -12,8 +12,14 @@ package messaging
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrMaybeSent wraps a send's error when the message may have reached the service all the same: its answer did not
+// come in time. Whoever records the send records it as unknown and does not send it again (OpenClaw,
+// docs/automation/cron-jobs/delivery.md: a response lost or timed out leaves delivery Unknown, never retried).
+var ErrMaybeSent = errors.New("the message may have been sent")
 
 // Service is one messaging service, as the control plane links and opens its accounts.
 type Service interface {

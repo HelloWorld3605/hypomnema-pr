@@ -55,7 +55,8 @@ func newVaultAPI(t *testing.T, options ...func(*Config)) *vaultAPI {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
+		orchestration.WithVaultMaskVersionCleanup(vault.DestroyUnusedMaskVersionsTx))
 	referrers := secretReferrers(svc)
 	tokens := connections{
 		svc: svc, vault: vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers),
@@ -218,7 +219,7 @@ func TestTheOwnerReadsASecretsValue(t *testing.T) {
 	assert.Equal(t, "host", reads[0].TokenID, "a read on the host is recorded too")
 }
 
-func TestTelegramCredentialsAreWriteOnlyInTheVault(t *testing.T) {
+func TestTelegramCredentialsAreWriteOnlyOnTheOwnerReveal(t *testing.T) {
 	t.Parallel()
 
 	a := newVaultAPI(t)

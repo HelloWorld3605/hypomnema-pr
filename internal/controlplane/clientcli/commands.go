@@ -178,6 +178,18 @@ var commands = []command{
 		run: tasksSend,
 	},
 	{
+		name: "tasks checkpoints", args: "<task_id>", min: 1, max: 1,
+		summary: "list turn-level hidden Git checkpoints captured for a Task",
+		flags:   jsonFlag,
+		run:     tasksCheckpoints,
+	},
+	{
+		name: "tasks rewind", args: "<task_id> <checkpoint_id>", min: 2, max: 2,
+		summary: "safely rewind a Task's worktree to a captured checkpoint without rewriting HEAD",
+		flags:   jsonFlag,
+		run:     tasksRewind,
+	},
+	{
 		name: "questions", summary: "open questions from workers",
 		flags: func(fs *flag.FlagSet) {
 			fs.String("to", "owner", "owner or coordinator")
@@ -403,9 +415,25 @@ var commands = []command{
 				"asks you until `integrations actions set` sets it")
 			fs.String("events", "", "on or off: whether the server's events wake the Bots given it in their main "+
 				"chats, at most 20 times an hour (default: a new server starts off; one added again keeps its own)")
+			fs.String("workers", "", "on or off: whether every worker is given the server, beside its Run's "+
+				"accounts, its tools as `integrations actions set` sets them (default: a new server starts off; "+
+				"one added again keeps its own)")
 			jsonFlag(fs)
 		},
 		run: integrationsMCPAdd,
+	},
+	{
+		name: "integrations mcp set", args: "<name>", min: 1, max: 1,
+		summary: "change a remote MCP server's switches, keeping its address and headers: --workers gives it to " +
+			"every worker (from the next Dispatch), --chats lets your Bots use it in chats (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("workers", "", "on or off: whether every worker is given the server, beside its Run's "+
+				"accounts, its tools as `integrations actions set` sets them")
+			fs.String("chats", "", "on or off: whether your Bots may use the server in chats, as `integrations "+
+				"chats` sets it")
+			jsonFlag(fs)
+		},
+		run: integrationsMCPSet,
 	},
 	{
 		name: "integrations mcp signin", args: "<name>", min: 1, max: 1, long: true,
@@ -414,9 +442,11 @@ var commands = []command{
 			"authorization server (owner)",
 		flags: func(fs *flag.FlagSet) {
 			fs.String("client-id", "", "the id of a client you registered at the authorization server, for one "+
-				"that takes no Client ID Metadata Document; its redirect URI is the control plane's "+
-				"/api/v1/integrations/mcp/oauth/callback (default: Hypomnema's metadata document, or the client "+
-				"given at an earlier sign-in there)")
+				"that takes no Client ID Metadata Document; its redirect URI is the one the sign-in says, the control "+
+				"plane's /api/v1/integrations/mcp/oauth/callback, with the server's own id after it when the "+
+				"authorization server does not send its issuer back (default: Hypomnema's metadata document, the "+
+				"client given at an earlier sign-in there, or one registered there when it has a registration "+
+				"endpoint)")
 			fs.String("client-secret-file", "", "a file holding that client's secret, or - for standard input, "+
 				"for a confidential client; kept in the vault and never printed")
 			jsonFlag(fs)
@@ -742,6 +772,16 @@ var commands = []command{
 		run: routinesScript,
 	},
 	{
+		name: "routines attach", args: "<routine_id>", min: 1, max: 1,
+		summary: "give the control plane the one file a script run left in its output directory, for its " +
+			"delivery; the launcher runs this once the script ended",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("run-file", "", "the file with the run's key, which routines script wrote")
+			fs.String("from", "", "the run's output directory")
+		},
+		run: routinesAttach,
+	},
+	{
 		name:    "pi-models",
 		summary: "pi's models.json: the providers that are the model gateway, with their models; the launcher writes it",
 		run:     piModels,
@@ -783,6 +823,33 @@ var commands = []command{
 		literalArgs: true,
 		summary:     "Run a local service CLI through a Connection's proxy with no service credentials on this machine",
 		run:         execService,
+	},
+	{
+		name: "secret list", offline: true, literalArgs: true,
+		summary: "the names of the vault's secrets, never a value (a Bot's pi, a worker and the owner)",
+		run:     secretCommand("list"),
+	},
+	{
+		name: "secret get", args: "<name> [--key KEY]", min: 1, max: 3, offline: true, literalArgs: true,
+		summary: "print one secret's value for a pipe; the read is recorded and the value masked in what " +
+			"Hypomnema keeps",
+		run: secretCommand("get"),
+	},
+	{
+		name: "secret run", args: "<name> --env VAR [--key KEY] -- <command> [args...]", min: 5, max: -1,
+		offline: true, literalArgs: true,
+		summary: "run one command with a secret's value in its environment as VAR, never in its arguments",
+		run:     secretCommand("run"),
+	},
+	{
+		name: "secret reads", summary: "who read the vault's values, newest first: the owner, the host, a Bot or " +
+			"a worker, with the chat, Run or Dispatch (owner only)",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("secret", "", "only the reads of this secret")
+			fs.Int("limit", 100, "how many reads, at most 500")
+			jsonFlag(fs)
+		},
+		run: secretReads,
 	},
 	{
 		name: "exec remove-ca", offline: true,

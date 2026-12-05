@@ -61,6 +61,10 @@ func Manifest(o Options) []ManagedFile {
 			Mode: 0o644, DirMode: 0o755, Owner: "root",
 		},
 		{
+			Embedded: "pi-secret-mask.mts", Dest: filepath.Join(o.LibDir, "pi-secret-mask.mts"),
+			Mode: 0o644, DirMode: 0o755, Owner: "root",
+		},
+		{
 			Embedded: "AGENTS.md", Dest: filepath.Join(o.CoordinatorHome, "agent", "AGENTS.md"),
 			Mode: 0o600, DirMode: 0o700, Owner: o.CoordinatorUser,
 		},

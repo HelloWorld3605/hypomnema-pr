@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/codex"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // POST /v1/responses (issue #107): for a client that speaks OpenAI's
@@ -191,6 +192,9 @@ func (s *Server) serveResponses(
 		}
 
 		way := s.svc.responsesWayOf(ctx, u.Kind, u.Model)
+		if u.Kind == profilestore.ProviderOpenAICompatible && u.APIType == profilestore.APITypeResponses {
+			way = responsesPassed
+		}
 		// Every target but an OpenAI-compatible provider runs under the accounts logged in on the control plane.
 		if way == responsesNotServed || (s.accounts == nil && !adapter.declared()) {
 			continue
@@ -395,6 +399,32 @@ func (s *Server) recordResponsesCooling(
 func (s *Server) passResponses(
 	ctx context.Context, raw []byte, session string, target upstream,
 ) (*http.Response, error) {
+	if target.Kind == profilestore.ProviderOpenAICompatible && target.APIType == profilestore.APITypeResponses {
+		body, err := withModel(raw, target.Model, map[string]json.RawMessage{"stream": json.RawMessage("true")})
+		if err != nil {
+			return nil, &badMessagesError{err: err}
+		}
+
+		targetURL := profilestore.CompatibleLaneURL(target.Kind, target.APIType, target.BaseURL)
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+		if err != nil {
+			return nil, fmt.Errorf("building the request to provider %q: %w", target.Provider, err)
+		}
+
+		applySanitizedCustomHeaders(req.Header, target.CustomHeaders)
+		req.Header.Set("Authorization", "Bearer "+target.APIKey)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+
+		resp, err := doChatHTTP(s.client, req)
+		if err != nil {
+			return nil, fmt.Errorf("calling provider %q: %w", target.Provider, err)
+		}
+
+		return resp, nil
+	}
+
 	if p, ok := openCodeOf(target.Kind); ok {
 		body, err := withModel(raw, target.Model, map[string]json.RawMessage{"stream": json.RawMessage("true")})
 		if err != nil {

@@ -287,3 +287,40 @@ func TestTheScriptsRunAtOnceWhileTheNodeForks(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (issue #1785): every worker, its offer the App's or not, has `hypomnema secret` on its PATH and reads a
+// vault secret with its Dispatch's key: on standard output for a pipe, or into one command's environment, never its
+// arguments. Made-up values only.
+func TestEveryWorkerReadsAVaultSecretWithItsDispatchKey(t *testing.T) {
+	t.Parallel()
+
+	const fakeKey = "sk-fake-worker-cli-0123456789"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != agenttool.PathToolsCall || r.Header.Get("Authorization") != "Bearer the-dispatch-key" {
+			http.NotFound(w, r)
+
+			return
+		}
+
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"content": []map[string]string{{"type": "text", "text": fakeKey}}, "isError": false,
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	cli, err := githubapp.PrepareCLI(t.TempDir(), os.Args[0], srv.URL, "the-dispatch-key", os.Getenv("PATH"))
+	require.NoError(t, err)
+
+	without := append(cli, helperEnv+"=1", "HOME="+t.TempDir())
+	with := worker(t, srv.URL, sayToken)
+
+	for _, env := range [][]string{without, with} {
+		out := run(t, env, "", "sh", "-c", "hypomnema secret get vmap-llm-nonprod")
+		assert.Equal(t, fakeKey, out)
+
+		out = run(t, env, "", "sh", "-c",
+			`hypomnema secret run vmap-llm-nonprod --env VMAP_KEY -- sh -c 'printf "%s|%s" "$VMAP_KEY" "$#"' sh`)
+		assert.Equal(t, fakeKey+"|0", out, "the value is in the command's environment, not its arguments")
+	}
+}

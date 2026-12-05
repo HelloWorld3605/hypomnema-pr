@@ -32,6 +32,8 @@ import { TextField } from "@/components/text-field"
 
 import { ScheduleFields } from "./schedule-fields"
 import { draftOf, newDraft, scheduleOf, type Draft } from "./schedule-draft"
+import { TriggerFields } from "./trigger-fields"
+import { triggerDraftsOf, triggersOf, type TriggerDraft } from "./trigger-draft"
 import { usePutRoutine } from "./use-routines"
 
 // RoutineForm makes a Routine or changes one (issue #211), in a dialog with its fields in the order OpenMausBot's
@@ -57,6 +59,7 @@ const schema = z
     timeout: z.number(),
     announce: z.boolean(),
     draft: z.custom<Draft>(),
+    triggers: z.custom<TriggerDraft[]>(),
   })
   .superRefine((v, ctx) => {
     if (v.kind === "prompt" && !v.prompt.trim()) {
@@ -81,6 +84,26 @@ const schema = z
     ) {
       ctx.addIssue({ code: "custom", path: ["draft"], message: "Every 5 to 1440 minutes." })
     }
+    if (v.draft.choice === "none" && v.triggers.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["triggers"],
+        message: "Add at least one event trigger, or choose a schedule.",
+      })
+    }
+    for (const t of v.triggers) {
+      if (t.debounceSeconds.trim()) {
+        const n = Number(t.debounceSeconds.trim())
+        if (!Number.isInteger(n) || n < 0 || n > 3600) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["triggers"],
+            message: "Debounce must be a whole number from 0 to 3600 seconds.",
+          })
+          break
+        }
+      }
+    }
   })
 
 type Values = z.infer<typeof schema>
@@ -97,6 +120,7 @@ function valuesOf(routine: Routine | undefined, bot: string): Values {
     timeout: routine?.kind === "script" ? routine.timeout_seconds : 600,
     announce: routine?.announce ?? true,
     draft: routine ? draftOf(routine) : newDraft(),
+    triggers: triggerDraftsOf(routine?.triggers),
   }
 }
 
@@ -117,6 +141,7 @@ function settingsOf(v: Values, routine: Routine | undefined): RoutineSettings {
       ? { prompt: v.prompt.trim(), ...checkOf(routine) }
       : { script: v.script.trim(), script_text: v.scriptText, timeout_seconds: v.timeout }),
     ...scheduleOf(v.draft),
+    triggers: triggersOf(v.triggers),
     summary: v.summary.trim() || undefined,
     chat_id: routine?.chat_id,
     announce: v.announce,
@@ -144,8 +169,8 @@ export function RoutineForm({
         <DialogHeader>
           <DialogTitle>{routine ? `Edit ${routine.name}` : "New Routine"}</DialogTitle>
           <DialogDescription>
-            Work a Bot does on a schedule: a prompt it works on with its model, or a script it runs
-            with no model.
+            Work a Bot does on a schedule or when an event happens: a prompt it works on with its
+            model, or a script it runs with no model.
           </DialogDescription>
         </DialogHeader>
         {open && (
@@ -240,6 +265,16 @@ function Body({
                 <Field>
                   <FieldLabel>When</FieldLabel>
                   <ScheduleFields value={field.state.value} onChange={field.handleChange} />
+                  <FieldError errors={field.state.meta.errors} />
+                </Field>
+              )}
+            </form.Field>
+
+            <form.Field name="triggers">
+              {(field) => (
+                <Field data-invalid={!field.state.meta.isValid || undefined}>
+                  <FieldLabel>Event triggers</FieldLabel>
+                  <TriggerFields value={field.state.value} onChange={field.handleChange} />
                   <FieldError errors={field.state.meta.errors} />
                 </Field>
               )}

@@ -1,10 +1,10 @@
 -- name: InsertRoutine :exec
 INSERT INTO routines (id, bot_id, name, kind, prompt, script, script_text, builtin_check, every_minutes, anchor_at,
                       cron, timezone, timeout_seconds, state, summary, chat_id, announce, next_run_at, created_by,
-                      undo, created_at, updated_at, access)
+                      undo, created_at, updated_at, access, deliver, deliver_revision)
 VALUES (@id, @bot, @name, @kind, @prompt, @script, @script_text, @builtin_check, @every_minutes, @anchor_at, @cron,
         @timezone, @timeout_seconds, 'on', @summary, @chat_id, @announce, @next_run_at, @created_by, @undo, @now,
-        @now, @access);
+        @now, @access, @deliver, 1);
 
 -- name: UpdateRoutine :exec
 -- What a Routine runs, when, and where its result goes; its state and its count of failures stay.
@@ -12,7 +12,8 @@ UPDATE routines
 SET kind = @kind, prompt = @prompt, script = @script, script_text = @script_text, builtin_check = @builtin_check,
     every_minutes = @every_minutes, anchor_at = @anchor_at, cron = @cron, timezone = @timezone,
     timeout_seconds = @timeout_seconds, revision = @revision, summary = @summary, chat_id = @chat_id,
-    announce = @announce, next_run_at = @next_run_at, undo = @undo, updated_at = @now, access = @access
+    announce = @announce, next_run_at = @next_run_at, undo = @undo, updated_at = @now, access = @access,
+    deliver = @deliver, deliver_revision = @deliver_revision
 WHERE id = @id;
 
 -- name: SetRoutineAccess :exec
@@ -107,11 +108,13 @@ VALUES (@chat_id, 'system', 'wake', @text, 1, @now, @read_run);
 
 -- name: InsertRoutineRun :exec
 -- The run keeps a copy of what its Routine was when it started: its access, its prompt, its script and its built-in
--- pre-check (#1023, #1814), and the run a restart cut that it catches up (#1170).
+-- pre-check (#1023, #1814), the run a restart cut that it catches up (#1170), and its triggering event (#1983).
 INSERT INTO routine_runs (id, routine_id, started_by, state, started_at, chat_id, access, prompt, script, script_text,
-                          builtin_check, timeout_seconds, resumes_run_id)
+                          builtin_check, timeout_seconds, resumes_run_id, event_source, event_kind, event_key,
+                          event_subject, event_payload_json, event_keys_json)
 VALUES (@id, @routine_id, @started_by, 'running', @now, @chat_id, @access, @prompt, @script, @script_text,
-        @builtin_check, @timeout_seconds, @resumes_run_id);
+        @builtin_check, @timeout_seconds, @resumes_run_id, @event_source, @event_kind, @event_key, @event_subject,
+        @event_payload_json, @event_keys_json);
 
 -- name: TakeRoutineResume :exec
 -- The run that starts is the catch-up of the run a restart cut: no other run is (#1170).
@@ -155,9 +158,33 @@ SELECT * FROM routine_runs WHERE key_hash = @key_hash AND state IN ('running', '
 -- A run's key is given once, to the launcher that starts its script.
 UPDATE routine_runs SET key_hash = @key_hash WHERE id = @id AND state = 'running' AND key_hash IS NULL;
 
+-- name: BeginRoutineDelivery :execrows
+-- Keep the completed script's result and the sends it is about to make, one per destination with no outcome yet,
+-- before any reaches its service, while the list the run read is still the one the owner approved for the Routine as
+-- it is.
+UPDATE routine_runs
+SET deliveries = @deliveries, output = @output, exit_code = @exit_code
+WHERE routine_runs.id = @id AND routine_runs.state = 'running' AND routine_runs.deliveries = ''
+  AND EXISTS (
+    SELECT 1 FROM routines AS r
+    WHERE r.id = routine_runs.routine_id AND r.revision = @approved_revision
+      AND r.deliver_revision = r.revision AND r.deliver = @deliver
+  );
+
+-- name: RecordRoutineDeliveries :execrows
+-- The outcome of each send so far, as each ends, while the run goes on.
+UPDATE routine_runs SET deliveries = @deliveries WHERE id = @id AND state = 'running' AND deliveries != '';
+
+-- name: LastRoutineDeliveries :one
+-- The newest run of a Routine that delivered, or tried to: each destination's last outcome.
+SELECT id, started_at, deliveries FROM routine_runs
+WHERE routine_id = @routine_id AND deliveries != '' AND state NOT IN ('running', 'waiting')
+ORDER BY started_at DESC, id DESC LIMIT 1;
+
 -- name: FinishRoutineRun :execrows
 -- A run ends once: only one that is still going or waiting.
-UPDATE routine_runs SET state = @state, ended_at = @now, exit_code = @exit_code, output = @output, error = @error
+UPDATE routine_runs SET state = @state, ended_at = @now, exit_code = @exit_code, output = @output, error = @error,
+    delivery = @delivery, deliveries = @deliveries
 WHERE id = @id AND state IN ('running', 'waiting');
 
 -- name: WaitRoutineRun :execrows
@@ -224,3 +251,62 @@ UPDATE routines SET chat_id = NULL WHERE chat_id = CAST(@chat_id AS TEXT);
 
 -- name: DetachRoutineRunsFromChat :exec
 UPDATE routine_runs SET chat_id = NULL WHERE chat_id = CAST(@chat_id AS TEXT);
+
+-- name: InsertRoutineTrigger :exec
+INSERT INTO routine_triggers (id, routine_id, source, kind, in_json, subject, label, text_contains, from_json,
+                              except_from_json, from_owner, debounce_seconds, max_wait_seconds, created_at, updated_at)
+VALUES (@id, @routine_id, @source, @kind, @in_json, @subject, @label, @text_contains, @from_json, @except_from_json,
+        @from_owner, @debounce_seconds, @max_wait_seconds, @now, @now);
+
+-- name: DeleteRoutineTriggers :exec
+DELETE FROM routine_triggers WHERE routine_id = @routine_id;
+
+-- name: ListRoutineTriggers :many
+SELECT * FROM routine_triggers WHERE routine_id = @routine_id ORDER BY created_at, id;
+
+-- name: ListEnabledTriggersForEvent :many
+SELECT t.* FROM routine_triggers t
+JOIN routines r ON r.id = t.routine_id
+WHERE r.state = 'on' AND t.source = @source AND t.kind = @kind
+ORDER BY r.created_at, r.id, t.created_at, t.id;
+
+-- name: FoldRoutineRunEvent :execrows
+UPDATE routine_runs
+SET event_source = @event_source, event_kind = @event_kind, event_key = @event_key, event_subject = @event_subject,
+    event_payload_json = @event_payload_json, event_keys_json = @event_keys_json
+WHERE id = @id AND state IN ('running', 'waiting');
+
+-- name: ListRecentEventRuns :many
+SELECT id, event_key, event_keys_json FROM routine_runs
+WHERE routine_id = @routine_id AND started_by = 'event'
+ORDER BY started_at DESC, id DESC
+LIMIT @lim;
+
+-- name: CountRecentEventRuns :one
+SELECT count(*) FROM routine_runs
+WHERE routine_id = @routine_id AND started_by = 'event' AND started_at > @since;
+
+-- name: GetPendingRoutineEvent :one
+SELECT * FROM routine_pending_events WHERE routine_id = @routine_id AND group_key = @group_key;
+
+-- name: ListPendingEventsOfRoutine :many
+SELECT * FROM routine_pending_events WHERE routine_id = @routine_id;
+
+-- name: UpsertPendingRoutineEvent :exec
+INSERT INTO routine_pending_events (routine_id, group_key, trigger_id, first_at, flush_at, event_count, event_key,
+                                    event_json, event_keys_json)
+VALUES (@routine_id, @group_key, @trigger_id, @first_at, @flush_at, @event_count, @event_key, @event_json,
+        @event_keys_json)
+ON CONFLICT (routine_id, group_key) DO UPDATE SET
+    trigger_id = excluded.trigger_id,
+    flush_at = excluded.flush_at,
+    event_count = excluded.event_count,
+    event_key = excluded.event_key,
+    event_json = excluded.event_json,
+    event_keys_json = excluded.event_keys_json;
+
+-- name: ListDuePendingRoutineEvents :many
+SELECT * FROM routine_pending_events WHERE flush_at <= @now ORDER BY flush_at, routine_id, group_key;
+
+-- name: DeletePendingRoutineEvent :exec
+DELETE FROM routine_pending_events WHERE routine_id = @routine_id AND group_key = @group_key;

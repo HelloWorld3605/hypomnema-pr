@@ -60,7 +60,7 @@ func TestTheUsagePageCountsWhatTheGatewayServed(t *testing.T) {
 	assert.Equal(t, "acc_1", report.ByAccount[0].ID)
 	assert.Equal(t, int64(2), report.ByAccount[0].Requests)
 
-	all, more, err := g.svc.UsageRequests(t.Context(), "24h", false, 50, 0)
+	all, more, err := g.svc.UsageRequests(t.Context(), "24h", modelgateway.UsageRequestsFilter{}, 50, 0)
 	require.NoError(t, err)
 	assert.False(t, more)
 	require.Len(t, all, 2)
@@ -79,13 +79,13 @@ func TestTheUsagePageCountsWhatTheGatewayServed(t *testing.T) {
 	assert.Equal(t, int64(94), report.Totals.CostMicros)
 	assert.Zero(t, report.Totals.Unpriced)
 
-	failed, _, err := g.svc.UsageRequests(t.Context(), "24h", true, 50, 0)
+	failed, _, err := g.svc.UsageRequests(t.Context(), "24h", modelgateway.UsageRequestsFilter{FailedOnly: true}, 50, 0)
 	require.NoError(t, err)
 	require.Len(t, failed, 1)
 	assert.Equal(t, "prompt is too long", failed[0].Error)
 	assert.Equal(t, http.StatusBadRequest, failed[0].Status)
 
-	page, more, err := g.svc.UsageRequests(t.Context(), "24h", false, 1, 0)
+	page, more, err := g.svc.UsageRequests(t.Context(), "24h", modelgateway.UsageRequestsFilter{}, 1, 0)
 	require.NoError(t, err)
 	assert.Len(t, page, 1)
 	assert.True(t, more, "an older request follows")
@@ -199,4 +199,89 @@ func TestTheUsageByKeyIsByBotWorkersAndTheOwnersKeys(t *testing.T) {
 	}
 
 	assert.Equal(t, map[string]int64{"|bot_vmap": 2, "|workers": 1, "pi|key": 1}, byKey)
+}
+
+// Scenario: the owner filters the Request Logs table by status (ok, failed, retried),
+// provider, model, key_id, account_id, and substring search.
+func TestUsageRequestsFilterByFacetsAndSearch(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+	backend, _, _ := anthropicBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 2 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(
+				w, `{"type":"error","error":{"type":"invalid_request_error","message":"context window exceeded"}}`,
+			)
+
+			return
+		}
+
+		stream(claudeHello...)(w, r)
+	})
+	g := newClaudeGateway(t, backend, &accounts{})
+	ctx := t.Context()
+
+	workerKey, err := g.svc.AddDispatchKey(ctx, "dsp_filter", "sol")
+	require.NoError(t, err)
+
+	// 1) OK request on owner's key
+	status, _, body := g.send(t, "/v1/messages", claudeCodeAsk, claudeCodeHeaders(g.key)...)
+	require.Equal(t, http.StatusOK, status, body)
+	// 2) Failed request on worker key
+	status, _, _ = g.send(t, "/v1/messages", claudeCodeAsk, claudeCodeHeaders(workerKey)...)
+	require.Equal(t, http.StatusBadRequest, status)
+
+	all, _, err := g.svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+
+	okRows, _, err := g.svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{Status: "ok"}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, okRows, 1)
+	assert.Equal(t, modelgateway.OutcomeOK, okRows[0].Outcome)
+
+	failedRows, _, err := g.svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{Status: "failed"}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, failedRows, 1)
+	assert.Equal(t, modelgateway.OutcomeUpstreamError, failedRows[0].Outcome)
+
+	retriedRows, _, err := g.svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{Status: "retried"}, 50, 0)
+	require.NoError(t, err)
+	assert.Empty(t, retriedRows)
+
+	byProvider, _, err := g.svc.UsageRequests(
+		ctx, "24h", modelgateway.UsageRequestsFilter{Provider: okRows[0].Provider}, 50, 0,
+	)
+	require.NoError(t, err)
+	assert.Len(t, byProvider, 2)
+
+	byOtherProvider, _, err := g.svc.UsageRequests(
+		ctx, "24h", modelgateway.UsageRequestsFilter{Provider: "nonexistent"}, 50, 0,
+	)
+	require.NoError(t, err)
+	assert.Empty(t, byOtherProvider)
+
+	byModel, _, err := g.svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{Model: "sol"}, 50, 0)
+	require.NoError(t, err)
+	assert.Len(t, byModel, 2)
+
+	byKey, _, err := g.svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{KeyID: okRows[0].KeyID}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, byKey, 1)
+	assert.Equal(t, okRows[0].ID, byKey[0].ID)
+
+	byAccount, _, err := g.svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{AccountID: "acc_1"}, 50, 0)
+	require.NoError(t, err)
+	assert.Len(t, byAccount, 2)
+
+	bySearch, _, err := g.svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{Search: "WINDOW EXCEEDED"}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, bySearch, 1)
+	assert.Equal(t, failedRows[0].ID, bySearch[0].ID)
+
+	_, _, err = g.svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{Status: "bogus"}, 50, 0)
+	require.ErrorIs(t, err, modelgateway.ErrInvalid)
 }
