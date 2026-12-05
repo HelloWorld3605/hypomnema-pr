@@ -459,11 +459,11 @@ func isQuotaNotice(text string) bool {
 }
 
 // verificationNotice is agy's line when Google wants the account verified: "⚠ Verification Required" alone, as seen
-// on a new account (zm, 2026-12-04, issue #2009). Like the quota notice, only this lead on one short line is agy's.
-var verificationNotice = regexp.MustCompile(`(?i)^\x{26a0} verification required\b`)
+// on a new account (zm, 2026-12-04, issue #2009). Only this whole trimmed line is agy's.
+var verificationNotice = regexp.MustCompile(`(?i)^\x{26a0} verification required$`)
 
 // isVerificationNotice says text is wholly agy's notice that the account must be verified (Orca's rule for the
-// quota notice, with this lead).
+// quota notice, bounded to this exact trimmed line).
 func isVerificationNotice(text string) bool {
 	if len(text) > maxNoticeLength {
 		return false
@@ -513,7 +513,7 @@ func isAgentDiagnosticPrefix(buf string) bool {
 	}
 
 	// A quota notice is held whole, up to its own bound (Orca's MAX_NOTICE_LENGTH).
-	return len(t) <= 512 || isQuotaNotice(t) || isVerificationNotice(t)
+	return len(t) <= 512 || isQuotaNotice(t)
 }
 
 func stopReasonError(stop string) error {

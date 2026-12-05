@@ -268,6 +268,10 @@ func (s *Server) agyServe(
 	var busy *nodeproto.AgyError
 
 	for _, node := range s.agy.order(nodes, token.AccountID, s.svc.clock.Now()) {
+		if err := s.checkAntigravityVerification(ctx, token); err != nil {
+			return nil, nil, err
+		}
+
 		// The node's place is taken while it is asked, so that a turn opened meanwhile goes to another.
 		s.agy.enter(node, token.AccountID)
 
