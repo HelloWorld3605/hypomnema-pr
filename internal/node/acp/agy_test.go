@@ -1708,3 +1708,90 @@ func TestAnAgyWorkerReceivesMCPToolResultImage(t *testing.T) {
 	assert.Equal(t, "image/png", content[1].MimeType)
 	assert.Equal(t, wantB64, content[1].Data)
 }
+
+// Scenario (From: Orca 97b8a7b3318, chat-worker-not-found-continue.ts:38-100): when a native agy worker hits
+// agy's transient mid-turn "⚠ NOT_FOUND (code 404): Requested entity was not found." warning, it auto-continues
+// once on the same session, caps at 1 retry so it never loops, ignores other 404 wording, and respects user stop /
+// context cancellation.
+func TestAnAgyWorkerAutoContinuesOnceOnNotFound(t *testing.T) {
+	t.Parallel()
+
+	wantContinueLine := fmt.Sprintf("prompt s-1 %q\n", agy.NotFoundContinuePrompt)
+
+	t.Run("recovers on single mid-turn continue", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker-not-found-then-finish")
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Equal(t, "finished after not-found continue", r.finished[0].Summary)
+
+		said := g.said()
+		assert.Equal(t, 2, strings.Count(said, "prompt s-1 "))
+		assert.Equal(t, 1, strings.Count(said, wantContinueLine))
+	})
+
+	t.Run("capped at one retry so it never loops", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker-not-found-always")
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Equal(t, "worker_error", r.finished[0].Class)
+		assert.Contains(t, r.finished[0].Summary, "NOT_FOUND (code 404)")
+
+		said := g.said()
+		assert.Equal(t, 2, strings.Count(said, "prompt s-1 "), "initial prompt + 1 auto-continue cap")
+		assert.Equal(t, 1, strings.Count(said, wantContinueLine))
+	})
+
+	t.Run("exact notice match only", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker-not-found-other")
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Equal(t, "worker_error", r.finished[0].Class)
+
+		said := g.said()
+		assert.Equal(t, 1, strings.Count(said, "prompt s-1 "), "non-exact 404 warning must not auto-continue")
+		assert.NotContains(t, said, agy.NotFoundContinuePrompt)
+	})
+
+	t.Run("respects user interrupt and context cancel", func(t *testing.T) {
+		t.Parallel()
+
+		rt := &ACPRuntime{}
+
+		// Interrupted by user stop: turnEnded must end the turn without auto-continuing.
+		stopped := &turn{
+			rt:          rt,
+			signsIn:     true,
+			session:     "s-1",
+			replyNotice: agy.NotFoundWarning,
+			fault:       &nodeproto.AgyError{Kind: nodeproto.AgyErrFailed, Message: agy.NotFoundWarning},
+		}
+		_ = stopped.Interrupt()
+		stopped.turnEnded(t.Context(), nil, json.RawMessage(`{"stopReason":"end_turn"}`))
+		assert.True(t, stopped.Result().Done)
+		assert.Zero(t, stopped.notFoundContinues)
+
+		// Canceled context: turnEnded must end the turn without auto-continuing.
+		canceled := &turn{
+			rt:          rt,
+			signsIn:     true,
+			session:     "s-1",
+			replyNotice: agy.NotFoundWarning,
+			fault:       &nodeproto.AgyError{Kind: nodeproto.AgyErrFailed, Message: agy.NotFoundWarning},
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		canceled.turnEnded(ctx, nil, json.RawMessage(`{"stopReason":"end_turn"}`))
+		assert.True(t, canceled.Result().Done)
+		assert.Zero(t, canceled.notFoundContinues)
+	})
+}

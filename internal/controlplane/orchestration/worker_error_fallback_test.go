@@ -293,3 +293,65 @@ func TestHandoffIsRecordedWhenTheNextEntryIsResting(t *testing.T) {
 	assert.Equal(t, map[string]any{"from": "codex-subscription/gpt-6.2-sol", "to": "opencode-go/deepseek-v4.1-flash",
 		"reason": ChainHandoffWorkerError}, w.createdPayload(got.ID)["chain_handoff"])
 }
+
+// Scenario (From: OpenClaw f8d65cf0a, src/agents/cli-runner/execute.ts:631-637): a Dispatch that already started
+// a tool call cannot fall back to another model on worker_error or timeout, because replaying on a fallback model
+// could repeat those tool side-effects. It counts a failure and stays on its model instead.
+func TestWorkerErrorAfterToolCallDoesNotFallBack(t *testing.T) {
+	t.Parallel()
+
+	t.Run("worker_error after tool_call stays on same model", func(t *testing.T) {
+		t.Parallel()
+
+		w := fiveEntryWorld(t)
+		task := w.tasks(NewTask{Ref: "tool-err", Spec: "work"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		first := w.dispatchOf(created[0])
+		call := w.begin(first.ID)
+
+		_, err := w.s.AddItems(t.Context(), w.node.ID, first.ID, []Item{
+			{Seq: 1, Kind: ItemToolCall, Tool: "bash", Input: json.RawMessage(`{"cmd":"deploy.sh"}`)},
+		})
+		require.NoError(t, err)
+		require.NoError(t, w.finish(call, Outcome{Class: FailureWorkerError,
+			Result: Result{Summary: "stopped without finish"}}))
+
+		assert.Equal(t, 1, w.task(task.ID).FailureCount, "counted as a failure, not moved to a fallback model")
+		w.advance(BackoffMax * 2)
+		w.alive(w.node)
+		next := w.schedule().Created
+		require.Len(t, next, 1)
+		assert.Equal(t, first.Model, w.dispatchOf(next[0]).Model)
+	})
+
+	t.Run("first-prompt timeout after started tool_call does not fall back", func(t *testing.T) {
+		t.Parallel()
+
+		w := fiveEntryWorld(t)
+		task := w.tasks(NewTask{Ref: "tool-timeout", Spec: "work"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		first := w.dispatchOf(created[0])
+		call := w.begin(first.ID)
+
+		// A tool_call was started (with no successful tool_result yet, so progress_at == started_at).
+		_, err := w.s.AddItems(t.Context(), w.node.ID, first.ID, []Item{
+			{Seq: 1, Kind: ItemToolCall, Tool: "bash", Input: json.RawMessage(`{"cmd":"long-cmd"}`)},
+		})
+		require.NoError(t, err)
+		for range 5 {
+			w.advance(WorkerErrorFirstProgress / 5)
+			w.heartbeat(call)
+			w.alive(w.node)
+		}
+		assert.Equal(t, []string{first.ID}, w.reap().Lost)
+		assert.Equal(t, 1, w.task(task.ID).FailureCount, "counted as a failure, not moved to a fallback model")
+
+		w.advance(BackoffMax * 2)
+		w.alive(w.node)
+		next := w.schedule().Created
+		require.Len(t, next, 1)
+		assert.Equal(t, first.Model, w.dispatchOf(next[0]).Model)
+	})
+}
