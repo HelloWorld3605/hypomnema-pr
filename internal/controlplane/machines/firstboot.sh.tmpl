@@ -11,9 +11,10 @@ log() { printf '%s\n' "hypomnema first boot: $*"; }
 id "$user" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$user" || { log "cannot add the user"; exit 1; }
 
 # The CLIs are a convenience: a failure here leaves a node that reports none, which the owner sees.
+# netcat-openbsd supplies `nc` for `agy --ide-mcp-port` (oh-my-pi host.ts:877; issue #2026).
 export DEBIAN_FRONTEND=noninteractive
 if command -v apt-get >/dev/null 2>&1; then
-  apt-get update -y && apt-get install -y git curl ca-certificates build-essential unzip bubblewrap ||
+  apt-get update -y && apt-get install -y git curl ca-certificates build-essential unzip bubblewrap netcat-openbsd ||
     log "installing packages failed"
 fi
 

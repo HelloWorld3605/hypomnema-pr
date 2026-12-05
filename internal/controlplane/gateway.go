@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
@@ -317,26 +318,36 @@ type (
 	servedFreeLimits interface {
 		ServedLimits(ctx context.Context, model string) (window, output int64, ok bool)
 	}
+	// servedFreeNames is the full display name OpenCode's public list gives each free model (issue #2021).
+	servedFreeNames interface {
+		ServedDisplayName(ctx context.Context, model string) (name string, ok bool)
+	}
 )
 
 // subscriptionsServed is what the subscriptions say of the models their vendors serve, for the gateway and the
 // providers' lists (subscription.Service).
 type subscriptionsServed interface {
 	servedLimits
+	servedNames
 	ServedList(ctx context.Context, runtime string) ([]string, time.Time, bool)
 }
 
-// gatewayVendorModels makes the subscription providers' models (VendorModels) and the window and largest output the
-// gateway serves each model with, sharing one reader of OpenCode's free models: the hourly update reads its list, and
-// the gateway answers a free model's limits from what it read (issues #1706, #1764). freeBase is OpenCode's origin,
-// empty for opencode.ai.
+// gatewayVendorModels makes the subscription providers' models (VendorModels), the window and largest output the
+// gateway serves each model with, and the full display name each vendor gives its models, sharing one reader of
+// OpenCode's free models: the hourly update reads its list, and the gateway answers a free model's limits and display
+// name from what it read (issues #1706, #1764, #2021). freeBase is OpenCode's origin, empty for opencode.ai.
 func gatewayVendorModels(
 	subs subscriptionsServed, svc *orchestration.Service, logger *slog.Logger, freeBase string,
-) (*subscription.VendorModels, func(ctx context.Context, kind, upstream string) (int64, int64, bool)) {
+) (
+	*subscription.VendorModels,
+	func(ctx context.Context, kind, upstream string) (int64, int64, bool),
+	func(ctx context.Context, kind, upstream string) (string, bool),
+) {
 	free := subscription.NewOpenCodeFree(freeBase)
 
 	return subscription.NewVendorModels(subs, svc.Profiles(), logger).WithFreeModels(free.Models),
-		gatewayServedLimits(subs, free)
+		gatewayServedLimits(subs, free),
+		gatewayServedName(subs, free)
 }
 
 // gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or a
@@ -379,17 +390,42 @@ func gatewayServedWire(subs servedWires) func(ctx context.Context, kind, upstrea
 	}
 }
 
-// gatewayServedName gives the gateway the full name Qoder's list gives each model (its display_name, issue #1750),
-// waiting as gatewayServedLimits does.
-func gatewayServedName(subs servedNames) func(ctx context.Context, kind, upstream string) (string, bool) {
+// gatewayServedName gives the gateway the full display name a vendor's list gives each model (Qoder's display_name,
+// issue #1750; OpenCode Go and OpenCode Free's name, falling back to the embedded models.dev catalog when the live
+// list has not been read or no account is usable, issue #2021), waiting as gatewayServedLimits does.
+func gatewayServedName(
+	subs servedNames, free servedFreeNames,
+) func(ctx context.Context, kind, upstream string) (string, bool) {
 	return func(ctx context.Context, kind, upstream string) (string, bool) {
-		if kind != profilestore.ProviderQoder {
+		switch kind {
+		case profilestore.ProviderOpenCodeFree:
+			if free != nil {
+				if name, ok := free.ServedDisplayName(ctx, upstream); ok {
+					return name, true
+				}
+			}
+
+			return prices.DisplayName(kind, upstream)
+		case profilestore.ProviderQoder:
+			if subs == nil {
+				return "", false
+			}
+
+			runtime, _ := profilestore.SubscriptionRuntime(kind)
+
+			return subs.ServedDisplayName(keyAccounts(listDeadline(ctx)), runtime, upstream)
+		case profilestore.ProviderOpenCodeGo:
+			if subs != nil {
+				runtime, _ := profilestore.SubscriptionRuntime(kind)
+				if name, ok := subs.ServedDisplayName(keyAccounts(listDeadline(ctx)), runtime, upstream); ok {
+					return name, true
+				}
+			}
+
+			return prices.DisplayName(kind, upstream)
+		default:
 			return "", false
 		}
-
-		runtime, _ := profilestore.SubscriptionRuntime(kind)
-
-		return subs.ServedDisplayName(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
 }
 

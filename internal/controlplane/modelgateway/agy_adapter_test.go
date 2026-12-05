@@ -1,9 +1,19 @@
 package modelgateway_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -238,6 +248,92 @@ func TestReviewAgyUsageWithoutTokenCounts(t *testing.T) {
 	}
 }
 
+// Issue #1996: the tokens a turn reports are the request's tokens, streamed or whole, through chat completions and
+// Messages, and its cost is priced from them; the prompt counts the cache's parts and the thought tokens are the
+// reasoning.
+func TestAgyTurnTokensAreRecorded(t *testing.T) {
+	t.Parallel()
+
+	turn := append(append([]nodeproto.AgyEvent{}, helloTurn[:len(helloTurn)-1]...), nodeproto.AgyEvent{
+		Kind: nodeproto.AgyDone, Tokens: &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8},
+	})
+	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+	want := modelgateway.Tokens{Prompt: 135, Completion: 20, Cached: 30, CacheWrite: 5, Reasoning: 8}
+
+	for _, ask := range []struct{ path, body string }{
+		{"/v1/chat/completions", askFlash + `}`},
+		{"/v1/chat/completions", askFlash + `,"stream":true}`},
+		{"/v1/messages", `{"model":"flash","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`},
+		{"/v1/messages", `{"model":"flash","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		status, _, body := g.send(t, ask.path, ask.body, "Authorization", "Bearer "+g.key)
+		require.Equal(t, http.StatusOK, status, body)
+
+		assert.Equal(t, want, g.lastUsage(t).Tokens, "%s %s", ask.path, ask.body)
+	}
+}
+
+// failingStreamWriter fails on the first body write to simulate a client disconnecting mid-stream.
+type failingStreamWriter struct {
+	header http.Header
+	code   int
+}
+
+func (w *failingStreamWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+
+	return w.header
+}
+
+func (w *failingStreamWriter) WriteHeader(code int) { w.code = code }
+
+func (w *failingStreamWriter) Write([]byte) (int, error) {
+	// Yield so the translator goroutine can process AgyDone concurrently with the disconnect.
+	runtime.Gosched()
+
+	return 0, errors.New("client gone")
+}
+
+// Review of PR #2001 (P1 #2): when a streaming client disconnects right as agy sends done with tokens, recording the
+// usage must not race with the stream translator goroutine and must not save estimated tokens on the client_gone row.
+func TestAgyStreamDisconnectDoesNotRaceOrEstimate(t *testing.T) {
+	t.Parallel()
+
+	turn := []nodeproto.AgyEvent{
+		{Kind: nodeproto.AgyText, Text: "hel"},
+		{
+			Kind:   nodeproto.AgyDone,
+			Tokens: &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8},
+		},
+	}
+	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+	for _, ask := range []struct{ path, body string }{
+		{"/v1/chat/completions", askFlash + `,"stream":true}`},
+		{"/v1/messages", `{"model":"flash","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		for range 3 {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, ask.path, strings.NewReader(ask.body))
+			req.Header.Set("Authorization", "Bearer "+g.key)
+			req.Header.Set("Content-Type", "application/json")
+
+			w := &failingStreamWriter{}
+			g.mux.ServeHTTP(w, req)
+
+			u := g.lastUsage(t)
+			assert.Equal(t, modelgateway.OutcomeClientGone, u.Outcome, ask.path)
+			assert.False(t, u.Tokens.Estimated, "client_gone row must never keep estimated tokens: %s %+v", ask.path, u.Tokens)
+			assert.Equal(t, modelgateway.Tokens{}, u.Tokens,
+				"usage chunk never reached the handler, so no tokens should be recorded: %s", ask.path)
+		}
+	}
+}
+
 // Scenario: agy calls one of the client's tools. The turn ends as OpenAI's tool call, streamed or whole.
 func TestAToolCallOfAgyEndsTheTurnAsAToolCall(t *testing.T) {
 	t.Parallel()
@@ -281,9 +377,9 @@ func TestAMessagesClientIsAnsweredByAgy(t *testing.T) {
 	assert.Contains(t, body, `"text":"hello"`)
 }
 
-// Scenario (owner, 2026-12-04): one account runs on two nodes at once. Two turns of the same account that run
-// together go to the two nodes, the one with fewer turns first.
-func TestTwoNodesServeTheSameAccountAtOnce(t *testing.T) {
+// Scenario (issue #1959): two turns of one account that run together go one after the other, not at once: the
+// second reaches no node until the first has ended.
+func TestTwoTurnsOfOneAccountRunOneAfterTheOther(t *testing.T) {
 	t.Parallel()
 
 	nodes := &agyNodes{
@@ -294,34 +390,23 @@ func TestTwoNodesServeTheSameAccountAtOnce(t *testing.T) {
 	}
 	g, _ := newAgyGateway(t, nodes, &agyAccount{})
 
-	bodies := make(chan string, 2)
-
 	var wg sync.WaitGroup
 
 	for range 2 {
 		wg.Go(func() {
 			status, _, body := g.call(t, g.key, askFlash+`}`)
 			assert.Equal(t, http.StatusOK, status, body)
-			bodies <- body
 		})
 	}
 
-	// Both turns are open, one on each node, before either answers.
-	require.Eventually(t, func() bool { return nodes.count("nod_a") == 1 && nodes.count("nod_b") == 1 },
-		5*time.Second, 10*time.Millisecond)
+	opened := func() int { return nodes.count("nod_a") + nodes.count("nod_b") }
+
+	require.Eventually(t, func() bool { return opened() == 1 }, 5*time.Second, 10*time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, 1, opened(), "the second turn waits for the first")
 
 	close(nodes.hold)
 	wg.Wait()
-	close(bodies)
-
-	var got []string
-	for b := range bodies {
-		got = append(got, b)
-	}
-
-	joined := strings.Join(got, "\n")
-	assert.Contains(t, joined, "from nod_a")
-	assert.Contains(t, joined, "from nod_b")
 
 	nodes.mu.Lock()
 	defer nodes.mu.Unlock()
@@ -545,4 +630,525 @@ func TestAnAgyStreamCutShortEndsWithoutDone(t *testing.T) {
 
 		return nodes.closed >= 1
 	}, 2*time.Second, 10*time.Millisecond, "the node's stream is closed")
+}
+
+// slowAgyUsedUp reads the limits of its accounts slowly, as slowUsedUp does, and has agy credentials.
+type slowAgyUsedUp struct {
+	slowUsedUp
+}
+
+func (a *slowAgyUsedUp) AgyCredentials(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error) {
+	return (&agyAccount{}).AgyCredentials(ctx, accountID)
+}
+
+// Scenario (review of PR #1978): agy says the first account's quota is used up while its limits are still being
+// read. The turn waiting behind it takes the account's place only once the wait is recorded, so it goes to the second
+// account and no node runs the first again.
+func TestAnAgyTurnWaitingBehindAQuotaRefusalGoesToTheNextAccount(t *testing.T) {
+	t.Parallel()
+
+	nodes := &agyNodes{
+		nodes: []string{"nod_a"},
+		script: func(_ string, req nodeproto.AgyRequest) []nodeproto.AgyEvent {
+			if req.AccountID == "acc_1" {
+				return []nodeproto.AgyEvent{failed(nodeproto.AgyErrQuota, "agy: ⚠ Individual quota reached.")}
+			}
+
+			return []nodeproto.AgyEvent{{Kind: nodeproto.AgyText, Text: "hi"}, {Kind: nodeproto.AgyDone}}
+		},
+	}
+	account := &slowAgyUsedUp{slowUsedUp{
+		googleAccount: googleAccount{accounts: accounts{ids: []string{"acc_1", "acc_2"}}},
+		asked:         make(chan struct{}, 4), proceed: make(chan struct{}),
+	}}
+	g, _ := newAgyGateway(t, nodes, account)
+
+	var wg sync.WaitGroup
+
+	call := func() {
+		wg.Go(func() {
+			status, _, body := g.call(t, g.key, askFlash+`}`)
+			assert.Equal(t, http.StatusOK, status, body)
+		})
+	}
+
+	call()
+	<-account.asked
+	call()
+	waitForQueued(t, g.server, "acc_1", 1)
+	close(account.proceed)
+	wg.Wait()
+
+	nodes.mu.Lock()
+	defer nodes.mu.Unlock()
+
+	first := 0
+
+	for _, r := range nodes.requests {
+		if r.AccountID == "acc_1" {
+			first++
+		}
+	}
+
+	assert.Equal(t, 1, first, "the waiting turn does not run on the account that is used up")
+}
+
+// agyVerifyingAccounts are Antigravity accounts that keep the mark of one Google wants verified (issue #822) and give
+// agy their token pair.
+type agyVerifyingAccounts struct{ *verifyingAccounts }
+
+func (a agyVerifyingAccounts) AgyCredentials(_ context.Context, accountID string) (nodeproto.AgyCredentials, error) {
+	return nodeproto.AgyCredentials{
+		AccessToken: accountID + "-access-0", RefreshToken: accountID + "-refresh", Expiry: time.Now().Add(time.Hour),
+	}, nil
+}
+
+// Scenario (issue #2009): a new account Google wants verified makes agy print "⚠ Verification Required"; the node
+// reports it as a verification failure. The account is marked as the direct path marks one on VALIDATION_REQUIRED
+// (#822), never answers 200 with the notice, and the request is served by the next account.
+func TestAnAgyVerificationNoticeMarksTheAccountAndTheNextServes(t *testing.T) {
+	t.Parallel()
+
+	for _, streamed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("stream=%t", streamed), func(t *testing.T) {
+			t.Parallel()
+
+			account := &verifyingAccounts{googleAccount: googleAccount{accounts: accounts{ids: []string{"acc_1", "acc_2"}}}}
+			nodes := &agyNodes{nodes: []string{"nod_a"}}
+			nodes.script = func(_ string, req nodeproto.AgyRequest) []nodeproto.AgyEvent {
+				if req.AccountID == "acc_1" {
+					return []nodeproto.AgyEvent{failed(nodeproto.AgyErrVerification, "agy: ⚠ Verification Required")}
+				}
+
+				return helloTurn
+			}
+			g, _ := newAgyGateway(t, nodes, agyVerifyingAccounts{account})
+
+			status, _, body := g.call(t, g.key, askFlash+fmt.Sprintf(`,"stream":%t}`, streamed))
+			require.Equal(t, http.StatusOK, status, body)
+			assert.Contains(t, body, `"finish_reason":"stop"`)
+			assert.NotContains(t, body, "Verification Required")
+
+			marks, _ := account.marked()
+			assert.Len(t, marks["acc_1"], 1, "acc_1 is in the Verification state")
+
+			nodes.mu.Lock()
+			defer nodes.mu.Unlock()
+
+			require.Len(t, nodes.requests, 2)
+			assert.Equal(t, "acc_1", nodes.requests[0].AccountID)
+			assert.Equal(t, "acc_2", nodes.requests[1].AccountID)
+		})
+	}
+}
+
+// Scenario (issue #2009): the only account needs verifying: the client gets a failure, not the notice as an answer.
+func TestAnAgyVerificationNoticeOfTheOnlyAccountIsNotA200(t *testing.T) {
+	t.Parallel()
+
+	account := &verifyingAccounts{}
+	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(failed(nodeproto.AgyErrVerification,
+		"agy: ⚠ Verification Required"))}
+	g, _ := newAgyGateway(t, nodes, agyVerifyingAccounts{account})
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	assert.NotEqual(t, http.StatusOK, status, body)
+	assert.NotContains(t, body, "Verification Required\\n")
+
+	marks, _ := account.marked()
+	assert.Len(t, marks["acc_1"], 1)
+}
+
+func testTinyPNG(t *testing.T, c color.RGBA) string {
+	t.Helper()
+
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for y := range 2 {
+		for x := range 2 {
+			img.SetRGBA(x, y, c)
+		}
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// Review of PR #2069 (issue #2056, P1): through POST /v1/messages on Antigravity's agy mode, two tool_results in one
+// turn where the first carries a PNG must keep the image inside the first tool's own message before the second tool's
+// result, never lifted into a trailing role=user message after both results. Non-agy chat targets still receive the
+// standard lifted user image on failover.
+func TestReview2069MessagesToolImageOrder(t *testing.T) {
+	t.Parallel()
+
+	pngB64 := testTinyPNG(t, color.RGBA{R: 200, G: 80, A: 255})
+	dataURL := "data:image/png;base64," + pngB64
+
+	reqBody, err := json.Marshal(map[string]any{
+		"model":      "flash",
+		"max_tokens": 100,
+		"messages": []map[string]any{
+			{"role": "user", "content": "check screen and file"},
+			{
+				"role": "assistant",
+				"content": []map[string]any{
+					{"type": "tool_use", "id": "toolu_1", "name": "screenshot", "input": map[string]any{}},
+					{"type": "tool_use", "id": "toolu_2", "name": "read_file", "input": map[string]any{"path": "a.txt"}},
+				},
+			},
+			{
+				"role": "user",
+				"content": []map[string]any{
+					{
+						"type":        "tool_result",
+						"tool_use_id": "toolu_1",
+						"content": []map[string]any{
+							{"type": "text", "text": "captured screen"},
+							{"type": "image", "source": map[string]any{
+								"type": "base64", "media_type": "image/png", "data": pngB64,
+							}},
+						},
+					},
+					{
+						"type":        "tool_result",
+						"tool_use_id": "toolu_2",
+						"content":     "second tool result",
+					},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	t.Run("agy keeps image on first tool result in order", func(t *testing.T) {
+		t.Parallel()
+
+		nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(helloTurn...)}
+		g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+		status, _, body := g.send(t, "/v1/messages", string(reqBody), "Authorization", "Bearer "+g.key)
+		require.Equal(t, http.StatusOK, status, body)
+
+		var sent struct {
+			Messages []struct {
+				Role       string          `json:"role"`
+				ToolCallID string          `json:"tool_call_id"`
+				Content    json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		require.NoError(t, json.Unmarshal(nodes.lastRequest(t).Body, &sent))
+
+		// Expected order: user, assistant(tool_calls), tool(toolu_1 with image), tool(toolu_2 text only).
+		require.Len(t, sent.Messages, 4, "no synthetic trailing user message: %s", string(nodes.lastRequest(t).Body))
+		assert.Equal(t, "tool", sent.Messages[2].Role)
+		assert.Equal(t, "toolu_1", sent.Messages[2].ToolCallID)
+		assert.Equal(t, "tool", sent.Messages[3].Role)
+		assert.Equal(t, "toolu_2", sent.Messages[3].ToolCallID)
+
+		var firstParts []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			ImageURL struct {
+				URL string `json:"url"`
+			} `json:"image_url"`
+		}
+		require.NoError(t, json.Unmarshal(sent.Messages[2].Content, &firstParts),
+			"first tool message must carry inline content blocks: %s", string(sent.Messages[2].Content))
+		require.Len(t, firstParts, 2)
+		assert.Equal(t, "text", firstParts[0].Type)
+		assert.Equal(t, "captured screen", firstParts[0].Text)
+		assert.Equal(t, "image_url", firstParts[1].Type)
+		assert.Equal(t, dataURL, firstParts[1].ImageURL.URL)
+
+		var secondText string
+		require.NoError(t, json.Unmarshal(sent.Messages[3].Content, &secondText))
+		assert.Equal(t, "second tool result", secondText)
+	})
+
+	t.Run("non-agy failover still lifts tool image to trailing user message", func(t *testing.T) {
+		t.Parallel()
+
+		backend, _ := cloudCode(t, stream(geminiEvents...))
+		second, got := provider(t, plain(http.StatusOK, answer))
+		g := newAntigravityGatewayWithConfig(t, backend,
+			modelgateway.Config{Subscriptions: &agyAccount{}, Agy: &agyNodes{}}, second)
+
+		status, _, body := g.send(t, "/v1/messages", string(reqBody), "Authorization", "Bearer "+g.key)
+		require.Equal(t, http.StatusOK, status, body)
+
+		_, forwarded := got.last(t)
+		assert.Contains(t, forwarded, "[Image from tool result toolu_1]")
+	})
+}
+
+// Review of PR #2069 (issue #2056, P1): on POST /v1/chat/completions to agy, two tool messages in one turn with a
+// PNG on the first preserve that PNG on the first tool message in order (/v1/responses does not serve Antigravity).
+func TestReview2069ChatCompletionsToolImageOrder(t *testing.T) {
+	t.Parallel()
+
+	pngB64 := testTinyPNG(t, color.RGBA{B: 220, A: 255})
+	dataURL := "data:image/png;base64," + pngB64
+
+	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(helloTurn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+	reqBody, err := json.Marshal(map[string]any{
+		"model": "flash",
+		"messages": []map[string]any{
+			{"role": "user", "content": "check screen and file"},
+			{
+				"role":    "assistant",
+				"content": nil,
+				"tool_calls": []map[string]any{
+					{
+						"id": "call_1", "type": "function",
+						"function": map[string]any{"name": "screenshot", "arguments": `{}`},
+					},
+					{
+						"id": "call_2", "type": "function",
+						"function": map[string]any{"name": "read_file", "arguments": `{"path":"a.txt"}`},
+					},
+				},
+			},
+			{
+				"role":         "tool",
+				"tool_call_id": "call_1",
+				"content": []map[string]any{
+					{"type": "text", "text": "captured screen"},
+					{"type": "image_url", "image_url": map[string]any{"url": dataURL}},
+				},
+			},
+			{"role": "tool", "tool_call_id": "call_2", "content": "second tool result"},
+		},
+	})
+	require.NoError(t, err)
+
+	status, _, body := g.call(t, g.key, string(reqBody))
+	require.Equal(t, http.StatusOK, status, body)
+
+	var sent struct {
+		Messages []struct {
+			Role       string          `json:"role"`
+			ToolCallID string          `json:"tool_call_id"`
+			Content    json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(nodes.lastRequest(t).Body, &sent))
+	require.Len(t, sent.Messages, 4)
+	assert.Equal(t, "call_1", sent.Messages[2].ToolCallID)
+	assert.Contains(t, string(sent.Messages[2].Content), dataURL)
+	assert.Equal(t, "call_2", sent.Messages[3].ToolCallID)
+}
+
+// Review round 2 of PR #2069 (issue #2056, P1): separate text blocks inside a tool_result (e.g. "12" and "34") must
+// keep the text-only path's "\n" separator when the result also carries a PNG, instead of arriving as separate parts
+// that agy's ACP builder concatenates into "1234". Also probes POST /v1/chat/completions for parity with its text-only
+// path.
+func TestReview2069ToolTextBoundaries(t *testing.T) {
+	t.Parallel()
+
+	pngB64 := testTinyPNG(t, color.RGBA{R: 20, G: 180, B: 90, A: 255})
+	dataURL := "data:image/png;base64," + pngB64
+
+	type forwardedMsg struct {
+		Role       string          `json:"role"`
+		ToolCallID string          `json:"tool_call_id"`
+		Content    json.RawMessage `json:"content"`
+	}
+	type forwardedBody struct {
+		Messages []forwardedMsg `json:"messages"`
+	}
+	type contentPart struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		ImageURL struct {
+			URL string `json:"url"`
+		} `json:"image_url"`
+	}
+
+	// agyConcatText mirrors internal/node/agy's messageParts/BuildPrompt text assembly (direct concatenation without
+	// inserting a separator between consecutive text parts), so the gateway test catches glued values directly.
+	agyConcatText := func(t *testing.T, raw json.RawMessage) (string, []string) {
+		t.Helper()
+
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			return s, nil
+		}
+
+		var parts []contentPart
+		require.NoError(t, json.Unmarshal(raw, &parts), "content: %s", string(raw))
+
+		var (
+			sb   strings.Builder
+			urls []string
+		)
+
+		for _, p := range parts {
+			switch p.Type {
+			case "text":
+				sb.WriteString(p.Text)
+			case "image_url":
+				urls = append(urls, p.ImageURL.URL)
+			}
+		}
+
+		return sb.String(), urls
+	}
+
+	messagesReq := func(t *testing.T, toolContent []map[string]any) string {
+		t.Helper()
+
+		raw, err := json.Marshal(map[string]any{
+			"model":      "flash",
+			"max_tokens": 128,
+			"stream":     false,
+			"messages": []map[string]any{
+				{"role": "user", "content": "read both numbers"},
+				{
+					"role": "assistant",
+					"content": []map[string]any{{
+						"type": "tool_use", "id": "toolu_1", "name": "measure", "input": map[string]any{},
+					}},
+				},
+				{
+					"role": "user",
+					"content": []map[string]any{{
+						"type":        "tool_result",
+						"tool_use_id": "toolu_1",
+						"content":     toolContent,
+					}},
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		return string(raw)
+	}
+
+	imgBlock := map[string]any{
+		"type":   "image",
+		"source": map[string]any{"type": "base64", "media_type": "image/png", "data": pngB64},
+	}
+
+	t.Run("POST /v1/messages keeps newline between tool_result text blocks with a PNG", func(t *testing.T) {
+		t.Parallel()
+
+		nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(helloTurn...)}
+		g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+		// Text-only baseline: "12" and "34" arrive as "12\n34".
+		textOnly := messagesReq(t, []map[string]any{
+			{"type": "text", "text": "12"},
+			{"type": "text", "text": "34"},
+		})
+		status, _, body := g.send(t, "/v1/messages", textOnly, "Authorization", "Bearer "+g.key)
+		require.Equal(t, http.StatusOK, status, body)
+
+		var baseSent forwardedBody
+		require.NoError(t, json.Unmarshal(nodes.lastRequest(t).Body, &baseSent))
+		require.Len(t, baseSent.Messages, 3)
+		baseText, baseImgs := agyConcatText(t, baseSent.Messages[2].Content)
+		require.Equal(t, "12\n34", baseText)
+		require.Empty(t, baseImgs)
+
+		cases := []struct {
+			name    string
+			content []map[string]any
+		}{
+			{
+				name: "two text blocks then PNG",
+				content: []map[string]any{
+					{"type": "text", "text": "12"},
+					{"type": "text", "text": "34"},
+					imgBlock,
+				},
+			},
+			{
+				name: "PNG between two text blocks",
+				content: []map[string]any{
+					{"type": "text", "text": "12"},
+					imgBlock,
+					{"type": "text", "text": "34"},
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				status, _, body := g.send(t, "/v1/messages", messagesReq(t, tc.content),
+					"Authorization", "Bearer "+g.key)
+				require.Equal(t, http.StatusOK, status, body)
+
+				var sent forwardedBody
+				require.NoError(t, json.Unmarshal(nodes.lastRequest(t).Body, &sent))
+				require.Len(t, sent.Messages, 3)
+				assert.Equal(t, "tool", sent.Messages[2].Role)
+				assert.Equal(t, "toolu_1", sent.Messages[2].ToolCallID)
+
+				gotText, gotImgs := agyConcatText(t, sent.Messages[2].Content)
+				assert.Equal(t, baseText, gotText,
+					"tool_result text with image must match text-only path (content=%s)",
+					string(sent.Messages[2].Content))
+				assert.Equal(t, []string{dataURL}, gotImgs)
+			})
+		}
+	})
+
+	t.Run("POST /v1/chat/completions keeps tool text identical with and without a PNG", func(t *testing.T) {
+		t.Parallel()
+
+		nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(helloTurn...)}
+		g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+		chatReq := func(t *testing.T, toolContent []map[string]any) string {
+			t.Helper()
+
+			raw, err := json.Marshal(map[string]any{
+				"model": "flash",
+				"messages": []map[string]any{
+					{"role": "user", "content": "read both numbers"},
+					{
+						"role":    "assistant",
+						"content": nil,
+						"tool_calls": []map[string]any{{
+							"id": "call_1", "type": "function",
+							"function": map[string]any{"name": "measure", "arguments": `{}`},
+						}},
+					},
+					{"role": "tool", "tool_call_id": "call_1", "content": toolContent},
+				},
+			})
+			require.NoError(t, err)
+
+			return string(raw)
+		}
+
+		status, _, body := g.call(t, g.key, chatReq(t, []map[string]any{
+			{"type": "text", "text": "12"},
+			{"type": "text", "text": "34"},
+		}))
+		require.Equal(t, http.StatusOK, status, body)
+
+		var baseSent forwardedBody
+		require.NoError(t, json.Unmarshal(nodes.lastRequest(t).Body, &baseSent))
+		require.Len(t, baseSent.Messages, 3)
+		baseText, baseImgs := agyConcatText(t, baseSent.Messages[2].Content)
+		require.Empty(t, baseImgs)
+
+		status, _, body = g.call(t, g.key, chatReq(t, []map[string]any{
+			{"type": "text", "text": "12"},
+			{"type": "text", "text": "34"},
+			{"type": "image_url", "image_url": map[string]any{"url": dataURL}},
+		}))
+		require.Equal(t, http.StatusOK, status, body)
+
+		var imgSent forwardedBody
+		require.NoError(t, json.Unmarshal(nodes.lastRequest(t).Body, &imgSent))
+		require.Len(t, imgSent.Messages, 3)
+		gotText, gotImgs := agyConcatText(t, imgSent.Messages[2].Content)
+		assert.Equal(t, baseText, gotText)
+		assert.Equal(t, []string{dataURL}, gotImgs)
+	})
 }

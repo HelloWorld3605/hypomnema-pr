@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -34,9 +35,14 @@ import (
 
 const (
 	antigravityRuntime = "antigravity"
-	// antigravityInFlight is how many requests one account runs at once;
-	// more are refused at once rather than queued (9router-go).
-	antigravityInFlight = 3
+	// An account runs one request at once; up to antigravityQueueDepth more
+	// wait their turn, each at most antigravityQueueWait, and the rest are
+	// refused. Parallel calls on one account were answered 429
+	// RESOURCE_EXHAUSTED, which parks the account for every model; in
+	// sequence they never fail (9router-go internal/handlers/chat/
+	// antigravity_connlimit.go, issue #1959).
+	antigravityQueueDepth = 8
+	antigravityQueueWait  = 2 * time.Minute
 	// How long a model of an account waits when the backend does not say:
 	// omp's and the opencode plugin's numbers.
 	antigravityQuotaWait = 30 * time.Minute
@@ -65,9 +71,10 @@ func (antigravitySubscription) declared() bool { return false }
 type antigravityState struct {
 	identity *cloudcode.Identity
 
-	mu       sync.Mutex
-	waiting  map[string]Rest // account and model to when it is free, and why it waits
-	inFlight map[string]int  // account to requests running
+	mu        sync.Mutex
+	waiting   map[string]Rest             // account and model to when it is free, and why it waits
+	slots     map[string]*antigravitySlot // account to the request running and those waiting
+	queueWait time.Duration
 	// refusals are request bodies Antigravity refused with 429, by fingerprint, until when they are answered
 	// locally instead of sent again (issue #1841).
 	refusals map[string]antigravityRefusal
@@ -75,40 +82,146 @@ type antigravityState struct {
 
 func newAntigravityState(manifestURL string, now func() time.Time) *antigravityState {
 	return &antigravityState{
-		identity: cloudcode.NewIdentity(manifestURL, now), waiting: map[string]Rest{}, inFlight: map[string]int{},
+		identity: cloudcode.NewIdentity(manifestURL, now), waiting: map[string]Rest{},
+		slots: map[string]*antigravitySlot{}, queueWait: antigravityQueueWait,
 		refusals: map[string]antigravityRefusal{},
 	}
 }
 
-// enter takes a place among an account's requests in flight for a model, or
-// says why not: the model waits (until), or the account is busy.
-func (a *antigravityState) enter(account, model string, now time.Time) (until time.Time, ok bool) {
+// antigravitySlot is one account's single place and the requests waiting for it, in arrival order.
+type antigravitySlot struct {
+	queue []chan struct{} // each is closed when the place passes to its request
+}
+
+// antigravityEntry is how enter ended.
+type antigravityEntry int
+
+const (
+	antigravityEntered antigravityEntry = iota
+	antigravityCooling                  // the model waits: until says when
+	antigravityQueueFull
+	antigravityTimedOut // it waited its whole time and the place did not come
+	antigravityGone     // the client went away
+	antigravityWorker   // a native agy worker runs the account
+)
+
+// enter takes the account's place for a request on a model: at once when it is free, else after the requests ahead
+// of it, or it says why not (the model waits, the queue is full, the client left).
+func (a *antigravityState) enter(
+	ctx context.Context, account, model string, now func() time.Time,
+) (until time.Time, result antigravityEntry) {
+	if until = a.cooling(account, model, now()); !until.IsZero() {
+		return until, antigravityCooling
+	}
+
+	if result = a.acquire(ctx, account); result != antigravityEntered {
+		return time.Time{}, result
+	}
+
+	// It may have waited while the model began to rest: the next account serves it.
+	if until = a.cooling(account, model, now()); !until.IsZero() {
+		a.leave(account)
+
+		return until, antigravityCooling
+	}
+
+	return time.Time{}, antigravityEntered
+}
+
+func (a *antigravityState) cooling(account, model string, now time.Time) time.Time {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	key := account + "\x00" + model
-	if until = a.waiting[key].Until; until.After(now) {
-		return until, false
+	if until := a.waiting[key].Until; until.After(now) {
+		return until
 	}
 
 	delete(a.waiting, key)
 
-	if a.inFlight[account] >= antigravityInFlight {
-		return time.Time{}, false
-	}
-
-	a.inFlight[account]++
-
-	return time.Time{}, true
+	return time.Time{}
 }
 
+func (a *antigravityState) acquire(ctx context.Context, account string) antigravityEntry {
+	a.mu.Lock()
+
+	slot := a.slots[account]
+	if slot == nil {
+		a.slots[account] = &antigravitySlot{}
+		a.mu.Unlock()
+
+		return antigravityEntered
+	}
+
+	if len(slot.queue) >= antigravityQueueDepth {
+		a.mu.Unlock()
+
+		return antigravityQueueFull
+	}
+
+	turn := make(chan struct{})
+	slot.queue = append(slot.queue, turn)
+	a.mu.Unlock()
+
+	// A request that must wait first frees the places of other accounts it still holds for its breaker outcome:
+	// held while it waits, two requests moving on to each other's account would wait for each other to the timeout
+	// (review of PR #1978).
+	freeHeldSlots(ctx)
+
+	timer := time.NewTimer(a.queueWait)
+	defer timer.Stop()
+
+	select {
+	case <-turn:
+		return antigravityEntered
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	select {
+	case <-turn:
+		// The place passed just now: it is this request's.
+		return antigravityEntered
+	default:
+	}
+
+	if slot := a.slots[account]; slot != nil {
+		slot.queue = slices.DeleteFunc(slot.queue, func(c chan struct{}) bool { return c == turn })
+	}
+
+	if ctx.Err() == nil {
+		return antigravityTimedOut
+	}
+
+	return antigravityGone
+}
+
+// leave gives the account's place to the request that has waited longest, or frees it.
 func (a *antigravityState) leave(account string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if a.inFlight[account]--; a.inFlight[account] <= 0 {
-		delete(a.inFlight, account)
+	a.passLocked(account)
+}
+
+func (a *antigravityState) passLocked(account string) {
+	slot := a.slots[account]
+	if slot == nil {
+		return
 	}
+
+	if len(slot.queue) == 0 {
+		delete(a.slots, account)
+
+		return
+	}
+
+	next := slot.queue[0]
+	slot.queue = slot.queue[1:]
+	close(next)
 }
 
 func (a *antigravityState) wait(account, model string, rest Rest) {
@@ -175,25 +288,55 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 	return resp, nil
 }
 
+// antigravityEnter takes the account's place for a request, waiting its turn. It says entered once the request
+// may go; else the answer to give: 429 when the model rests, the queue is full or a native agy worker runs the
+// account, an error when the client left.
+func (s *Server) antigravityEnter(
+	ctx context.Context, accountID, model string,
+) (entered bool, resp *http.Response, err error) {
+	until, entry := s.admit(ctx, accountID, model)
+	switch entry {
+	case antigravityEntered:
+		return true, nil, nil
+	case antigravityCooling:
+		// The clock is read after the wait: the time it spent in the queue is not the model's rest.
+		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
+			"the Antigravity account's quota for this model is used up", until.Sub(s.svc.clock.Now())), nil
+	case antigravityGone:
+		return false, nil, ctx.Err()
+	case antigravityTimedOut:
+		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "queue_timeout",
+			"the request waited its turn on the Antigravity account too long", time.Second), nil
+	case antigravityWorker:
+		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
+			"a native agy worker runs the Antigravity account", time.Second), nil
+	default:
+		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "queue_full",
+			"the Antigravity account's queue of requests is full", time.Second), nil
+	}
+}
+
 // antigravityAttempt serves a request under one account.
 func (s *Server) antigravityAttempt(
 	ctx context.Context, call chatCall, token AccountToken, budget *antigravity429Spent,
 ) (*http.Response, error) {
-	now := s.svc.clock.Now()
 	model := call.upstream.Model
 	accountID := token.AccountID
 
-	until, entered := s.antigravityEnter(ctx, accountID, model, now)
-	if !entered {
-		message, wait := "the Antigravity account is at its limit of requests in flight", time.Second
-		if !until.IsZero() {
-			message, wait = "the Antigravity account's quota for this model is used up", until.Sub(now)
-		}
-
-		return openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded", message, wait), nil
+	if entered, resp, err := s.antigravityEnter(ctx, accountID, model); !entered {
+		return resp, err
 	}
 
 	release := sync.OnceFunc(func() { s.antigravity.leave(accountID) })
+
+	// The breaker was read before the wait; it may have opened while this request queued, so it is read again
+	// now that the place is held (review of PR #1978).
+	if retryAfter, open := s.modelBreakers.blocked(call.upstream.Provider, model); open {
+		release()
+
+		return openAIError(http.StatusServiceUnavailable, typeServer, codeModelCircuitOpen,
+			"the model's circuit breaker is open", retryAfter), nil
+	}
 
 	built, err := antigravity.BuildRequest(call.req.raw, antigravity.Options{
 		Model: model, Project: token.Project, RequestID: "agent-" + cacheKey(s.svc.newID("req")),
@@ -217,7 +360,7 @@ func (s *Server) antigravityAttempt(
 	}
 
 	if err != nil {
-		release()
+		slotsAfterOutcome(ctx, release)
 		if errors.Is(err, ErrAccountResting) {
 			// Marked meanwhile by another request (issue #822): the next account serves this one.
 			return antigravityResting(), nil
@@ -230,7 +373,9 @@ func (s *Server) antigravityAttempt(
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 		_ = resp.Body.Close()
 
-		release()
+		// The place is kept until the refusal is recorded, so the request next in line sees the account rest.
+		// The breaker is told the outcome before the next request takes the place (slotsAfterOutcome).
+		defer slotsAfterOutcome(ctx, release)
 
 		failure := antigravity.ParseFailure(resp.StatusCode, body)
 		if failure.Status == http.StatusTooManyRequests {
@@ -260,7 +405,7 @@ func (s *Server) antigravityAttempt(
 	// forgotten once the answer is over (issue #1621, review of PR #1627).
 	s.readQuota(ctx, token.AccountID)
 
-	stream := antigravity.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
+	stream := antigravity.NewStream(s.svc.newID("chatcmpl"), s.svc.clock.Now().Unix(), call.model, built.Names)
 
 	return s.translated(ctx, call, resp, translation{
 		event: stream.Event, finished: stream.Finished, completion: stream.Completion,

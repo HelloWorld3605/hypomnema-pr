@@ -388,6 +388,29 @@ func (r *modelBreakers) allow(provider, upstreamModel string) (probe bool, retry
 	return b.allow()
 }
 
+// blocked reports whether the target's breaker is open now, without taking a probe: a request that already waits
+// for an account's place looks again before it goes upstream.
+func (r *modelBreakers) blocked(provider, upstreamModel string) (retryAfter time.Duration, open bool) {
+	if r == nil {
+		return 0, false
+	}
+	b := r.lookup(provider, upstreamModel)
+	if b == nil {
+		return 0, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.state != breakerOpen {
+		return 0, false
+	}
+	now := b.now()
+	if !now.Before(b.until) {
+		return 0, false
+	}
+	return b.until.Sub(now), true
+}
+
 func (r *modelBreakers) recordSuccess(provider, upstreamModel string) {
 	if r == nil {
 		return

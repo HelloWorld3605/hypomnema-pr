@@ -72,6 +72,106 @@ The control plane names a chat from the first owner's message or file, without a
 not a separate utility model: `internal/controlplane/coordinator/usage.go` sends pi's `compact` command, and pi
 1.5.2 takes `this.model` in `packages/coding-agent/src/core/agent-session.ts:2923-2936,2987-2994`.
 
+### Rolling back migration `00256`
+
+To roll back migration `00256`, prefer restoring the `data/predeploy-*` database backup created by `hypomnema update`
+before the upgrade (`internal/controlplane/selfupdate/update_unix.go`).
+
+If rolling back in place with `goose down` past `00256` on a server that had a custom `architect` profile hard-deleted
+before `00256` ran (while `planner` still existed), `00256`'s `Down` moves that deleted profile's historical
+`architect` rows (`memories`, `memory_notes`, `setup_changes`, `bot_versions`, `bots.workers` and `tasks`) to
+`planner` because the migration is immutable once released (issue #2097). Preserve those rows by capturing their keys
+before `Down` (replacing `<upgrade_ts>` with the Unix timestamp when `00256` ran) and restoring them right after `Down`
+reaches `00255`:
+
+```sql
+-- 1. Before `goose down` past 00256 (while planner_to_architect_migration still exists):
+CREATE TABLE rollback_00256_custom_architect (
+    kind TEXT NOT NULL,
+    id   TEXT NOT NULL,
+    PRIMARY KEY (kind, id)
+) STRICT;
+
+INSERT INTO rollback_00256_custom_architect (kind, id)
+SELECT 'memory', 'agent' FROM memories
+WHERE kind = 'agent' AND name = 'architect' AND updated_at < <upgrade_ts>
+  AND NOT EXISTS (SELECT 1 FROM planner_to_architect_migration WHERE kind = 'memory' AND id = 'agent');
+
+INSERT INTO rollback_00256_custom_architect (kind, id)
+SELECT 'memory_note', path FROM memory_notes
+WHERE kind = 'agent' AND name = 'architect' AND updated_at < <upgrade_ts>
+  AND path NOT IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'memory_note');
+
+INSERT INTO rollback_00256_custom_architect (kind, id)
+SELECT 'setup_change', id FROM setup_changes
+WHERE kind = 'profile' AND name = 'architect' AND created_at < <upgrade_ts>
+  AND id NOT IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'setup_change');
+
+INSERT INTO rollback_00256_custom_architect (kind, id)
+SELECT 'bot_version', id FROM bot_versions
+WHERE created_at < <upgrade_ts>
+  AND json_type(settings, '$.workers.names') = 'array'
+  AND EXISTS (SELECT 1 FROM json_each(bot_versions.settings, '$.workers.names') WHERE value = 'architect')
+  AND id NOT IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'bot_version');
+
+INSERT INTO rollback_00256_custom_architect (kind, id)
+SELECT 'bot_workers', id FROM bots
+WHERE updated_at < <upgrade_ts>
+  AND workers IS NOT NULL
+  AND instr(',' || workers || ',', ',architect,') > 0
+  AND id NOT IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'bot_workers');
+
+INSERT INTO rollback_00256_custom_architect (kind, id)
+SELECT 'task', id FROM tasks
+WHERE profile = 'architect' AND created_at < <upgrade_ts>
+  AND id NOT IN (SELECT id FROM planner_to_architect_migration WHERE kind = 'task');
+
+-- 2. Run `goose down` to version 00255.
+
+-- 3. After `goose down` reaches 00255, restore the recorded rows and drop the helper table:
+UPDATE memories SET name = 'architect'
+WHERE kind = 'agent' AND name = 'planner'
+  AND EXISTS (SELECT 1 FROM rollback_00256_custom_architect WHERE kind = 'memory' AND id = 'agent')
+  AND NOT EXISTS (SELECT 1 FROM memories WHERE kind = 'agent' AND name = 'architect');
+
+UPDATE memory_notes SET name = 'architect'
+WHERE kind = 'agent' AND name = 'planner'
+  AND path IN (SELECT id FROM rollback_00256_custom_architect WHERE kind = 'memory_note')
+  AND NOT EXISTS (
+      SELECT 1 FROM memory_notes m2
+      WHERE m2.kind = 'agent' AND m2.name = 'architect' AND m2.path = memory_notes.path
+  );
+
+UPDATE setup_changes SET name = 'architect'
+WHERE id IN (SELECT id FROM rollback_00256_custom_architect WHERE kind = 'setup_change');
+
+UPDATE bot_versions
+SET settings = json_set(settings, '$.workers.names', json((
+    SELECT json_group_array(CASE WHEN value = 'planner' THEN 'architect' ELSE value END)
+    FROM (SELECT value FROM json_each(bot_versions.settings, '$.workers.names') ORDER BY key)
+)))
+WHERE id IN (SELECT id FROM rollback_00256_custom_architect WHERE kind = 'bot_version')
+  AND json_type(settings, '$.workers.names') = 'array'
+  AND EXISTS (SELECT 1 FROM json_each(bot_versions.settings, '$.workers.names') WHERE value = 'planner')
+  AND NOT EXISTS (SELECT 1 FROM json_each(bot_versions.settings, '$.workers.names') WHERE value = 'architect');
+
+UPDATE bots
+SET workers = substr(
+    replace(',' || workers || ',', ',planner,', ',architect,'),
+    2,
+    length(replace(',' || workers || ',', ',planner,', ',architect,')) - 2
+)
+WHERE id IN (SELECT id FROM rollback_00256_custom_architect WHERE kind = 'bot_workers')
+  AND workers IS NOT NULL
+  AND instr(',' || workers || ',', ',planner,') > 0
+  AND instr(',' || workers || ',', ',architect,') = 0;
+
+UPDATE tasks SET profile = 'architect'
+WHERE id IN (SELECT id FROM rollback_00256_custom_architect WHERE kind = 'task');
+
+DROP TABLE rollback_00256_custom_architect;
+```
+
 ## Prompt sources
 
 Source comments in the profile samples, and the table below for the coordinator's skill, mark the rules adapted

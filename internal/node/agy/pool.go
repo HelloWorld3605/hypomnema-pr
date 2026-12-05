@@ -2,8 +2,13 @@ package agy
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -31,20 +36,23 @@ const MinimumVersion = "1.5.5"
 const acpServerName = "Antigravity ACP Server"
 
 // poolEntry is one initialized agy worker and the session it serves next. sid "" means none is prepared: a turn
-// with tools never takes one, as its MCP bridge is the turn's own. Fields are guarded by Pool.mu, except while the
-// entry is leased (inUse), when the lease holder owns client and dir.
+// with tools opens its own session on the process's --ide-mcp-port bridge. Fields are guarded by Pool.mu, except
+// while the entry is leased (inUse), when the lease holder owns client, bridge and dir.
 type poolEntry struct {
-	key         string
-	config      string // account home and binary
-	client      *Client
-	dir         *AccountDir
-	sid         string
-	preparedFor string // the model the prepared session was opened with
-	model       string // the model the next refill opens a session with
-	credKey     string
-	gen         uint64 // bumped on lease; a refill of an older one is dropped
-	lastUsed    time.Time
-	inUse       bool
+	key           string
+	config        string // account home and binary
+	client        *Client
+	bridge        *MCPBridge // loopback TCP NDJSON bridge for --ide-mcp-port; nil for text-only workers
+	dir           *AccountDir
+	sid           string
+	preparedFor   string // the model the prepared session was opened with
+	model         string // the model the next refill opens a session with
+	credKey       string
+	toolsKey      string // canonical digest of the process's fixed MCP tools (oh-my-pi host.ts:251,255)
+	gen           uint64 // bumped on lease; a refill of an older one is dropped
+	lastUsed      time.Time
+	inUse         bool
+	acceptsImages bool // agentCapabilities.promptCapabilities.image from initialize (issue #2056)
 }
 
 // Pool keeps agy workers warm between turns. A cold turn pays spawn, initialize and session/new (1.0–1.7 s on agy
@@ -115,6 +123,23 @@ func credKey(o TurnOptions) string {
 	return o.Credentials.AccessToken + "\x00" + o.Credentials.RefreshToken
 }
 
+// toolsKey digests the turn's client tools so a warm worker is reused only for the same tool set; --ide-mcp-port
+// fixes a process's tool list on startup (oh-my-pi host.ts:251,255). Go's encoding/json sorts map keys.
+func toolsKey(tools []MCPTool) string {
+	if len(tools) == 0 {
+		return ""
+	}
+
+	b, err := json.Marshal(tools)
+	if err != nil {
+		return ""
+	}
+
+	sum := sha256.Sum256(b)
+
+	return hex.EncodeToString(sum[:])
+}
+
 // lease is a checked-out worker; release is called once and drops a dirty worker.
 type lease struct {
 	pool  *Pool
@@ -133,6 +158,7 @@ func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, model string)
 
 	config := poolConfig(dir.Root, bin)
 	ck := credKey(opts)
+	tk := toolsKey(opts.MCPTools)
 
 	p.mu.Lock()
 	p.sweepLocked()
@@ -150,8 +176,8 @@ func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, model string)
 			continue
 		}
 
-		if e.config != config || e.credKey != ck || !e.alive() {
-			// Another agy, or a refreshed token pair: the idle worker read what is no longer current.
+		if e.config != config || e.credKey != ck || e.toolsKey != tk || !e.alive() {
+			// Another agy, a refreshed token pair, or a different tool set: the idle worker cannot serve it.
 			p.removeLocked(e)
 
 			continue
@@ -184,8 +210,8 @@ func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, model string)
 
 	p.nextKey++
 	e := &poolEntry{
-		key: fmt.Sprintf("%s#%d", config, p.nextKey), config: config, dir: dir, credKey: ck, model: model,
-		inUse: true, lastUsed: p.now(),
+		key: fmt.Sprintf("%s#%d", config, p.nextKey), config: config, dir: dir, credKey: ck, toolsKey: tk,
+		model: model, inUse: true, lastUsed: p.now(),
 	}
 	p.entries[e.key] = e
 	p.mu.Unlock()
@@ -218,16 +244,50 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 		return err
 	}
 
+	var (
+		bridge   *MCPBridge
+		port     int
+		ncBinDir string
+	)
+
+	if len(opts.MCPTools) > 0 {
+		// agy connects to --ide-mcp-port by spawning `nc 127.0.0.1 <port>` (oh-my-pi host.ts:877).
+		// Prefer system nc (installed by firstboot on new machines); on upgraded or minimal nodes without
+		// nc on PATH, fall back to an owner-only wrapper invoking `hypomnema-node agy-nc`.
+		if _, err := exec.LookPath("nc"); err != nil {
+			if opts.FallbackNC == "" {
+				return fmt.Errorf("%w: agy needs nc (netcat) on PATH for its tool bridge: %w", ErrBinary, err)
+			}
+
+			ncBinDir, err = writeFallbackNC(e.dir.Root, opts.FallbackNC)
+			if err != nil {
+				return fmt.Errorf("%w: preparing fallback nc for agy tool bridge: %w", ErrBinary, err)
+			}
+		}
+
+		var err error
+
+		bridge, err = StartMCPBridge(context.WithoutCancel(ctx), opts.MCPTools)
+		if err != nil {
+			return err
+		}
+
+		port = bridge.Port()
+	}
+
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), poolHandshakeTTL)
 	defer cancel()
 
-	client, err := Start(p.command(bin, e.dir).acp())
+	client, err := Start(p.command(bin, e.dir).acp(port, ncBinDir))
 	if err != nil {
+		_ = bridge.Close()
+
 		return fmt.Errorf("%w: %w", ErrBinary, err)
 	}
 
 	if err := ctx.Err(); err != nil {
 		client.Close()
+		_ = bridge.Close()
 
 		return err
 	}
@@ -239,43 +299,55 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 	})
 	if err != nil {
 		client.Close()
+		_ = bridge.Close()
 
 		return classifyError(err)
 	}
 
-	if err := compatible(res); err != nil {
+	acceptsImages, err := compatible(res)
+	if err != nil {
 		client.Close()
+		_ = bridge.Close()
 
 		return err
 	}
 
 	e.client = client
+	e.bridge = bridge
+	e.acceptsImages = acceptsImages
 
 	return nil
 }
 
-// compatible checks initialize's answer names agy at MinimumVersion or later (Orca's isCompatibleAntigravityHostAcp).
-func compatible(res json.RawMessage) error {
+// compatible checks initialize's answer names agy at MinimumVersion or later (Orca's isCompatibleAntigravityHostAcp)
+// and reads agentCapabilities.promptCapabilities.image (Orca's acp-image-capability.ts:10; verified offline on agy
+// 1.5.24).
+func compatible(res json.RawMessage) (bool, error) {
 	var init struct {
 		AgentInfo struct {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		} `json:"agentInfo"`
+		AgentCapabilities struct {
+			PromptCapabilities struct {
+				Image bool `json:"image"`
+			} `json:"promptCapabilities"`
+		} `json:"agentCapabilities"`
 	}
 
 	if err := json.Unmarshal(res, &init); err != nil {
-		return fmt.Errorf("%w: initialize answered %w", ErrBinary, err)
+		return false, fmt.Errorf("%w: initialize answered %w", ErrBinary, err)
 	}
 
 	if init.AgentInfo.Name != acpServerName {
-		return fmt.Errorf("%w: the ACP server is %q, not agy", ErrBinary, init.AgentInfo.Name)
+		return false, fmt.Errorf("%w: the ACP server is %q, not agy", ErrBinary, init.AgentInfo.Name)
 	}
 
 	if !versionAtLeast(init.AgentInfo.Version, MinimumVersion) {
-		return fmt.Errorf("%w: agy %s is older than %s", ErrBinary, init.AgentInfo.Version, MinimumVersion)
+		return false, fmt.Errorf("%w: agy %s is older than %s", ErrBinary, init.AgentInfo.Version, MinimumVersion)
 	}
 
-	return nil
+	return init.AgentCapabilities.PromptCapabilities.Image, nil
 }
 
 // versionAtLeast compares two dotted versions; a version that does not parse is not at least anything.
@@ -316,11 +388,11 @@ func parseVersion(v string) ([3]int, bool) {
 	return out, true
 }
 
-// newSession opens a session on the leased worker. mcpServers must be an array (agy refuses an object with
-// -32602). agy 1.5.23 opens the session on the account's default model and ignores session/new's model, so the
-// switch (session/set_model) is what serves the model asked for (9router-go, live capture 2026-12-03).
-func (l *lease) newSession(ctx context.Context, model string, mcpServers []any) (string, error) {
-	sid, err := openSession(ctx, l.entry.client, l.entry.dir.Root, model, mcpServers)
+// newSession opens a session on the leased worker. mcpServers is always empty: client tools travel over
+// --ide-mcp-port because agy 1.5.24 strips session/new mcpServers tools whenever a custom --agent is active
+// (oh-my-pi host.ts:312). agy ignores session/new's model, so session/set_model switches it (9router-go).
+func (l *lease) newSession(ctx context.Context, model string) (string, error) {
+	sid, err := openSession(ctx, l.entry.client, l.entry.dir.logFile(), l.entry.bridge, l.entry.dir.Root, model)
 	if err != nil && ctx.Err() == nil {
 		// Only the agent's faults poison the worker, never the caller leaving.
 		l.dirty = true
@@ -329,10 +401,16 @@ func (l *lease) newSession(ctx context.Context, model string, mcpServers []any) 
 	return sid, err
 }
 
-func openSession(ctx context.Context, client *Client, cwd, model string, mcpServers []any) (string, error) {
+const maxSetupLogRead = 256 << 10
+
+func openSession(ctx context.Context, client *Client, logPath string, bridge *MCPBridge, cwd, model string,
+) (string, error) {
+	logOffset := fileSize(logPath)
+	errOffset := client.stderrLen()
+
 	// ACP's session/new names the session's working folder (cwd); 9router-go leaves it out, Orca and the ACP
 	// schema give it. The account's own home is the only folder the worker has.
-	res, err := client.Call(ctx, "session/new", map[string]any{"cwd": cwd, "mcpServers": mcpServers, "model": model})
+	res, err := client.Call(ctx, "session/new", map[string]any{"cwd": cwd, "mcpServers": []any{}, "model": model})
 	if err != nil {
 		return "", classifyError(err)
 	}
@@ -349,7 +427,73 @@ func openSession(ctx context.Context, client *Client, cwd, model string, mcpServ
 		return "", err
 	}
 
+	if err := verifyRelaySetup(logPath, logOffset, client.stderrSince(errOffset), bridge); err != nil {
+		return "", err
+	}
+
 	return session.SessionID, nil
+}
+
+// verifyRelaySetup checks that agy loaded the relay agent instead of falling back to its default agent (which has
+// agy's native node tools), and that a turn with tools actually loaded them from the --ide-mcp-port bridge.
+func verifyRelaySetup(logPath string, logOffset int64, stderrChunk string, bridge *MCPBridge) error {
+	diag := readFileSince(logPath, logOffset, maxSetupLogRead) + "\n" + stderrChunk
+
+	if strings.Contains(diag, fmt.Sprintf("Agent %q not found", relayAgentName)) ||
+		strings.Contains(diag, "not found, falling back to default") {
+		return fmt.Errorf("%w: agy did not find %q and fell back to the default agent", ErrRelayAgent, relayAgentName)
+	}
+
+	if bridge != nil {
+		if strings.Contains(diag, "Failed to preload the ide-tools MCP server") ||
+			strings.Contains(diag, "MCP server ide-tools:") {
+			return fmt.Errorf("%w: agy failed to connect to the --ide-mcp-port tool bridge", ErrBinary)
+		}
+
+		if !bridge.Listed() {
+			return fmt.Errorf("%w: agy did not load client tools from the --ide-mcp-port bridge", ErrRelayAgent)
+		}
+	}
+
+	return nil
+}
+
+func fileSize(path string) int64 {
+	if path == "" {
+		return 0
+	}
+
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+
+	return fi.Size()
+}
+
+func readFileSince(path string, offset, limit int64) string {
+	if path == "" {
+		return ""
+	}
+
+	f, err := os.Open(path) //nolint:gosec // AccountDir's own ACP log file.
+	if err != nil {
+		return ""
+	}
+	defer f.Close() //nolint:errcheck // Read-only log inspection.
+
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return ""
+		}
+	}
+
+	b, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return ""
+	}
+
+	return string(b)
 }
 
 // release returns a healthy worker to the pool and prepares its next session in the background; a dirty or dead
@@ -369,7 +513,7 @@ func (l *lease) release() {
 	e.inUse = false
 	e.lastUsed = p.now()
 
-	if e.sid == "" {
+	if e.sid == "" && e.bridge == nil {
 		go p.refill(e, e.gen)
 	}
 }
@@ -384,6 +528,7 @@ func (p *Pool) removeLocked(e *poolEntry) {
 		e.client.Close()
 	}
 
+	_ = e.bridge.Close()
 	_ = e.dir.Clear()
 }
 
@@ -391,19 +536,19 @@ func (p *Pool) removeLocked(e *poolEntry) {
 // on a worker leased since. A failure leaves sid empty; the next turn then opens its own.
 func (p *Pool) refill(e *poolEntry, gen uint64) {
 	p.mu.Lock()
-	if e.inUse || e.gen != gen || !e.alive() || e.sid != "" {
+	if e.inUse || e.gen != gen || !e.alive() || e.sid != "" || e.bridge != nil {
 		p.mu.Unlock()
 
 		return
 	}
 
-	client, model, cwd := e.client, e.model, e.dir.Root
+	client, model, cwd, logFile := e.client, e.model, e.dir.Root, e.dir.logFile()
 	p.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), poolHandshakeTTL)
 	defer cancel()
 
-	sid, err := openSession(ctx, client, cwd, model, []any{})
+	sid, err := openSession(ctx, client, logFile, nil, cwd, model)
 	if err != nil {
 		return
 	}
@@ -473,6 +618,7 @@ func (p *Pool) Close() {
 			e.client.Close()
 		}
 
+		_ = e.bridge.Close()
 		_ = e.dir.Clear()
 	}
 }

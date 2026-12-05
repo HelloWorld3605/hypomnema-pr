@@ -995,8 +995,12 @@ var commands = []command{
 	},
 	{
 		name: "roles routing", aliases: []string{"profiles routing"},
-		summary: "show the effective role and Task-kind mapping as YAML",
-		flags:   jsonFlag, run: profilesRouting,
+		summary: "show the effective role and Task-kind mapping as YAML (or --chains with live provider states)",
+		flags: func(fs *flag.FlagSet) {
+			fs.Bool("chains", false, "show parsed chains with each entry's live provider state")
+			jsonFlag(fs)
+		},
+		run: profilesRouting,
 	},
 	{
 		name: "roles routing-apply", aliases: []string{"profiles routing-apply"}, args: "<file>", min: 1, max: 1,

@@ -244,3 +244,29 @@ func TestASetupFileThatCannotBeReadOrDeclaresNothing(t *testing.T) {
 	require.NoError(t, m.Ensure(t.Context(), repo, "main", "tsk_1", path))
 	assert.Empty(t, logged.String())
 }
+
+// Scenario: scripts.setup receives the node's shared cache environment variables so setup commands
+// write caches under <nodeHome>/cache instead of $HOME (OpenClaw crabbox-hydrate.yml:85-107;
+// OpenHands control-openhands.mjs:695-705).
+func TestSetupScriptReceivesSharedCacheEnv(t *testing.T) {
+	t.Parallel()
+
+	m, repo, path, logged := declaring(t,
+		"scripts:\n  setup: |\n    printf '%s\\n%s\\n' \"$COREPACK_HOME\" \"$UV_CACHE_DIR\" > cache-env.txt\n")
+	corepackDir := filepath.Join(m.Root, "cache", "corepack")
+	uvDir := filepath.Join(m.Root, "cache", "uv")
+	m.CacheEnv = []string{
+		"COREPACK_HOME=" + corepackDir,
+		"UV_CACHE_DIR=" + uvDir,
+	}
+
+	require.NoError(t, m.Ensure(t.Context(), repo, "main", "tsk_1", path))
+	assert.Empty(t, logged.String())
+
+	raw, err := os.ReadFile(filepath.Join(path, "cache-env.txt")) //nolint:gosec // the test's own worktree
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	require.Len(t, lines, 2)
+	assert.Equal(t, corepackDir, strings.TrimSpace(lines[0]))
+	assert.Equal(t, uvDir, strings.TrimSpace(lines[1]))
+}

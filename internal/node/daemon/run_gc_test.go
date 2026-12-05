@@ -113,7 +113,7 @@ func TestCleanRunDirsTTLSizeCapAndSafety(t *testing.T) {
 	// Dry run first: reports what would be removed without deleting anything.
 	var dry CleanupReport
 	dry.DryRun = true
-	d.cleanRunDirs(diskguard.WithDryRun(t.Context()), &dry)
+	d.cleanRunDirs(diskguard.WithDryRun(t.Context()), &dry, nil)
 	assert.Equal(t, []string{expiredID, olderCapID}, removedOrder)
 	assert.DirExists(t, filepath.Join(shimRoot, expiredID))
 	assert.DirExists(t, filepath.Join(shimRoot, olderCapID))
@@ -124,7 +124,7 @@ func TestCleanRunDirsTTLSizeCapAndSafety(t *testing.T) {
 	// Real pass: deletes expiredID and olderCapID, keeps liveID, shared-cache, unsentID, newerKeptID, unprovenID.
 	removedOrder = nil
 	var realReport CleanupReport
-	d.cleanRunDirs(t.Context(), &realReport)
+	d.cleanRunDirs(t.Context(), &realReport, nil)
 	assert.Equal(t, []string{expiredID, olderCapID}, removedOrder)
 	assert.NoDirExists(t, filepath.Join(shimRoot, expiredID))
 	assert.NoDirExists(t, filepath.Join(shimRoot, olderCapID))
@@ -170,4 +170,210 @@ func TestOfferDeclinesWithReportLowDiskWhenInodesLow(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, outbox, 1)
 	assert.Equal(t, nodeproto.ReportLowDisk, outbox[0].Kind)
+}
+
+func TestCleanRunDirsPreservesDispatchesReferencedByWorktrees(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	shimRoot := filepath.Join(root, "run")
+	wtRoot := filepath.Join(root, "worktrees")
+	require.NoError(t, os.MkdirAll(shimRoot, 0o700))
+	require.NoError(t, os.MkdirAll(wtRoot, 0o700))
+
+	db, err := statedb.Open(t.Context(), filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	expiredAt := now.Add(-10 * 24 * time.Hour)
+
+	makeExpiredRun := func(id, worktreeDir string) string {
+		dir := filepath.Join(shimRoot, id)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		if worktreeDir != "" {
+			require.NoError(t, shim.WriteSpec(dir, shim.Spec{Dir: worktreeDir}))
+			require.NoError(t, os.Chtimes(filepath.Join(dir, shim.SpecFile), expiredAt, expiredAt))
+		}
+		require.NoError(t, os.Chtimes(dir, expiredAt, expiredAt))
+		return dir
+	}
+
+	// 1. Expired dispatch whose managed worktree still exists on disk (e.g. open Run or dirty worktree) -> skipped.
+	wtPath := filepath.Join(wtRoot, platform.NewID("run"), platform.NewID("tsk"))
+	require.NoError(t, os.MkdirAll(wtPath, 0o700))
+	wtHeldID := platform.NewID("dsp")
+	makeExpiredRun(wtHeldID, wtPath)
+
+	// 2. Expired dispatch whose managed worktree was already removed -> removed.
+	goneWT := filepath.Join(wtRoot, platform.NewID("run"), platform.NewID("tsk"))
+	wtGoneID := platform.NewID("dsp")
+	makeExpiredRun(wtGoneID, goneWT)
+
+	// 3. Expired dispatch whose spec.Dir is a custom worktree outside WorktreeRoot -> removed.
+	customWT := filepath.Join(root, "custom-repo")
+	require.NoError(t, os.MkdirAll(customWT, 0o700))
+	customID := platform.NewID("dsp")
+	makeExpiredRun(customID, customWT)
+
+	// 4. Expired dispatch without spec.json, but passed via keptWorktreeDispatches -> skipped.
+	keptByMapID := platform.NewID("dsp")
+	makeExpiredRun(keptByMapID, "")
+
+	var removed []string
+	d := New(Config{
+		WorktreeRoot: wtRoot,
+		Maintenance: &Maintenance{
+			NodeHome:        root,
+			ShimRoot:        shimRoot,
+			RunDirRetention: 7 * 24 * time.Hour,
+			Now:             func() time.Time { return now },
+			CleanRunDir: func(_ context.Context, id string) error {
+				removed = append(removed, id)
+				return os.RemoveAll(filepath.Join(shimRoot, id))
+			},
+		},
+	}, db, nil, slog.New(slog.DiscardHandler))
+
+	kept := map[string]struct{}{keptByMapID: {}}
+	var firstReport CleanupReport
+	d.cleanRunDirs(t.Context(), &firstReport, kept)
+
+	assert.ElementsMatch(t, []string{wtGoneID, customID}, removed)
+	assert.DirExists(t, filepath.Join(shimRoot, wtHeldID))
+	assert.DirExists(t, filepath.Join(shimRoot, keptByMapID))
+	assert.NoDirExists(t, filepath.Join(shimRoot, wtGoneID))
+	assert.NoDirExists(t, filepath.Join(shimRoot, customID))
+
+	// Once the managed worktree is removed from disk, the next pass removes its run dir.
+	require.NoError(t, os.RemoveAll(wtPath))
+	removed = nil
+	var secondReport CleanupReport
+	d.cleanRunDirs(t.Context(), &secondReport, nil)
+
+	assert.ElementsMatch(t, []string{wtHeldID, keptByMapID}, removed)
+	assert.NoDirExists(t, filepath.Join(shimRoot, wtHeldID))
+	assert.NoDirExists(t, filepath.Join(shimRoot, keptByMapID))
+}
+
+// Scenario: issue #2099. A run directory the GC already freed keeps only its markers ("trimmed" and the journal's
+// sent mark); later passes leave it alone however old it is, so the record does not count it removed again.
+func TestCleanRunDirsSkipsADirectoryAlreadyFreed(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	shimRoot := filepath.Join(root, "run")
+	db, err := statedb.Open(t.Context(), filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-30 * 24 * time.Hour)
+	freed := platform.NewID("dsp")
+	dir := filepath.Join(shimRoot, freed)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	for _, name := range []string{"trimmed", transcriptSentDone} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+		require.NoError(t, os.Chtimes(filepath.Join(dir, name), old, old))
+	}
+	require.NoError(t, os.Chtimes(dir, old, old))
+
+	var called []string
+	d := New(Config{
+		WorktreeRoot: filepath.Join(root, "worktrees"),
+		Maintenance: &Maintenance{
+			NodeHome: root, ShimRoot: shimRoot, Now: func() time.Time { return now },
+			CleanRunDir: func(_ context.Context, id string) error {
+				called = append(called, id)
+				return nil
+			},
+		},
+	}, db, nil, slog.New(slog.DiscardHandler))
+
+	var r CleanupReport
+	d.cleanRunDirs(t.Context(), &r, nil)
+	assert.Empty(t, called)
+	assert.Empty(t, r.Removed)
+}
+
+// Scenario: review round 1 of PR #2090. Freeing a run directory stopped half-way (the node stopped or a removal
+// failed): it has its trim mark, written at the start, and still holds its journal and temp directory, and the marks
+// made its age look new. The next pass finishes it first, whatever its age, and it counts in no size budget, so the
+// cap never evicts a newer directory in its place. A directory not trimmed keeps its age.
+func TestCleanRunDirsFinishesAHalfFreedDirectoryFirst(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	setup := func(t *testing.T, maxBytes int64) (*Daemon, string, *[]string) {
+		t.Helper()
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		shimRoot := filepath.Join(root, "run")
+		db, err := statedb.Open(t.Context(), filepath.Join(root, "state.db"), time.Now)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, db.Close()) })
+		var called []string
+		d := New(Config{
+			WorktreeRoot: filepath.Join(root, "worktrees"),
+			Maintenance: &Maintenance{
+				NodeHome: root, ShimRoot: shimRoot, Now: func() time.Time { return now },
+				RunDirRetention: 7 * 24 * time.Hour, RunDirMaxBytes: maxBytes,
+				CleanRunDir: func(_ context.Context, id string) error {
+					called = append(called, id)
+					return nil
+				},
+			},
+		}, db, nil, slog.New(slog.DiscardHandler))
+		return d, shimRoot, &called
+	}
+	// runDir writes a run directory of size bytes whose entries and directory are age old; half adds the marks a
+	// freeing that stopped half-way leaves, written just now.
+	runDir := func(t *testing.T, shimRoot string, age time.Duration, size int, half bool) string {
+		t.Helper()
+		id := platform.NewID("dsp")
+		dir := filepath.Join(shimRoot, id)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		ts := now.Add(-age)
+		journal := filepath.Join(dir, shim.JournalFile)
+		require.NoError(t, os.WriteFile(journal, bytes.Repeat([]byte("a"), size), 0o600))
+		require.NoError(t, os.Chtimes(journal, ts, ts))
+		sent := filepath.Join(dir, transcriptSentDone)
+		require.NoError(t, os.WriteFile(sent, nil, 0o600))
+		require.NoError(t, os.Chtimes(sent, ts, ts))
+		if half {
+			marked := now.Add(-time.Minute)
+			for _, name := range []string{transcriptSentDone, "trimmed"} {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+				require.NoError(t, os.Chtimes(filepath.Join(dir, name), marked, marked))
+			}
+			require.NoError(t, os.Chtimes(dir, marked, marked))
+			return id
+		}
+		require.NoError(t, os.Chtimes(dir, ts, ts))
+		return id
+	}
+
+	t.Run("under the retention", func(t *testing.T) {
+		t.Parallel()
+		d, shimRoot, called := setup(t, 1<<30)
+		half := runDir(t, shimRoot, 8*24*time.Hour, 1024, true)
+		young := runDir(t, shimRoot, time.Hour, 1024, false)
+
+		var r CleanupReport
+		d.cleanRunDirs(t.Context(), &r, nil)
+		assert.Equal(t, []string{half}, *called, "the half-freed directory is finished; the young one keeps its age")
+		assert.NotContains(t, *called, young)
+	})
+
+	t.Run("over the size budget", func(t *testing.T) {
+		t.Parallel()
+		d, shimRoot, called := setup(t, 160<<10)
+		half := runDir(t, shimRoot, 3*24*time.Hour, 128<<10, true)
+		newer := runDir(t, shimRoot, time.Hour, 128<<10, false)
+
+		var r CleanupReport
+		d.cleanRunDirs(t.Context(), &r, nil)
+		assert.Equal(t, []string{half}, *called, "the half-freed directory goes, and the newer one fits the budget")
+		assert.NotContains(t, *called, newer)
+	})
 }

@@ -22,8 +22,9 @@ const (
 	ClassDispatchRun      = "dispatch-run"
 	ClassWorktree         = "worktree"
 	ClassConversationTemp = "conversation-temp"
+	ClassConversationDir  = "conversation-dir"
 	ClassGoCache          = "go-cache"
-	// ClassPnpmStore is the pnpm store's prune, which waits for every Dispatch's worker to be proven stopped.
+	// ClassPnpmStore is the pnpm store's prune, which waits for no worker to be actively running.
 	ClassPnpmStore = "pnpm-store"
 	// ClassLeftovers is the dry run's count of what Dispatches that are not live left running (issue #1705, D5).
 	ClassLeftovers = "leftovers"

@@ -1,6 +1,7 @@
 package modelgateway
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -409,13 +410,19 @@ type openAIUsage struct {
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 }
 
-// merge keeps the largest count seen. Some OpenAI-compatible upstreams report
-// usage on every chunk as it grows (vLLM's continuous usage), so the last
-// frame is not always the total (Bifrost, core/providers/openai/openai.go).
-func (t *Tokens) merge(raw json.RawMessage) {
+// merge keeps the largest count seen and reports whether raw held a usage
+// object. Some OpenAI-compatible upstreams report usage on every chunk as it
+// grows (vLLM's continuous usage), so the last frame is not always the total
+// (Bifrost, core/providers/openai/openai.go).
+func (t *Tokens) merge(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+
 	var u openAIUsage
-	if len(raw) == 0 || json.Unmarshal(raw, &u) != nil {
-		return
+	if json.Unmarshal(trimmed, &u) != nil {
+		return false
 	}
 
 	t.Prompt = max(t.Prompt, u.PromptTokens)
@@ -424,6 +431,8 @@ func (t *Tokens) merge(raw json.RawMessage) {
 	t.Reasoning = max(t.Reasoning, u.CompletionTokensDetails.ReasoningTokens)
 	t.CacheWrite = max(t.CacheWrite, u.CacheCreationInputTokens)
 	t.CacheWrite1h = max(t.CacheWrite1h, u.PromptTokensDetails.CacheCreationTokenDetails.Ephemeral1hInputTokens)
+
+	return true
 }
 
 // estimate fills counts the provider did not report from the sizes of what

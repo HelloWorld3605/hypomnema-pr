@@ -1283,6 +1283,11 @@ type Question struct {
 	More         string
 }
 
+type QuestionReminder struct {
+	QuestionID string
+	At         int64
+}
+
 type Receipt struct {
 	Caller      string
 	RequestID   string
@@ -1316,6 +1321,14 @@ type ReviewHead struct {
 	PullRequest string
 	Head        string
 	ObservedAt  int64
+}
+
+type ReviewRound struct {
+	PullRequest string
+	Head        string
+	Action      string
+	TaskID      string
+	At          int64
 }
 
 type ReviewStallTodo struct {

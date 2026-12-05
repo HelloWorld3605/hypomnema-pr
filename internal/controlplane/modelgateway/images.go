@@ -820,16 +820,33 @@ func (s *Server) antigravityImage(
 			"the account's image quota rests", until.Sub(now)), nil
 	}
 
-	if _, entered := s.antigravityEnter(ctx, token.AccountID, ModelImagePrefix+antigravity.ImageModel,
-		now); !entered {
+	imageModel := ModelImagePrefix + antigravity.ImageModel
+
+	switch _, entry := s.admit(ctx, token.AccountID, imageModel); entry {
+	case antigravityEntered:
+	case antigravityGone:
+		return antigravity.ImageAnswer{}, nil, ctx.Err()
+	case antigravityTimedOut:
+		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "queue_timeout",
+			"the request waited its turn on the Antigravity account too long", time.Second), nil
+	case antigravityWorker:
 		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "rate_limit_exceeded",
-			"the Antigravity account is at its limit of requests in flight", time.Second), nil
+			"a native agy worker runs the Antigravity account", time.Second), nil
+	default:
+		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "rate_limit_exceeded",
+			"the Antigravity account's queue of requests is full or its quota rests", time.Second), nil
 	}
 
 	defer s.antigravity.leave(token.AccountID)
 
+	// It may have waited while the account's image quota began to rest: the next account serves it.
+	if until, resting := s.imageRests.resting(key, s.svc.clock.Now()); resting {
+		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "image_rate_limited",
+			"the account's image quota rests", until.Sub(s.svc.clock.Now())), nil
+	}
+
 	send := func(token AccountToken) (*http.Response, error) {
-		opts.Project, opts.RequestID = token.Project, antigravity.ImageRequestID(now, s.svc.newID("img"))
+		opts.Project, opts.RequestID = token.Project, antigravity.ImageRequestID(s.svc.clock.Now(), s.svc.newID("img"))
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 			s.antigravityURL+"/"+cloudcode.APIVersion+":generateContent",

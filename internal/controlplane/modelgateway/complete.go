@@ -181,8 +181,8 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 			Usage json.RawMessage `json:"usage"`
 		}
 
-		if json.Unmarshal(body, &answer) == nil {
-			record.Tokens.merge(answer.Usage)
+		if json.Unmarshal(body, &answer) == nil && record.Tokens.merge(answer.Usage) {
+			noteTokened(ctx)
 		}
 
 		record.Tokens.estimate(len(call.req.raw), len(body))

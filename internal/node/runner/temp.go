@@ -10,9 +10,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kl3inIT/hypomnema/internal/node/daemon"
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
+	"github.com/kl3inIT/hypomnema/internal/node/transcript"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
@@ -88,14 +90,22 @@ func (s *Supervisor) proven(id string, missingOK, withoutLaunching bool) (ok boo
 
 	dir := s.dir(id)
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		if !missingOK {
+			return false, "run directory is missing", false
+		}
 		parent := filepath.Dir(dir)
 		_, parentErr := os.Lstat(parent)
 
-		return missingOK && (diskguard.RealDir(parent) || errors.Is(parentErr, os.ErrNotExist)), "", false
+		return diskguard.RealDir(parent) || errors.Is(parentErr, os.ErrNotExist), "", false
 	}
 
 	if !diskguard.RealDir(dir) {
 		return false, "", false
+	}
+
+	// A run directory the GC freed was proven stopped before its files went (CleanRunDir, issue #2099).
+	if info, err := os.Lstat(filepath.Join(dir, shim.TrimmedFile)); err == nil && info.Mode().IsRegular() {
+		return true, "", false
 	}
 
 	pidFile := filepath.Join(dir, shim.PIDFile)
@@ -150,14 +160,61 @@ func (s *Supervisor) CleanTemp(ctx context.Context, id string) error {
 	return s.removeDispatchPath(ctx, id, filepath.Join(s.dir(id), "tmp"))
 }
 
-// CleanRunDir removes a settled Dispatch's entire run directory (<home>/run/<dspID>) once its worker is proven
-// stopped (stopped). It uses the same stop-proof, holder-stop, mount-safety, and dry-run checks as CleanTemp
-// (act_runner runner.go:175-289; issue #2082).
+// CleanRunDir frees a settled Dispatch's run directory (<home>/run/<dspID>) once its worker is proven stopped, with
+// the same stop proof, holder stop, mount safety and dry run as CleanTemp (act_runner runner.go:175-289; issue
+// #2082). It keeps the directory with two marks (daemon.FreedRunEntries): the journal's sent mark, written when the
+// forwarder had not, since a freed journal has nothing more to send, and shim.TrimmedFile, written synced right
+// after the proof and before anything goes. A later check of the same Dispatch reads the mark as its proof (proven):
+// a worktree's removal checks every Dispatch the control plane accepted there and takes a missing run directory for
+// one not proven stopped, so removing the whole directory kept the worktree forever (issue #2099). A live process
+// with the Dispatch's tag still keeps it (stopped).
 func (s *Supervisor) CleanRunDir(ctx context.Context, id string) error {
 	if !platform.IsID("dsp", id) {
 		return fmt.Errorf("not a Dispatch id: %q", id)
 	}
-	return s.removeDispatchPath(ctx, id, s.dir(id))
+	dir := s.dir(id)
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	var why string
+	var markErr error
+	proven := false
+	err := diskguard.RemoveManagedChildren(ctx, dir, s.Home, daemon.FreedRunEntries(), func() bool {
+		if proven {
+			return s.get(id) == nil
+		}
+		if !s.stoppedForRemoval(ctx, id, &why) {
+			return false
+		}
+		if !diskguard.DryRun(ctx) {
+			if markErr = markFreed(dir); markErr != nil {
+				return false
+			}
+		}
+		proven = true
+		return true
+	})
+	switch {
+	case markErr != nil:
+		return markErr
+	case why != "" && errors.Is(err, diskguard.ErrInUse):
+		return fmt.Errorf("%w: %s", diskguard.ErrStopUnproven, why)
+	}
+
+	return err
+}
+
+// markFreed writes a freed run directory's marks, each synced through a temporary file and a rename: the journal's
+// sent mark when the forwarder has not written it, then shim.TrimmedFile.
+func markFreed(dir string) error {
+	if !transcript.Sent(dir) {
+		if err := writeSynced(dir, transcript.SentFile, nil); err != nil {
+			return err
+		}
+	}
+
+	return writeSynced(dir, shim.TrimmedFile, nil)
 }
 
 func (s *Supervisor) removeDispatchPath(ctx context.Context, id, path string) error {
@@ -168,32 +225,39 @@ func (s *Supervisor) removeDispatchPath(ctx context.Context, id, path string) er
 	// why is what keeps a Dispatch whose stop is not proven, for the cleanup's report.
 	var why string
 	err := diskguard.RemoveManagedTree(ctx, path, s.Home, path, func() bool {
-		dir, err := diskguard.OpenRealDir(s.dir(id))
-		if err != nil {
-			return false
-		}
-		defer dir.Close() //nolint:errcheck // directory handle
-		withoutLaunching := false
-		if info, err := dir.Lstat(shim.PreparingFile); err == nil && info.Mode().IsRegular() && s.get(id) == nil {
-			if diskguard.DryRun(ctx) {
-				withoutLaunching = true
-			} else if err := dir.Remove(shim.LaunchingFile); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return false
-			}
-		}
-		var ok, held bool
-		ok, why, held = s.stopped(id, false, withoutLaunching)
-		if !ok || diskguard.DryRun(ctx) {
-			return ok
-		}
-
-		return s.stopHolder(ctx, id, held, &why)
+		return s.stoppedForRemoval(ctx, id, &why)
 	})
 	if why != "" && errors.Is(err, diskguard.ErrInUse) {
 		return fmt.Errorf("%w: %s", diskguard.ErrStopUnproven, why)
 	}
 
 	return err
+}
+
+// stoppedForRemoval says, right before what the Dispatch used goes, that its worker is proven stopped, and why not in
+// why: a Dispatch that never started has its launching marker removed first (a dry run judges it as if gone), and a
+// real call stops an adopted worker's verified holder left alone in its scope, its proof kept first (stopHolder).
+func (s *Supervisor) stoppedForRemoval(ctx context.Context, id string, why *string) bool {
+	dir, err := diskguard.OpenRealDir(s.dir(id))
+	if err != nil {
+		return false
+	}
+	defer dir.Close() //nolint:errcheck // directory handle
+	withoutLaunching := false
+	if info, err := dir.Lstat(shim.PreparingFile); err == nil && info.Mode().IsRegular() && s.get(id) == nil {
+		if diskguard.DryRun(ctx) {
+			withoutLaunching = true
+		} else if err := dir.Remove(shim.LaunchingFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	var ok, held bool
+	ok, *why, held = s.stopped(id, false, withoutLaunching)
+	if !ok || diskguard.DryRun(ctx) {
+		return ok
+	}
+
+	return s.stopHolder(ctx, id, held, why)
 }
 
 // stopHolder stops the verified holder of a Dispatch whose stop is proven, if it still runs: when held, the proof is

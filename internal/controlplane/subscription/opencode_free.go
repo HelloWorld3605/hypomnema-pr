@@ -27,6 +27,8 @@ type OpenCodeFree struct {
 	// limits are the window and largest output the latest list read gives each free model it gives any (issue
 	// #1764), as Service keeps what an OpenCode Go key's list gives (ServedLimits).
 	limits map[string][2]int64
+	// names are the full display names the latest list read gives each free model (issue #2021).
+	names map[string]string
 }
 
 // NewOpenCodeFree returns the reader of OpenCode's free models; base is OpenCode's origin, empty for opencode.ai.
@@ -55,6 +57,7 @@ func (f *OpenCodeFree) Models(ctx context.Context) ([]ServedModel, error) {
 
 	models := []ServedModel{}
 	limits := map[string][2]int64{}
+	names := map[string]string{}
 
 	for _, m := range answer.Data {
 		if !freeChat(m) {
@@ -63,15 +66,21 @@ func (f *OpenCodeFree) Models(ctx context.Context) ([]ServedModel, error) {
 
 		models = append(models, ServedModel{
 			Name: m.ID, Remaining: -1, Window: m.Limit.Context, Output: m.Limit.Output, Wire: WireChat, Free: true,
+			DisplayName: m.Name,
 		})
 
 		if m.Limit.Context > 0 || m.Limit.Output > 0 {
 			limits[m.ID] = [2]int64{m.Limit.Context, m.Limit.Output}
 		}
+
+		if m.Name != "" {
+			names[m.ID] = m.Name
+		}
 	}
 
 	f.mu.Lock()
 	f.limits = limits
+	f.names = names
 	f.mu.Unlock()
 
 	return sortedModels(models), nil
@@ -86,6 +95,17 @@ func (f *OpenCodeFree) ServedLimits(_ context.Context, model string) (window, ou
 	l, ok := f.limits[model]
 
 	return l[0], l[1], ok
+}
+
+// ServedDisplayName is the full display name the latest list read gives a free model (issue #2021); ok is false when
+// it gave none, or no list was read yet.
+func (f *OpenCodeFree) ServedDisplayName(_ context.Context, model string) (name string, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	name, ok = f.names[model]
+
+	return name, ok && name != ""
 }
 
 // freeChat says a model of the list is one the relay serves: a chat model on the chat completions wire, priced 0

@@ -384,3 +384,77 @@ func TestEachJournalIsReadInItsOwnFormat(t *testing.T) {
 	g.tick()
 	assert.NotContains(t, g.f.transcripts, "dsp_1", "a released Dispatch is forgotten")
 }
+
+// free marks the rig's run directory as the node's GC leaves it (runner's CleanRunDir, issue #2099): the journal's
+// sent mark and the trim mark, written before anything else goes.
+func (g *rig) free() {
+	g.t.Helper()
+	require.NoError(g.t, os.WriteFile(filepath.Join(g.dir, sentDone), nil, 0o600))
+	require.NoError(g.t, os.WriteFile(filepath.Join(g.dir, shim.TrimmedFile), nil, 0o600))
+}
+
+// Scenario: review round 1 of PR #2090. A journal the forwarder follows is freed by the node's GC while the
+// forwarder runs: from then on it reads, sends and saves nothing of it, though its journal still has unsent lines
+// (a GC stopped half-way leaves it there), and it forgets it.
+func TestAForwarderStopsReadingAFreedRunDirectory(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t)
+	g.journal("m one\n")
+	g.tick()
+	require.Len(t, g.p.sent(), 1)
+	g.ack(1)
+
+	g.free()
+	g.journal("m two\n", "m three\n")
+	g.tick()
+	g.tick()
+
+	assert.Len(t, g.p.sent(), 1, "nothing of a freed journal is sent")
+	g.f.mu.Lock()
+	tracked, finished := g.f.transcripts["dsp_1"], g.f.finished["dsp_1"]
+	g.f.mu.Unlock()
+	assert.Nil(t, tracked, "a freed journal is no longer followed")
+	assert.True(t, finished)
+}
+
+// Scenario: review round 1 of PR #2090. A batch is on its way when the node's GC frees the run directory; the
+// acknowledgement that comes late writes no cursor into the freed directory, which keeps only its marks.
+func TestALateAckWritesNothingIntoAFreedRunDirectory(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t)
+	g.journal("m one\n", "m two\n")
+	g.tick()
+	require.Len(t, g.p.sent(), 1)
+
+	g.free()
+	for _, name := range []string{shim.JournalFile, formatFile, sentFile} {
+		require.NoError(t, os.RemoveAll(filepath.Join(g.dir, name)))
+	}
+	g.ack(2)
+	g.tick()
+
+	assert.NoFileExists(t, filepath.Join(g.dir, sentFile), "no cursor is written into a freed directory")
+	assert.Len(t, g.p.sent(), 1)
+}
+
+// Scenario: the reverse of the two above. A journal whose run directory is not freed, its transcript not sent yet,
+// is still followed to its end, as before issue #2099.
+func TestAnUnsentJournalOfARunDirectoryNotFreedIsStillSent(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t)
+	g.journal("m one\n")
+	g.tick()
+	g.ack(1)
+	g.journal("m two\n")
+	g.exit()
+	g.tick()
+
+	require.Len(t, g.p.sent(), 2)
+	assert.Equal(t, []int64{2}, seqsOf(g.p.sent()[1]))
+	g.ack(2)
+	g.tick()
+	assert.FileExists(t, filepath.Join(g.dir, sentDone))
+}

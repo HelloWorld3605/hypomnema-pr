@@ -720,9 +720,14 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 				seen[strings.ToLower(f.URL)] = true
 			}
 
-			// Open and fine: a narrow or broad Task's green head gets its reviewer Task (issue #1801).
+			// Open and fine: a narrow or broad Task's green head gets its reviewer Task (issue #1801), and a head
+			// with a verdict the step after it (issue #2091).
 			if err == nil && outcome == PullRequestPending {
 				if _, err := s.startReview(ctx, f, st); err != nil {
+					errs = append(errs, err)
+				}
+
+				if err := s.takeReviewRound(ctx, f, st); err != nil {
 					errs = append(errs, err)
 				}
 			}

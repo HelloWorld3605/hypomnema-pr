@@ -21,6 +21,9 @@ A failed or cancelled job makes the gate fail.
 All Go jobs (`Static`, `Unit`, `Race`, `Web e2e (server)`) share one `~/go/pkg/mod` cache
 (populated by `Static` on `main` via `.github/actions/setup-go`) and keep
 per-job `~/.cache/go-build` caches scoped by exact Go version (issue #2003).
+The [Release](../.github/workflows/release.yml) workflow also uses `.github/actions/setup-go`
+to restore `main`'s shared `~/go/pkg/mod` cache read-only without writing tag-scoped caches
+(issue #2100).
 `Static` installs the prebuilt `golangci-lint` binary at the exact version
 pinned in `tools/ci/go.mod` and caches `~/.cache/golangci-lint` on `main`, while
 local `make lint` continues to run `go tool`. Main pushes seed caches by exact

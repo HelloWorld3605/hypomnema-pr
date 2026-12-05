@@ -4,15 +4,20 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
-	"net/http"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -146,6 +152,27 @@ func TestServeStreamsATurnAndEndsWithDone(t *testing.T) {
 	assert.Contains(t, readLog(t, log), "UPDATE=true")
 }
 
+// Issue #1996: agy's session/prompt result carries what the turn consumed; the node sends it on the done event.
+func TestServeSendsTheTurnsTokensOnDone(t *testing.T) {
+	t.Setenv("FAKE_AGY_TURN_USAGE",
+		`{"inputTokens":100,"outputTokens":20,"cachedReadTokens":30,"cachedWriteTokens":5,"thoughtTokens":8}`)
+
+	s, _ := newTestService(t, "hello")
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	done := events[len(events)-1]
+	require.Equal(t, nodeproto.AgyDone, done.Kind)
+	assert.Equal(t, &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8}, done.Tokens)
+}
+
+// An agy that reports no usage keeps the turn untokened.
+func TestServeLeavesAnUntokenedTurnWithoutTokens(t *testing.T) {
+	s, _ := newTestService(t, "hello")
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	assert.Nil(t, events[len(events)-1].Tokens)
+}
+
 func TestServeSendsThinkingThenText(t *testing.T) {
 	s, _ := newTestService(t, "thinking")
 	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
@@ -174,6 +201,8 @@ func TestServeTurnsABannerIntoAFailure(t *testing.T) {
 		{"google rpc status", "⚠ UNAUTHENTICATED (code 401): Request had invalid authentication credentials.",
 			nodeproto.AgyErrAuth},
 		{"resource exhausted", "⚠ RESOURCE_EXHAUSTED (code 429)", nodeproto.AgyErrQuota},
+		// A new account Google wants verified (zm, 2026-12-04, issue #2009).
+		{"verification", "\n⚠ Verification Required\n", nodeproto.AgyErrVerification},
 	}
 
 	for _, tt := range tests {
@@ -192,15 +221,28 @@ func TestServeTurnsABannerIntoAFailure(t *testing.T) {
 	}
 }
 
-// Real output that mentions a warning still streams.
+// Real output that mentions a warning or starts with the verification heading still streams.
 func TestServeStreamsAnAnswerThatMentionsAWarning(t *testing.T) {
-	s, _ := newTestService(t, "banner")
-	t.Setenv("FAKE_AGY_BANNER", "The ⚠ symbol means warning")
+	tests := []struct {
+		name, reply string
+	}{
+		{"warning symbol in prose", "The ⚠ symbol means warning"},
+		// Review of PR #2010: a single-line answer that only begins with the notice words must stay text.
+		{"verification heading in a sentence", "⚠ Verification Required is the heading in the example."},
+		{"multi-line verification prose", "⚠ Verification required to continue\n\nmore prose"},
+	}
 
-	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := newTestService(t, "banner")
+			t.Setenv("FAKE_AGY_BANNER", tt.reply)
 
-	assert.Equal(t, "The ⚠ symbol means warning", texts(events))
-	assert.Equal(t, nodeproto.AgyDone, events[len(events)-1].Kind)
+			events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+			assert.Equal(t, tt.reply, texts(events))
+			assert.Equal(t, nodeproto.AgyDone, events[len(events)-1].Kind)
+		})
+	}
 }
 
 func TestIsAgentDiagnostic(t *testing.T) {
@@ -213,6 +255,10 @@ func TestIsAgentDiagnostic(t *testing.T) {
 		{"⚠ needs sign-in", true},
 		{"⚠ INTERNAL (code 500): backend error", true},
 		{"⚠ agent executor error: generating: Error 400, Message: bad, Status: INVALID_ARGUMENT", true},
+		{"\n⚠ Verification Required\n", true},
+		{"⚠ Verification Required is the heading in the example.", false},
+		{"⚠ Verification required to continue\n\nmore prose", false},
+		{"Note: ⚠ Verification Required is what agy prints", false},
 		{"PONG", false},
 		{"The ⚠ symbol means warning", false},
 		{"⚠ INTERNAL (code 500): one\n\nsecond paragraph of prose", false},
@@ -272,6 +318,8 @@ func TestChunkFailure(t *testing.T) {
 		{"anchored quota exhausted banner", "⚠ quota exhausted for this account", nodeproto.AgyErrQuota},
 		{"anchored sign-in banner", "⚠ needs sign-in: run agy to log in", nodeproto.AgyErrAuth},
 		{"anchored no-license banner", "⚠ You do not have a valid license of this product.", nodeproto.AgyErrPolicy},
+		{"verification notice", "\n⚠ Verification Required\n", nodeproto.AgyErrVerification},
+		{"prose starting with verification heading rejected", "⚠ Verification Required is the heading in the example.", ""},
 		{
 			"context overflow with 429 in token count stays failed",
 			"⚠ agent executor error: generating and executing: Error 400, " +
@@ -442,6 +490,7 @@ func TestNativeToolStarted(t *testing.T) {
 		"flat native execute":                 {`{"sessionUpdate":"tool_call","kind":"execute","title":"Run command: ls"}`, true},
 		"mcp call_mcp_tool":                   {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"call_mcp_tool"}}`, false},
 		"mcp ide-tools title":                 {`{"update":{"sessionUpdate":"tool_call","kind":"execute","title":"mcp_ide-tools_bash"}}`, false},
+		"mcp ide-tools Run title":             {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"Run mcp_ide-tools_read"}}`, false},
 		"title is the client tool":            {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"read"}}`, false},
 		"kind other":                          {`{"update":{"sessionUpdate":"tool_call","kind":"other","title":"x"}}`, false},
 		"payload names a tool, title not":     {`{"update":{"kind":"execute","title":"Run: bash -c ls","rawInput":{"name":"bash"}}}`, true},
@@ -551,7 +600,8 @@ func TestLaunchIsolatesTheAccountsHome(t *testing.T) {
 	line := readLog(t, log)
 	home := filepath.Join(s.Home, "acc_1")
 	assert.Contains(t, line, "start acp --gemini-dir "+filepath.Join(home, ".gemini")+
-		" --app-data-dir antigravity-cli --agent hypomnema-relay --dangerously-skip-permissions HOME="+home)
+		" --app-data-dir antigravity-cli --agent hypomnema-relay --dangerously-skip-permissions --log-file "+
+		filepath.Join(home, "acp.log")+" HOME="+home)
 	assert.Contains(t, line, "GEMINI_API_KEY= ")
 	assert.Contains(t, line, "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22")
 
@@ -606,14 +656,339 @@ func TestBuildPromptFoldsTheConversation(t *testing.T) {
 		{Role: "system", Content: json.RawMessage(`"be terse"`)},
 		{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"hi"},{"type":"image_url"}]`)},
 		{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
-	}})
+	}}, true)
 
 	require.Len(t, blocks, 1)
 
-	for _, want := range []string{"[Hypomnema gateway instruction]", "[System]\nbe terse", "[User]\nhi",
+	for _, want := range []string{"[Hypomnema gateway instruction]", "[System]\nbe terse",
+		"[User]\nhi\n[image omitted: inline base64 data URL required]",
 		`<message role="tool" tool_call_id="call_1" name="">`, "\nresult\n</message>", continuationInstruction} {
 		assert.Contains(t, blocks[0].Text, want)
 	}
+}
+
+// tinyPNG builds a deterministic 2x2 PNG in memory (no real images of people) and returns its standard base64.
+func tinyPNG(t *testing.T, c color.RGBA) string {
+	t.Helper()
+
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for y := range 2 {
+		for x := range 2 {
+			img.SetRGBA(x, y, c)
+		}
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// Text-only chats stay byte-identical to main before image prompt blocks (issue #2056).
+func TestBuildPromptTextOnlyGolden(t *testing.T) {
+	req := &ChatRequest{Messages: []ChatMessage{
+		{Role: "system", Content: json.RawMessage(`"be terse"`)},
+		{Role: "user", Content: json.RawMessage(`"hello"`)},
+		{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"part1"},{"type":"text","text":"part2"}]`)},
+		{
+			Role:    "assistant",
+			Content: json.RawMessage(`null`),
+			ToolCalls: json.RawMessage(`[{"id":"call_1","type":"function",` +
+				`"function":{"name":"get_weather","arguments":"{\"city\":\"Hanoi\"}"}}]`),
+		},
+		{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"sunny"`)},
+		{Role: "user", Content: json.RawMessage(`"thanks"`)},
+	}}
+
+	want := gatewayPreamble + "\n\n" +
+		"\n\n[System]\nbe terse" +
+		"\n\n[User]\nhello" +
+		"\n\n[User]\npart1part2" +
+		"\n\n[Assistant]\n\n<tool_call id=\"call_1\" name=\"get_weather\">{\"city\":\"Hanoi\"}</tool_call>" +
+		"\n\n<message role=\"tool\" tool_call_id=\"call_1\" name=\"get_weather\">\nsunny\n</message>" +
+		"\n\n[User]\nthanks" +
+		"\n\n" + continuationInstruction
+
+	for _, acceptsImages := range []bool{false, true} {
+		blocks := BuildPrompt(req, acceptsImages)
+
+		require.Len(t, blocks, 1)
+		assert.Equal(t, PromptBlock{Type: "text", Text: want}, blocks[0])
+
+		raw, err := json.Marshal(blocks)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), `"data"`)
+		assert.NotContains(t, string(raw), `"mimeType"`)
+	}
+}
+
+func TestBuildPromptImageEdgeCases(t *testing.T) {
+	pngB64 := tinyPNG(t, color.RGBA{R: 120, G: 200, A: 255})
+
+	t.Run("image-only user message is kept", func(t *testing.T) {
+		blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role:    "user",
+			Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pngB64 + `"}}]`),
+		}}}, true)
+
+		require.Len(t, blocks, 3)
+		assert.Contains(t, blocks[0].Text, "[User]\n")
+		assert.Equal(t, PromptBlock{Type: "image", Data: pngB64, MimeType: "image/png"}, blocks[1])
+		assert.Contains(t, blocks[2].Text, continuationInstruction)
+	})
+
+	t.Run("unsupported MIME and remote URL emit markers", func(t *testing.T) {
+		svgB64 := base64.StdEncoding.EncodeToString([]byte("<svg/>"))
+		blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role: "user",
+			Content: json.RawMessage(`[` +
+				`{"type":"image_url","image_url":{"url":"data:image/svg+xml;base64,` + svgB64 + `"}},` +
+				`{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}` +
+				`]`),
+		}}}, true)
+
+		require.Len(t, blocks, 1)
+		assert.Contains(t, blocks[0].Text, "[unsupported image: image/svg+xml]")
+		assert.Contains(t, blocks[0].Text, "[image omitted: inline base64 data URL required]")
+	})
+
+	t.Run("exact MaxInlineImage boundary is accepted and +1 byte is omitted", func(t *testing.T) {
+		atLimit := base64.StdEncoding.EncodeToString(make([]byte, agenttool.MaxInlineImage))
+		okBlocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role:    "user",
+			Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + atLimit + `"}}]`),
+		}}}, true)
+		require.Len(t, okBlocks, 3)
+		assert.Equal(t, "image", okBlocks[1].Type)
+
+		overLimit := base64.StdEncoding.EncodeToString(make([]byte, agenttool.MaxInlineImage+1))
+		overBlocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role:    "user",
+			Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + overLimit + `"}}]`),
+		}}}, true)
+		require.Len(t, overBlocks, 1)
+		assert.Contains(t, overBlocks[0].Text, "[image omitted: larger than 5 MiB]")
+	})
+
+	t.Run("Anthropic base64 image block in tool result is delivered", func(t *testing.T) {
+		blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role:       "tool",
+			ToolCallID: "call_9",
+			Name:       "device_screen",
+			Content: json.RawMessage(`[` +
+				`{"type":"text","text":"screen"},` +
+				`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + pngB64 + `"}}` +
+				`]`),
+		}}}, true)
+
+		require.Len(t, blocks, 3)
+		assert.Contains(t, blocks[0].Text,
+			`[Images delivered in the matching <tool_result id="call_9" name="device_screen"> prompt block]`)
+		assert.Equal(t, PromptBlock{Type: "image", Data: pngB64, MimeType: "image/png"}, blocks[1])
+		assert.Contains(t, blocks[2].Text, "</tool_result>")
+	})
+
+	t.Run("two tool results keep first result image before second result", func(t *testing.T) {
+		blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{
+			{Role: "user", Content: json.RawMessage(`"check screen and file"`)},
+			{
+				Role: "assistant",
+				ToolCalls: json.RawMessage(`[` +
+					`{"id":"toolu_1","type":"function","function":{"name":"screenshot","arguments":"{}"}},` +
+					`{"id":"toolu_2","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.txt\"}"}}` +
+					`]`),
+			},
+			{
+				Role:       "tool",
+				ToolCallID: "toolu_1",
+				Content: json.RawMessage(`[` +
+					`{"type":"text","text":"captured screen"},` +
+					`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pngB64 + `"}}` +
+					`]`),
+			},
+			{Role: "tool", ToolCallID: "toolu_2", Content: json.RawMessage(`"second tool result"`)},
+		}}, true)
+
+		require.Len(t, blocks, 3)
+		assert.Contains(t, blocks[0].Text, `<message role="tool" tool_call_id="toolu_1" name="screenshot">`)
+		assert.Contains(t, blocks[0].Text,
+			`[Images delivered in the matching <tool_result id="toolu_1" name="screenshot"> prompt block]`)
+		assert.Contains(t, blocks[0].Text, `<tool_result id="toolu_1" name="screenshot">`)
+		assert.NotContains(t, blocks[0].Text, `<message role="tool" tool_call_id="toolu_2"`,
+			"first tool image must appear before the second tool result")
+		assert.NotContains(t, blocks[0].Text, "second tool result")
+		assert.Equal(t, PromptBlock{Type: "image", Data: pngB64, MimeType: "image/png"}, blocks[1])
+		assert.Contains(t, blocks[2].Text, "</tool_result>")
+		assert.Contains(t, blocks[2].Text, `<message role="tool" tool_call_id="toolu_2" name="read_file">`)
+		assert.Contains(t, blocks[2].Text, "second tool result")
+		assert.NotContains(t, blocks[2].Text, "[User]")
+	})
+
+	t.Run("tool result newline-joined text with image preserves text boundary", func(t *testing.T) {
+		blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{{
+			Role:       "tool",
+			ToolCallID: "toolu_1",
+			Name:       "measure",
+			Content: json.RawMessage(`[` +
+				`{"type":"text","text":"12\n34"},` +
+				`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pngB64 + `"}}` +
+				`]`),
+		}}}, true)
+
+		require.Len(t, blocks, 3)
+		assert.Contains(t, blocks[0].Text, "<message role=\"tool\" tool_call_id=\"toolu_1\" name=\"measure\">\n12\n34\n"+
+			`[Images delivered in the matching <tool_result id="toolu_1" name="measure"> prompt block]`)
+		assert.NotContains(t, blocks[0].Text, "1234")
+		assert.Equal(t, PromptBlock{Type: "image", Data: pngB64, MimeType: "image/png"}, blocks[1])
+		assert.Contains(t, blocks[2].Text, "</tool_result>")
+	})
+}
+
+// Scenario (issue #2056): gateway turns carry user image_url data URLs and tool-result images as ACP image prompt
+// blocks in transcript order when agy declares promptCapabilities.image; when the capability is off or an image
+// exceeds maxInlineImage (5 MiB), a short text marker replaces it instead of dropping silently.
+func TestServeImagesInPromptsAndToolResults(t *testing.T) {
+	userPNG := tinyPNG(t, color.RGBA{R: 255, A: 255})
+	toolPNG := tinyPNG(t, color.RGBA{B: 255, A: 255})
+
+	chatWithTwoImages := func(toolImageBlock map[string]any) json.RawMessage {
+		return chatBody(t,
+			map[string]any{
+				"role": "user",
+				"content": []map[string]any{
+					{"type": "text", "text": "check the header"},
+					{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + userPNG}},
+				},
+			},
+			map[string]any{
+				"role":    "assistant",
+				"content": nil,
+				"tool_calls": []map[string]any{{
+					"id": "call_1", "type": "function",
+					"function": map[string]any{"name": "agent_browser_screenshot", "arguments": `{}`},
+				}},
+			},
+			map[string]any{
+				"role":         "tool",
+				"tool_call_id": "call_1",
+				"content": []map[string]any{
+					{"type": "text", "text": "captured viewport"},
+					toolImageBlock,
+				},
+			},
+			map[string]any{"role": "user", "content": "compare them"},
+		)
+	}
+
+	type wireBlock struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		Data     string `json:"data"`
+		MimeType string `json:"mimeType"`
+	}
+
+	runAndDump := func(t *testing.T, body json.RawMessage, capImage string) []wireBlock {
+		t.Helper()
+
+		s, _ := newTestService(t, "hello")
+		dump := filepath.Join(t.TempDir(), "prompt.json")
+		t.Setenv("FAKE_AGY_PROMPT_FILE", dump)
+		t.Setenv("FAKE_AGY_CAP_IMAGE", capImage)
+
+		events := serve(t, s, t.Context(), turnRequest(body))
+		require.Equal(t, nodeproto.AgyDone, events[len(events)-1].Kind)
+
+		raw, err := os.ReadFile(dump) //nolint:gosec // test output file
+		require.NoError(t, err)
+
+		var got []wireBlock
+		require.NoError(t, json.Unmarshal(raw, &got))
+
+		return got
+	}
+
+	t.Run("capability on delivers user and tool-result images in order", func(t *testing.T) {
+		body := chatWithTwoImages(map[string]any{"type": "image", "data": toolPNG, "mimeType": "image/png"})
+		got := runAndDump(t, body, "")
+
+		var imgIdx []int
+		for i, b := range got {
+			if b.Type == "image" {
+				imgIdx = append(imgIdx, i)
+			}
+		}
+
+		require.Len(t, imgIdx, 2, "expected two image blocks, got %+v", got)
+		assert.Equal(t, "image/png", got[imgIdx[0]].MimeType)
+		assert.Equal(t, userPNG, got[imgIdx[0]].Data)
+		assert.Equal(t, "image/png", got[imgIdx[1]].MimeType)
+		assert.Equal(t, toolPNG, got[imgIdx[1]].Data)
+
+		// Text around the two images keeps transcript order and omp's reference wording for tool-result images.
+		require.Positive(t, imgIdx[0])
+		require.Greater(t, imgIdx[1], imgIdx[0]+1)
+		require.Less(t, imgIdx[1], len(got)-1)
+
+		before := got[imgIdx[0]-1].Text
+		between := got[imgIdx[0]+1].Text
+		after := got[imgIdx[1]+1].Text
+
+		assert.Contains(t, before, "[User]\ncheck the header")
+		assert.Contains(t, between, `<tool_call id="call_1" name="agent_browser_screenshot">{}</tool_call>`)
+		assert.Contains(t, between, `<message role="tool" tool_call_id="call_1" name="agent_browser_screenshot">`)
+		assert.Contains(t, between, "captured viewport")
+		assert.Contains(t, between,
+			`[Images delivered in the matching <tool_result id="call_1" name="agent_browser_screenshot"> prompt block]`)
+		assert.Contains(t, between, `<tool_result id="call_1" name="agent_browser_screenshot">`)
+		assert.Contains(t, after, "</tool_result>")
+		assert.Contains(t, after, "[User]\ncompare them")
+		assert.Contains(t, after, continuationInstruction)
+	})
+
+	t.Run("capability on also accepts OpenAI image_url in tool results", func(t *testing.T) {
+		body := chatWithTwoImages(map[string]any{
+			"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + toolPNG},
+		})
+		got := runAndDump(t, body, "")
+
+		var imgs []wireBlock
+		for _, b := range got {
+			if b.Type == "image" {
+				imgs = append(imgs, b)
+			}
+		}
+
+		require.Len(t, imgs, 2)
+		assert.Equal(t, userPNG, imgs[0].Data)
+		assert.Equal(t, toolPNG, imgs[1].Data)
+	})
+
+	t.Run("capability off emits two markers and no image blocks", func(t *testing.T) {
+		body := chatWithTwoImages(map[string]any{"type": "image", "data": toolPNG, "mimeType": "image/png"})
+		got := runAndDump(t, body, "0")
+
+		require.Len(t, got, 1, "expected one folded text block when capability is off, got %+v", got)
+		assert.Equal(t, "text", got[0].Type)
+		assert.Equal(t, 2, strings.Count(got[0].Text, "[image omitted: model does not support vision]"))
+		assert.NotContains(t, got[0].Text, "<tool_result id=")
+	})
+
+	t.Run("oversize image becomes a marker instead of an image block", func(t *testing.T) {
+		oversize := base64.StdEncoding.EncodeToString(make([]byte, (5<<20)+1))
+		body := chatBody(t, map[string]any{
+			"role": "user",
+			"content": []map[string]any{
+				{"type": "text", "text": "huge shot"},
+				{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + oversize}},
+			},
+		})
+
+		got := runAndDump(t, body, "")
+
+		require.Len(t, got, 1, "oversize image must not be emitted as an ACP image block")
+		assert.Equal(t, "text", got[0].Type)
+		assert.Contains(t, got[0].Text, "[image omitted: larger than 5 MiB]")
+	})
 }
 
 func TestMCPBridgeCapturesEveryCall(t *testing.T) {
@@ -624,25 +999,58 @@ func TestMCPBridgeCapturesEveryCall(t *testing.T) {
 
 	defer bridge.Close() //nolint:errcheck // test
 
-	call := func(method string, params any) map[string]any {
-		body, _ := json.Marshal( //nolint:errchkjson // test values
-			map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	var dialer net.Dialer
 
-		resp, err := http.Post(bridge.URL(), "application/json", bytes.NewReader(body)) //nolint:noctx // test
+	conn, err := dialer.DialContext(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(bridge.Port())))
+	require.NoError(t, err)
+
+	defer conn.Close() //nolint:errcheck // test
+
+	reader := bufio.NewReader(conn)
+	nextID := 0
+
+	call := func(method string, params any) map[string]any {
+		t.Helper()
+
+		nextID++
+		body, _ := json.Marshal( //nolint:errchkjson // test values
+			map[string]any{"jsonrpc": "2.0", "id": nextID, "method": method, "params": params})
+
+		_, err := conn.Write(append(body, '\n'))
 		require.NoError(t, err)
 
-		defer resp.Body.Close() //nolint:errcheck // test
+		line, err := reader.ReadBytes('\n')
+		require.NoError(t, err)
 
 		var out map[string]any
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+		require.NoError(t, json.Unmarshal(line, &out))
 
 		return out
 	}
 
+	initRes := call("initialize", map[string]any{"protocolVersion": "2025-11-25"})
+	assert.Equal(t, "2025-11-25", initRes["result"].(map[string]any)["protocolVersion"]) //nolint:forcetypeassert // test
+
+	// Notifications have no id and produce no reply; the next request's response still aligns.
+	_, err = conn.Write([]byte(`{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}` + "\n"))
+	require.NoError(t, err)
+
+	unknown := call("server/discover", map[string]any{})
+	assert.EqualValues(t, jsonRPCMethodNotFound,
+		unknown["error"].(map[string]any)["code"]) //nolint:forcetypeassert // test
+
+	assert.False(t, bridge.Listed())
 	listed := call("tools/list", map[string]any{})
+	assert.True(t, bridge.Listed())
 	assert.Len(t, listed["result"].(map[string]any)["tools"], 2) //nolint:forcetypeassert // test
 
-	call("tools/call", map[string]any{"name": "lookup", "arguments": map[string]any{"q": "x"}})
+	bridge.beginTurn("s-1")
+
+	call("tools/call", map[string]any{
+		"name":      "lookup",
+		"arguments": map[string]any{"q": "x"},
+		"_meta":     map[string]any{"antigravity.google/conversation_id": "s-1"},
+	})
 
 	select {
 	case c := <-bridge.Calls():
@@ -660,6 +1068,20 @@ func TestMCPBridgeCapturesEveryCall(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the repeated call was not captured")
 	}
+
+	// A call from another session or after endTurn is rejected and not queued.
+	wrongSession := call("tools/call", map[string]any{
+		"name":      "lookup",
+		"arguments": map[string]any{"q": "stale"},
+		"_meta":     map[string]any{"antigravity.google/conversation_id": "s-other"},
+	})
+	assert.Equal(t, true, wrongSession["result"].(map[string]any)["isError"]) //nolint:forcetypeassert // test
+
+	bridge.endTurn()
+
+	afterTurn := call("tools/call", map[string]any{"name": "lookup", "arguments": map[string]any{"q": "late"}})
+	assert.Equal(t, true, afterTurn["result"].(map[string]any)["isError"]) //nolint:forcetypeassert // test
+	assert.Empty(t, bridge.Calls())
 }
 
 const usageOK = `{"status":"SUCCESS","conversation_id":"","num_turns":0,"command":{"name":"usage","data":` +
@@ -1061,4 +1483,159 @@ func TestReviewDefaultWaiterCapIncludesAccountQueue(t *testing.T) {
 	require.NoError(t, os.WriteFile(gate, nil, 0o600))
 	assert.Equal(t, "working", texts(waitTurn(t, running)))
 	assert.Equal(t, "working", texts(waitTurn(t, waiting)))
+}
+
+// Regression for issue #2026: agy 1.5.24 loads custom agents from a flat <geminiDir>/config/agents/<name>.md file
+// (omp host.ts:939-943) and strips session/new mcpServers tools whenever a custom --agent is active, exposing only
+// tools served over --ide-mcp-port (omp host.ts:885-894, mcp-bridge.ts). Any stale directory-form agent from an
+// earlier release is removed on spawn.
+func TestServeFlatRelayAgentAndIDEMCPBridge(t *testing.T) {
+	s, log := newTestService(t, "flat-only")
+
+	legacyDir := filepath.Join(s.Home, "acc_1", ".gemini", "config", "agents", relayAgentName)
+	require.NoError(t, os.MkdirAll(legacyDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "agent.md"), []byte("stale"), 0o600))
+
+	body, err := json.Marshal(map[string]any{
+		"model":    "gemini-3.8-flash-high",
+		"messages": []map[string]any{{"role": "user", "content": "weather?"}},
+		"tools": []map[string]any{{"type": "function", "function": map[string]any{
+			"name": "get_weather", "parameters": map[string]any{"type": "object"},
+		}}},
+	})
+	require.NoError(t, err)
+
+	events := serve(t, s, t.Context(), turnRequest(body))
+
+	require.Len(t, events, 2, "%+v", events)
+	require.Equal(t, nodeproto.AgyToolCall, events[0].Kind)
+	assert.Equal(t, "get_weather", events[0].ToolCall.Name)
+	assert.JSONEq(t, `{"city":"Hanoi"}`, events[0].ToolCall.Arguments)
+	assert.Equal(t, nodeproto.AgyDone, events[1].Kind)
+
+	flatPath := filepath.Join(s.Home, "acc_1", ".gemini", "config", "agents", relayAgentName+".md")
+	//nolint:gosec // The test's own temp folder.
+	raw, err := os.ReadFile(flatPath)
+	require.NoError(t, err)
+
+	for _, want := range []string{
+		"name: " + relayAgentName,
+		"mainAgent: true",
+		"subagent: false",
+		"tools: []",
+		"inheritCustomizations: false",
+		"excludeDefaultComponents: true",
+	} {
+		assert.Contains(t, string(raw), want)
+	}
+
+	assert.NotContains(t, string(raw), "inheritMcp: false")
+
+	_, err = os.Stat(legacyDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "stale directory-form relay agent should be removed")
+
+	said := readLog(t, log)
+	assert.Contains(t, said, "--ide-mcp-port ")
+	assert.Contains(t, said, "mcp=0")
+}
+
+// Regression for issue #2026: when agy reports that the relay agent was not found and fell back to the default
+// agent, the turn must fail as a setup error before any prompt runs, and the worker is dropped.
+func TestServeFailsWhenAgyFallsBackFromRelayAgent(t *testing.T) {
+	s, log := newTestService(t, "missing-agent")
+
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	require.Len(t, events, 1, "%+v", events)
+	require.Equal(t, nodeproto.AgyFailed, events[0].Kind)
+	require.NotNil(t, events[0].Error)
+	assert.Contains(t, events[0].Error.Message, relayAgentName)
+	assert.NotContains(t, readLog(t, log), "prompt s-1", "must not run a prompt on the default agent")
+
+	s.pool.mu.Lock()
+	workers := len(s.pool.entries)
+	s.pool.mu.Unlock()
+	assert.Equal(t, 0, workers, "a worker that fell back to default must not stay in the pool")
+}
+
+// A warm worker with --ide-mcp-port is reused across turns with the same tool set and replaced when the tool set
+// changes (oh-my-pi host.ts:255). A tool turn without nc on PATH fails unavailable so the gateway fails over.
+func TestPoolReusesOrReplacesWorkerByToolsAndRequiresNC(t *testing.T) {
+	s, log := newTestService(t, "flat-only")
+
+	toolBody := func(name string) json.RawMessage {
+		body, err := json.Marshal(map[string]any{
+			"model":    "gemini-3.8-flash-high",
+			"messages": []map[string]any{{"role": "user", "content": "go"}},
+			"tools": []map[string]any{{"type": "function", "function": map[string]any{
+				"name": name, "parameters": map[string]any{"type": "object"},
+			}}},
+		})
+		require.NoError(t, err)
+
+		return body
+	}
+
+	first := serve(t, s, t.Context(), turnRequest(toolBody("read")))
+	require.Equal(t, nodeproto.AgyToolCall, first[0].Kind)
+	assert.Equal(t, "read", first[0].ToolCall.Name)
+
+	// Same tool set reuses the warm agy process.
+	second := serve(t, s, t.Context(), turnRequest(toolBody("read")))
+	require.Equal(t, nodeproto.AgyToolCall, second[0].Kind)
+	assert.Equal(t, 1, strings.Count(readLog(t, log), "start acp"), "same tools reuse one agy process")
+
+	// Different tool set replaces the process so --ide-mcp-port serves the new tools.
+	third := serve(t, s, t.Context(), turnRequest(toolBody("bash")))
+	require.Equal(t, nodeproto.AgyToolCall, third[0].Kind)
+	assert.Equal(t, "bash", third[0].ToolCall.Name)
+	assert.Equal(t, 2, strings.Count(readLog(t, log), "start acp"), "changed tools respawn agy")
+
+	// Without nc on PATH and without a fallback NodeExe, a tool turn fails unavailable (ErrBinary).
+	sNoNC, _ := newTestService(t, "flat-only")
+	t.Setenv("PATH", t.TempDir())
+
+	failed := serve(t, sNoNC, t.Context(), turnRequest(toolBody("read")))
+	require.Len(t, failed, 1, "%+v", failed)
+	require.Equal(t, nodeproto.AgyFailed, failed[0].Kind)
+	assert.Equal(t, nodeproto.AgyErrUnavailable, failed[0].Error.Kind)
+	assert.Contains(t, failed[0].Error.Message, "nc")
+}
+
+// MainNC is the loopback-only TCP stdio relay for `hypomnema-node agy-nc`: it must relay NDJSON MCP messages
+// cleanly (including draining responses after stdin half-close) and refuse non-loopback hosts or bad ports.
+func TestMainNCRelaysLoopbackAndRefusesRemoteHosts(t *testing.T) {
+	t.Parallel()
+
+	for _, bad := range [][]string{
+		nil,
+		{"127.0.0.1"},
+		{"127.0.0.1", "80", "extra"},
+		{"example.com", "80"},
+		{"8.8.8.8", "53"},
+		{"192.168.1.1", "8080"},
+		{"127.0.0.1", "0"},
+		{"127.0.0.1", "70000"},
+		{"127.0.0.1", "notaport"},
+	} {
+		err := MainNC(t.Context(), bad, strings.NewReader(""), io.Discard)
+		require.Error(t, err, "args=%v", bad)
+	}
+
+	bridge, err := StartMCPBridge(t.Context(), []MCPTool{{Name: "read", InputSchema: map[string]any{"type": "object"}}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = bridge.Close() })
+
+	req := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n" +
+		"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
+
+	var out strings.Builder
+	require.NoError(t, MainNC(t.Context(), []string{"127.0.0.1", strconv.Itoa(bridge.Port())},
+		strings.NewReader(req), &out))
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 2, out.String())
+	assert.Contains(t, lines[0], `"hypomnema-client-tools"`)
+	assert.Contains(t, lines[1], `"read"`)
+	assert.True(t, bridge.Listed())
 }

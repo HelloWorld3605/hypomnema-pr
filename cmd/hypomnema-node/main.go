@@ -27,6 +27,8 @@
 //	                        git's credential helper for github.com, with a fresh token of the App's
 //	hypomnema-node hypomnema DIR ci wait PR [--timeout 2h]
 //	                        the worker's `hypomnema ci wait`: wait for a pull request's CI on the App's events
+//	hypomnema-node agy-nc HOST PORT
+//	                        loopback-only TCP stdio relay for `agy --ide-mcp-port` when the node has no system `nc`
 //	hypomnema-node version  print the version
 package main
 
@@ -41,6 +43,7 @@ import (
 	"syscall"
 
 	"github.com/kl3inIT/hypomnema/internal/node"
+	"github.com/kl3inIT/hypomnema/internal/node/agy"
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/node/gitssh"
@@ -201,6 +204,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return githubapp.MainCLI(ctx, args[1:], stdout, os.Stderr)
 	case diskguard.ScopedSubcommand:
 		return diskguard.ScopedExec(args[1:])
+	case agy.NCSubcommand:
+		return agy.MainNC(ctx, args[1:], os.Stdin, stdout)
 	case "shim", "mcp":
 		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		dir := fs.String("dir", "", "the worker's directory (shim) or bridge directory (mcp)")

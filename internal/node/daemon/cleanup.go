@@ -32,6 +32,10 @@ type Maintenance struct {
 	// RunDirRetention and RunDirMaxBytes override the settled run-directory GC defaults when positive (issue #2082).
 	RunDirRetention time.Duration
 	RunDirMaxBytes  int64
+	// ConversationRetention and ConversationMaxBytes override the inactive conversation-directory GC defaults
+	// when positive (OpenClaw store-maintenance.ts:26-34,82-120; Hermes session_reaper.py:217-272).
+	ConversationRetention time.Duration
+	ConversationMaxBytes  int64
 	// Now overrides time.Now in cleanup passes when set (for deterministic tests).
 	Now func() time.Time
 	// TrimCaches frees room on the worktree volume and reports whether it is still below its floor.
@@ -77,7 +81,7 @@ func (d *Daemon) maintain(ctx context.Context, out chan<- nodeproto.Message, ack
 func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck,
 ) CleanupReport {
 	r := CleanupReport{At: time.Now().UTC(), DryRun: diskguard.DryRun(ctx)}
-	d.cleanWorktrees(ctx, out, acks, &r)
+	keptWorktreeDispatches := d.cleanWorktrees(ctx, out, acks, &r)
 	ack, err := d.requestCleanup(ctx, out, acks, nil)
 	if err == nil {
 		var guarded context.Context
@@ -85,7 +89,8 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 		if err == nil {
 			d.cleanTemps(guarded, &r)
 			d.cleanConversationTemps(guarded, &r)
-			d.cleanRunDirs(guarded, &r)
+			d.cleanConversationDirs(guarded, &r)
+			d.cleanRunDirs(guarded, &r, keptWorktreeDispatches)
 			if r.DryRun {
 				r.notLookedAt(ClassGoCache, "a dry run trims no cache")
 				// What the last real trim found, which a heartbeat's recovery clears (issue #1517).
@@ -104,6 +109,7 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 			r.notLookedAt(ClassDispatchRun, "no protections from the control plane")
 		}
 		r.notLookedAt(ClassConversationTemp, "no protections from the control plane")
+		r.notLookedAt(ClassConversationDir, "no protections from the control plane")
 		r.notLookedAt(ClassGoCache, "no protections from the control plane")
 	}
 	if r.DryRun {
@@ -163,10 +169,11 @@ func (d *Daemon) trimCaches(ctx context.Context, r *CleanupReport) bool {
 
 func (d *Daemon) cleanWorktrees(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck,
 	r *CleanupReport,
-) {
+) map[string]struct{} {
+	kept := map[string]struct{}{}
 	root := d.worktreeScanRoot()
 	if !diskguard.RealDir(root) {
-		return
+		return kept
 	}
 
 	var batch []nodeproto.WorktreePath
@@ -181,10 +188,10 @@ func (d *Daemon) cleanWorktrees(ctx context.Context, out chan<- nodeproto.Messag
 				RunID: run, TaskID: task, Path: filepath.Join(d.cfg.WorktreeRoot, run, task),
 			})
 			if len(batch) == nodeproto.CleanupBatchSize {
-				if err := d.cleanBatch(ctx, out, acks, batch, r); err != nil {
+				if err := d.cleanBatch(ctx, out, acks, batch, r, kept); err != nil {
 					d.cleanupWarning(ctx, root, err)
 					r.notLookedAt(ClassWorktree, "no answer from the control plane")
-					return
+					return kept
 				}
 				batch = batch[:0]
 			}
@@ -192,11 +199,12 @@ func (d *Daemon) cleanWorktrees(ctx context.Context, out chan<- nodeproto.Messag
 	}
 
 	if len(batch) > 0 {
-		if err := d.cleanBatch(ctx, out, acks, batch, r); err != nil {
+		if err := d.cleanBatch(ctx, out, acks, batch, r, kept); err != nil {
 			d.cleanupWarning(ctx, root, err)
 			r.notLookedAt(ClassWorktree, "no answer from the control plane")
 		}
 	}
+	return kept
 }
 
 func (d *Daemon) worktreeScanRoot() string {
@@ -210,7 +218,7 @@ func (d *Daemon) worktreeScanRoot() string {
 }
 
 func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck,
-	paths []nodeproto.WorktreePath, r *CleanupReport,
+	paths []nodeproto.WorktreePath, r *CleanupReport, kept map[string]struct{},
 ) error {
 	if len(paths) == 0 {
 		return nil
@@ -227,8 +235,8 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 			return nil
 		}
 		middle := len(paths) / 2
-		return errors.Join(d.cleanBatch(ctx, out, acks, paths[:middle], r),
-			d.cleanBatch(ctx, out, acks, paths[middle:], r))
+		return errors.Join(d.cleanBatch(ctx, out, acks, paths[:middle], r, kept),
+			d.cleanBatch(ctx, out, acks, paths[middle:], r, kept))
 	}
 	ctx, err = d.cleanupProtection(ctx, ack)
 	if err != nil {
@@ -260,15 +268,18 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 		}
 		if err := d.worktreeStopped(ctx, tree); errors.Is(err, diskguard.ErrStopUnproven) {
 			d.stopUnproven(ctx, r, ClassWorktree, id, err)
+			keepDispatches(kept, tree.Dispatches)
 			continue
 		} else if err != nil {
 			r.kept(ClassWorktree, id, KeepInUse)
+			keepDispatches(kept, tree.Dispatches)
 			continue
 		}
 		_, bytes := diskguard.TreeSize(ctx, tree.Path)
 		err := d.cfg.Maintenance.CleanWorktree(ctx, tree.Path, tree.HasRepo, stopped)
 		d.outcome(ctx, r, ClassWorktree, id, tree.Path, bytes, err)
 		if err != nil || r.DryRun {
+			keepDispatches(kept, tree.Dispatches)
 			continue
 		}
 		runDir := filepath.Dir(tree.Path)
@@ -401,8 +412,10 @@ func worktreeID(path nodeproto.WorktreePath) string {
 	return path.RunID + "/" + path.TaskID
 }
 
-// whileIdle runs the pnpm store's prune only while no worker runs: no Dispatch is live and every one's worker is
-// proven stopped. One whose stop is not proven goes in the report r, with why (issue #1705).
+// whileIdle runs the pnpm store's prune only while no worker is actually running: no Dispatch is live in
+// state.db and no dsp_* directory reports an active in-use worker (ErrInUse without ErrStopUnproven).
+// Historical pre-identity or stop-unproven dsp_* directories do not wedge pnpm store prune
+// (act_runner internal/app/run/runner.go:207-225,254-289).
 func (d *Daemon) whileIdle(ctx context.Context, prune func(), r *CleanupReport) {
 	if !d.diskWorkers.TryLock() {
 		return
@@ -427,7 +440,10 @@ func (d *Daemon) whileIdle(ctx context.Context, prune func(), r *CleanupReport) 
 		}
 		if err := d.cfg.Maintenance.Stopped(entry.Name(), false); err != nil {
 			if errors.Is(err, diskguard.ErrStopUnproven) {
-				d.stopUnproven(ctx, r, ClassPnpmStore, entry.Name(), err)
+				continue
+			}
+			if r != nil {
+				r.kept(ClassPnpmStore, entry.Name(), KeepInUse)
 			}
 			return
 		}

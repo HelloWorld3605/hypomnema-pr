@@ -544,7 +544,13 @@ sequenceDiagram
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,
   then daily, are returned as escalations. Three unclaimed Dispatches expiring on a node within 30 min mark it
   unavailable and raise `node_unavailable`, even if it holds running claims (issue #858, after Nezha's windowed
-  offline rule and Kubernetes' unreachable taint). Nothing is killed.
+  offline rule and Kubernetes' unreachable taint). Nothing is killed. A question to the coordinator of an open Run
+  left open for 1 h (`CoordinatorQuestionWait`) raises one `question_reminder` escalation with reason
+  `unanswered_by_coordinator`, which wakes the Run's chat once more, and is kept in `question_reminders`; one still
+  open and the coordinator's 1 h after that wake is forwarded to the owner, as `questions forward` does (its
+  `question.forwarded` event says `"by": "control_plane"`), so the owner's Inbox counts it and the owner's
+  reminders take over (issue #2091, after oh-my-opencode's capped idle re-injection,
+  `docs/guide/orchestration.md:178`). Each happens once per question, a restart included.
 - A worker that loops is judged from its transcript (issue #359, after OpenMausBot's runtime contract, OpenHands'
   `StuckDetector` and Gemini CLI's loop detection): progress for the stall timer is a tool result that succeeded.
   The same tool with the same input failing with the same text three times in a
@@ -4970,15 +4976,22 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is connected, one
   not running the account first, then the one running the fewest turns (four places each): it asks on the node's socket (`agy_open`), the node presents
   `/node/v1/agy?stream=`, reads one `AgyRequest` (the client's OpenAI chat body, the model, the token pair) and writes
-  `AgyEvent`s (text, thinking, tool call, done or error). One account may run on several nodes at once (owner,
-  2026-12-04: no reference does). The node (`internal/node/agy`) writes the pair as agy's file token store into the
+  `AgyEvent`s (text, thinking, tool call, done or error). One account runs one turn at a time across all nodes, and it runs either one gateway request or one native agy
+  worker (owner, 2026-12-04): the gateway's per-account place (issue #1959) is taken before any node is asked, an account a
+  native agy worker runs is refused at once, not queued behind it (`429 rate_limit_exceeded`), and up to eight turns wait behind it for two minutes each, then `429 queue_full` or `queue_timeout`. The node (`internal/node/agy`) writes the pair as agy's file token store into the
   account's own home (`<node home>/agy/<account>`, `HOME`/`XDG_*` there, `SSH_CONNECTION` set to force the file store,
   no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, every `GOOGLE_*`, `GEMINI_API_KEY` and `AGY_ACP_*` removed), keeps
-  one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --dangerously-skip-permissions` worker per account
-  home (at most four, idle 5 minutes, handshake 30 s, 32 waiters for 30 s; a changed token pair replaces the worker;
-  a second turn of the account waits up to 30 s for its worker, then answers busy, which the gateway passes over),
-  refuses an agy older than 1.5.5 (Orca), and runs `initialize`, `session/new` with the client's tools on a loopback MCP
-  bridge, `session/set_model` (agy ignores `session/new`'s model) and `session/prompt`, folding the conversation into
+  one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --agent hypomnema-relay --dangerously-skip-permissions --log-file <home>/acp.log`
+  worker per account home (with `--ide-mcp-port <port>` when the turn carries client tools, served over a loopback TCP
+  NDJSON MCP bridge adapted from omp `mcp-bridge.ts`; new machines install `netcat-openbsd` in first boot so `nc` is on
+  `PATH`, and on upgraded or minimal nodes without system `nc`, `hypomnema-node` puts an owner-only `nc` wrapper
+  calling its loopback-only `agy-nc` subcommand on `agy`'s `PATH`; at most four workers, idle 5 minutes,
+  handshake 30 s, 32 waiters for 30 s; a changed token pair or changed tool set replaces the worker; a second turn of
+  the account waits up to 30 s for its worker, then answers busy, which the gateway passes over), writes the flat relay
+  agent (`<home>/.gemini/config/agents/hypomnema-relay.md`, omp's frontmatter, removing any legacy directory form),
+  refuses an agy older than 1.5.5 (Orca), and runs `initialize`, `session/new` (`mcpServers: []`), `session/set_model`
+  (agy ignores `session/new`'s model), verifies from the ACP log and bridge that agy loaded `hypomnema-relay` (never
+  running on the default agent) and fetched the bridge's tools, and runs `session/prompt`, folding the conversation into
   one labelled prompt after a gateway preamble; a call of one of the client's tools ends the turn as OpenAI's
   `tool_calls` and cancels the prompt, and the tool's result sent back is given to agy by name. agy reports faults as
   `⚠` text then `end_turn`: the leading text is held until real output, and a fault line is classified (auth, quota
@@ -4986,10 +4999,18 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   background" line); Orca's quota notices ("Individual quota reached", "You have exhausted your quota/capacity on this
   model") are quota failures. The gateway maps them to the direct path's handling: a quota waits for the reset (or 30 minutes),
   a ban takes the account out of use for 24 hours, a refused token is refreshed once and the turn sent again, then the
-  account rests for a new sign-in; a refusal and an unknown model rest nothing. A failure before the first event is a
+  account rests for a new sign-in; a refusal and an unknown model rest nothing. The one-line notice `⚠ Verification
+  Required` (the whole trimmed reply line, under 2 KB; Orca's notice rule bounded to this exact line) is a verification
+  failure: the account enters the Verification state of issue #822 (claiming each due retry with `CheckVerification`
+  before contacting a node) and the next account serves, and an agy worker ends its Dispatch rate_limited
+  with the `auth` cooling code (issue #2009). A failure before the first event is a
   status the gateway fails over on, never a 200. A node without agy is left out for 10 minutes; with no node the answer
-  is a 503 and nothing rests. agy reports no token usage: the request is recorded without token counts or a cost, not with the gateway's estimate. Text
-  only: images are not sent. On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
+  is a 503 and nothing rests. agy reports each turn's usage in its `session/prompt` result (input, output, cache read and write, thought tokens), which the node sums onto the done event and the gateway records as the request's tokens and cost (issue #1996); a turn with no `usage` (an older agy) is recorded without token counts or a cost, not with the gateway's estimate. When
+  agy declares `agentCapabilities.promptCapabilities.image` (verified offline on agy 1.5.24), user and tool-result
+  inline base64 images up to `agenttool.MaxInlineImage` (5 MiB) are sent as ACP `image` prompt blocks in transcript
+  order (with tool-result images kept on their own tool result through `/v1/messages` and framed with omp's
+  `<tool_result>` reference); otherwise, or for oversized or unsupported images, a short text marker is sent instead,
+  and text-only chats stay unchanged (issue #2056). On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
   on a node (never `--disable-slash-commands`), its groups' 5-hour and weekly buckets read as the direct summary's.
   The control plane still logs accounts in, refreshes them and reads their model lists through Cloud Code. `agy` is one
   of the fleet's agent CLIs (below); `hypomnema gateway antigravity-mode` and the Antigravity card's "Served by" set
@@ -8300,6 +8321,25 @@ The owner's commands:
   head. The coordinator's `Still disputed` section is not written by the control plane. Creating a reviewer-profile
   Task whose spec names a pull request and a `Head:` that a reviewer Task of an open Run, not ended, already reviews
   is refused (409) naming that Task, whoever made either.
+  The same minute's pass takes the step after a verdict (issue #2091, `orchestration/reviewrounds.go`), where only
+  the coordinator did before and a pull request waited for it up to 109 hours: oh-my-opencode repeats a review round
+  after any rejection, run by the system (`docs/guide/agent-model-matching.md:124`), and Claude Code's `/steward`
+  carries a pull request until it merges. Going by the newest verdict, not blocked, of the head read (a later
+  verdict of an older head, such as a review run again, does not hide it), an `incorrect` one below the review round limit (the limit as above) gets one Task continuing the followed Task
+  (`continues`, with its profile, kind, runtime, model and effort, in its Run), whose spec is `Pull request:` and
+  `Head:`, the standing rules (fix every P1, a failing test first, merge the base on a conflict, regenerate
+  generated files, push with `publish_branch`, do not merge nor turn on auto-merge), `## Findings (review Task
+  <id>)` with that review's summary word for word, and the spec the change was made from. A `correct` one, at a
+  head green as the review start judges it (`reviewDue`), open, not a draft, without a conflict and with auto-merge
+  off, sends the followed Task a follow-up asking it to turn auto-merge on if its spec permits it; after that a
+  conflict or a failed check is the armed auto-merge follow-ups'. Each step is written once per pull request, head
+  and step in `review_rounds`, in the transaction that takes it, so a second read, a restart or a fix Task the owner
+  canceled never repeats it, and the coordinator is woken by one `escalation` of kind `review_round` (`state`
+  `fix_round` or `auto_merge`, `pull_request`, `head`, `review_task`, and `fix_task`, `follow_up`, or why it was
+  refused), to know, not to act. Nothing is done while the Run is not open, the followed Task has not succeeded,
+  another Task of an open Run pushes to the branch (not ended, or succeeded after it), a reviewer Task of an open
+  Run naming the pull request has not ended, or the read is stale by the rule above. The review wake-up of an
+  `incorrect` or `correct` verdict tells the coordinator so.
   GitHub auto-merge can require `hypomnema/review` along with CI (issue #1937,
   [CI runbook](docs/ci.md)). Signed GitHub pull-request deliveries observe the head on open, push and
   reopen. The follower also observes open worker heads. A worker head stays `pending` until the
@@ -8539,8 +8579,9 @@ Node (`internal/node`):
   `not_before` if later), a Task on a role chain goes down its chain as from a rate-limited entry (`placeRoleBackup`),
   whether or not the agy hosts are full too; a Task whose entry still has an account with room waits for a host
   (`nodes_full`) on its own model. The gateway's own Antigravity requests (direct, agy
-  turns and images) leave an account that runs any agy worker alone meanwhile, refused as one at its limit of requests
-  in flight (`modelgateway.AgyWorkers`); the scheduler does not count the gateway's requests in flight, which live in
+  turns and images) leave an account that runs any agy worker alone meanwhile, refused, not queued, as one at its limit of
+  requests in flight (`Server.admit` checks `modelgateway.AgyWorkers` before the account's queue and again after the
+  wait; owner, 2026-12-04: one gateway request in flight or one native agy worker an account); the scheduler does not count the gateway's requests in flight, which live in
   the gateway's memory (#1959). Before writing credentials
   or starting `agy acp`, `Prepare` runs `agy --version` once offline (`agy.CheckWorkerVersion`) and refuses versions
   below `1.5.15` (`agy.WorkerMinimumVersion`, Orca's `outdatedBelow` — older releases end turns while subagents run)
@@ -8560,7 +8601,8 @@ Node (`internal/node`):
   URL/network target, and `think`) are auto-answered with `allow_once` alone (never `allow_always`). Every other
   permission or choice is raised through the worker's bridge question path to the coordinator (or owner) and canceled
   with `session/cancel` and a recorded failure reason if refused or unanswered within 165 s (`agyPermissionDeadline`,
-  omp). agy reports no tokens: the Dispatch records none. Each `agent_message_chunk` is classified on its own as it
+  omp). The Finished usage is the `usage` of agy's `session/prompt` result, thought tokens as reasoning (issue #1996);
+  none from an agy that sends no `usage`. Each `agent_message_chunk` is classified on its own as it
   arrives (`agy.ChunkFailure`, reusing the gateway's quota/provider-failure `"⚠"` rules, anchored single-line `"⚠"`
   account/auth/ban banners, plus Orca's and Hermes's anchored non-`"⚠"` vendor notices, bounded by 2048-byte and
   whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`
@@ -8997,8 +9039,19 @@ Node (`internal/node`):
   identity. Any remaining children and the Dispatch's temp may therefore remain
   until those children exit. The shim socket uses the configured home
   path so a short symlink alias remains usable even when the resolved path is too long for Unix sockets. Disk
-  maintenance never removes state or its sidecars, accounts, shim records and journals,
-  Conversations (but for the folder below), Transcripts, Git mirrors and branches, the binary and configuration, or system logs.
+  maintenance never removes state or its sidecars, accounts, shim records and journals (but for settled Dispatches'
+  run directories, below), Conversations (but for the folder below), Transcripts, Git mirrors and branches, the binary
+  and configuration, or system logs.
+- Each pass frees the run directories (`run/<dispatch>`) of settled Dispatches: those older than 7 days, then the
+  oldest whose journal was sent until the rest fit in 1 GiB (`daemon/run_gc.go`, act_runner's retention and size cap;
+  issue #2082). One the node's state holds and has not ended is skipped, and one goes only once its worker is proven
+  stopped, as a temp directory's removal proves it (`runner.Supervisor.CleanRunDir`). Freeing keeps the directory
+  with two marks: `sent.done`, the forwarder's, written when it had not been, and `trimmed`, written synced right
+  after the proof and before anything else goes (`diskguard.RemoveManagedChildren`); later passes skip a directory
+  that holds only those. `trimmed` stands for the proof the removed files held: a worktree's removal checks the stop
+  of every Dispatch the control plane accepted there and takes a missing run directory for one not proven stopped,
+  so a run directory removed whole kept its worktree forever (issue #2099). A live process with the Dispatch's tag
+  still keeps it.
 - Below the trim threshold, with protected paths confirmed, the node trims standard Go build cache entries, and
   golangci-lint's, which keeps Go's layout and trim rule, on the affected mount, each only at its tool's default
   place for the worker's user: `os.UserCacheDir()/go-build` (`cmd/go/internal/cache/default.go:80-88`) and
@@ -9054,7 +9107,7 @@ Node (`internal/node`):
   folder it removes, an accepted cost (issue #1555). The rest
   of a Conversation, its CLI's sessions and databases, stays (issue #1472).
 - Each pass writes one record, `cleanup-report.json` in the node home: per class (`dispatch-temp`, `worktree`,
-  `conversation-temp`, `go-cache`, and `pnpm-store` for a prune an unproven stop held back), what it removed (count
+  `conversation-temp`, `dispatch-run`, `go-cache`, and `pnpm-store` for a prune an unproven stop held back), what it removed (count
   and bytes), what it kept and why (`in-use`, `open-run`, `dirty`, the words of Hermes' `keep-*`,
   `hermes_cli/worktree_sweep.py:213,290`, and `stop-unproven: <why>`, issue #1705), what failed and
   what it did not look at, by ids, never file names. A failed folder is also logged once a pass

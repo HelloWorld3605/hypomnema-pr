@@ -44,6 +44,9 @@ const (
 	PreparingFile = "preparing"
 	LaunchingFile = "launching"
 	ClaimedFile   = "launch-claimed"
+	// TrimmedFile marks a run directory the node's GC freed after proving its worker stopped (issue #2099): it
+	// stands for the proof the removed files held.
+	TrimmedFile = "trimmed"
 )
 
 // CloseLine is the line that closes the worker's stdin.
