@@ -501,6 +501,93 @@ test("a Routine's panel shows its facts, script, Approval, grants and runs a pag
   )
 })
 
+// Scenario (issue #1890): a script Routine the owner has deliver to a WhatsApp group and a Zalo group shows each
+// destination with how its last delivery went, and each run says what became of its output: delivered, not delivered
+// with where and why, or maybe delivered. One changed since he set the list says it sends nothing until he sets it
+// again.
+test("a Routine that delivers outside shows where, and each run's delivery", async () => {
+  const group = "whatsapp:main:120363000000000001@g.us"
+  const zalo = "zalo:main:7000000000000000001"
+  server(
+    [
+      routine("rtn_stats", {
+        script: "stats.sh",
+        deliver: [group, zalo],
+        deliver_approved: true,
+        last_run: run("rrn_3"),
+        last_delivery_run_id: "rrn_3",
+        last_deliveries: [
+          { to: group, delivery: "delivered" },
+          { to: zalo, delivery: "not_delivered", error: "zalo: the session is not connected" },
+        ],
+      }),
+    ],
+    {
+      runs: [
+        run("rrn_3", {
+          routine_id: "rtn_stats",
+          output: "Hôm qua: 12 đơn",
+          delivery: "not_delivered",
+          deliveries: [
+            { to: group, delivery: "delivered" },
+            { to: zalo, delivery: "not_delivered", error: "zalo: the session is not connected" },
+          ],
+        }),
+        run("rrn_2", {
+          routine_id: "rtn_stats",
+          started_at: minutes(-80),
+          output: "Hôm qua: 11 đơn",
+          delivery: "delivered",
+          deliveries: [
+            { to: group, delivery: "delivered" },
+            { to: zalo, delivery: "delivered" },
+          ],
+        }),
+        run("rrn_1", {
+          routine_id: "rtn_stats",
+          started_at: minutes(-140),
+          delivery: "unknown",
+          deliveries: [
+            { to: group, delivery: "delivered" },
+            { to: zalo, delivery: "unknown", error: "timed out" },
+          ],
+        }),
+      ],
+    },
+  )
+  open("/routines?open=rtn_stats")
+
+  const panel = await screen.findByRole("complementary", { name: "Routine" })
+  const p = within(panel)
+  expect(await p.findByTestId("routine-deliver")).toHaveTextContent("Sent by itself to")
+  const targets = (await p.findAllByTestId("routine-target")).map((r) => r.textContent)
+  expect(targets).toEqual([
+    "WhatsApp main · 120363000000000001@g.us✓ Last: Delivered",
+    "Zalo main · 7000000000000000001✗ Last: Not delivered: zalo: the session is not connected",
+  ])
+  const lines = (await p.findAllByTestId("run")).map((r) => r.textContent)
+  expect(lines[0]).toContain(
+    "Not delivered: Zalo main · 7000000000000000001: zalo: the session is not connected",
+  )
+  expect(lines[1]).toContain("Delivered: Hôm qua: 11 đơn")
+  expect(lines[2]).toContain("Maybe delivered")
+})
+
+test("a Routine changed since its destinations were set says it sends nothing", async () => {
+  server([
+    routine("rtn_changed", {
+      deliver: ["whatsapp:main:120363000000000001@g.us"],
+      deliver_approved: false,
+    }),
+  ])
+  open("/routines?open=rtn_changed")
+
+  const panel = await screen.findByRole("complementary", { name: "Routine" })
+  expect(await within(panel).findByTestId("routine-deliver")).toHaveTextContent(
+    "Not sent: it changed since you set it. Set it again to send.",
+  )
+})
+
 // Scenario: the owner makes a Routine from the page: weekdays at 7:30 in Ho Chi Minh City, a prompt. The form shows
 // the server's words and next three runs, and refuses a schedule the server refuses before it is sent.
 test("a Routine is made from the form with a quick choice, its words and next runs from the server", async () => {
@@ -650,4 +737,171 @@ test("a chat's items place a setup by its time and a run's result as its card", 
   const items = chatItems(view, {}, [{ id: "rtn_brief", at: "2026-11-12T09:01:00Z" }])
   expect(items.map((i) => i.kind)).toEqual(["owner", "routine-setup", "reply", "routine-run"])
   expect(items[3]).toMatchObject({ runId: "rrn_7", routineId: "rtn_brief" })
+})
+
+test("creating an event-only Routine submits triggers without a schedule and validates empty triggers", async () => {
+  const calls = server([])
+  open("/routines?bot=coordinator")
+
+  await userEvent.click(await screen.findByRole("button", { name: "New" }))
+  const dialog = await screen.findByRole("dialog", { name: "New Routine" })
+  const d = within(dialog)
+
+  await userEvent.type(d.getByLabelText("Name"), "pr-watch")
+  await userEvent.click(d.getByRole("button", { name: "Events only" }))
+  await userEvent.type(d.getByLabelText("Prompt"), "Review opened PRs.")
+
+  // Submitting Events only without any trigger shows a validation error.
+  await userEvent.click(d.getByRole("button", { name: "Make it" }))
+  expect(
+    await d.findByText("Add at least one event trigger, or choose a schedule."),
+  ).toBeInTheDocument()
+
+  // Add a GitHub trigger with filters and submit.
+  await userEvent.click(d.getByRole("button", { name: "Add trigger" }))
+  await userEvent.click(d.getByRole("button", { name: "Filters" }))
+  await userEvent.type(d.getByLabelText("Repositories"), "kl3inIT/hypomnema")
+  await userEvent.type(d.getByLabelText("Label"), "urgent")
+  await userEvent.type(d.getByLabelText("Debounce (seconds)"), "30")
+  await userEvent.click(d.getByRole("switch", { name: "Include your own PRs" }))
+
+  await userEvent.click(d.getByRole("button", { name: "Make it" }))
+  await waitFor(() =>
+    expect(calls).toContainEqual({
+      call: "PUT /bots/coordinator/routines/pr-watch",
+      query: "",
+      body: {
+        kind: "prompt",
+        prompt: "Review opened PRs.",
+        triggers: [
+          {
+            source: "github",
+            kind: "pr_opened",
+            in: ["kl3inIT/hypomnema"],
+            label: "urgent",
+            from_owner: true,
+            debounce_seconds: 30,
+          },
+        ],
+        announce: true,
+      },
+    }),
+  )
+})
+
+test("event-only Routine displays trigger chips and event-triggered run badge", async () => {
+  const eventRoutine = routine("rtn_pr", {
+    name: "pr-watch",
+    kind: "prompt",
+    script: undefined,
+    script_text: undefined,
+    prompt: "Review the opened PR.",
+    every_minutes: undefined,
+    cron: undefined,
+    timezone: undefined,
+    next_run_at: undefined,
+    schedule: "on events",
+    sentence: "On events, coordinator works on a prompt.",
+    triggers: [
+      {
+        id: "trg_1",
+        source: "github",
+        kind: "pr_opened",
+        in: ["kl3inIT/hypomnema"],
+        label: "urgent",
+      },
+    ],
+  })
+  server([eventRoutine], {
+    runs: [
+      run("rrn_ev1", {
+        routine_id: "rtn_pr",
+        started_by: "event",
+        event_source: "github",
+        event_kind: "pr_opened",
+        event_subject: "kl3inIT/hypomnema#42",
+        output: "Reviewed PR #42",
+        exit_code: undefined,
+        chat_id: "cht_ev1",
+      }),
+    ],
+  })
+  open("/routines?open=rtn_pr")
+
+  // List item shows trigger chip.
+  const list = await screen.findByRole("list", { name: "Routines" })
+  expect(within(list).getByText("GitHub · pr_opened")).toBeInTheDocument()
+
+  // Detail panel shows triggers section, "On matching events", and run's Event badge + metadata.
+  const panel = await screen.findByRole("complementary", { name: "Routine" })
+  const p = within(panel)
+  expect(await p.findByTestId("routine-triggers")).toHaveTextContent("GitHub · pr_opened")
+  expect(p.getByTestId("routine-triggers")).toHaveTextContent("in kl3inIT/hypomnema · label urgent")
+  expect(p.getByText("On matching events")).toBeInTheDocument()
+
+  const badge = await p.findByTestId("run-event-badge")
+  expect(badge).toHaveTextContent("Event")
+  expect(badge).toHaveTextContent("GitHub · pr_opened")
+  expect(badge).toHaveTextContent("kl3inIT/hypomnema#42")
+
+  // Editing an event-only Routine loads "Events only" and existing trigger.
+  await userEvent.click(p.getByRole("button", { name: "Edit" }))
+  const dialog = await screen.findByRole("dialog", { name: "Edit pr-watch" })
+  expect(within(dialog).getByTestId("trigger-row-0")).toBeInTheDocument()
+  expect(within(dialog).getByLabelText("Repositories")).toHaveValue("kl3inIT/hypomnema")
+})
+
+test("paused event Routine shows Not scheduled and editing preserves max_wait_seconds", async () => {
+  const pausedEvent = routine("rtn_paused_ev", {
+    name: "paused-watch",
+    kind: "prompt",
+    script: undefined,
+    script_text: undefined,
+    prompt: "Check events.",
+    every_minutes: undefined,
+    cron: undefined,
+    timezone: undefined,
+    next_run_at: undefined,
+    schedule: "on events",
+    sentence: "On events, coordinator works on a prompt.",
+    state: "paused",
+    triggers: [
+      {
+        id: "trg_deb",
+        source: "github",
+        kind: "pr_opened",
+        debounce_seconds: 30,
+        max_wait_seconds: 120,
+      },
+    ],
+  })
+  const calls = server([pausedEvent])
+  open("/routines?open=rtn_paused_ev")
+
+  const panel = await screen.findByRole("complementary", { name: "Routine" })
+  const p = within(panel)
+  expect(await p.findByText("Not scheduled")).toBeInTheDocument()
+  expect(p.queryByText("On matching events")).not.toBeInTheDocument()
+
+  await userEvent.click(p.getByRole("button", { name: "Edit" }))
+  const dialog = await screen.findByRole("dialog", { name: "Edit paused-watch" })
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }))
+  await waitFor(() =>
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        call: "PUT /bots/coordinator/routines/paused-watch",
+        body: expect.objectContaining({
+          triggers: [
+            expect.objectContaining({
+              id: "trg_deb",
+              source: "github",
+              kind: "pr_opened",
+              debounce_seconds: 30,
+              max_wait_seconds: 120,
+            }),
+          ],
+        }),
+      }),
+    ),
+  )
 })

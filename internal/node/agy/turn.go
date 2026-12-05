@@ -475,7 +475,7 @@ var diagnosticMarkers = []string{
 	"needs sign-in", "needs sign in", "needs setup",
 	"quota", "rate limit", "rate_limit",
 	"unauthorized", "invalid_grant", "authentication",
-	"permission denied", "403",
+	"permission denied",
 	// Google's ban of the account (live capture 2026-12-03, agy 1.5.23).
 	"disabled in this account", "violation of terms of service",
 	"not have a valid license",
@@ -529,10 +529,100 @@ func isAgentDiagnostic(text string) bool {
 	}
 
 	lower := strings.ToLower(t)
+	if httpStatus403.MatchString(lower) {
+		return true
+	}
+
 	for _, marker := range diagnosticMarkers {
 		if strings.Contains(lower, marker) {
 			return true
 		}
+	}
+
+	return !blankLine.MatchString(t) && (googleRPCStatusError.MatchString(t) || executorOrRequestError.MatchString(t))
+}
+
+// warningFaultLead matches agy's own single-line "⚠" account, auth, ban and quota banners anchored right after "⚠ "
+// (9router-go's agy 1.5.x strings and live capture 2026-12-03), so streamed warning prose such as
+// "⚠ Note: check your quota setting before rerunning." is never misclassified.
+var warningFaultLead = regexp.MustCompile(`(?i)^\x{26a0} (?:` +
+	`needs sign[- ]in\b|needs setup\b|` +
+	`unauthorized(?::| |$)|invalid_grant\b|authentication (?:failed|required)\b|` +
+	`quota exhausted\b|` +
+	`(?:gemini|this service) has been disabled in this account\b|` +
+	`you do not have a valid license\b)`)
+
+// Non-"⚠" fault notices from agy: Orca's TURN_FAILURE_NOTICE (stablyai/orca@15a131ce,
+// src/main/acp/acp-dialects/antigravity-dialect.ts:206-210) and Hermes's vendor digests
+// (rhgo1749/hermes-antigravity-acp@73b8e7be, scripts/antigravity-acp-mux.py:35-50,108-131).
+// Each is anchored to the vendor's full prefix and bounded by maxNoticeLength and whole-line/blank-line guards
+// so prose like "Agent execution error: the quota retry is covered by tests." is never misclassified.
+const rejectedKeyNotice = "API key not valid. Please pass a valid API key."
+
+var (
+	// Orca TURN_FAILURE_NOTICE: single-line Gemini client creation failure.
+	orcaExecutionErrorNotice = regexp.MustCompile(`^Agent execution error: failed to create Gemini client: [^\n]*$`)
+	// Hermes _VENDOR_EXECUTION_PREFIX: exact vendor execution-error sentinel.
+	hermesExecutionErrorNotice = regexp.MustCompile(`^Agent execution error: Agent execution terminated due to error\.`)
+	// Hermes _VENDOR_CONNECTION_PREFIX (also covers Orca's "Failed to rebuild agent:" detail): exact server.py
+	// disconnect prefix, deliberately allowing any single-paragraph reason after the colon.
+	agentConnectionLostNotice = regexp.MustCompile(
+		`^Agent connection was lost and could not be re-established:(?: |$|\r?\n)`)
+	// Hermes _VENDOR_QUOTA_SIGNATURE (ccpa_connection/quota_errors.py): exact two-paragraph digest; any further
+	// blank line is prose.
+	usageLimitReachedNotice = regexp.MustCompile(
+		`^Usage Limit Reached\r?\n\r?\nYou have reached your current quota for this period\.`)
+)
+
+// isVendorFaultNotice says text is wholly one of agy's non-"⚠" fault notices (Orca, Hermes).
+func isVendorFaultNotice(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
+	t := strings.TrimSpace(text)
+	if t == "" {
+		return false
+	}
+
+	if t == rejectedKeyNotice {
+		return true
+	}
+
+	if loc := usageLimitReachedNotice.FindStringIndex(t); loc != nil {
+		return !blankLine.MatchString(t[loc[1]:])
+	}
+
+	if blankLine.MatchString(t) {
+		return false
+	}
+
+	return orcaExecutionErrorNotice.MatchString(t) ||
+		hermesExecutionErrorNotice.MatchString(t) ||
+		agentConnectionLostNotice.MatchString(t)
+}
+
+// isReplyNotice says a single reply chunk (or a whole turn's text) is wholly one of agy's fault notices: Orca's
+// quota and provider-failure "⚠" notices (shared with the gateway's isAgentDiagnostic), anchored single-line "⚠"
+// account/auth/ban banners, or Orca's and Hermes's non-"⚠" vendor notices. Every rule is anchored at the trimmed
+// chunk start and bounded by maxNoticeLength and whole-line/blank-line guards so streamed prose never cools an
+// account.
+func isReplyNotice(text string) bool {
+	if len(text) > maxNoticeLength {
+		return false
+	}
+
+	if isQuotaNotice(text) || isVendorFaultNotice(text) {
+		return true
+	}
+
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, "⚠") {
+		return false
+	}
+
+	if !strings.Contains(t, "\n") && warningFaultLead.MatchString(t) {
+		return true
 	}
 
 	return !blankLine.MatchString(t) && (googleRPCStatusError.MatchString(t) || executorOrRequestError.MatchString(t))
@@ -567,8 +657,15 @@ func stopReasonError(stop string) error {
 }
 
 // quotaWords are the words of a used-up Antigravity quota (Orca's ANTIGRAVITY_QUOTA_WORDS).
-var quotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted your (?:quota|capacity) on this model|` +
-	`RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached`)
+var (
+	quotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted your (?:quota|capacity) on this model|` +
+		`RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached`)
+	// Word-bounded HTTP status codes so digits inside token counts or request IDs (e.g. 4291234, 401234, 1403000)
+	// are not misread as HTTP 401/403/429 (issue #2049).
+	httpStatus401 = regexp.MustCompile(`\b401\b`)
+	httpStatus403 = regexp.MustCompile(`\b403\b`)
+	httpStatus429 = regexp.MustCompile(`\b429\b`)
+)
 
 // classifyError gives a failure its kind by its words (9router-go's classifyError; Orca's quota words first).
 func classifyError(err error) error {
@@ -588,14 +685,14 @@ func classifyError(err error) error {
 	case quotaWords.MatchString(msg):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
 	case strings.Contains(msg, "invalid_grant"), strings.Contains(msg, "unauthorized"),
-		strings.Contains(msg, "401"), strings.Contains(msg, "oauth-personal"), strings.Contains(msg, "login"),
+		httpStatus401.MatchString(msg), strings.Contains(msg, "oauth-personal"), strings.Contains(msg, "login"),
 		strings.Contains(msg, "sign-in"), strings.Contains(msg, "sign in"), strings.Contains(msg, "authentication"),
 		strings.Contains(msg, "unauthenticated"):
 		return fmt.Errorf("%w: %w", ErrAuth, err)
-	case strings.Contains(msg, "quota"), strings.Contains(msg, "429"), strings.Contains(msg, "rate_limit"),
+	case strings.Contains(msg, "quota"), httpStatus429.MatchString(msg), strings.Contains(msg, "rate_limit"),
 		strings.Contains(msg, "rate limit"):
 		return fmt.Errorf("%w: %w", ErrQuota, err)
-	case strings.Contains(msg, "403"), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"),
+	case httpStatus403.MatchString(msg), strings.Contains(msg, "policy"), strings.Contains(msg, "disabled"),
 		strings.Contains(msg, "tos"), strings.Contains(msg, "not have a valid license"),
 		strings.Contains(msg, "terms of service"):
 		return fmt.Errorf("%w: %w", ErrPolicy, err)
@@ -631,27 +728,38 @@ func launchSpec(bin string, dir *AccountDir) commandSpec {
 	return commandSpec{bin: bin, dir: dir, env: append(env, homeEnv(home)...)}
 }
 
-// homeEnv are the variables that put agy on a home: the home in HOME and the XDG folders, the file token store forced
-// (SSH_CONNECTION), no browser and its updater off.
-func homeEnv(home string) []string {
+// workerHomeEnv are the variables that put a native agy worker on its Conversation's home: HOME, USERPROFILE, and
+// the XDG config/data/state folders stay isolated per Conversation so OAuth tokens and crash-recovery stores never
+// collide, while XDG_CACHE_HOME is left to the node's shared cache environment.
+func workerHomeEnv(home string) []string {
 	return []string{
 		"HOME=" + home,
 		"USERPROFILE=" + home,
 		"SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22",
 		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
-		"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
+		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"),
 		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
 		"BROWSER=" + noBrowser(),
 		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
 	}
 }
 
-// acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, and no approval asked.
-func acpArgs(home string) []string {
-	return []string{
-		"acp", "--gemini-dir", filepath.Join(home, ".gemini"), "--app-data-dir", "antigravity-cli",
-		"--agent", relayAgentName, "--dangerously-skip-permissions",
+// homeEnv are the variables that put a gateway agy turn on a home: the home in HOME and all XDG folders, the file
+// token store forced (SSH_CONNECTION), no browser and its updater off.
+func homeEnv(home string) []string {
+	return append(workerHomeEnv(home), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
+}
+
+// acpArgs are `agy acp`'s arguments on a home: its .gemini folder, its app data folder, an optional custom agent
+// (only for gateway relay turns; native workers run agy's own agent loop as Orca's antigravity-acp-launch-spec.ts
+// does), and no approval asked.
+func acpArgs(home, agent string) []string {
+	args := []string{"acp", "--gemini-dir", filepath.Join(home, ".gemini"), "--app-data-dir", "antigravity-cli"}
+	if agent != "" {
+		args = append(args, "--agent", agent)
 	}
+
+	return append(args, "--dangerously-skip-permissions")
 }
 
 // noBrowser is a command that opens nothing.
@@ -671,9 +779,9 @@ func stripped(key string) bool {
 	}
 
 	switch k {
-	case "HOME", "USERPROFILE", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
-		"XDG_STATE_HOME", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "GEMINI_API_KEY", "GCLOUD_PROJECT",
-		"CLOUDSDK_CORE_PROJECT", "ANTIGRAVITY_APP_DATA_DIR":
+	case "HOME", "USERPROFILE", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+		"XDG_CACHE_HOME", "XDG_STATE_HOME", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "GEMINI_API_KEY",
+		"GCLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "ANTIGRAVITY_APP_DATA_DIR":
 		return true
 	}
 
@@ -683,7 +791,8 @@ func stripped(key string) bool {
 // acp is `agy acp` on the account's home. The client's tools are approved without a prompt: they run at the
 // client, and the bridge only hands their calls back.
 func (c commandSpec) acp() *exec.Cmd {
-	cmd := exec.Command(c.bin, acpArgs(c.dir.Root)...) //nolint:gosec,noctx // agy's own path; the pool owns the process.
+	//nolint:gosec,noctx // agy's own path; the pool owns the process.
+	cmd := exec.Command(c.bin, acpArgs(c.dir.Root, relayAgentName)...)
 	cmd.Dir, cmd.Env = c.dir.Root, c.env
 
 	return cmd

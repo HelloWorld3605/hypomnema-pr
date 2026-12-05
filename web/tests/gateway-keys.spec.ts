@@ -28,6 +28,7 @@ const served = (name: string, provider: string) => ({
 const secret = "hyp_gateway_v1_Ab12Cd34ef56gh78ij90klmnopqrstuv_x9"
 const laptopSecret = "hyp_gateway_v1_Zx81Qa34ef56gh78ij90klmnopqrstuv_Pq4x"
 const mask = (value: string) => value.slice(0, 6) + "•".repeat(value.length - 10) + value.slice(-4)
+const maskChip = (value: string) => `${value.slice(0, 6)}••••••••${value.slice(-4)}`
 
 // The subscription accounts signed in: two Claude accounts and one Codex account.
 const accounts = [
@@ -201,7 +202,7 @@ test("the owner sees the gateway's address and keys", async ({ page, isMobile })
 
   await expect(page.getByLabel("Base URL", { exact: true })).toHaveValue(/\/v1$/)
   const laptop = page.getByRole("row", { name: "opencode-laptop" })
-  await expect(laptop).toContainText(mask(laptopSecret))
+  await expect(laptop).toContainText(maskChip(laptopSecret))
   await expect(laptop).not.toContainText(laptopSecret)
   await expect(laptop).toContainText("Every model")
   await expect(laptop).toContainText("Images")
@@ -225,7 +226,7 @@ test("the owner sees the gateway's address and keys", async ({ page, isMobile })
     await hidden.click()
   }
   await expect(
-    page.getByText("Made before keys could be shown again; make a new one to copy it.", {
+    page.getByText("Made before keys could be shown again; rotate or make a new one to copy it.", {
       exact: true,
     }),
   ).toBeVisible()
@@ -394,7 +395,7 @@ test("the owner creates a key in the sheet and sees its value", async ({ page, i
   await sheet.getByRole("button", { name: "Done" }).click()
 
   const phone = page.getByRole("row", { name: "opencode-phone" })
-  await expect(phone).toContainText(mask(secret))
+  await expect(phone).toContainText(maskChip(secret))
   await expect(phone).toContainText("Claude Opus 5.5")
   await expect(phone).toContainText("Read pages")
   await expect(phone.getByText("Images", { exact: true })).toHaveCount(0)
@@ -428,7 +429,7 @@ test("the owner copies from the masked list, shows and hides, then edits the sam
   await page.goto("/settings/gateway-keys")
   const laptop = page.getByRole("row", { name: "opencode-laptop" })
 
-  await expect(laptop.getByText(mask(laptopSecret))).toBeVisible()
+  await expect(laptop.getByText(maskChip(laptopSecret))).toBeVisible()
   expect(calls).not.toContain("GET /gateway/keys/gwk_1/value")
   await laptop.getByRole("button", { name: "Copy key for opencode-laptop" }).click()
   await expect
@@ -463,7 +464,7 @@ test("the owner copies from the masked list, shows and hides, then edits the sam
   const edited = page.getByRole("row", { name: "opencode-tool" })
   await expect(edited).toContainText("GPT-5.5-Codex")
   await expect(edited.getByText("Images", { exact: true })).toHaveCount(0)
-  await expect(edited).toContainText(mask(laptopSecret))
+  await expect(edited).toContainText(maskChip(laptopSecret))
   expect(calls).toContain(
     "PATCH /gateway/keys/gwk_1 opencode-tool gpt-5.5-codex; search,fetch,audio,decisions; undefined; undefined",
   )

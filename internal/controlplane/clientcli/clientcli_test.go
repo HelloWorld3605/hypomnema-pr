@@ -45,6 +45,8 @@ type world struct {
 	coordinatorSecret string
 	// messageReads counts the pages of chat messages the CLI read.
 	messageReads *atomic.Int64
+	// runner stands in for the runner of the Routines, in a world that has one.
+	runner *startsRuns
 }
 
 const testChatCoordinator = "cli-chat-coordinator"
@@ -2002,6 +2004,12 @@ func (s *signIns) SetChats(_ context.Context, _, label string, allowed bool) (in
 	}
 
 	return integration.Connection{}, integration.ErrNotFound
+}
+
+// SetWorkers refuses, as the integration service does for every Connection but a remote MCP server's, which these
+// fakes never are.
+func (s *signIns) SetWorkers(context.Context, string, string, bool) (integration.Connection, error) {
+	return integration.Connection{}, integration.ErrInvalid
 }
 
 // SetProxy keeps a Connection's proxy as the integration service does, read by connproxy.Parse.

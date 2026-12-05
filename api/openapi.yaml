@@ -339,6 +339,41 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TaskMessage" }
         default: { $ref: "#/components/responses/Error" }
+  /tasks/{task_id}/diff:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    get:
+      operationId: GetTaskDiff
+      summary: Changed file summary and bounded unified patch for a Task's worktree
+      description: >-
+        Asks the Task's node to diff its managed worktree against the Task's base branch (`scope=branch`, default,
+        including committed branch commits, staged, unstaged, and non-ignored untracked files) or against HEAD
+        (`scope=working_tree`). Pass `metadata_only=true` to list changed files without patch bodies, or `path`
+        to load a single file's patch on demand (issue #1981).
+      parameters:
+        - name: scope
+          in: query
+          description: Baseline to diff against (`branch` or `working_tree`). Defaults to `branch`.
+          schema: { $ref: "#/components/schemas/TaskWorktreeDiffScope" }
+        - name: path
+          in: query
+          description: Optional worktree-relative file path to scope the diff to a single file.
+          schema: { type: string, minLength: 1 }
+        - name: metadata_only
+          in: query
+          description: When true, return changed file metadata without unified patch content.
+          schema: { type: boolean }
+        - name: max_bytes
+          in: query
+          description: Maximum unified patch bytes to return before truncating.
+          schema: { type: integer, minimum: 1, maximum: 2097152 }
+      responses:
+        "200":
+          description: The worktree diff.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskWorktreeDiff" }
+        default: { $ref: "#/components/responses/Error" }
   /tasks/{task_id}/checkpoints:
     parameters:
       - $ref: "#/components/parameters/TaskID"
@@ -2970,6 +3005,45 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/keys/{key_id}/rotate:
+    parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    post:
+      operationId: RotateGatewayKey
+      summary: Rotate an owner-made key in place and return its new value once; only the owner
+      description: >-
+        Generates a new gateway secret in place, preserving the key's id, name, scopes, policies, and usage
+        history. The previous secret stops working immediately.
+      responses:
+        "200":
+          description: The rotated key and its new value.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+              description: Always `no-store`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedGatewayKey" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/keys/{key_id}/reset-quota:
+    parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    post:
+      operationId: ResetGatewayKeyQuota
+      summary: Reset an owner-made key's token quota watermark without deleting usage history; only the owner
+      responses:
+        "200":
+          description: The updated key with its new quota reset timestamp.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayKey" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/keys/{key_id}/connect/{tool}:
     parameters:
       - name: key_id
@@ -3094,6 +3168,30 @@ paths:
           in: query
           description: Only the requests that failed.
           schema: { type: boolean }
+        - name: status
+          in: query
+          description: Filter requests by status category (all, ok, failed, or retried).
+          schema: { type: string, enum: ["all", "ok", "failed", "retried"] }
+        - name: provider
+          in: query
+          description: Only requests served by this provider.
+          schema: { type: string }
+        - name: model
+          in: query
+          description: Only requests for this requested model name.
+          schema: { type: string }
+        - name: key_id
+          in: query
+          description: Only requests made with this gateway key ID.
+          schema: { type: string }
+        - name: account_id
+          in: query
+          description: Only requests served by this subscription account ID.
+          schema: { type: string }
+        - name: search
+          in: query
+          description: Case-insensitive substring filter across model, provider, key name, error, moved-on reason, and request ID.
+          schema: { type: string }
         - name: offset
           in: query
           schema: { type: integer, minimum: 0 }
@@ -3106,6 +3204,33 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayRequestList" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/breakers:
+    get:
+      operationId: ListGatewayBreakers
+      summary: Currently tripped or half-open per-model circuit breakers in the model gateway; only the owner
+      responses:
+        "200":
+          description: Active model circuit breakers, ordered by provider then model.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayBreakerList" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/breakers/reset:
+    post:
+      operationId: ResetGatewayBreakers
+      summary: Reset one (provider, model) circuit breaker, or all of them when omitted; only the owner
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GatewayBreakerResetRequest" }
+      responses:
+        "200":
+          description: Breakers reset, with the remaining active breakers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayBreakerResetResult" }
         default: { $ref: "#/components/responses/Error" }
   /gateway/web-search:
     get:
@@ -4859,6 +4984,25 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RoutineScriptLaunch" }
         default: { $ref: "#/components/responses/Error" }
+  /routines/{routine_id}/attachment:
+    parameters:
+      - $ref: "#/components/parameters/RoutineID"
+    post:
+      operationId: AttachRoutineFile
+      summary: The file a script run delivers with its text, given by its launcher
+      description: >-
+        Issue #1890: once a script Routine's script ended, its launcher gives the one file the script left in the
+        run's output directory, or why it gives none, for the run whose key it presents. Only the launcher, with
+        the coordinator's token; a run takes one. The body is at most about 70 MB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoutineAttachment" }
+      responses:
+        "204":
+          description: Kept for the run's delivery.
+        default: { $ref: "#/components/responses/Error" }
   /routines/{routine_id}/pause:
     parameters:
       - $ref: "#/components/parameters/RoutineID"
@@ -5271,6 +5415,22 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProviderList" }
         default: { $ref: "#/components/responses/Error" }
+  /providers/validate:
+    post:
+      operationId: ValidateProvider
+      summary: Test connectivity and credentials for a compatible provider; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ValidateProviderRequest" }
+      responses:
+        "200":
+          description: Validation result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidateProviderResult" }
+        default: { $ref: "#/components/responses/Error" }
   /providers/{name}:
     parameters:
       - $ref: "#/components/parameters/Name"
@@ -5298,6 +5458,19 @@ paths:
         removes those first. Deleting a provider removes its models too.
       responses:
         "204": { description: The provider is removed. }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{name}/discover-models:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+    post:
+      operationId: DiscoverProviderModels
+      summary: Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+      responses:
+        "200":
+          description: Discovered model IDs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiscoverModelsResult" }
         default: { $ref: "#/components/responses/Error" }
   /providers/{name}/hidden-models/{model}:
     parameters:
@@ -7615,6 +7788,35 @@ components:
         target_checkpoint: { $ref: "#/components/schemas/TaskCheckpoint" }
         undo_checkpoint: { $ref: "#/components/schemas/TaskCheckpoint" }
         already_pushed: { type: boolean }
+    TaskWorktreeDiffScope:
+      type: string
+      enum: [branch, working_tree]
+    TaskWorktreeDiffChangeType:
+      type: string
+      enum: [change, new, deleted, rename-pure, rename-changed]
+    TaskWorktreeDiffFile:
+      type: object
+      required: [path, change_type, additions, deletions, binary]
+      properties:
+        path: { type: string }
+        previous_path: { type: string }
+        change_type: { $ref: "#/components/schemas/TaskWorktreeDiffChangeType" }
+        additions: { type: integer }
+        deletions: { type: integer }
+        binary: { type: boolean }
+    TaskWorktreeDiff:
+      type: object
+      required: [base_ref, head_ref, patch, truncated, incomplete, files]
+      properties:
+        base_ref: { type: string }
+        head_ref: { type: string }
+        merge_base: { type: string }
+        patch: { type: string }
+        truncated: { type: boolean }
+        incomplete: { type: boolean }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/TaskWorktreeDiffFile" }
     TaskList:
       type: object
       required: [data]
@@ -10007,9 +10209,14 @@ components:
         Connection's address. connected answered and listed its tools; needs_sign_in refused its credential
         (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken
         to, for the reason given.
-      required: [state, tools, headers, auth, connect_timeout_seconds, call_timeout_seconds]
+      required: [state, tools, headers, auth, connect_timeout_seconds, call_timeout_seconds, workers]
       properties:
         state: { type: string, enum: [connected, needs_sign_in, fetching_tools, error] }
+        workers:
+          type: boolean
+          description: >-
+            The owner's switch that gives the server to every worker (issue #1772, PR 9): added to each Dispatch's
+            Connections when its offer is made, its tools keeping their answers. Off for a new server.
         auth:
           type: string
           enum: [none, headers, oauth]
@@ -10190,6 +10397,11 @@ components:
           description: >-
             For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps
             the label's; a new server starts off.
+        workers:
+          type: boolean
+          description: >-
+            For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's
+            Connections. Absent keeps the label's; a new server starts off.
         chats:
           type: boolean
           description: >-
@@ -10480,6 +10692,11 @@ components:
       additionalProperties: false
       properties:
         chats: { type: boolean }
+        workers:
+          type: boolean
+          description: >-
+            For a remote MCP server only (issue #1772, PR 9): whether it is given to every worker, beside its
+            Run's Connections. Another kind of Connection has no such switch, and is refused.
         proxy:
           type: string
           maxLength: 256
@@ -10534,10 +10751,11 @@ components:
           maxLength: 1024
           description: >-
             For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered
-            by hand at its authorization server, whose redirect URI is the control plane's
-            /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata
-            Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier
-            sign-in there. Kept in the vault under the authorization server's issuer.
+            by hand at its authorization server, whose redirect URI is the one a sign-in without it names: the
+            control plane's /api/v1/integrations/mcp/oauth/callback, or /api/v1/integrations/mcp/oauth/callback/<id>
+            of the server for an authorization server that does not send iss. Absent: Hypomnema's metadata
+            document is the client, or the client given at an earlier sign-in there, or one registered at the
+            authorization server's registration endpoint. Kept in the vault under the authorization server's issuer.
         client_secret:
           type: string
           maxLength: 1024
@@ -11545,6 +11763,23 @@ components:
           type: string
           format: date-time
           description: When the gateway last served a request with it; absent when never.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the key stops authenticating; absent when it never expires.
+        rpm_limit:
+          type: integer
+          description: Maximum requests per minute; absent when unlimited.
+        tpm_limit:
+          type: integer
+          description: Maximum tokens per minute; absent when unlimited.
+        token_quota:
+          type: integer
+          description: Maximum total tokens since creation or last quota reset; absent when unlimited.
+        quota_reset_at:
+          type: string
+          format: date-time
+          description: When the key's token quota watermark was last reset; absent when never reset.
     GatewayKeyAccount:
       type: object
       required: [id, runtime]
@@ -11597,6 +11832,22 @@ components:
           description: >-
             Its own web search order (issue #1277): these are asked first, the others after in the order of
             Settings; the order of Settings when left out or empty. A provider switched off stays off.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the key expires; never expires when omitted.
+        rpm_limit:
+          type: integer
+          minimum: 1
+          description: Maximum requests per minute; unlimited when omitted.
+        tpm_limit:
+          type: integer
+          minimum: 1
+          description: Maximum tokens per minute; unlimited when omitted.
+        token_quota:
+          type: integer
+          minimum: 1
+          description: Maximum total tokens; unlimited when omitted.
     GatewayKeyUpdate:
       type: object
       minProperties: 1
@@ -11633,6 +11884,21 @@ components:
           description: >-
             Its own web search order (issue #1277); empty means the order of Settings again, omitted means
             unchanged.
+        expires_at:
+          type: string
+          description: RFC3339 date-time when the key expires; empty string clears expiration, omitted leaves it unchanged.
+        rpm_limit:
+          type: integer
+          minimum: 0
+          description: Maximum requests per minute; 0 clears the limit, omitted leaves it unchanged.
+        tpm_limit:
+          type: integer
+          minimum: 0
+          description: Maximum tokens per minute; 0 clears the limit, omitted leaves it unchanged.
+        token_quota:
+          type: integer
+          minimum: 0
+          description: Maximum total tokens; 0 clears the quota, omitted leaves it unchanged.
     GatewayEndpointSelection:
       type: string
       enum: [search, fetch, images, audio, decisions, "*"]
@@ -12008,6 +12274,42 @@ components:
         has_more:
           type: boolean
           description: Older requests of the period follow.
+    GatewayBreaker:
+      type: object
+      required: [provider, model, state, failures, cycles, retry_after_seconds]
+      properties:
+        provider: { type: string }
+        model: { type: string }
+        state:
+          type: string
+          enum: [open, half_open]
+        failures: { type: integer }
+        cycles: { type: integer }
+        retry_after_seconds: { type: integer }
+        cooldown_until: { type: string, format: date-time }
+        last_failure_at: { type: string, format: date-time }
+        last_error: { type: string }
+    GatewayBreakerList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayBreaker" }
+    GatewayBreakerResetRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        provider: { type: string }
+        model: { type: string }
+    GatewayBreakerResetResult:
+      type: object
+      required: [reset_count, data]
+      properties:
+        reset_count: { type: integer }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayBreaker" }
     NewTokenAccount:
       type: object
       required: [runtime, label, token]
@@ -12867,7 +13169,11 @@ components:
         every_minutes: { type: integer }
         cron: { type: string }
         timezone: { type: string }
-        schedule: { type: string, description: "The schedule in words: every hour." }
+        triggers:
+          type: array
+          description: Declarative event triggers that start the Routine outside or instead of a schedule (issue #1983).
+          items: { $ref: "#/components/schemas/RoutineEventTrigger" }
+        schedule: { type: string, description: "The schedule in words: every hour, or on events." }
         sentence:
           type: string
           description: One sentence that restates the schedule and the work.
@@ -12880,7 +13186,29 @@ components:
         chat_id: { type: string, description: The chat it was made in. }
         announce:
           type: boolean
-          description: A run's answer or a script's output goes to the chat it was made in.
+          description: >-
+            A run's answer or a script's output goes to the chat it was made in, unless it is delivered outside
+            (deliver).
+        deliver:
+          type: array
+          items: { type: string }
+          description: >-
+            Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his
+            order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or
+            zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made
+            in; one that was not delivered is.
+        deliver_approved:
+          type: boolean
+          description: >-
+            The owner's approval of the destinations holds: he set exactly this list, and what the Routine runs, and
+            when, has not changed since. When false, nothing is delivered until he sets it again.
+        last_deliveries:
+          type: array
+          items: { $ref: "#/components/schemas/RoutineDelivery" }
+          description: >-
+            Each destination's last outcome: how the newest run that delivered, or tried to, went to each; absent
+            before one has.
+        last_delivery_run_id: { type: string, description: The run last_deliveries are of. }
         next_run_at: { type: string, format: date-time }
         failures: { type: integer, description: The runs that failed in a row. }
         skipped:
@@ -12933,6 +13261,13 @@ components:
           type: string
           description: Five fields; needs timezone.
         timezone: { type: string, description: "An IANA time zone, such as Asia/Ho_Chi_Minh." }
+        triggers:
+          type: array
+          maxItems: 20
+          description: >-
+            Declarative event triggers that start the Routine (issue #1983). When non-empty, every_minutes and cron
+            may be omitted for an event-only Routine, or supplied for a hybrid schedule + event Routine.
+          items: { $ref: "#/components/schemas/RoutineEventTrigger" }
         timeout_seconds:
           type: integer
           minimum: 1
@@ -12947,10 +13282,66 @@ components:
         announce:
           type: boolean
           description: Whether a run's result goes to that chat; it does when absent.
+        deliver:
+          type: array
+          items: { type: string, maxLength: 256 }
+          description: >-
+            Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside
+            Hypomnema, each whatsapp:<label>:<chat id> or zalo:<label>:<group id>, in order; an item may join
+            several with commas. Setting it is his standing approval of what the Routine sends to exactly that list,
+            as the Routine is now. An empty list, or none alone, delivers nowhere. Absent keeps what the Routine has.
         from_routine:
           type: string
           maxLength: 64
           description: The Routine whose run asks, when one does; it is refused.
+    RoutineEventTrigger:
+      type: object
+      additionalProperties: false
+      required: [source, kind]
+      description: One declarative event rule on a Routine (issue #1983).
+      properties:
+        id: { type: string, maxLength: 128 }
+        source:
+          type: string
+          enum: [github, inbox]
+          description: Event producer source.
+        kind:
+          type: string
+          maxLength: 64
+          description: >-
+            Event kind for the source (github: pr_opened, pr_pushed, pr_merged, pr_closed, ci_failed, ci_passed,
+            issue_opened, issue_labeled, comment, review_submitted; inbox: item_created).
+        in:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 128 }
+          description: Optional repository or source filter list.
+        subject: { type: string, maxLength: 200, description: "Optional subject filter (e.g. owner/repo#N)." }
+        label: { type: string, maxLength: 200, description: "Optional label filter (github events only)." }
+        text_contains: { type: string, maxLength: 200, description: "Optional case-insensitive substring filter." }
+        from:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 128 }
+          description: Optional actor allow-list.
+        except_from:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 128 }
+          description: Optional actor deny-list.
+        from_owner:
+          type: boolean
+          description: Opt into matching the owner's own events (allowed only on github.pr_opened).
+        debounce_seconds:
+          type: integer
+          minimum: 0
+          maximum: 3600
+          description: Optional debounce window in seconds for coalescing rapid events.
+        max_wait_seconds:
+          type: integer
+          minimum: 0
+          maximum: 3600
+          description: Optional maximum coalescing wait in seconds (requires debounce_seconds > 0).
     RoutineUndone:
       type: object
       required: [removed]
@@ -12984,8 +13375,8 @@ components:
         routine_id: { type: string }
         started_by:
           type: string
-          enum: [schedule, manual]
-          description: By the schedule or by hand.
+          enum: [schedule, manual, event]
+          description: By the schedule, by hand, or by an event trigger.
         state:
           type: string
           enum: [running, waiting, succeeded, failed, canceled]
@@ -12998,6 +13389,44 @@ components:
         output: { type: string, description: "The end of what a script printed, or a prompt run's answer." }
         error: { type: string }
         chat_id: { type: string, description: A prompt run's chat. }
+        event_source: { type: string, description: "Source of the event that started this run (e.g. github, inbox)." }
+        event_kind: { type: string, description: "Kind of the event that started this run (e.g. pr_opened)." }
+        event_subject: { type: string, description: "Subject of the event that started this run (e.g. owner/repo#42)." }
+        delivery:
+          type: string
+          enum: [delivered, not_delivered, unknown, empty]
+          description: >-
+            How the output went to the Routine's destinations outside Hypomnema as a whole; absent when it delivers
+            nowhere. not_delivered when one destination was not, unknown when one may or may not have been (its
+            answer was lost: it may be in the chat), empty when the output had nothing to send.
+        deliveries:
+          type: array
+          items: { $ref: "#/components/schemas/RoutineDelivery" }
+          description: How the output went to each destination, in the Routine's order.
+    RoutineDelivery:
+      type: object
+      required: [to, delivery]
+      properties:
+        to: { type: string, description: "The destination: <integration>:<label>:<chat id>." }
+        delivery:
+          type: string
+          enum: [delivered, not_delivered, unknown, empty]
+          description: How the output went there.
+        error: { type: string, description: "Why it was not delivered, or why it is unknown." }
+    RoutineAttachment:
+      type: object
+      additionalProperties: false
+      required: [key, dir]
+      properties:
+        key: { type: string, maxLength: 256, description: "The run's key, which its launcher was given." }
+        dir: { type: string, maxLength: 4096, description: "The run's output directory, as the script saw it." }
+        name: { type: string, maxLength: 255, description: "The file's name in it." }
+        file: { type: string, format: byte, description: "The file, at most 50 MiB." }
+        size: { type: integer, format: int64, description: "The file's size in bytes." }
+        refusal:
+          type: string
+          maxLength: 1024
+          description: Why the launcher gives no file, such as a link that leads outside the directory.
     RoutineRunList:
       type: object
       required: [data, total]
@@ -13353,6 +13782,7 @@ components:
           enum:
             - anthropic
             - openai_compatible
+            - anthropic_compatible
             - claude_subscription
             - codex_subscription
             - antigravity_subscription
@@ -13365,6 +13795,14 @@ components:
         api_key_ref:
           type: string
           description: Where the API key is kept, by name; never the key.
+        api_type:
+          type: string
+          enum: [chat, responses]
+          description: Wire protocol for openai_compatible providers (defaults to chat).
+        custom_headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Outbound custom HTTP headers for compatible providers (gateway-owned headers are blocked).
         models:
           type: array
           items: { type: string }
@@ -13383,6 +13821,44 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/Provider" }
+    ValidateProviderRequest:
+      type: object
+      required: [kind, base_url]
+      properties:
+        kind:
+          type: string
+          enum: [openai_compatible, anthropic_compatible]
+        base_url: { type: string }
+        api_type:
+          type: string
+          enum: [chat, responses]
+        api_key:
+          type: string
+          description: Optional inline API key used only for this test connection probe (never stored).
+        api_key_ref:
+          type: string
+          description: Optional Vault or environment key reference (e.g. vault:name) used when api_key is omitted.
+        test_model:
+          type: string
+          description: Optional model ID for minimal inference verification.
+        custom_headers:
+          type: object
+          additionalProperties: { type: string }
+    ValidateProviderResult:
+      type: object
+      required: [valid]
+      properties:
+        valid: { type: boolean }
+        error: { type: string }
+        method: { type: string }
+        models_count: { type: integer }
+    DiscoverModelsResult:
+      type: object
+      required: [models]
+      properties:
+        models:
+          type: array
+          items: { type: string }
     Model:
       type: object
       required: [provider, name, kind, hidden]

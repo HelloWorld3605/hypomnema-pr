@@ -72,6 +72,8 @@ type Service struct {
 	destroyUnusedMaskVersions func(context.Context, *sql.Tx, int64) error
 	// checkpointRPC asks connected nodes to diff or restore hidden worktree checkpoints (issue #1980).
 	checkpointRPC CheckpointRPC
+	// worktreeDiffRPC asks connected nodes for Task worktree diffs against base branch or HEAD (issue #1981).
+	worktreeDiffRPC WorktreeDiffRPC
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,
@@ -163,7 +165,7 @@ func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opt
 	s.meetings = meetingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicMeetings)).WithReadDB(s.readDB)
 	s.github = githubstore.New(s.db, s.clock, s.notify.signalFor(TopicGitHub)).WithReadDB(s.readDB)
 	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicInbox)).WithReadDB(s.readDB).
-		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID)
+		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID).WithOnCreated(s.onInboxItemCreated)
 	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicProfiles)).WithReadDB(s.readDB).
 		WithPlacement(profilePlacement{s})
 	s.alerting = alertingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicAlerting)).WithReadDB(s.readDB)

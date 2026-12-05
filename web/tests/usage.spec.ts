@@ -449,7 +449,8 @@ async function fakeServer(page: Page, empty = false) {
         )
       }
       case "GET /gateway/usage/requests": {
-        const failed = url.searchParams.get("failed") === "true"
+        const failed =
+          url.searchParams.get("failed") === "true" || url.searchParams.get("status") === "failed"
         const offset = Number(url.searchParams.get("offset") ?? 0)
         asked.push(`requests ${failed ? "failed" : "all"} ${offset}`)
         const truncated = request(3, {
@@ -612,7 +613,7 @@ test("the owner finds why a request failed", async ({ page }) => {
   await page.getByRole("tab", { name: "By account" }).click()
   await expect(page.getByRole("table", { name: "Usage by account" })).toContainText("kept")
 
-  await page.getByRole("switch", { name: "Failed only" }).click()
+  await page.getByRole("button", { name: "Failed", exact: true }).click()
   const requests = page.getByRole("table", { name: "Requests" })
   await expect(requests.getByRole("row")).toHaveCount(5)
   const reason = requests.getByText("no event for 5m", { exact: true })

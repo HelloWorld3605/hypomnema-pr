@@ -379,7 +379,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}}
 	// The owner's GitHub App (issue #1262): its installations' tokens stand in for the owner's on the repositories
 	// it is installed on, and its events end the waits for CI.
-	app := githubapp.New(svc, secrets, cfg.PublicURL, &http.Client{Timeout: 30 * time.Second}, logger)
+	app := githubapp.New(svc, secrets, cfg.PublicURL, &http.Client{Timeout: 30 * time.Second}, logger).
+		WithRoutineEvents(func(ctx context.Context, ev routinestore.IncomingEvent) error {
+			_, err := svc.TriggerRoutineEvent(ctx, ev)
+
+			return err
+		})
 	tokens.app = app
 	// GitHub's deliveries, signed with the App's secret, which is their only credential.
 	mux.HandleFunc("POST "+githubapp.EventsPath, app.ServeEvents)
@@ -488,6 +493,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithReleaseURL(cfg.NodeReleaseURL)
 	nodes.Register(mux)
 	svc.WithCheckpointRPC(nodes)
+	svc.WithWorktreeDiffRPC(nodes)
 	// The node egress pool (issue #1825): the resolver over the accounts and nodes, the tunnel nodeapi holds, and
 	// the loopback proxy the Bun-only OpenCode Free relay dials. The listener is on 127.0.0.1, never a node.
 	relayProxy, err := gatewayegress.NewRelayProxy(ctx, nodes)
@@ -932,9 +938,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
+	// A script Routine's output goes to the WhatsApp chat the owner set for it, judged by the service proxy as
+	// whatsapp_send is (issue #1890).
 	routineRunner := routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
-		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
+		Tokens:  botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
+		Deliver: routines.Messaging{Judge: proxy, Send: integrations.Send, Bots: svc},
 		PreChecks: map[string]routines.PreCheck{
 			routinestore.BuiltinCheckInboxTriage: triageCheck,
 		},
@@ -977,6 +986,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	api := clientapi.New(svc, logger, ctx.Done()).WithCoordinator(sup).WithRunCoordinator(cfg.CoordinatorToken).
 		WithAccounts(subscriptions).WithGatewayModels(gateway).WithGatewayKeys(gateway).WithGatewayUsage(gateway).
+		WithGatewayBreakers(gatewayServer).
+		WithCompatibleProviders(gateway).
 		WithHostTokens(tokens).WithGitSSHKey(sshKey).WithGitHubApp(clientGitHubApp{app}, cfg.PublicURL).
 		WithMachines(machineMgr).WithTerminals(nodeTerminals(nodes)).WithDevices(nodes).
 		WithWorkspaces(nodes.Files, bots).WithChatFiles(newChatFiles(cfg.ChatRmCommand)).

@@ -731,7 +731,7 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]Account, error) {
 }
 
 const listAccountsInWorkers = `-- name: ListAccountsInWorkers :many
-SELECT DISTINCT c.account_ref
+SELECT c.account_ref
 FROM dispatches d
 JOIN conversations c ON c.id = d.conversation_id
 WHERE c.runtime = ?1 AND d.status IN (/*SLICE:statuses*/?)
@@ -743,8 +743,9 @@ type ListAccountsInWorkersParams struct {
 	Statuses []string
 }
 
-// The accounts the unsettled Dispatches of a runtime's Conversations run under (issue #1956): an Antigravity account
-// runs one agy worker at a time, on any node, and the model gateway counts it busy meanwhile.
+// The accounts the unsettled Dispatches of a runtime's Conversations run under, one row per Dispatch (issue #1956): an
+// Antigravity account runs at most agyWorkersPerAccount agy workers at once, on any node (owner, 2026-12-05; #2067),
+// and the model gateway counts it busy meanwhile.
 func (q *Queries) ListAccountsInWorkers(ctx context.Context, arg ListAccountsInWorkersParams) ([]string, error) {
 	query := listAccountsInWorkers
 	var queryParams []interface{}

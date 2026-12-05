@@ -27,6 +27,9 @@ const stopWait = 5 * time.Second
 // errBridgeEnded is a call to a bridge that ended.
 var errBridgeEnded = errors.New("zalo: the bridge ended")
 
+// errAnswerLost is a call the bridge was given and ended before it answered: what it asked may have been done.
+var errAnswerLost = fmt.Errorf("%w before it answered", errBridgeEnded)
+
 // errRejected is a login Zalo refused: the session is no longer valid, and no retry mends it (bridge.mjs, the
 // code "rejected").
 var errRejected = errors.New("zalo: Zalo refused the session")
@@ -179,7 +182,7 @@ func (b *bridge) call(ctx context.Context, method string, params, out any) error
 	case l, ok := <-answered:
 		switch {
 		case !ok:
-			return errBridgeEnded
+			return errAnswerLost
 		case l.Code == "rejected":
 			return fmt.Errorf("%w: %s", errRejected, l.Error)
 		case l.Error != "":

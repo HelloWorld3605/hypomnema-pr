@@ -183,7 +183,8 @@ func (p *plane) connect() *websocket.Conn {
 func (p *plane) next(conn *websocket.Conn, t nodeproto.Type) nodeproto.Message {
 	p.t.Helper()
 
-	ctx, cancel := context.WithTimeout(p.t.Context(), 5*time.Second)
+	// Generous: a loaded -race runner can starve the goroutine that writes.
+	ctx, cancel := context.WithTimeout(p.t.Context(), 30*time.Second)
 	defer cancel()
 
 	for {

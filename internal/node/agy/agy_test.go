@@ -216,11 +216,100 @@ func TestIsAgentDiagnostic(t *testing.T) {
 		{"PONG", false},
 		{"The ⚠ symbol means warning", false},
 		{"⚠ INTERNAL (code 500): one\n\nsecond paragraph of prose", false},
+		{"⚠ HTTP 403 Forbidden", true},
+		{"⚠ Note: token count 1403000 exceeded", false},
 		{"", false},
 	}
 
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, isAgentDiagnostic(tt.text), tt.text)
+	}
+}
+
+func TestChunkFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, chunk, wantKind string
+	}{
+		{"api key not valid", "API key not valid. Please pass a valid API key.", nodeproto.AgyErrFailed},
+		{"api key not valid with extra prose", "API key not valid. Please pass a valid API key.\nMore context.", ""},
+		{
+			"hermes usage limit crlf",
+			"Usage Limit Reached\r\n\r\nYou have reached your current quota for this period.",
+			nodeproto.AgyErrQuota,
+		},
+		{
+			"hermes usage limit followed by prose paragraph",
+			"Usage Limit Reached\n\nYou have reached your current quota for this period.\n\nHere is what that means.",
+			"",
+		},
+		{
+			"oversized agent execution error rejected",
+			"Agent execution error: Agent execution terminated due to error. " + strings.Repeat("quota ", 400),
+			"",
+		},
+		{
+			"mid-sentence agent connection lost rejected",
+			"The log showed Agent connection was lost and could not be re-established: EOF",
+			"",
+		},
+		{
+			"warning note prose naming quota rejected",
+			"⚠ Note: check your quota setting before rerunning.",
+			"",
+		},
+		{
+			"warning prose naming resource exhausted rejected",
+			"⚠ Your app got RESOURCE_EXHAUSTED; retry in 1m.",
+			"",
+		},
+		{
+			"prose starting with agent execution error rejected",
+			"Agent execution error: the quota retry is covered by tests.",
+			"",
+		},
+		{"anchored quota exhausted banner", "⚠ quota exhausted for this account", nodeproto.AgyErrQuota},
+		{"anchored sign-in banner", "⚠ needs sign-in: run agy to log in", nodeproto.AgyErrAuth},
+		{"anchored no-license banner", "⚠ You do not have a valid license of this product.", nodeproto.AgyErrPolicy},
+		{
+			"context overflow with 429 in token count stays failed",
+			"⚠ agent executor error: generating and executing: Error 400, " +
+				"Message: The input token count (4291234) exceeds the maximum number of tokens allowed (1048576)., " +
+				"Status: INVALID_ARGUMENT",
+			nodeproto.AgyErrFailed,
+		},
+		{
+			"context overflow with 401 in token count stays failed",
+			"⚠ agent executor error: generating and executing: Error 400, " +
+				"Message: The input token count (1040100) exceeds the maximum number of tokens allowed (1048576)., " +
+				"Status: INVALID_ARGUMENT",
+			nodeproto.AgyErrFailed,
+		},
+		{
+			"context overflow with 403 in token count stays failed",
+			"⚠ agent executor error: generating and executing: Error 400, " +
+				"Message: The input token count (1403000) exceeds the maximum number of tokens allowed (1048576)., " +
+				"Status: INVALID_ARGUMENT",
+			nodeproto.AgyErrFailed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := ChunkFailure(tt.chunk)
+			if tt.wantKind == "" {
+				assert.Nil(t, got)
+
+				return
+			}
+
+			require.NotNil(t, got)
+			assert.Equal(t, tt.wantKind, got.Kind)
+			assert.Contains(t, got.Message, strings.TrimSpace(tt.chunk))
+		})
 	}
 }
 
@@ -627,13 +716,37 @@ func TestVersionAtLeast(t *testing.T) {
 }
 
 func TestClassifyError(t *testing.T) {
+	t.Parallel()
+
 	for msg, want := range map[string]error{
 		"401 unauthorized":                 ErrAuth,
+		"Error 401: invalid credentials":   ErrAuth,
+		"statusCode: 401":                  ErrAuth,
 		"quota exhausted 429":              ErrQuota,
+		"Error 429: too many requests":     ErrQuota,
+		"request failed (code 429)":        ErrQuota,
+		"HTTP 403 Forbidden":               ErrPolicy,
+		"request failed with status 403":   ErrPolicy,
 		"account disabled policy":          ErrPolicy,
 		"acp error -32000: Authentication": ErrAuth,
 	} {
-		assert.ErrorIs(t, classifyError(errors.New(msg)), want, msg)
+		require.ErrorIs(t, classifyError(errors.New(msg)), want, msg)
+	}
+
+	// Token counts or identifiers embedding 429/401/403 must not be misread as HTTP status codes.
+	for _, msg := range []string{
+		"Error 400, Message: The input token count (4291234) exceeds the maximum number of tokens allowed (1048576)., Status: INVALID_ARGUMENT",
+		"Error 400, Message: The input token count (1042900) exceeds the maximum number of tokens allowed (1048576)., Status: INVALID_ARGUMENT",
+		"Error 400, Message: The input token count (401234) exceeds the maximum number of tokens allowed (1048576)., Status: INVALID_ARGUMENT",
+		"Error 400, Message: The input token count (1403000) exceeds the maximum number of tokens allowed (1048576)., Status: INVALID_ARGUMENT",
+		"Error 400: request id 8429001 failed",
+	} {
+		orig := errors.New(msg)
+		got := classifyError(orig)
+		assert.Equal(t, orig, got, msg)
+		require.NotErrorIs(t, got, ErrQuota, msg)
+		require.NotErrorIs(t, got, ErrAuth, msg)
+		require.NotErrorIs(t, got, ErrPolicy, msg)
 	}
 }
 

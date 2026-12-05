@@ -403,6 +403,9 @@ const (
 	EventLinkedApproval = "linked_approval"
 )
 
+// OnCreated is notified after a new Inbox item is committed, best-effort (issue #1983).
+type OnCreated func(ctx context.Context, item Todo)
+
 // Store keeps the Inbox.
 type Store struct {
 	db     *sql.DB
@@ -419,6 +422,21 @@ type Store struct {
 	// mainBot is the id of the main Bot, the one Bot that passes an item to another (issue #1118); empty, no Bot
 	// passes one.
 	mainBot string
+	// onCreated is called best-effort after a new Inbox item is committed (issue #1983).
+	onCreated OnCreated
+}
+
+// WithOnCreated registers a best-effort callback invoked after a new Inbox item is committed (issue #1983).
+func (s *Store) WithOnCreated(fn OnCreated) *Store {
+	s.onCreated = fn
+
+	return s
+}
+
+func (s *Store) emitCreated(ctx context.Context, item Todo) {
+	if s.onCreated != nil {
+		s.onCreated(ctx, item)
+	}
 }
 
 // WithSent lets the store check a message the owner sent, given as evidence that he answered (issue #1004).
@@ -587,9 +605,13 @@ func (s *Store) Create(ctx context.Context, actor Actor, n NewTodo) (Todo, error
 		return Todo{}, err
 	}
 
-	var made Todo
+	var (
+		made    Todo
+		created bool
+	)
 
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
+		created = false
 		if n.IdempotencyKey != "" {
 			first, err := q.GetTodoByIdempotencyKey(ctx, nullString(n.IdempotencyKey))
 
@@ -688,12 +710,17 @@ func (s *Store) Create(ctx context.Context, actor Actor, n NewTodo) (Todo, error
 			return err
 		}
 
+		created = true
 		made, err = s.get(ctx, q, id)
 
 		return err
 	})
 	if err != nil {
 		return Todo{}, err
+	}
+
+	if created {
+		s.emitCreated(ctx, made)
 	}
 
 	return made, nil

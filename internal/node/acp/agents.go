@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,6 +53,8 @@ type agent struct {
 	// skills is the folder of the Conversation's directory the Dispatch's
 	// skills are placed in (issue #21).
 	skills func(dir string) string
+	// checkVersion verifies the CLI binary meets the worker's minimum version before launch; nil means no floor.
+	checkVersion func(ctx context.Context, path string, env []string) error
 	// signsIn says the CLI reaches its vendor itself, from the node, under the account whose token pair the offer
 	// carries, with no gateway and no gateway key (agy, issue #1956).
 	signsIn bool
@@ -70,7 +73,10 @@ var agents = map[string]agent{
 	// agy, Google Antigravity's own CLI, runs its own agent loop under an Antigravity account (issue #1956), as Orca
 	// runs it for a chat (`agy acp`, antigravity-acp-launch-spec.ts); it reads the skills of its home's .gemini
 	// (Orca's AGY_HOME_SKILL_FOLDERS).
-	"agy": {prepare: prepareAgy, skills: agy.SkillsDir, signsIn: true, setsModel: true},
+	"agy": {
+		prepare: prepareAgy, skills: agy.SkillsDir, checkVersion: agy.CheckWorkerVersion,
+		signsIn: true, setsModel: true,
+	},
 }
 
 // Runtimes are the runtimes this runner drives.
@@ -160,15 +166,19 @@ func prepareOpencode(l launch) ([]string, []string, error) {
 
 	env := []string{"OPENCODE_CONFIG=" + configFile}
 
-	for name, sub := range map[string]string{
-		"XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache",
+	// Keep config, data and state isolated per Conversation; XDG_CACHE_HOME stays on the node's shared cache root
+	// from runner.SharedCacheEnv so build/package caches are shared across runtimes.
+	for _, entry := range [][2]string{
+		{"XDG_CONFIG_HOME", "config"},
+		{"XDG_DATA_HOME", "data"},
+		{"XDG_STATE_HOME", "state"},
 	} {
-		dir := filepath.Join(l.Dir, sub)
+		dir := filepath.Join(l.Dir, entry[1])
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, nil, fmt.Errorf("making opencode's %s directory: %w", sub, err)
+			return nil, nil, fmt.Errorf("making opencode's %s directory: %w", entry[1], err)
 		}
 
-		env = append(env, name+"="+dir)
+		env = append(env, entry[0]+"="+dir)
 	}
 
 	// The last three are Orca's: no fetch of the models list, no project

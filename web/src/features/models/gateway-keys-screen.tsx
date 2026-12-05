@@ -21,17 +21,39 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  RefreshCw,
   Search,
   Trash2,
 } from "lucide-react"
+import { useMutation } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 
 import "@/api/client"
-import { getGatewayKeyValue, revokeGatewayKey } from "@/api/generated/sdk.gen"
-import type { GatewayEndpoint, GatewayKey } from "@/api/generated/types.gen"
+import { getGatewayKeyValue, revokeGatewayKey, rotateGatewayKey } from "@/api/generated/sdk.gen"
+import type { CreatedGatewayKey, GatewayEndpoint, GatewayKey } from "@/api/generated/types.gen"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
@@ -54,7 +76,13 @@ import { modelName } from "@/lib/model-name"
 import { since } from "@/lib/time"
 
 import { CopyButton, KeySheet } from "./gateway-key-sheet"
-import { endpointKinds, routingBadges } from "./gateway-keys-state"
+import {
+  REVEAL_MS,
+  endpointKinds,
+  formatMaskedKey,
+  policyBadges,
+  routingBadges,
+} from "./gateway-keys-state"
 import { useGatewayKeys, useRefreshGatewayKeys } from "./use-models"
 
 // The name the gateway gives to "every model".
@@ -98,6 +126,7 @@ const columns: ColumnDef<typeof features, GatewayKey>[] = [
         <span className="block max-w-28 truncate font-medium sm:max-w-40" title={row.original.name}>
           {row.original.name}
         </span>
+        <PolicyBadges gatewayKey={row.original} />
         <RoutingBadges gatewayKey={row.original} />
       </div>
     ),
@@ -235,16 +264,39 @@ function BaseURL() {
   )
 }
 
-function KeyValue({ gatewayKey }: { gatewayKey: GatewayKey }) {
-  const [shown, setShown] = useState<string | null>(null)
+export function KeyValue({ gatewayKey }: { gatewayKey: GatewayKey }) {
+  const [shown, setShown] = useState<{ secret: string; mask: string | undefined } | null>(null)
   const [copied, setCopied] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>(null)
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const revealed = shown && shown.mask === gatewayKey.masked_value ? shown.secret : null
+
+  function clearHideTimer() {
+    if (hideTimer.current !== null) {
+      clearTimeout(hideTimer.current)
+      hideTimer.current = null
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      clearHideTimer()
+      if (copyTimer.current !== null) {
+        clearTimeout(copyTimer.current)
+        copyTimer.current = null
+      }
+    }
+  }, [])
 
   if (!gatewayKey.masked_value) {
     return (
-      <div className="grid gap-1 text-xs text-muted-foreground">
-        <code>{gatewayKey.prefix ? `${gatewayKey.prefix}…` : "—"}</code>
+      <div className="grid w-44 min-w-0 gap-1 text-xs text-muted-foreground lg:w-56">
+        <code className="block truncate rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs">
+          {gatewayKey.prefix ? `${gatewayKey.prefix}…` : "—"}
+        </code>
         <div className="flex items-center gap-1">
           <Popover>
             <PopoverTrigger type="button">
@@ -254,7 +306,7 @@ function KeyValue({ gatewayKey }: { gatewayKey: GatewayKey }) {
             </PopoverTrigger>
             <PopoverContent align="start" aria-label="Key value unavailable">
               <p className="whitespace-normal">
-                Made before keys could be shown again; make a new one to copy it.
+                Made before keys could be shown again; rotate or make a new one to copy it.
               </p>
             </PopoverContent>
           </Popover>
@@ -264,35 +316,53 @@ function KeyValue({ gatewayKey }: { gatewayKey: GatewayKey }) {
     )
   }
 
+  function hide() {
+    clearHideTimer()
+    setShown(null)
+  }
+
   async function read(action: "show" | "copy") {
     setPending(true)
     setError(null)
     try {
       const value =
-        shown ??
+        revealed ??
         (await getGatewayKeyValue({ path: { key_id: gatewayKey.id }, throwOnError: true })).data
           .secret
 
       if (action === "show") {
-        setShown(value)
+        setShown({ secret: value, mask: gatewayKey.masked_value })
+        clearHideTimer()
+        hideTimer.current = setTimeout(() => {
+          hideTimer.current = null
+          setShown(null)
+        }, REVEAL_MS)
       } else {
         await navigator.clipboard.writeText(value)
         setCopied(true)
+        if (copyTimer.current !== null) clearTimeout(copyTimer.current)
+        copyTimer.current = setTimeout(() => {
+          copyTimer.current = null
+          setCopied(false)
+        }, 2000)
         said("The key was copied")
       }
-    } catch (error) {
-      setError(error)
+    } catch (err) {
+      setError(err)
     } finally {
       setPending(false)
     }
   }
 
-  const visibility = shown ? "Hide" : "Show"
+  const visibility = revealed ? "Hide" : "Show"
 
   return (
-    <div className="grid w-40 min-w-0 gap-1 whitespace-normal lg:w-56">
-      <code className="text-xs break-all text-muted-foreground">
-        {shown ?? gatewayKey.masked_value}
+    <div className="grid w-44 min-w-0 gap-1 lg:w-56">
+      <code
+        data-testid="key-mask-chip"
+        className="block truncate rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs text-muted-foreground"
+      >
+        {revealed ?? formatMaskedKey(gatewayKey)}
       </code>
       <div className="flex gap-1">
         <Button
@@ -301,9 +371,9 @@ function KeyValue({ gatewayKey }: { gatewayKey: GatewayKey }) {
           disabled={pending}
           aria-label={`${visibility} key for ${gatewayKey.name}`}
           title={`${visibility} key`}
-          onClick={() => (shown ? setShown(null) : void read("show"))}
+          onClick={() => (revealed ? hide() : void read("show"))}
         >
-          {shown ? <EyeOff /> : <Eye />}
+          {revealed ? <EyeOff /> : <Eye />}
         </Button>
         <Button
           variant="ghost"
@@ -401,6 +471,22 @@ function KeysTable({ keys }: { keys: GatewayKey[] }) {
         </Table>
       </div>
     </div>
+  )
+}
+
+// PolicyBadges mark a key's expiration and rate/quota limits under its name in the keys table.
+function PolicyBadges({ gatewayKey }: { gatewayKey: GatewayKey }) {
+  const badges = policyBadges(gatewayKey)
+  if (badges.length === 0) return null
+
+  return (
+    <span className="flex flex-wrap gap-1" aria-label="Policy">
+      {badges.map((badge) => (
+        <Badge key={badge.label} variant={badge.expired ? "destructive" : "outline"}>
+          {badge.label}
+        </Badge>
+      ))}
+    </span>
   )
 }
 
@@ -527,7 +613,7 @@ function KeyChips({
 }
 
 // KeyActions are a row's actions: Connect opens Connect a tool with the key chosen (issue #907), as 9router's
-// CLI tools cards pick a key (ApiKeySelect.js); and revoking it.
+// CLI tools cards pick a key (ApiKeySelect.js); rotating replaces its secret in place; and revoking stops it.
 function KeyActions({ gatewayKey }: { gatewayKey: GatewayKey }) {
   const refresh = useRefreshGatewayKeys()
 
@@ -542,6 +628,7 @@ function KeyActions({ gatewayKey }: { gatewayKey: GatewayKey }) {
       >
         <Cable />
       </Link>
+      <RotateKeyAction gatewayKey={gatewayKey} />
       <ConfirmDialog
         trigger={
           <Button variant="ghost" size="icon-sm" aria-label={`Revoke ${gatewayKey.name}`}>
@@ -556,5 +643,98 @@ function KeyActions({ gatewayKey }: { gatewayKey: GatewayKey }) {
         done={`${gatewayKey.name} was revoked`}
       />
     </span>
+  )
+}
+
+function RotateKeyAction({ gatewayKey }: { gatewayKey: GatewayKey }) {
+  const refresh = useRefreshGatewayKeys()
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [rotated, setRotated] = useState<CreatedGatewayKey | null>(null)
+
+  const rotate = useMutation({
+    mutationFn: async () =>
+      (await rotateGatewayKey({ path: { key_id: gatewayKey.id }, throwOnError: true })).data,
+    gcTime: 0,
+    onSuccess: async (result) => {
+      setConfirmOpen(false)
+      setRotated(result)
+      await refresh()
+      said(`${gatewayKey.name} was rotated`)
+    },
+  })
+
+  return (
+    <>
+      <AlertDialog
+        open={confirmOpen}
+        onOpenChange={(next) => {
+          setConfirmOpen(next)
+          if (!next) rotate.reset()
+        }}
+      >
+        <AlertDialogTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`Rotate ${gatewayKey.name}`}
+              title="Rotate key"
+            >
+              <RefreshCw />
+            </Button>
+          }
+        />
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Rotate {gatewayKey.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A new secret is generated in place, keeping the key&apos;s name, access, limits, and
+              usage history. The previous secret stops working immediately.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <ErrorAlert error={rotate.error} />
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              focusableWhenDisabled={rotate.isPending}
+              disabled={rotate.isPending}
+              onClick={() => rotate.mutate()}
+            >
+              {rotate.isPending && <Spinner data-icon="inline-start" />}
+              Rotate key
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <Dialog open={rotated !== null} onOpenChange={(open) => !open && setRotated(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New secret for {rotated?.key.name ?? gatewayKey.name}</DialogTitle>
+            <DialogDescription>
+              Update any tool using this key with the new secret below.{" "}
+              {rotated?.key.masked_value
+                ? "You can copy it again from the list."
+                : "Copy it now: its value is not stored."}
+            </DialogDescription>
+          </DialogHeader>
+          {rotated && (
+            <InputGroup>
+              <InputGroupInput readOnly aria-label="The rotated key" value={rotated.secret} />
+              <InputGroupAddon align="inline-end">
+                <CopyButton
+                  value={rotated.secret}
+                  label="Copy the rotated key"
+                  done="The key was copied"
+                />
+              </InputGroupAddon>
+            </InputGroup>
+          )}
+          <DialogFooter>
+            <DialogClose render={<Button />}>Done</DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

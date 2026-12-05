@@ -24,7 +24,9 @@ import (
 // holds it. Then, past the switches, which name only the control plane's
 // tools, the command-line tools the agent reaches accounts with through the
 // service proxy, by their command: gh and glab only a Bot's, since a worker
-// keeps its own (agenttool.Def.BotsOnly). Hermes and OpenClaw build their
+// keeps its own (agenttool.Def.BotsOnly). Since issue #1772 (PR 9) they hold
+// the tools of the remote MCP servers the agent is given too, as
+// <label>__<tool>, for the lines of agenttool.ServerGuides. Hermes and OpenClaw build their
 // guidance from the tools the session has (agent/system_prompt.py:289-313;
 // src/agents/system-prompt-tool-list.ts:20-92).
 
@@ -133,6 +135,12 @@ func (s *Server) standingTools(ctx context.Context, a agent) []string {
 			out = append(out, name)
 		}
 	}
+
+	// The tools of the remote MCP servers the agent is given, as its tools/list gives them, less those the owner
+	// set to never: the switches name Hypomnema's own tools only, so they take none away. A server with a line of
+	// its own in the block (agenttool.ServerGuides) gets it only when the agent may call all its tools (issue
+	// #1772, PR 9; review of PR #2024).
+	out = append(out, s.mcpGuideTools(ctx, a)...)
 
 	return append(out, s.commandTools(ctx, a)...)
 }

@@ -106,6 +106,13 @@ type Runner interface {
 	ItemsAcked(ack nodeproto.ItemsAck)
 }
 
+// BackgroundWorkChecker is optionally implemented by a Runner that tracks in-turn non-daemon backgrounded commands
+// (issue #2057). When it reports true for a Dispatch, renewLeases tags its ReportHeartbeat with BackgroundWork so
+// the control plane refreshes progress_at instead of escalating StallAfter during a silent command.
+type BackgroundWorkChecker interface {
+	WorkingInBackground(id string) bool
+}
+
 // Config is what the daemon needs to reach its control plane.
 type Config struct {
 	// URL is the control plane's base URL, such as https://hypomnema.example.
@@ -161,12 +168,21 @@ type Config struct {
 	Agy Agy
 	// Checkpoints diffs and restores hidden Git checkpoints in a worktree (issue #1980); nil: unsupported.
 	Checkpoints Checkpoints
+	// WorktreeDiff computes branch or working-tree diffs for a worktree (issue #1981); nil: unsupported.
+	WorktreeDiff WorktreeDiff
 }
 
 // Checkpoints performs hidden Git checkpoint diff and restore operations on a worktree (worktree.Maker).
 type Checkpoints interface {
 	DiffCheckpoints(ctx context.Context, path, fromRef, toRef string, maxBytes int) (worktree.CheckpointDiff, error)
 	RestoreCheckpoint(ctx context.Context, path, targetRef, preRewindRef string) (worktree.RestoreResult, error)
+}
+
+// WorktreeDiff computes changed-file summaries and bounded unified patches for a worktree (worktree.Maker).
+type WorktreeDiff interface {
+	DiffWorktree(
+		ctx context.Context, worktreePath, baseRef string, opts worktree.WorktreeDiffOptions,
+	) (worktree.WorktreeDiff, error)
 }
 
 // Agy serves one agy request (internal/node/agy.Service).
@@ -803,9 +819,18 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 		return err
 	}
 
+	checker, _ := d.runner.(BackgroundWorkChecker)
+
 	for _, h := range held {
 		if h.State == statedb.StateAccepted && !reattaching[h.ID] {
-			d.ephemeralReport(nodeproto.Report{Kind: nodeproto.ReportHeartbeat, DispatchID: h.ID, Epoch: h.Epoch})
+			var payload json.RawMessage
+			if checker != nil && checker.WorkingInBackground(h.ID) {
+				payload = mustJSON(nodeproto.DispatchHeartbeat{BackgroundWork: true})
+			}
+
+			d.ephemeralReport(nodeproto.Report{
+				Kind: nodeproto.ReportHeartbeat, DispatchID: h.ID, Epoch: h.Epoch, Payload: payload,
+			})
 		}
 	}
 

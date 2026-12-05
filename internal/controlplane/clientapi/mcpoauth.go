@@ -23,14 +23,17 @@ import (
 
 // MCPOAuth is what the pages ask of the service that signs MCP servers in.
 type MCPOAuth interface {
-	MCPClientMetadata() (mcpclient.MetadataDocument, error)
-	CompleteMCPCallback(ctx context.Context, query url.Values) (integration.Connection, error)
+	MCPClientMetadata(callbackID string) (mcpclient.MetadataDocument, error)
+	CompleteMCPCallback(ctx context.Context, callbackID string, query url.Values) (integration.Connection, error)
 }
 
-// registerMCPOAuthPages adds the sign-in's pages to mux.
+// registerMCPOAuthPages adds the sign-in's pages to mux: each at its shared address, and at a server's own under it
+// (/{callback}), for an authorization server that does not send its issuer back (integration/mcpoauth.go).
 func (s *Server) registerMCPOAuthPages(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+integration.MCPClientMetadataPath, s.mcpClientMetadata)
+	mux.HandleFunc("GET "+integration.MCPClientMetadataPath+"/{callback}", s.mcpClientMetadata)
 	mux.HandleFunc("GET "+integration.MCPCallbackPath, s.mcpCallback)
+	mux.HandleFunc("GET "+integration.MCPCallbackPath+"/{callback}", s.mcpCallback)
 }
 
 // mcpClientMetadata serves the metadata document as JSON, cached an hour as Onyx serves its own
@@ -43,7 +46,7 @@ func (s *Server) mcpClientMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	doc, err := oauth.MCPClientMetadata()
+	doc, err := oauth.MCPClientMetadata(r.PathValue("callback"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 
@@ -83,7 +86,14 @@ func (s *Server) mcpCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := oauth.CompleteMCPCallback(r.Context(), r.URL.Query())
+	callback := r.PathValue("callback")
+	if callback != "" && !mcpclient.ValidCallbackID(callback) {
+		http.NotFound(w, r)
+
+		return
+	}
+
+	conn, err := oauth.CompleteMCPCallback(r.Context(), callback, r.URL.Query())
 
 	switch {
 	case errors.Is(err, orchestration.ErrNotFound):
