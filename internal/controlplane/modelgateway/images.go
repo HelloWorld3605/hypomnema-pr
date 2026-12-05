@@ -690,7 +690,7 @@ func (s *Server) codexImage(
 			}
 
 			wait := s.imageRests.rest(key, now, failure.Status, failure.Type == "usage_limit_reached", failure.ResetsAt,
-				codexCode(failure), cmpOr(message, failure.Message))
+				codexCode(failure), persistedUpstreamText(ctx, cmpOr(message, failure.Message)))
 
 			return imageRefusal(failure.Status, code, cmpOr(message, http.StatusText(status)), wait), nil
 		})
@@ -942,7 +942,7 @@ func (s *Server) antigravityImage(
 
 	wait := time.Duration(0)
 	if f.Reason != antigravity.ReasonNoCapacity {
-		wait = s.imageRests.rest(key, now, f.Status, quotaUsedUp, reset, code, f.Message)
+		wait = s.imageRests.rest(key, now, f.Status, quotaUsedUp, reset, code, persistedUpstreamText(ctx, f.Message))
 	}
 
 	return antigravity.ImageAnswer{}, imageRefusal(f.Status, f.Code, f.Message, wait), nil

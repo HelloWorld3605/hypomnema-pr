@@ -68,6 +68,7 @@ func Command(ctx context.Context, cfg Config, args []string, stdin io.Reader, st
 	subscriptions := newSubscriptions(cfg, svc, secrets, slog.New(slog.DiscardHandler))
 	o := &owner{
 		publicURL: cfg.PublicURL,
+		httpAddr:  cfg.HTTPAddr,
 		dbPath:    cfg.Database.Path,
 
 		svc:           svc,
@@ -110,6 +111,8 @@ func Command(ctx context.Context, cfg Config, args []string, stdin io.Reader, st
 type owner struct {
 	// publicURL is the control plane's URL as nodes reach it; empty when not configured.
 	publicURL string
+	// httpAddr is the control plane's local HTTP listen address (e.g. 127.0.0.1:8080).
+	httpAddr string
 	// dbPath is the SQLite database path, used to derive the control plane home directory for fix commands.
 	dbPath string
 	svc    *orchestration.Service

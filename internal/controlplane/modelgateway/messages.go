@@ -141,7 +141,8 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 	}
 
 	record := Usage{
-		KeyID: key.ID, Model: model.Name, Stream: call.req.Stream, started: started, trackTPM: key.hasTPMLimit(),
+		KeyID: key.ID, Model: model.Name, Stream: call.req.Stream, started: started,
+		trackTPM: key.hasTPMLimit(), omitErrorText: key.OmitErrorText,
 	}
 	serving, served := withServed(withKey(r, key))
 	s.passMessages(w, serving, call, model, &record)
@@ -329,7 +330,7 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 
 			s.logger.WarnContext(ctx, "a gateway target gave no answer",
 				slog.String("event", "modelgateway.target_failed"), slog.String("provider", a.upstream.Provider),
-				slog.String("model", model.Name), slog.String("error", err.Error()))
+				slog.String("model", model.Name), slog.String("error", persistedUpstreamText(ctx, err.Error())))
 
 			continue
 		}

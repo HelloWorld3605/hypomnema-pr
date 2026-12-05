@@ -153,7 +153,10 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		session = cacheKey(key.ID)
 	}
 
-	record := Usage{KeyID: key.ID, Model: model.Name, Stream: true, started: started, trackTPM: key.hasTPMLimit()}
+	record := Usage{
+		KeyID: key.ID, Model: model.Name, Stream: true, started: started,
+		trackTPM: key.hasTPMLimit(), omitErrorText: key.OmitErrorText,
+	}
 	serving, served := withServed(withKey(r, key))
 	s.serveResponses(w, serving, raw, session, model, &record, served)
 	served.fill(&record)
@@ -302,7 +305,7 @@ func (s *Server) serveResponses(
 
 			s.logger.WarnContext(ctx, "a gateway target gave no answer",
 				slog.String("event", "modelgateway.target_failed"), slog.String("provider", target.Provider),
-				slog.String("model", model.Name), slog.String("error", err.Error()))
+				slog.String("model", model.Name), slog.String("error", persistedUpstreamText(ctx, err.Error())))
 
 			continue
 		}

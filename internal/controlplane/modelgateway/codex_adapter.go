@@ -435,10 +435,11 @@ func (s *Server) codexCool(ctx context.Context, token AccountToken, model string
 		until = latest
 	}
 
-	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded, failure.Reason())
+	reason := persistedUpstreamText(ctx, failure.Reason())
+	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded, reason)
 	s.logger.WarnContext(ctx, "a model of an account rests",
 		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
-		slog.String("model", model), slog.Time("until", until), slog.String("reason", failure.Reason()))
+		slog.String("model", model), slog.Time("until", until), slog.String("reason", reason))
 }
 
 // WorkspaceAccounts is Subscriptions that can take every account of a vendor's workspace out of use at once, until
@@ -460,10 +461,7 @@ func (s *Server) takeWorkspaceOff(ctx context.Context, runtime string, token Acc
 		return false
 	}
 
-	reason := code
-	if message != "" {
-		reason += ": " + message
-	}
+	reason := joinCodeAndText(ctx, code, message)
 
 	if err := workspaces.TakeWorkspaceOff(context.WithoutCancel(ctx), runtime, token.AccountID, reason); err != nil {
 		s.logger.ErrorContext(ctx, "taking a deactivated workspace's accounts out of use",

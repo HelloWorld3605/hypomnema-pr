@@ -89,20 +89,59 @@ func accountsRefuseMessage(model string) string {
 	return fmt.Sprintf("this key may not use model %q: none of the accounts it may use serves it", model)
 }
 
-type keyAccountsKey struct{}
+type (
+	keyAccountsKey   struct{}
+	omitErrorTextKey struct{}
+)
 
-// withKey gives a request the accounts its key may use (KeyAccounts).
+// withKey gives a request the accounts its key may use (KeyAccounts) and whether upstream text must be omitted.
 func withKey(r *http.Request, k Key) *http.Request {
 	return r.WithContext(keyContext(r.Context(), k))
 }
 
-// keyContext gives ctx the accounts a key may use (KeyAccounts).
+// keyContext gives ctx the accounts a key may use (KeyAccounts) and whether upstream text must be omitted.
 func keyContext(ctx context.Context, k Key) context.Context {
-	if !k.OwnAccounts() {
-		return ctx
+	if k.OwnAccounts() {
+		ctx = context.WithValue(ctx, keyAccountsKey{}, slices.Clone(k.Accounts))
 	}
 
-	return context.WithValue(ctx, keyAccountsKey{}, slices.Clone(k.Accounts))
+	if k.OmitErrorText {
+		ctx = context.WithValue(ctx, omitErrorTextKey{}, true)
+	}
+
+	return ctx
+}
+
+// omitUpstreamText reports whether the request's key forbids persisting or logging upstream text (issue #2008).
+func omitUpstreamText(ctx context.Context) bool {
+	omit, _ := ctx.Value(omitErrorTextKey{}).(bool)
+
+	return omit
+}
+
+// persistedUpstreamText returns text unless the request's key forbids persisting or logging upstream text,
+// in which case it returns "" while callers keep structured codes, HTTP statuses and durations (issue #2008).
+func persistedUpstreamText(ctx context.Context, text string) string {
+	if omitUpstreamText(ctx) {
+		return ""
+	}
+
+	return text
+}
+
+// joinCodeAndText formats a structured provider code with optional upstream text, dropping the upstream text
+// while keeping the code when the request's key forbids persisting upstream text (issue #2008).
+func joinCodeAndText(ctx context.Context, code, text string) string {
+	text = persistedUpstreamText(ctx, text)
+	if code == "" {
+		return text
+	}
+
+	if text == "" {
+		return code
+	}
+
+	return code + ": " + text
 }
 
 // KeyAccounts are the only accounts the request of ctx may be served under (issue #1277); ok is false when it may

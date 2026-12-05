@@ -686,6 +686,7 @@ type GatewayKey struct {
 	TokenQuota         sql.NullInt64
 	QuotaResetAt       sql.NullInt64
 	DeletedChatID      sql.NullString
+	OmitErrorText      int64
 }
 
 type GatewayKeyAccount struct {
