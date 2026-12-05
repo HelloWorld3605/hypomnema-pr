@@ -392,6 +392,41 @@ export type NewTasks = {
 
 export type TaskKind = 'broad' | 'narrow' | 'quick';
 
+export type RoleRoutingChains = {
+  roles: Array<RoleRoutingRole>;
+};
+
+export type RoleRoutingRole = {
+  role: string;
+  chains: Array<RoleRoutingChain>;
+};
+
+export type RoleRoutingChain = {
+  kind: TaskKind;
+  effort: string;
+  entries: Array<RoleRoutingEntry>;
+};
+
+export type RoleRoutingEntry = {
+  runtime: string;
+  provider: string;
+  provider_kind?: string;
+  model: string;
+  /**
+   * The model's full display name from its vendor list or models.dev catalog, when known.
+   */
+  display_name?: string;
+  state: RoleRoutingEntryState;
+  /**
+   * Earliest time a cooling account of the provider frees up.
+   */
+  cooling_until?: string;
+  cooling_code?: CoolingCode;
+  cooling_reason?: string;
+};
+
+export type RoleRoutingEntryState = 'ready' | 'no_account' | 'cooling' | 'disabled' | 'needs_sign_in' | 'needs_verification' | 'workspace_deactivated' | 'no_key';
+
 export type RoleMetric = {
   role: string;
   kind: TaskKind;
@@ -6467,7 +6502,7 @@ export type Sheet = {
 export type McpAppCard = {
   id: string;
   /**
-   * The server's Connection label, mcp:<server>.
+   * The server's Connection label (the <server> part of mcp:<server>).
    */
   server: string;
   /**
@@ -15425,6 +15460,31 @@ export type PutRoleRoutingResponses = {
 };
 
 export type PutRoleRoutingResponse = PutRoleRoutingResponses[keyof PutRoleRoutingResponses];
+
+export type GetRoleRoutingChainsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/role-routing/chains';
+};
+
+export type GetRoleRoutingChainsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetRoleRoutingChainsError = GetRoleRoutingChainsErrors[keyof GetRoleRoutingChainsErrors];
+
+export type GetRoleRoutingChainsResponses = {
+  /**
+   * Effective chains for implementer, architect, explorer and reviewer.
+   */
+  200: RoleRoutingChains;
+};
+
+export type GetRoleRoutingChainsResponse = GetRoleRoutingChainsResponses[keyof GetRoleRoutingChainsResponses];
 
 export type GetRoleMetricsData = {
   body?: never;

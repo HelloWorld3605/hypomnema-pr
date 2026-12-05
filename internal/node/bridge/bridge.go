@@ -140,7 +140,32 @@ func Answered(dir string, seq int) (string, bool, error) {
 // Mark records a fact about a question (its report id, its question id), so
 // a restarted daemon does not ask it twice.
 func Mark(dir string, seq int, key, value string) error {
-	return os.WriteFile(filepath.Join(asks(dir), fmt.Sprintf("%d.%s", seq, key)), []byte(value), 0o600)
+	return writeAtomic(filepath.Join(asks(dir), fmt.Sprintf("%d.%s", seq, key)), []byte(value))
+}
+
+// writeAtomic writes a file by write-and-rename so a reader never sees it half written or empty (issue #2058).
+func writeAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+
+	if err := errors.Join(werr, cerr, os.Chmod(tmp.Name(), 0o600)); err != nil {
+		_ = os.Remove(tmp.Name())
+
+		return err
+	}
+
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
+
+		return err
+	}
+
+	return nil
 }
 
 // Marked returns a fact recorded with Mark.

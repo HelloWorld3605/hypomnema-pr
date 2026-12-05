@@ -175,7 +175,8 @@ func (a *agyState) lacks(node string, until time.Time) {
 // agyAttempt serves a request under one account with agy on a node. A token agy refuses is refreshed once and the
 // turn sent again, as the direct path does with a 401.
 func (s *Server) agyAttempt(ctx context.Context, call chatCall, token AccountToken) (*http.Response, error) {
-	// agy reports no tokens: the request is recorded without them (issue #1867).
+	// Until a turn reports its tokens (issue #1996), the request is recorded without them, as an older agy's is
+	// (issue #1867).
 	noteUntokened(ctx)
 
 	now := s.svc.clock.Now()
@@ -520,7 +521,7 @@ var agyQuotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted y
 
 // agyTranslation turns the node's events into OpenAI's chat chunks, as 9router-go's executor builds them
 // (agy_acp.go): text as content, thinking as reasoning_content, the tool calls as tool_calls deltas with an index,
-// and a last chunk with stop or tool_calls. agy reports no token usage: the answer has none.
+// and a last chunk with stop or tool_calls. the done event's tokens, when agy reported them (issue #1996), are the answer's usage.
 type agyTranslation struct {
 	id      string
 	created int64
@@ -532,6 +533,8 @@ type agyTranslation struct {
 	calls     []nodeproto.AgyToolCallPart
 	finish    string
 	failure   *nodeproto.AgyError
+	// usage is what the turn consumed, as OpenAI's usage object; nil when agy reported none (issue #1996).
+	usage map[string]any
 }
 
 func newAgyTranslation(id string, created int64, model string) *agyTranslation {
@@ -585,7 +588,18 @@ func (t *agyTranslation) event(data []byte) [][]byte {
 			t.finish = "tool_calls"
 		}
 
-		return [][]byte{t.chunk(map[string]any{}, t.finish)}
+		out := [][]byte{t.chunk(map[string]any{}, t.finish)}
+
+		if t.usage = agyUsage(ev.Tokens); t.usage != nil {
+			// A frame of its own with no choices, which the relay keeps from a client that did not ask for it.
+			frame, _ := json.Marshal(map[string]any{ //nolint:errchkjson // Maps of strings and numbers.
+				"id": t.id, "object": "chat.completion.chunk", "created": t.created, "model": t.model,
+				"choices": []any{}, "usage": t.usage,
+			})
+			out = append(out, frame)
+		}
+
+		return out
 	case nodeproto.AgyFailed:
 		t.failure = ev.Error
 		if t.failure == nil {
@@ -636,10 +650,34 @@ func (t *agyTranslation) completion() []byte {
 		message["tool_calls"] = calls
 	}
 
-	out, _ := json.Marshal(map[string]any{ //nolint:errchkjson // Maps of strings always encode.
+	body := map[string]any{
 		"id": t.id, "object": "chat.completion", "created": t.created, "model": t.model,
 		"choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": t.finish}},
-	})
+	}
+	if t.usage != nil {
+		body["usage"] = t.usage
+	}
+
+	out, _ := json.Marshal(body) //nolint:errchkjson // Maps of strings always encode.
 
 	return out
+}
+
+// agyUsage is a turn's consumption as OpenAI's usage object: the prompt counts what agy sent in, read from the cache
+// and written to it, as the gateway's other providers' do; the total is input + output + cache read + cache write,
+// the thought tokens being a part of the output (omp step-writer.ts:96-108). The figures are what the turn spent
+// across agy's own model calls: consumption, never the context's size (Hermes acp-usage-telemetry.md).
+func agyUsage(u *nodeproto.Usage) map[string]any {
+	if u == nil {
+		return nil
+	}
+
+	prompt := u.Input + u.CacheRead + u.CacheWrite
+
+	return map[string]any{
+		"prompt_tokens": prompt, "completion_tokens": u.Output, "total_tokens": prompt + u.Output,
+		"prompt_tokens_details":       map[string]any{"cached_tokens": u.CacheRead},
+		"completion_tokens_details":   map[string]any{"reasoning_tokens": u.Reasoning},
+		"cache_creation_input_tokens": u.CacheWrite,
+	}
 }

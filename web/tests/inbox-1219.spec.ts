@@ -111,7 +111,7 @@ async function serve(page: Page, questions: unknown[]) {
 
 const card = (page: Page) => page.getByRole("form", { name: "Answer" })
 
-// Scenario: the owner opens the Gate #1206's planner stopped at. He reads what the worker did, then each decision
+// Scenario: the owner opens the Gate #1206's architect stopped at. He reads what the worker did, then each decision
 // under its header with what each option changes and where it is learned from, picks both, and sends one answer.
 test("a gate of two decisions reaches the owner as one card", async ({ page }) => {
   const answers = await serve(page, [twoDecisions])

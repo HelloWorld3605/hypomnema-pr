@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // Ported from 9router-go's internal/acp/agy/turn.go (MIT); the provider failure notices and the quota words are
@@ -42,6 +44,8 @@ type TurnEvent struct {
 	Kind     UpdateKind
 	Text     string
 	ToolCall *MCPCall
+	// Usage is the turn's consumption, on an UpdateUsage event (issue #1996).
+	Usage *nodeproto.Usage
 }
 
 // TurnOptions are one turn's account and tools.
@@ -56,7 +60,7 @@ type TurnOptions struct {
 
 // runTurn runs one prompt on a warm worker of the account and gives what it shows to onEvent until the turn ends.
 // The client leaving cancels the prompt (session/cancel) and keeps the worker; a fault of the agent drops it.
-func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model string, prompt []PromptBlock,
+func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model string, chat *ChatRequest,
 	onEvent func(TurnEvent),
 ) error {
 	l, err := pool.acquire(ctx, opts, bin, model)
@@ -89,6 +93,8 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 			return err
 		}
 	}
+
+	prompt := BuildPrompt(chat, l.entry.acceptsImages)
 
 	if err := streamPrompt(ctx, l.entry.client, sid, prompt, bridge, onEvent); err != nil {
 		l.dirty = ctx.Err() == nil
@@ -291,7 +297,7 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 
 				return true, ErrNativeTool
 			}
-		case UpdateIgnore:
+		case UpdateIgnore, UpdateUsage:
 		}
 
 		return false, nil
@@ -338,6 +344,12 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 					}
 				default:
 					drained = true
+				}
+			}
+
+			if u := FinalUsage(res); u != nil {
+				if err := emit(TurnEvent{Kind: UpdateUsage, Usage: u}); err != nil {
+					return err
 				}
 			}
 

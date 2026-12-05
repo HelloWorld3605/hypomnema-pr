@@ -10,6 +10,33 @@ import (
 	"database/sql"
 )
 
+const chatHasMCPAppPage = `-- name: ChatHasMCPAppPage :one
+SELECT EXISTS(SELECT 1 FROM mcp_apps WHERE chat_id = ?1 AND page_sha256 = ?2) AS has_page
+`
+
+type ChatHasMCPAppPageParams struct {
+	ChatID     string
+	PageSha256 string
+}
+
+func (q *Queries) ChatHasMCPAppPage(ctx context.Context, arg ChatHasMCPAppPageParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, chatHasMCPAppPage, arg.ChatID, arg.PageSha256)
+	var has_page bool
+	err := row.Scan(&has_page)
+	return has_page, err
+}
+
+const countMCPAppsOfChat = `-- name: CountMCPAppsOfChat :one
+SELECT COUNT(*) FROM mcp_apps WHERE chat_id = ?1
+`
+
+func (q *Queries) CountMCPAppsOfChat(ctx context.Context, chatID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countMCPAppsOfChat, chatID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteMCPAppsOfChat = `-- name: DeleteMCPAppsOfChat :exec
 DELETE FROM mcp_apps WHERE chat_id = ?1
 `
@@ -123,4 +150,19 @@ type InsertMCPAppPageParams struct {
 func (q *Queries) InsertMCPAppPage(ctx context.Context, arg InsertMCPAppPageParams) error {
 	_, err := q.db.ExecContext(ctx, insertMCPAppPage, arg.Sha256, arg.Size, arg.Html)
 	return err
+}
+
+const mCPAppBytesOfChat = `-- name: MCPAppBytesOfChat :one
+SELECT CAST(
+    COALESCE((SELECT SUM(LENGTH(CAST(a.tool_input AS BLOB)) + LENGTH(CAST(a.tool_result AS BLOB))) FROM mcp_apps a WHERE a.chat_id = ?1), 0) +
+    COALESCE((SELECT SUM(p.size) FROM mcp_app_pages p WHERE p.sha256 IN (SELECT DISTINCT a.page_sha256 FROM mcp_apps a WHERE a.chat_id = ?1)), 0)
+AS INTEGER) AS total_bytes
+`
+
+// Total bytes kept for a chat's apps: each app's tool input and result plus the unique pages referenced by the chat.
+func (q *Queries) MCPAppBytesOfChat(ctx context.Context, chatID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, mCPAppBytesOfChat, chatID)
+	var total_bytes int64
+	err := row.Scan(&total_bytes)
+	return total_bytes, err
 }

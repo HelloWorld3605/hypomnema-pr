@@ -153,6 +153,36 @@ func TestAnAdoptedAgyTurnKeepsDeferredStatusNudgeState(t *testing.T) {
 	assert.Equal(t, idNudgeBase, after.activePromptID())
 }
 
+// Scenario: the daemon restarts while a native agy worker is parked between prompts waiting for a late ask answer.
+// The adopted turn preserves its prompt id and idle state so Poll delivers the late answer on the next prompt id
+// (issue #2058).
+func TestAnAdoptedAgyTurnKeepsLateAskIdleState(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{rt: rt, signsIn: true, session: "s-1", promptID: idNudgeBase, promptIdle: true}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	assert.True(t, after.isPromptIdle())
+	assert.Equal(t, idNudgeBase, after.activePromptID())
+	assert.Equal(t, idNudgeBase+1, after.nextPromptIDLocked())
+}
+
+// Scenario (review round 1 of PR #2077): the parked wait's deadline survives a daemon restart.
+func TestAnAdoptedAgyTurnKeepsItsLateAskDeadline(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	by := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	before := &turn{rt: rt, signsIn: true, session: "s-1", promptIdle: true, lateAskBy: by}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	assert.True(t, after.lateAskBy.Equal(by))
+	assert.Equal(t, agyLateAskDeadline, after.lateAskDeadline)
+}
+
 // Scenario (issue #2057): a native agy turn tracks active non-daemon execute tool calls across daemon restarts so
 // heartbeats keep refreshing control-plane progress while a backgrounded run_command runs, while ignoring pending
 // approval calls, daemon commands (IsDaemon: true), non-execute tools, and non-agy turns.

@@ -99,6 +99,7 @@ func resultText(t *testing.T, raw json.RawMessage) string {
 // appsOf are the apps kept in a chat, in order.
 func (mw *mcpWorld) appsOf(chatID string) []orchestration.MCPApp {
 	mw.t.Helper()
+	mw.api.WaitMCPApps()
 
 	messages, err := mw.svc.ListChatMessages(mw.t.Context(), chatID, 0, 100)
 	require.NoError(mw.t, err)
@@ -436,4 +437,118 @@ func TestAnAppKeepsNoValueTheBotReadFromTheVault(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(failOut), value)
 	assert.NotContains(t, failMsg, value)
+}
+
+// Scenario (issue #1994): an app's tool call waiting on an approval card re-checks the server's include/exclude
+// lists and the Bot's Connections after the owner approves, refusing the call if either revoked access meanwhile.
+func TestAnAppsToolCallRechecksPolicyAfterApprovalWait(t *testing.T) {
+	t.Parallel()
+
+	t.Run("tool excluded while waiting", func(t *testing.T) {
+		t.Parallel()
+
+		mw := newMCPWorld(t, withApps)
+		app := mw.shownApp(docsBot())
+		mw.set("refresh", "")
+
+		done := make(chan error, 1)
+
+		go func() {
+			_, _, err := mw.api.CallMCPApp(context.WithoutCancel(t.Context()), app, "refresh", nil)
+			done <- err
+		}()
+
+		asked := mw.pending()
+		_, err := mw.integrations.ConnectMCP(t.Context(), integration.MCPID, "docs", integration.MCPServer{
+			URL: mw.url, ToolsExclude: &[]string{"refresh"},
+		})
+		require.NoError(t, err)
+
+		_, err = mw.proxy.Decide(t.Context(), asked.ID, true, orchestration.ScopeOnce)
+		require.NoError(t, err)
+
+		require.ErrorIs(t, <-done, agentapi.ErrNoAppTool)
+		assert.Equal(t, []string{"chart"}, mw.ranTools(), "excluded tool must not run after approval")
+	})
+
+	t.Run("bot connection removed while waiting", func(t *testing.T) {
+		t.Parallel()
+
+		mw := newMCPWorld(t, withApps)
+		app := mw.shownApp(docsBot())
+		mw.set("refresh", "")
+
+		done := make(chan error, 1)
+
+		go func() {
+			_, _, err := mw.api.CallMCPApp(context.WithoutCancel(t.Context()), app, "refresh", nil)
+			done <- err
+		}()
+
+		asked := mw.pending()
+		bot, err := mw.svc.GetBot(t.Context(), app.Bot)
+		require.NoError(t, err)
+
+		bot.Connections = orchestration.AllowList{Limited: true, Names: []string{"notion:work"}}
+		_, err = mw.svc.PutBot(t.Context(), bot)
+		require.NoError(t, err)
+
+		_, err = mw.proxy.Decide(t.Context(), asked.ID, true, orchestration.ScopeOnce)
+		require.NoError(t, err)
+
+		require.ErrorIs(t, <-done, agentapi.ErrNoAppTool)
+		assert.Equal(t, []string{"chart"}, mw.ranTools(), "revoked server tool must not run after approval")
+	})
+}
+
+// Scenario (issue #1994): reading the app's ui:// page happens asynchronously after the agent gets its tool answer,
+// so a slow resources/read never delays pi.
+func TestAnAppsPageReadDoesNotDelayTheAgentsAnswer(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+
+	mw := newMCPWorld(t, withApps, func(mw *mcpWorld) {
+		mw.mcp.AddTool(&mcp.Tool{Name: "slow", InputSchema: map[string]any{"type": "object"},
+			Meta: mcp.Meta{"ui": map[string]any{"resourceUri": "ui://docs/slow"}}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				mw.ran("slow")
+
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "slow done"}}}, nil
+			})
+		mw.mcp.AddResource(&mcp.Resource{URI: "ui://docs/slow", Name: "slow", MIMEType: mcpclient.AppMIMEType},
+			func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+
+				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
+					URI: req.Params.URI, MIMEType: mcpclient.AppMIMEType, Text: "<p>slow page</p>",
+				}}}, nil
+			})
+	})
+
+	pi, chatID := mw.botPi(docsBot())
+	mw.set("slow", orchestration.PolicyAllow)
+
+	// The tool call must answer immediately even though resources/read is still blocked on release.
+	status, text, isError := mw.use(pi, "docs__slow", `{}`)
+	require.Equal(t, http.StatusOK, status, text)
+	assert.False(t, isError)
+	assert.Equal(t, "slow done", text)
+
+	close(release)
+
+	apps := mw.appsOf(chatID)
+	require.Len(t, apps, 1)
+	assert.Equal(t, "<p>slow page</p>", apps[0].HTML)
 }

@@ -204,7 +204,7 @@ func TestOversizedCleanupBatchRetriesWithoutDroppingSibling(t *testing.T) {
 	}}, db, nil, slog.New(slog.DiscardHandler))
 	out, acks := make(chan nodeproto.Message), make(chan nodeproto.CleanupAck)
 	done := make(chan error, 1)
-	go func() { done <- d.cleanBatch(ctx, out, acks, paths, &CleanupReport{}) }()
+	go func() { done <- d.cleanBatch(ctx, out, acks, paths, &CleanupReport{}, nil) }()
 	protected := []string{}
 	dispatch := platform.NewID("dsp")
 	for _, batch := range [][]nodeproto.WorktreePath{paths, paths[:1], paths[1:]} {

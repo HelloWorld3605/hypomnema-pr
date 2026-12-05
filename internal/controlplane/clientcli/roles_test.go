@@ -22,11 +22,40 @@ func TestRolesRoutingAndItsOldSpellingFromTheCLI(t *testing.T) {
 	out, err := w.cmd(t, "roles", "routing")
 	require.NoError(t, err)
 	assert.Contains(t, out, "implementer:")
+	assert.Contains(t, out, "architect:")
 	assert.Contains(t, out, "reviewer:")
 
 	old, err := w.cmd(t, "profiles", "routing")
 	require.NoError(t, err)
 	assert.Equal(t, out, old, "the old spelling prints the same")
+
+	// On a fresh DB before any routing-apply, --chains agrees with `roles routing` on the effective default chains.
+	defaultChains, err := w.cmd(t, "roles", "routing", "--chains")
+	require.NoError(t, err)
+	assert.Contains(t, defaultChains, "implementer/broad\t#1\tclaude\tclaude-subscription/claude-opus-5-5\t")
+	assert.Contains(t, defaultChains, "architect/broad\t#1\tclaude\tclaude-subscription/claude-opus-5-5\t")
+	assert.Contains(t, defaultChains, "implementer/quick\t#2\tomp\topencode-go/DeepSeek V4.1 Flash 1017\t")
+	assert.Contains(t, defaultChains, "reviewer/quick\t#1\tcodex\tcodex-subscription/gpt-6.2-sol\t")
+
+	// Reverse: once a custom mapping is stored via routing-apply, --chains prints the saved chains, not the default.
+	storedYAML := `implementer:
+  broad: &chain
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.1-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
+  narrow: *chain
+  quick: *chain
+architect: {broad: *chain, narrow: *chain, quick: *chain}
+explorer: {broad: *chain, narrow: *chain, quick: *chain}
+reviewer: {broad: *chain, narrow: *chain, quick: *chain}
+`
+	_, err = w.cmdIn(t, storedYAML, "roles", "routing-apply", "-")
+	require.NoError(t, err)
+
+	chains, err := w.cmd(t, "roles", "routing", "--chains")
+	require.NoError(t, err)
+	assert.Contains(t, chains, "implementer/broad\t#1\tcodex\tcodex-subscription/gpt-6.1-sol\t")
+	assert.NotContains(t, chains, "claude-opus-5-5")
+	assert.Contains(t, chains, "reviewer/quick\t#1\tcodex\tcodex-subscription/gpt-6.1-sol\t")
 
 	_, err = w.cmd(t, "roles", "metrics")
 	require.NoError(t, err)
@@ -70,4 +99,24 @@ func TestABotsVersionsFromTheCLI(t *testing.T) {
 	out, err = w.cmd(t, "bots", "versions", "maps")
 	require.NoError(t, err)
 	assert.Contains(t, out, "restore by owner from "+versions.Data[1].Id)
+}
+
+// Scenario (issue #2065): a caller passing --profile planner to tasks create gets a clear error naming architect.
+func TestTasksCreatePlannerErrorsNamingArchitect(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+
+	var run openapi.Run
+	w.jsonCmd(t, &run, "", "runs", "create", "Design module")
+
+	_, err := w.cmd(t, "tasks", "create", run.Id, "--profile", "planner", "--spec", "Design the module")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "architect")
+
+	_, err = w.cmdIn(t, "name: planner\ndescription: Old pinned planner.\nruntime: claude\n",
+		"profiles", "apply", "-")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "architect")
 }

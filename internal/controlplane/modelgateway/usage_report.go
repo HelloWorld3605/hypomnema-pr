@@ -22,7 +22,7 @@ import (
 // connection that served (usagetracker/tracker.go). refusal is what the
 // backend of that attempt said when it refused inside a stream it had answered
 // 200 to, before any output (issue #1135). untokened says the attempt was run
-// by agy on a node, which reports no tokens: the request is recorded without
+// by agy on a node, which until its turn reports tokens (issue #1996) has none: the request is recorded without
 // token counts (issue #1867), not with the gateway's estimate from the bytes.
 type served struct {
 	id, refusal string
@@ -51,6 +51,14 @@ func noteServed(ctx context.Context, id string) {
 func noteUntokened(ctx context.Context) {
 	if s, ok := ctx.Value(servedKey{}).(*served); ok {
 		s.untokened = true
+	}
+}
+
+// noteTokened notes that the handler synchronously received reported tokens from the attempt's backend, such as an
+// agy turn's usage (issue #1996).
+func noteTokened(ctx context.Context) {
+	if s, ok := ctx.Value(servedKey{}).(*served); ok {
+		s.untokened = false
 	}
 }
 

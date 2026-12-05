@@ -12,8 +12,8 @@ description: Install Go, restore/save the shared module cache, and restore/save 
 
 inputs:
   build-cache-scope:
-    description: Workload scope for the per-job Go build cache (e.g. static, unit-other, race-clients, web).
-    required: true
+    description: Workload scope for the per-job Go build cache (e.g. static, unit-other, race-clients, web). Leave empty to skip restoring/saving ~/.cache/go-build (e.g. release cross-builds).
+    default: ''
   include-tools-hash:
     description: Include tools/ci and tools/goose module files in the build cache key.
     default: 'false'
@@ -55,14 +55,14 @@ runs:
         restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Restore or populate Go build cache
-      if: inputs.save-build-cache == 'true'
+      if: inputs.build-cache-scope != '' && inputs.save-build-cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/go-build
         key: go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ inputs.include-tools-hash == 'true' && hashFiles('go.mod', 'go.sum', 'tools/ci/go.mod', 'tools/ci/go.sum', 'tools/goose/go.mod', 'tools/goose/go.sum') || hashFiles('go.mod', 'go.sum') }}
 
     - name: Restore Go build cache
-      if: inputs.save-build-cache != 'true'
+      if: inputs.build-cache-scope != '' && inputs.save-build-cache != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/go-build

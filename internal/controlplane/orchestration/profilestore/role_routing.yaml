@@ -9,7 +9,7 @@ implementer:
     - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
     - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
     - {runtime: omp, provider: opencode-go, model: glm-5.3-flash}
-planner: {broad: *opus_first, narrow: *opus_first, quick: *opus_first}
+architect: {broad: *opus_first, narrow: *opus_first, quick: *opus_first}
 explorer: {broad: *flash_trial, narrow: *flash_trial, quick: *flash_trial}
 reviewer:
   broad: &independent

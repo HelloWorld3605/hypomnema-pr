@@ -4,6 +4,7 @@ import "@/api/client"
 import {
   getProfileOptions,
   getProfileQueryKey,
+  getRoleRoutingChainsOptions,
   listModelsOptions,
   listProfilesOptions,
   listProfilesQueryKey,
@@ -23,6 +24,17 @@ export function useProfiles() {
     ...listProfilesOptions(),
     select: (page) => page.data,
     refetchInterval: whileOpen,
+  })
+}
+
+// useRoleRoutingChains reads the server's effective worker role routing chains with each entry's live provider state
+// (issue #2021), refreshed on the same interval as useProfiles.
+export function useRoleRoutingChains() {
+  return useQuery({
+    ...getRoleRoutingChainsOptions(),
+    select: (res) => res.roles,
+    refetchInterval: whileOpen,
+    retry: false,
   })
 }
 

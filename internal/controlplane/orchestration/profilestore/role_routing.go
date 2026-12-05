@@ -19,9 +19,10 @@ import (
 var DefaultRoleRouting string
 
 // Roles are the profiles a Task's kind routes, by role routing, to a chain of runtimes and models.
-var Roles = []string{"implementer", "planner", "explorer", "reviewer"}
+var Roles = []string{"implementer", "architect", "explorer", "reviewer"}
 
-var taskKinds = []string{"broad", "narrow", "quick"}
+// TaskKinds are the Task kinds role routing defines chains for, in display order.
+var TaskKinds = []string{"broad", "narrow", "quick"}
 
 // ErrRoleEntry is an entry of a role's chain that cannot run now: its model is not served.
 var ErrRoleEntry = errors.New("role entry unavailable")
@@ -36,10 +37,23 @@ type RoleEntry struct {
 	Model    string `json:"model" yaml:"model"`
 }
 
+// RoleKindChain is one role's ordered chain for one Task kind.
+type RoleKindChain struct {
+	Kind    string
+	Effort  string
+	Entries []RoleEntry
+}
+
+// RoleChains is one role's chains across every Task kind.
+type RoleChains struct {
+	Role   string
+	Chains []RoleKindChain
+}
+
 type roleRouting map[string]map[string][]RoleEntry
 
 // ValidTaskKind reports whether a Task's kind is one role routing knows.
-func ValidTaskKind(kind string) bool { return slices.Contains(taskKinds, kind) }
+func ValidTaskKind(kind string) bool { return slices.Contains(TaskKinds, kind) }
 
 func routingSource(ctx context.Context, q *store.Queries) (string, error) {
 	source, err := q.GetRoleRouting(ctx)
@@ -52,6 +66,33 @@ func routingSource(ctx context.Context, q *store.Queries) (string, error) {
 // RoleRouting returns the role routing's YAML.
 func (s *Store) RoleRouting(ctx context.Context) (string, error) {
 	return routingSource(ctx, s.read())
+}
+
+// RoleRoutingChains returns the effective role routing from the same routingSource that RoleRouting and RoleChainTx
+// read (the stored row in role_routing when applied, otherwise the shipped DefaultRoleRouting), decoded with the same
+// strict decoder and types as ApplyRoleRouting and ordered by Roles and TaskKinds.
+func (s *Store) RoleRoutingChains(ctx context.Context) ([]RoleChains, error) {
+	source, err := routingSource(ctx, s.read())
+	if err != nil {
+		return nil, err
+	}
+	var routing roleRouting
+	if err := decodeStrict(source, &routing); err != nil {
+		return nil, err
+	}
+	out := make([]RoleChains, 0, len(Roles))
+	for _, role := range Roles {
+		chains := make([]RoleKindChain, 0, len(TaskKinds))
+		for _, kind := range TaskKinds {
+			chains = append(chains, RoleKindChain{
+				Kind:    kind,
+				Effort:  RoleEffort(role, kind),
+				Entries: append([]RoleEntry{}, routing[role][kind]...),
+			})
+		}
+		out = append(out, RoleChains{Role: role, Chains: chains})
+	}
+	return out, nil
 }
 
 // ApplyRoleRouting stores the role routing's YAML once each entry of each chain is served.
@@ -69,14 +110,17 @@ func (s *Store) ApplyRoleRouting(ctx context.Context, source string) error {
 }
 
 func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting) error {
+	if _, ok := routing["planner"]; ok {
+		return fmt.Errorf("%w: role planner was renamed to architect; use architect instead", storeerr.ErrInvalid)
+	}
 	if len(routing) != len(Roles) {
 		return fmt.Errorf("%w: routing must contain %s", storeerr.ErrInvalid, strings.Join(Roles, ", "))
 	}
 	for _, role := range Roles {
-		if len(routing[role]) != len(taskKinds) {
+		if len(routing[role]) != len(TaskKinds) {
 			return fmt.Errorf("%w: %s must have broad, narrow and quick chains", storeerr.ErrInvalid, role)
 		}
-		for _, kind := range taskKinds {
+		for _, kind := range TaskKinds {
 			chain := routing[role][kind]
 			if len(chain) == 0 || len(chain) > MaxFallbacks+1 {
 				return fmt.Errorf("%w: %s/%s must have 1 to %d entries", storeerr.ErrInvalid, role, kind, MaxFallbacks+1)
@@ -165,7 +209,7 @@ func RoleChainTx(ctx context.Context, q *store.Queries, role, kind string) ([]Ro
 
 // RoleEffort is the effort a role works a Task of the kind with, unless the Task names one.
 func RoleEffort(role, kind string) string {
-	if role == "planner" || role == "reviewer" || kind == "broad" {
+	if role == "architect" || role == "reviewer" || kind == "broad" {
 		return "high"
 	}
 	if kind == "quick" {

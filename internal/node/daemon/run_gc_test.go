@@ -113,7 +113,7 @@ func TestCleanRunDirsTTLSizeCapAndSafety(t *testing.T) {
 	// Dry run first: reports what would be removed without deleting anything.
 	var dry CleanupReport
 	dry.DryRun = true
-	d.cleanRunDirs(diskguard.WithDryRun(t.Context()), &dry)
+	d.cleanRunDirs(diskguard.WithDryRun(t.Context()), &dry, nil)
 	assert.Equal(t, []string{expiredID, olderCapID}, removedOrder)
 	assert.DirExists(t, filepath.Join(shimRoot, expiredID))
 	assert.DirExists(t, filepath.Join(shimRoot, olderCapID))
@@ -124,7 +124,7 @@ func TestCleanRunDirsTTLSizeCapAndSafety(t *testing.T) {
 	// Real pass: deletes expiredID and olderCapID, keeps liveID, shared-cache, unsentID, newerKeptID, unprovenID.
 	removedOrder = nil
 	var realReport CleanupReport
-	d.cleanRunDirs(t.Context(), &realReport)
+	d.cleanRunDirs(t.Context(), &realReport, nil)
 	assert.Equal(t, []string{expiredID, olderCapID}, removedOrder)
 	assert.NoDirExists(t, filepath.Join(shimRoot, expiredID))
 	assert.NoDirExists(t, filepath.Join(shimRoot, olderCapID))
@@ -170,4 +170,88 @@ func TestOfferDeclinesWithReportLowDiskWhenInodesLow(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, outbox, 1)
 	assert.Equal(t, nodeproto.ReportLowDisk, outbox[0].Kind)
+}
+
+func TestCleanRunDirsPreservesDispatchesReferencedByWorktrees(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	shimRoot := filepath.Join(root, "run")
+	wtRoot := filepath.Join(root, "worktrees")
+	require.NoError(t, os.MkdirAll(shimRoot, 0o700))
+	require.NoError(t, os.MkdirAll(wtRoot, 0o700))
+
+	db, err := statedb.Open(t.Context(), filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	expiredAt := now.Add(-10 * 24 * time.Hour)
+
+	makeExpiredRun := func(id, worktreeDir string) string {
+		dir := filepath.Join(shimRoot, id)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		if worktreeDir != "" {
+			require.NoError(t, shim.WriteSpec(dir, shim.Spec{Dir: worktreeDir}))
+			require.NoError(t, os.Chtimes(filepath.Join(dir, shim.SpecFile), expiredAt, expiredAt))
+		}
+		require.NoError(t, os.Chtimes(dir, expiredAt, expiredAt))
+		return dir
+	}
+
+	// 1. Expired dispatch whose managed worktree still exists on disk (e.g. open Run or dirty worktree) -> skipped.
+	wtPath := filepath.Join(wtRoot, platform.NewID("run"), platform.NewID("tsk"))
+	require.NoError(t, os.MkdirAll(wtPath, 0o700))
+	wtHeldID := platform.NewID("dsp")
+	makeExpiredRun(wtHeldID, wtPath)
+
+	// 2. Expired dispatch whose managed worktree was already removed -> removed.
+	goneWT := filepath.Join(wtRoot, platform.NewID("run"), platform.NewID("tsk"))
+	wtGoneID := platform.NewID("dsp")
+	makeExpiredRun(wtGoneID, goneWT)
+
+	// 3. Expired dispatch whose spec.Dir is a custom worktree outside WorktreeRoot -> removed.
+	customWT := filepath.Join(root, "custom-repo")
+	require.NoError(t, os.MkdirAll(customWT, 0o700))
+	customID := platform.NewID("dsp")
+	makeExpiredRun(customID, customWT)
+
+	// 4. Expired dispatch without spec.json, but passed via keptWorktreeDispatches -> skipped.
+	keptByMapID := platform.NewID("dsp")
+	makeExpiredRun(keptByMapID, "")
+
+	var removed []string
+	d := New(Config{
+		WorktreeRoot: wtRoot,
+		Maintenance: &Maintenance{
+			NodeHome:        root,
+			ShimRoot:        shimRoot,
+			RunDirRetention: 7 * 24 * time.Hour,
+			Now:             func() time.Time { return now },
+			CleanRunDir: func(_ context.Context, id string) error {
+				removed = append(removed, id)
+				return os.RemoveAll(filepath.Join(shimRoot, id))
+			},
+		},
+	}, db, nil, slog.New(slog.DiscardHandler))
+
+	kept := map[string]struct{}{keptByMapID: {}}
+	var firstReport CleanupReport
+	d.cleanRunDirs(t.Context(), &firstReport, kept)
+
+	assert.ElementsMatch(t, []string{wtGoneID, customID}, removed)
+	assert.DirExists(t, filepath.Join(shimRoot, wtHeldID))
+	assert.DirExists(t, filepath.Join(shimRoot, keptByMapID))
+	assert.NoDirExists(t, filepath.Join(shimRoot, wtGoneID))
+	assert.NoDirExists(t, filepath.Join(shimRoot, customID))
+
+	// Once the managed worktree is removed from disk, the next pass removes its run dir.
+	require.NoError(t, os.RemoveAll(wtPath))
+	removed = nil
+	var secondReport CleanupReport
+	d.cleanRunDirs(t.Context(), &secondReport, nil)
+
+	assert.ElementsMatch(t, []string{wtHeldID, keptByMapID}, removed)
+	assert.NoDirExists(t, filepath.Join(shimRoot, wtHeldID))
+	assert.NoDirExists(t, filepath.Join(shimRoot, keptByMapID))
 }
