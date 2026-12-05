@@ -25,18 +25,37 @@ Routines, Inbox workflows, and media/meeting pipelines.
 
 - **Shared runtime, pluggable transport.** `channels` owns allowlists, deduplication, group/mention rules, `/new` and
   `/stop` commands, reply streaming relays, and interactive question cards. Vendor transports live in subpackages behind
-  the `Channel` registry (currently `channels/lark`; `.golangci.yml` `depguard` keeps Lark's SDK inside
-  `channels/lark`).
+  the `Channel` registry (`channels/lark` and `channels/whatsapp`; `.golangci.yml` `depguard` keeps Lark's SDK inside
+  `channels/lark`). What a service cannot do is said by its `Capabilities`, not by checks of its kind: WhatsApp has no
+  organization, so only Lark's direct messages are checked against one; only WhatsApp keeps a group's context
+  (`GroupContext`) and sends a card's choices as a numbered list (`TextChoices`).
 - **Closed by default.** A Channel refuses callers not on its allowlist. A public or untrusted channel never assigns
   work directly — it must pass through a Gate answered by the owner.
 - **Several Channels may bind to one Bot.** Each Channel maintains its own persistent connection and maps external DMs
   or enabled groups to chats with its target Bot via `orchestration/channelstore`.
+- **Settings are scoped by kind.** Every kind shares `channels.Service`, and each kind's API takes `Service.Of(kind)`:
+  the Lark API never lists, changes or removes a WhatsApp Channel, and the reverse. A name is one Channel's across kinds.
+- **Groups: off, then mention or reply, else context.** A group is off until the owner switches it on. In one that is
+  on, the bot answers a mention of it. A Lark group drops every other message, `@all` included, before it is kept. A
+  WhatsApp group (`GroupContext`) also answers a reply to the bot's own message (`Message.ReplyToSender`), or every
+  message when the owner set the group so; its other messages from senders the mode allows are kept in memory, the
+  last 50 a group, and open the next answered message between OpenClaw's markers (`channels/history.go`); a restart
+  forgets them. Imitations of the markers and labels in what people wrote are defused (`channels/labels.go`).
+- **A group's chat has no Bot memory.** It is marked `chats.channel_group`, so `pi` starts with `--group` and the
+  memory tool is not offered, for every kind.
+- **The bot's own WhatsApp number is a Channel, never the owner's number.** `channels/whatsapp` links it as a device by
+  QR, with its session in `whatsapp-channels.db`, which `messaging/whatsapp.Sessions` opens and which refuses
+  `whatsapp.db`, under its name or a hard link: a Channel never opens, changes or logs out the owner's session. A
+  WhatsApp reply is sent once when it ends (no edits), a question is a plain message whose choices are numbered,
+  answered by quoting it with a choice's number or label, or with words when it has none, and a linked-again device
+  is used from the next start.
 
 ## Linked messaging accounts and Inbox
 
 - **Owner's linked accounts (`internal/controlplane/messaging`).** `messaging` manages sessions where the owner links
   their own messaging account (`messaging/whatsapp` via `whatsmeow` + `whatsapp.db`, `messaging/zalo`,
-  `messaging/telegram`), mirroring chats and sending replies as the owner.
+  `messaging/telegram`), mirroring chats and sending replies as the owner. A number of the bot's own is a Channel
+  (above), with a sessions file of its own.
 - **Inbox (`internal/controlplane/inbox` + `orchestration/inboxstore`).** Separates store from logic: `inboxstore` owns
   to-do items, state transitions, and history; `inbox` reads owner chats as evidence and sends replies from Inbox items.
 

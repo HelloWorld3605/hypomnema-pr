@@ -552,7 +552,7 @@ func (q *Queries) GetChatBotForKey(ctx context.Context, chatID string) (string, 
 }
 
 const getGatewayKey = `-- name: GetGatewayKey :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, omit_error_text FROM gateway_keys WHERE id = ?1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text FROM gateway_keys WHERE id = ?1
 `
 
 func (q *Queries) GetGatewayKey(ctx context.Context, id string) (GatewayKey, error) {
@@ -581,13 +581,14 @@ func (q *Queries) GetGatewayKey(ctx context.Context, id string) (GatewayKey, err
 		&i.TpmLimit,
 		&i.TokenQuota,
 		&i.QuotaResetAt,
+		&i.DeletedChatID,
 		&i.OmitErrorText,
 	)
 	return i, err
 }
 
 const getGatewayKeyByHash = `-- name: GetGatewayKeyByHash :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, omit_error_text FROM gateway_keys WHERE key_hash = ?1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text FROM gateway_keys WHERE key_hash = ?1
 `
 
 func (q *Queries) GetGatewayKeyByHash(ctx context.Context, keyHash string) (GatewayKey, error) {
@@ -616,6 +617,7 @@ func (q *Queries) GetGatewayKeyByHash(ctx context.Context, keyHash string) (Gate
 		&i.TpmLimit,
 		&i.TokenQuota,
 		&i.QuotaResetAt,
+		&i.DeletedChatID,
 		&i.OmitErrorText,
 	)
 	return i, err
@@ -639,7 +641,7 @@ func (q *Queries) GetGatewayModel(ctx context.Context, name string) (GatewayMode
 }
 
 const getLatestGatewayKeyOfChat = `-- name: GetLatestGatewayKeyOfChat :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, omit_error_text FROM gateway_keys WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text FROM gateway_keys WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
 // The newest key of a chat, working or not (issue #723): a voice message heard before the chat's pi starts is
@@ -670,13 +672,14 @@ func (q *Queries) GetLatestGatewayKeyOfChat(ctx context.Context, chatID sql.Null
 		&i.TpmLimit,
 		&i.TokenQuota,
 		&i.QuotaResetAt,
+		&i.DeletedChatID,
 		&i.OmitErrorText,
 	)
 	return i, err
 }
 
 const getLatestGatewayKeyOfDispatch = `-- name: GetLatestGatewayKeyOfDispatch :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, omit_error_text FROM gateway_keys WHERE dispatch_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text FROM gateway_keys WHERE dispatch_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
 func (q *Queries) GetLatestGatewayKeyOfDispatch(ctx context.Context, dispatchID sql.NullString) (GatewayKey, error) {
@@ -705,13 +708,14 @@ func (q *Queries) GetLatestGatewayKeyOfDispatch(ctx context.Context, dispatchID 
 		&i.TpmLimit,
 		&i.TokenQuota,
 		&i.QuotaResetAt,
+		&i.DeletedChatID,
 		&i.OmitErrorText,
 	)
 	return i, err
 }
 
 const getLiveGatewayKeyOfDispatch = `-- name: GetLiveGatewayKeyOfDispatch :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, omit_error_text FROM gateway_keys WHERE dispatch_id = ?1 AND revoked_at IS NULL
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text FROM gateway_keys WHERE dispatch_id = ?1 AND revoked_at IS NULL
 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
@@ -742,13 +746,14 @@ func (q *Queries) GetLiveGatewayKeyOfDispatch(ctx context.Context, dispatchID sq
 		&i.TpmLimit,
 		&i.TokenQuota,
 		&i.QuotaResetAt,
+		&i.DeletedChatID,
 		&i.OmitErrorText,
 	)
 	return i, err
 }
 
 const getLiveOwnerGatewayKey = `-- name: GetLiveOwnerGatewayKey :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, omit_error_text FROM gateway_keys WHERE id = ?1 AND revoked_at IS NULL
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text FROM gateway_keys WHERE id = ?1 AND revoked_at IS NULL
   AND dispatch_id IS NULL AND chat_id IS NULL AND bot_id IS NULL
 `
 
@@ -778,6 +783,7 @@ func (q *Queries) GetLiveOwnerGatewayKey(ctx context.Context, id string) (Gatewa
 		&i.TpmLimit,
 		&i.TokenQuota,
 		&i.QuotaResetAt,
+		&i.DeletedChatID,
 		&i.OmitErrorText,
 	)
 	return i, err
@@ -1316,7 +1322,7 @@ func (q *Queries) ListGatewayKeySearchOrder(ctx context.Context, keyID string) (
 }
 
 const listGatewayKeys = `-- name: ListGatewayKeys :many
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, omit_error_text FROM gateway_keys ORDER BY name
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text FROM gateway_keys ORDER BY name
 `
 
 func (q *Queries) ListGatewayKeys(ctx context.Context) ([]GatewayKey, error) {
@@ -1351,6 +1357,7 @@ func (q *Queries) ListGatewayKeys(ctx context.Context) ([]GatewayKey, error) {
 			&i.TpmLimit,
 			&i.TokenQuota,
 			&i.QuotaResetAt,
+			&i.DeletedChatID,
 			&i.OmitErrorText,
 		); err != nil {
 			return nil, err
@@ -1745,6 +1752,251 @@ func (q *Queries) ListPerformanceSamples(ctx context.Context, since int64) ([]Li
 	return items, nil
 }
 
+const listUsageByTask = `-- name: ListUsageByTask :many
+WITH filtered AS (
+    SELECT
+        CASE
+            WHEN k.dispatch_id IS NOT NULL OR (k.name LIKE 'dispatch-%' AND length(k.name) = 35) THEN 'dispatch'
+            ELSE 'chat'
+        END AS kind,
+        CASE
+            WHEN k.dispatch_id IS NOT NULL THEN k.dispatch_id
+            WHEN k.name LIKE 'dispatch-%' AND length(k.name) = 35 THEN k.name
+            WHEN k.chat_id IS NOT NULL THEN k.chat_id
+            WHEN k.deleted_chat_id IS NOT NULL THEN k.deleted_chat_id
+            ELSE k.name
+        END AS group_id,
+        k.dispatch_id,
+        k.chat_id,
+        k.bot_id,
+        u.model,
+        u.provider,
+        u.account_id,
+        u.source,
+        u.outcome,
+        u.prompt_tokens,
+        u.cached_tokens,
+        u.cache_write_tokens,
+        u.completion_tokens,
+        u.reasoning_tokens,
+        u.estimated,
+        u.cost_micros,
+        u.web_searches,
+        u.audio_ms,
+        u.characters,
+        u.duration_ms,
+        u.created_at
+    FROM gateway_usage u
+    JOIN gateway_keys k ON k.id = u.key_id
+    WHERE u.created_at >= ?1
+      AND (
+          k.dispatch_id IS NOT NULL
+          OR k.chat_id IS NOT NULL
+          OR k.deleted_chat_id IS NOT NULL
+          OR k.bot_id IS NOT NULL
+          OR (k.name LIKE 'dispatch-%' AND length(k.name) = 35)
+          OR (k.name LIKE 'chat-%' AND length(k.name) = 31)
+      )
+      AND (CAST(?2 AS TEXT) = '' OR u.model = CAST(?2 AS TEXT))
+      AND (CAST(?3 AS TEXT) = '' OR u.account_id = CAST(?3 AS TEXT))
+),
+grouped AS (
+    SELECT
+        kind,
+        group_id,
+        MAX(dispatch_id) AS dispatch_id,
+        MAX(chat_id) AS chat_id,
+        MAX(bot_id) AS bot_id,
+        CAST(MIN(CASE WHEN created_at > duration_ms AND duration_ms > 0 THEN created_at - duration_ms ELSE created_at END) AS INTEGER) AS started_at,
+        CAST(MAX(created_at) AS INTEGER) AS last_active_at,
+        CAST(COUNT(*) AS INTEGER) AS requests,
+        CAST(SUM(source = 'gateway') AS INTEGER) AS gateway_requests,
+        CAST(SUM(source = 'worker') AS INTEGER) AS worker_turns,
+        CAST(SUM(outcome IN ('upstream_error', 'transport_error', 'truncated')) AS INTEGER) AS failed,
+        CAST(SUM(prompt_tokens) AS INTEGER) AS prompt_tokens,
+        CAST(SUM(CASE WHEN estimated = 0 THEN cached_tokens ELSE 0 END) AS INTEGER) AS cached_tokens,
+        CAST(SUM(cache_write_tokens) AS INTEGER) AS cache_write_tokens,
+        CAST(SUM(completion_tokens) AS INTEGER) AS completion_tokens,
+        CAST(SUM(reasoning_tokens) AS INTEGER) AS reasoning_tokens,
+        CAST(COALESCE(SUM(cost_micros), 0) AS INTEGER) AS cost_micros,
+        CAST(COALESCE(SUM(cost_micros IS NULL AND prompt_tokens + completion_tokens + web_searches + audio_ms + characters > 0), 0) AS INTEGER) AS unpriced,
+        CAST(COUNT(DISTINCT model) AS INTEGER) AS model_count,
+        CAST(COUNT(DISTINCT NULLIF(account_id, '')) AS INTEGER) AS account_count
+    FROM filtered
+    GROUP BY kind, group_id
+    ORDER BY last_active_at DESC, group_id DESC
+    LIMIT ?5 OFFSET ?4
+),
+top_model AS (
+    SELECT kind, group_id, model,
+           ROW_NUMBER() OVER (PARTITION BY kind, group_id ORDER BY COUNT(*) DESC, MAX(created_at) DESC, model ASC) AS rn
+    FROM filtered
+    WHERE EXISTS (SELECT 1 FROM grouped g WHERE g.kind = filtered.kind AND g.group_id = filtered.group_id)
+    GROUP BY kind, group_id, model
+),
+top_provider AS (
+    SELECT kind, group_id, provider,
+           ROW_NUMBER() OVER (PARTITION BY kind, group_id ORDER BY COUNT(*) DESC, MAX(created_at) DESC, provider ASC) AS rn
+    FROM filtered
+    WHERE EXISTS (SELECT 1 FROM grouped g WHERE g.kind = filtered.kind AND g.group_id = filtered.group_id)
+    GROUP BY kind, group_id, provider
+),
+top_account AS (
+    SELECT kind, group_id, account_id,
+           ROW_NUMBER() OVER (PARTITION BY kind, group_id ORDER BY COUNT(*) DESC, MAX(created_at) DESC, account_id ASC) AS rn
+    FROM filtered
+    WHERE account_id != ''
+      AND EXISTS (SELECT 1 FROM grouped g WHERE g.kind = filtered.kind AND g.group_id = filtered.group_id)
+    GROUP BY kind, group_id, account_id
+)
+SELECT
+    CAST(g.kind AS TEXT) AS kind,
+    CAST(g.group_id AS TEXT) AS group_id,
+    CAST(COALESCE(g.dispatch_id, '') AS TEXT) AS dispatch_id,
+    CAST(COALESCE(d.task_id, '') AS TEXT) AS task_id,
+    CAST(COALESCE(t.spec, '') AS TEXT) AS task_spec,
+    CAST(COALESCE(r.repo, '') AS TEXT) AS repo,
+    CAST(COALESCE(conv.runtime, '') AS TEXT) AS runtime,
+    CAST(COALESCE(d.status, '') AS TEXT) AS dispatch_status,
+    CAST(COALESCE(g.chat_id, '') AS TEXT) AS chat_id,
+    CAST(COALESCE(c.title, '') AS TEXT) AS chat_title,
+    CAST(COALESCE(c.bot_id, g.bot_id, '') AS TEXT) AS bot_id,
+    CAST(COALESCE(b.name, '') AS TEXT) AS bot_name,
+    CAST(COALESCE(tm.model, '') AS TEXT) AS model,
+    g.model_count,
+    CAST(COALESCE(tp.provider, '') AS TEXT) AS provider,
+    CAST(COALESCE(ta.account_id, '') AS TEXT) AS account_id,
+    g.account_count,
+    g.started_at,
+    g.last_active_at,
+    g.requests,
+    g.gateway_requests,
+    g.worker_turns,
+    g.failed,
+    g.prompt_tokens,
+    g.cached_tokens,
+    g.cache_write_tokens,
+    g.completion_tokens,
+    g.reasoning_tokens,
+    g.cost_micros,
+    g.unpriced
+FROM grouped g
+LEFT JOIN top_model tm ON tm.kind = g.kind AND tm.group_id = g.group_id AND tm.rn = 1
+LEFT JOIN top_provider tp ON tp.kind = g.kind AND tp.group_id = g.group_id AND tp.rn = 1
+LEFT JOIN top_account ta ON ta.kind = g.kind AND ta.group_id = g.group_id AND ta.rn = 1
+LEFT JOIN dispatches d ON d.id = g.dispatch_id
+LEFT JOIN tasks t ON t.id = d.task_id
+LEFT JOIN runs r ON r.id = t.run_id
+LEFT JOIN conversations conv ON conv.id = d.conversation_id
+LEFT JOIN chats c ON c.id = g.chat_id
+LEFT JOIN bots b ON b.id = COALESCE(c.bot_id, g.bot_id)
+ORDER BY g.last_active_at DESC, g.group_id DESC
+`
+
+type ListUsageByTaskParams struct {
+	Since     int64
+	Model     string
+	AccountID string
+	RowOffset int64
+	RowLimit  int64
+}
+
+type ListUsageByTaskRow struct {
+	Kind             string
+	GroupID          string
+	DispatchID       string
+	TaskID           string
+	TaskSpec         string
+	Repo             string
+	Runtime          string
+	DispatchStatus   string
+	ChatID           string
+	ChatTitle        string
+	BotID            string
+	BotName          string
+	Model            string
+	ModelCount       int64
+	Provider         string
+	AccountID        string
+	AccountCount     int64
+	StartedAt        int64
+	LastActiveAt     int64
+	Requests         int64
+	GatewayRequests  int64
+	WorkerTurns      int64
+	Failed           int64
+	PromptTokens     int64
+	CachedTokens     int64
+	CacheWriteTokens int64
+	CompletionTokens int64
+	ReasoningTokens  int64
+	CostMicros       int64
+	Unpriced         int64
+}
+
+// One row per Dispatch or Bot chat over the retained gateway_usage rows (issue #2168), including both gateway
+// requests and worker-reported turns (#2125), reusing UsageByKey's legacy-name fallback for keys whose dispatch_id
+// or chat_id was not stored or whose chat was deleted. Sorted by last active, newest first.
+func (q *Queries) ListUsageByTask(ctx context.Context, arg ListUsageByTaskParams) ([]ListUsageByTaskRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUsageByTask,
+		arg.Since,
+		arg.Model,
+		arg.AccountID,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsageByTaskRow{}
+	for rows.Next() {
+		var i ListUsageByTaskRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.GroupID,
+			&i.DispatchID,
+			&i.TaskID,
+			&i.TaskSpec,
+			&i.Repo,
+			&i.Runtime,
+			&i.DispatchStatus,
+			&i.ChatID,
+			&i.ChatTitle,
+			&i.BotID,
+			&i.BotName,
+			&i.Model,
+			&i.ModelCount,
+			&i.Provider,
+			&i.AccountID,
+			&i.AccountCount,
+			&i.StartedAt,
+			&i.LastActiveAt,
+			&i.Requests,
+			&i.GatewayRequests,
+			&i.WorkerTurns,
+			&i.Failed,
+			&i.PromptTokens,
+			&i.CachedTokens,
+			&i.CacheWriteTokens,
+			&i.CompletionTokens,
+			&i.ReasoningTokens,
+			&i.CostMicros,
+			&i.Unpriced,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsageRequests = `-- name: ListUsageRequests :many
 SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 WHERE u.created_at >= ?1
@@ -1905,7 +2157,7 @@ func (q *Queries) PruneGatewaySearchUsage(ctx context.Context, before string) er
 }
 
 const resetGatewayKeyQuota = `-- name: ResetGatewayKeyQuota :one
-UPDATE gateway_keys SET quota_reset_at = ?1 WHERE id = ?2 AND revoked_at IS NULL RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, omit_error_text
+UPDATE gateway_keys SET quota_reset_at = ?1 WHERE id = ?2 AND revoked_at IS NULL RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text
 `
 
 type ResetGatewayKeyQuotaParams struct {
@@ -1939,6 +2191,7 @@ func (q *Queries) ResetGatewayKeyQuota(ctx context.Context, arg ResetGatewayKeyQ
 		&i.TpmLimit,
 		&i.TokenQuota,
 		&i.QuotaResetAt,
+		&i.DeletedChatID,
 		&i.OmitErrorText,
 	)
 	return i, err
@@ -2037,7 +2290,9 @@ func (q *Queries) RevokeGatewayKeysOfCoordinatorToken(ctx context.Context, arg R
 
 const revokeGatewayKeysOfDeletedChat = `-- name: RevokeGatewayKeysOfDeletedChat :exec
 UPDATE gateway_keys SET revoke_reason = CASE WHEN revoked_at IS NULL THEN ?1 ELSE revoke_reason END,
-                        revoked_at = coalesce(revoked_at, ?2), chat_id = NULL
+                        revoked_at = coalesce(revoked_at, ?2),
+                        deleted_chat_id = chat_id,
+                        chat_id = NULL
 WHERE chat_id = CAST(?3 AS TEXT)
 `
 
@@ -2048,7 +2303,8 @@ type RevokeGatewayKeysOfDeletedChatParams struct {
 }
 
 // A deleted chat's keys (issue #405): revoked and kept, so the usage records stay whole, and they lose the chat, as
-// its Runs do (issue #484).
+// its Runs do (issue #484). Recording the old chat id in deleted_chat_id keeps all keys of the same deleted chat
+// (e.g. across model changes) grouped together in Usage By Task (issue #2168).
 func (q *Queries) RevokeGatewayKeysOfDeletedChat(ctx context.Context, arg RevokeGatewayKeysOfDeletedChatParams) error {
 	_, err := q.db.ExecContext(ctx, revokeGatewayKeysOfDeletedChat, arg.Reason, arg.Now, arg.ChatID)
 	return err
@@ -2093,7 +2349,7 @@ func (q *Queries) RevokeGatewayKeysOfNode(ctx context.Context, arg RevokeGateway
 const rotateGatewayKey = `-- name: RotateGatewayKey :one
 UPDATE gateway_keys
 SET key_hash = ?1, key_prefix = ?2, secret_version_id = ?3, masked_value = ?4
-WHERE id = ?5 AND revoked_at IS NULL RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, omit_error_text
+WHERE id = ?5 AND revoked_at IS NULL RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text
 `
 
 type RotateGatewayKeyParams struct {
@@ -2136,6 +2392,7 @@ func (q *Queries) RotateGatewayKey(ctx context.Context, arg RotateGatewayKeyPara
 		&i.TpmLimit,
 		&i.TokenQuota,
 		&i.QuotaResetAt,
+		&i.DeletedChatID,
 		&i.OmitErrorText,
 	)
 	return i, err
@@ -2359,7 +2616,7 @@ SET name = coalesce(?1, name),
     rpm_limit = CASE WHEN CAST(?7 AS BOOLEAN) THEN ?8 ELSE rpm_limit END,
     tpm_limit = CASE WHEN CAST(?9 AS BOOLEAN) THEN ?10 ELSE tpm_limit END,
     token_quota = CASE WHEN CAST(?11 AS BOOLEAN) THEN ?12 ELSE token_quota END
-WHERE id = ?13 RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, omit_error_text
+WHERE id = ?13 RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts, expires_at, rpm_limit, tpm_limit, token_quota, quota_reset_at, deleted_chat_id, omit_error_text
 `
 
 type UpdateGatewayKeyParams struct {
@@ -2418,6 +2675,7 @@ func (q *Queries) UpdateGatewayKey(ctx context.Context, arg UpdateGatewayKeyPara
 		&i.TpmLimit,
 		&i.TokenQuota,
 		&i.QuotaResetAt,
+		&i.DeletedChatID,
 		&i.OmitErrorText,
 	)
 	return i, err

@@ -217,7 +217,7 @@ func (q *Queries) GetChannelChat(ctx context.Context, arg GetChannelChatParams) 
 }
 
 const getChannelGroup = `-- name: GetChannelGroup :one
-SELECT channel, external_chat_id, name, enabled, asked_at, created_at FROM channel_groups WHERE channel = ?1 AND external_chat_id = ?2
+SELECT channel, external_chat_id, name, enabled, asked_at, created_at, "always" FROM channel_groups WHERE channel = ?1 AND external_chat_id = ?2
 `
 
 type GetChannelGroupParams struct {
@@ -235,6 +235,7 @@ func (q *Queries) GetChannelGroup(ctx context.Context, arg GetChannelGroupParams
 		&i.Enabled,
 		&i.AskedAt,
 		&i.CreatedAt,
+		&i.Always,
 	)
 	return i, err
 }
@@ -441,7 +442,7 @@ func (q *Queries) ListChannelChats(ctx context.Context, channel string) ([]Chann
 }
 
 const listChannelGroups = `-- name: ListChannelGroups :many
-SELECT channel, external_chat_id, name, enabled, asked_at, created_at FROM channel_groups WHERE channel = ?1
+SELECT channel, external_chat_id, name, enabled, asked_at, created_at, "always" FROM channel_groups WHERE channel = ?1
 ORDER BY asked_at IS NULL, asked_at DESC, name, external_chat_id
 `
 
@@ -461,6 +462,7 @@ func (q *Queries) ListChannelGroups(ctx context.Context, channel string) ([]Chan
 			&i.Enabled,
 			&i.AskedAt,
 			&i.CreatedAt,
+			&i.Always,
 		); err != nil {
 			return nil, err
 		}
@@ -669,6 +671,24 @@ type SetChannelChatSentParams struct {
 func (q *Queries) SetChannelChatSent(ctx context.Context, arg SetChannelChatSentParams) error {
 	_, err := q.db.ExecContext(ctx, setChannelChatSent, arg.SentSeq, arg.ExternalChatID)
 	return err
+}
+
+const setChannelGroupAlways = `-- name: SetChannelGroupAlways :execrows
+UPDATE channel_groups SET always = ?1 WHERE channel = ?2 AND external_chat_id = ?3
+`
+
+type SetChannelGroupAlwaysParams struct {
+	Always         int64
+	Channel        string
+	ExternalChatID string
+}
+
+func (q *Queries) SetChannelGroupAlways(ctx context.Context, arg SetChannelGroupAlwaysParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setChannelGroupAlways, arg.Always, arg.Channel, arg.ExternalChatID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setChannelGroupAsked = `-- name: SetChannelGroupAsked :exec
