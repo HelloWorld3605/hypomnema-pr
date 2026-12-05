@@ -2,8 +2,11 @@ package modelgateway_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -238,8 +241,9 @@ func TestReviewAgyUsageWithoutTokenCounts(t *testing.T) {
 	}
 }
 
-// Issue #1996: the tokens a turn reports are the request's tokens, streamed or whole, and its cost is priced from
-// them; the prompt counts the cache's parts and the thought tokens are the reasoning.
+// Issue #1996: the tokens a turn reports are the request's tokens, streamed or whole, through chat completions and
+// Messages, and its cost is priced from them; the prompt counts the cache's parts and the thought tokens are the
+// reasoning.
 func TestAgyTurnTokensAreRecorded(t *testing.T) {
 	t.Parallel()
 
@@ -249,12 +253,74 @@ func TestAgyTurnTokensAreRecorded(t *testing.T) {
 	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
 	g, _ := newAgyGateway(t, nodes, &agyAccount{})
 
-	for _, ask := range []string{askFlash + `}`, askFlash + `,"stream":true}`} {
-		status, _, body := g.call(t, g.key, ask)
+	want := modelgateway.Tokens{Prompt: 135, Completion: 20, Cached: 30, CacheWrite: 5, Reasoning: 8}
+
+	for _, ask := range []struct{ path, body string }{
+		{"/v1/chat/completions", askFlash + `}`},
+		{"/v1/chat/completions", askFlash + `,"stream":true}`},
+		{"/v1/messages", `{"model":"flash","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`},
+		{"/v1/messages", `{"model":"flash","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		status, _, body := g.send(t, ask.path, ask.body, "Authorization", "Bearer "+g.key)
 		require.Equal(t, http.StatusOK, status, body)
 
-		assert.Equal(t, modelgateway.Tokens{Prompt: 135, Completion: 20, Cached: 30, CacheWrite: 5, Reasoning: 8},
-			g.lastUsage(t).Tokens, ask)
+		assert.Equal(t, want, g.lastUsage(t).Tokens, "%s %s", ask.path, ask.body)
+	}
+}
+
+// failingStreamWriter fails on the first body write to simulate a client disconnecting mid-stream.
+type failingStreamWriter struct {
+	header http.Header
+	code   int
+}
+
+func (w *failingStreamWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+
+	return w.header
+}
+
+func (w *failingStreamWriter) WriteHeader(code int) { w.code = code }
+
+func (w *failingStreamWriter) Write([]byte) (int, error) {
+	// Yield so the translator goroutine can process AgyDone concurrently with the disconnect.
+	runtime.Gosched()
+
+	return 0, errors.New("client gone")
+}
+
+// Review of PR #2001 (P1 #2): when a streaming client disconnects right as agy sends done with tokens, recording the
+// usage must not race with the stream translator goroutine and must not save estimated tokens on the client_gone row.
+func TestAgyStreamDisconnectDoesNotRaceOrEstimate(t *testing.T) {
+	t.Parallel()
+
+	turn := []nodeproto.AgyEvent{
+		{Kind: nodeproto.AgyText, Text: "hel"},
+		{Kind: nodeproto.AgyDone, Tokens: &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8}},
+	}
+	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+	for _, ask := range []struct{ path, body string }{
+		{"/v1/chat/completions", askFlash + `,"stream":true}`},
+		{"/v1/messages", `{"model":"flash","max_tokens":100,"stream":true,"messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		for range 3 {
+			req := httptest.NewRequest(http.MethodPost, ask.path, strings.NewReader(ask.body))
+			req.Header.Set("Authorization", "Bearer "+g.key)
+			req.Header.Set("Content-Type", "application/json")
+
+			w := &failingStreamWriter{}
+			g.mux.ServeHTTP(w, req)
+
+			u := g.lastUsage(t)
+			assert.Equal(t, modelgateway.OutcomeClientGone, u.Outcome, ask.path)
+			assert.False(t, u.Tokens.Estimated, "client_gone row must never keep estimated tokens: %s %+v", ask.path, u.Tokens)
+			assert.Equal(t, modelgateway.Tokens{}, u.Tokens,
+				"usage chunk never reached the handler, so no tokens should be recorded: %s", ask.path)
+		}
 	}
 }
 
