@@ -707,6 +707,41 @@ test("the owner reads and edits what every agent knows about him", async ({ page
   expect(calls).toEqual(["PUT /owner-memory"])
 })
 
+// Scenario (issue #2176): under About you each entry of the memory about the owner says when it was last written; an
+// entry kept before dates were says it is undated.
+test("About you says when each entry was last written", async ({ page }) => {
+  const memory = [
+    "The owner writes in Vietnamese.",
+    "Short answers, one recommendation, and the reason for it in a sentence of its own.",
+    "Ask before pushing.",
+  ]
+  await fakeServer(page)
+  await page.route("**/api/v1/owner-memory", (route) =>
+    route.fulfill({
+      json: {
+        memory: memory.join("\n"),
+        memory_limit: 1375,
+        entries: [
+          { text: memory[0] },
+          { text: memory[1], updated_at: new Date(Date.now() - 3 * 86_400_000).toISOString() },
+          { text: memory[2], updated_at: new Date().toISOString() },
+        ],
+      },
+    }),
+  )
+  await page.goto("/settings/general")
+
+  const dates = page.getByRole("main").getByRole("region", { name: "Last written" })
+  await expect(dates.getByRole("listitem")).toHaveText([
+    `undated${memory[0]}`,
+    `3d ago${memory[1]}`,
+    `just now${memory[2]}`,
+  ])
+  expect(await fits(page)).toBe(true)
+  await dates.scrollIntoViewIfNeeded()
+  await shot(page, "about-you-memory-dates")
+})
+
 const html = (page: Page) => page.locator("html")
 const dark = /(^|\s)dark(\s|$)/
 const light = /(^|\s)light(\s|$)/
