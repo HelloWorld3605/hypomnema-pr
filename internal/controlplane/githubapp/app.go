@@ -335,6 +335,67 @@ func (a *App) tokenFor(ctx context.Context, host, path string) (Token, Credentia
 	return token, cred, true, nil
 }
 
+// TokenOfRepos is a token of the App's installation limited to the repositories named (owner/name on github.com),
+// for a Bot whose gh reaches only them (issue #2237). It fails, naming the repository, when no App is registered,
+// when the App is not installed on one of them, or when they are of several installations, since one token is of
+// one installation: the caller never falls back to another token.
+func (a *App) TokenOfRepos(ctx context.Context, repos []string) (Token, error) {
+	if a == nil {
+		return Token{}, errNoGitHubApp
+	}
+
+	if len(repos) == 0 {
+		return Token{}, fmt.Errorf("%w: a token of the GitHub App reaches at least one repository",
+			orchestration.ErrInvalid)
+	}
+
+	cred, ok, err := a.credential(ctx)
+	if err != nil {
+		return Token{}, err
+	}
+
+	if !ok {
+		return Token{}, errNoGitHubApp
+	}
+
+	var (
+		installation int64
+		first        string
+		ids          = make([]int64, 0, len(repos))
+	)
+
+	for _, repo := range repos {
+		in, ok, err := a.store().InstallationOf(ctx, repo)
+		if err != nil {
+			return Token{}, err
+		}
+
+		if !ok {
+			return Token{}, fmt.Errorf("%w: the GitHub App is not installed on %s; the owner installs it there or "+
+				"takes %s from the bot's repositories", orchestration.ErrNotFound, repo, repo)
+		}
+
+		if installation != 0 && in.InstallationID != installation {
+			return Token{}, fmt.Errorf("%w: %s and %s are in different installations of the GitHub App, and one "+
+				"token reaches one installation's repositories", orchestration.ErrInvalid, first, repo)
+		}
+
+		if installation == 0 {
+			installation, first = in.InstallationID, repo
+		}
+
+		ids = append(ids, in.RepositoryID)
+	}
+
+	token, err := a.tokens.OfRepositories(ctx, cred, installation, ids)
+	if err != nil {
+		return Token{}, fmt.Errorf("making a token of the GitHub App's installation on %s: %w",
+			strings.Join(repos, ", "), err)
+	}
+
+	return token, nil
+}
+
 // Covers says whether a repository's work goes with the App's tokens: an App is registered and installed on it.
 func (a *App) Covers(ctx context.Context, host, path string) bool {
 	if a == nil || !strings.EqualFold(host, Host) {

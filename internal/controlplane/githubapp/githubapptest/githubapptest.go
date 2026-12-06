@@ -6,6 +6,7 @@ package githubapptest
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"crypto/rand"
 	"crypto/rsa"
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +41,8 @@ type GitHub struct {
 	Secret string
 	// Repositories are those the installation covers, owner/name.
 	Repositories []string
+	// TokenLife is how long an installation token it mints lives; zero is GitHub's hour.
+	TokenLife time.Duration
 
 	mu sync.Mutex
 	// checks is the conclusion of the head's one required check: "" while it runs. queued says the CI workflow's
@@ -58,8 +62,13 @@ type GitHub struct {
 	botReads int
 	minted   int
 	asked    []string
-	// scopes holds the repository_ids each token was asked for, nil for a token of the whole installation.
-	scopes [][]int64
+	// scopes holds the repository_ids each token was asked for, nil for a token of the whole installation;
+	// tokenBodies each token request's body as sent, and reach the scope of each token minted, by its value.
+	scopes      [][]int64
+	tokenBodies []string
+	reach       map[string][]int64
+	// requests are every request's method, path and Authorization, in order.
+	requests []Request
 	// head is the pull request's head.
 	head string
 	// held are the next reads of the checks held back, in order (HoldNextRead).
@@ -294,6 +303,13 @@ func (g *GitHub) HoldNextRead() (<-chan struct{}, func()) {
 
 // RepositoryID is the id GitHub gives a repository of the installation: 1000 and its place in Repositories.
 func (g *GitHub) RepositoryID(fullName string) int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return g.repositoryID(fullName)
+}
+
+func (g *GitHub) repositoryID(fullName string) int64 {
 	for i, name := range g.Repositories {
 		if strings.EqualFold(name, fullName) {
 			return int64(1000 + i)
@@ -301,6 +317,27 @@ func (g *GitHub) RepositoryID(fullName string) int64 {
 	}
 
 	return 0
+}
+
+// Request is a request GitHub was sent: its method, path and Authorization.
+type Request struct {
+	Method, Path, Auth string
+}
+
+// Requests are the requests GitHub was sent, in order.
+func (g *GitHub) Requests() []Request {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return append([]Request(nil), g.requests...)
+}
+
+// TokenBodies are the bodies of the installation token requests, as sent, in order.
+func (g *GitHub) TokenBodies() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return append([]string(nil), g.tokenBodies...)
 }
 
 // Scopes is the repository_ids each installation token was asked for, in order; nil for one of the whole
@@ -425,6 +462,7 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 
 	auth := r.Header.Get("Authorization")
 	path := r.URL.Path
+	g.requests = append(g.requests, Request{Method: r.Method, Path: path, Auth: auth})
 
 	switch {
 	case r.Method == http.MethodPost && g.refused[path] != 0:
@@ -456,9 +494,17 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 
 		_ = json.Unmarshal(sent, &asked)
 		g.scopes = append(g.scopes, asked.RepositoryIDs)
+		g.tokenBodies = append(g.tokenBodies, string(sent))
+
+		if g.reach == nil {
+			g.reach = map[string][]int64{}
+		}
+
+		g.reach[Token(g.minted)] = asked.RepositoryIDs
+		life := cmp.Or(g.TokenLife, time.Hour)
 
 		return answer(http.StatusCreated, map[string]any{
-			"token": Token(g.minted), "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+			"token": Token(g.minted), "expires_at": time.Now().Add(life).UTC().Format(time.RFC3339),
 		})
 	case r.Method == http.MethodGet && path == "/installation/repositories":
 		repos := make([]any, 0, len(g.Repositories))
@@ -607,7 +653,27 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		return resp, err
 	}
 
+	if parts := strings.Split(path, "/"); r.Method == http.MethodGet && len(parts) == 4 && parts[1] == "repos" {
+		return g.repository(parts[2]+"/"+parts[3], auth)
+	}
+
 	return answer(http.StatusNotFound, map[string]any{"message": "Not Found"})
+}
+
+// repository answers GET /repos/{owner}/{repo} as GitHub does for an installation token: the repository when the
+// token reaches it, else 404, as GitHub hides a repository a token cannot see. Any other token reaches every one.
+// g.mu is held.
+func (g *GitHub) repository(name, auth string) (*http.Response, error) {
+	token := strings.TrimPrefix(auth, "Bearer ")
+
+	if scope, installation := g.reach[token]; installation {
+		id := g.repositoryID(name)
+		if id == 0 || (scope != nil && !slices.Contains(scope, id)) {
+			return answer(http.StatusNotFound, map[string]any{"message": "Not Found"})
+		}
+	}
+
+	return answer(http.StatusOK, map[string]any{"full_name": name})
 }
 
 // review makes a review on a pull request as GitHub's POST /repos/{owner}/{repo}/pulls/{n}/reviews does: by the

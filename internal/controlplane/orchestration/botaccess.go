@@ -53,18 +53,73 @@ func (l AllowList) stored() sql.NullString {
 }
 
 // ConnectionScope is what a Bot may reach of one Connection it may use (issue
-// #562): of a Superset Connection, the dashboards it may read, by number.
-// A Bot with no scope for a Connection reaches all the account does, as
+// #562): of a Superset Connection, the dashboards it may read, by number; of a
+// github.com Connection, the repositories its gh reaches, owner/name in lower
+// case, through a token of the owner's GitHub App limited to them (issue
+// #2237). A Bot with no scope for a Connection reaches all the account does, as
 // OpenMausBot's per-bot connector scopes (packages/phone-protocol/src/
 // connector-scopes.ts L1-4: "Absent means every connected app"), and one
 // with a scope that names no dashboard reads none.
 type ConnectionScope struct {
-	Dashboards []int64 `json:"dashboards"`
+	Dashboards   []int64  `json:"dashboards"`
+	Repositories []string `json:"repositories,omitempty"`
 }
 
-// scopedIntegration is the Integration whose Connections a Bot's scope may
-// narrow: the dashboards of a Superset account.
-const scopedIntegration = "superset"
+// The Integrations whose Connections a Bot's scope may narrow: the dashboards of a Superset account, and the
+// repositories of a github.com one.
+const (
+	scopedIntegration = "superset"
+	// GitHubIntegration is github.com, the git host whose Connection a Bot's gh reads GitHub through.
+	GitHubIntegration = "github.com"
+)
+
+// GitHubRepos are the repositories a Bot's gh reaches through a github.com Connection, named integration:label,
+// and false when its scope does not limit them (issue #2237).
+func (b Bot) GitHubRepos(use string) ([]string, bool) {
+	integration, _, ok := SplitUse(use)
+	if !ok || integration != GitHubIntegration {
+		return nil, false
+	}
+
+	scope, limited := b.Scopes[use]
+
+	return scope.Repositories, limited
+}
+
+// githubScopes are a Bot's scopes of github.com Connections, for the check that only the owner changes them.
+func githubScopes(scopes map[string]ConnectionScope) string {
+	out := map[string][]string{}
+
+	for use, sc := range scopes {
+		if integration, _, ok := SplitUse(use); ok && integration == GitHubIntegration {
+			out[use] = sc.Repositories
+		}
+	}
+
+	raw, err := json.Marshal(out)
+	if err != nil {
+		panic(fmt.Sprintf("encoding a bot's GitHub scopes: %v", err))
+	}
+
+	return string(raw)
+}
+
+// normalScopes writes each repository of a github.com scope in lower case, as GitHub compares names.
+func normalScopes(scopes map[string]ConnectionScope) {
+	for use, sc := range scopes {
+		if len(sc.Repositories) == 0 {
+			continue
+		}
+
+		repos := make([]string, len(sc.Repositories))
+		for i, r := range sc.Repositories {
+			repos[i] = strings.ToLower(strings.TrimSpace(r))
+		}
+
+		sc.Repositories = repos
+		scopes[use] = sc
+	}
+}
 
 // ScopeOf is the Bot's scope of a Connection, named integration:label;
 // limited is false when it has none.
@@ -175,14 +230,19 @@ func checkAllowLists(ctx context.Context, q *store.Queries, b Bot, had *Bot) err
 	return nil
 }
 
-// checkScopes checks a Bot's scopes: each of a Superset Connection that
-// exists, unless the Bot had it before, as checkNames keeps a name; each
-// dashboard a number, once.
+// checkScopes checks a Bot's scopes: each of a Superset or github.com Connection that exists, unless the Bot had it
+// before, as checkNames keeps a name; each dashboard a number, once; each repository owner/name, once, and at least
+// one.
 func checkScopes(ctx context.Context, q *store.Queries, scopes, before map[string]ConnectionScope) error {
 	for use, scope := range scopes {
 		integration, label, ok := SplitUse(use)
-		if !ok || integration != scopedIntegration {
-			return fmt.Errorf("%w: %q: a scope is of a superset connection, such as superset:prod", ErrInvalid, use)
+		if !ok || (integration != scopedIntegration && integration != GitHubIntegration) {
+			return fmt.Errorf("%w: %q: a scope is of a superset or github.com connection, such as superset:prod",
+				ErrInvalid, use)
+		}
+
+		if err := checkScopeKind(use, integration, scope); err != nil {
+			return err
 		}
 
 		seen := map[int64]bool{}
@@ -211,6 +271,55 @@ func checkScopes(ctx context.Context, q *store.Queries, scopes, before map[strin
 	}
 
 	return nil
+}
+
+// checkScopeKind checks that a scope names what its Integration's scope holds: dashboards of Superset, repositories
+// of github.com.
+func checkScopeKind(use, integration string, scope ConnectionScope) error {
+	if integration == scopedIntegration {
+		if len(scope.Repositories) > 0 {
+			return fmt.Errorf("%w: %s: a superset scope names dashboards, not repositories", ErrInvalid, use)
+		}
+
+		return nil
+	}
+
+	if len(scope.Dashboards) > 0 {
+		return fmt.Errorf("%w: %s: a github.com scope names repositories, not dashboards", ErrInvalid, use)
+	}
+
+	if len(scope.Repositories) == 0 {
+		return fmt.Errorf("%w: %s: a github.com scope names at least one repository, owner/name; to reach none, "+
+			"take the connection away", ErrInvalid, use)
+	}
+
+	seen := map[string]bool{}
+
+	for _, r := range scope.Repositories {
+		owner, name, ok := strings.Cut(r, "/")
+		if !ok || !githubName(owner) || !githubName(name) || seen[r] {
+			return fmt.Errorf("%w: %s: %q is not a repository's owner/name, or is named twice", ErrInvalid, use, r)
+		}
+
+		seen[r] = true
+	}
+
+	return nil
+}
+
+// githubName is an owner's or a repository's name as GitHub allows it: letters, digits, '-', '_' and '.'.
+func githubName(s string) bool {
+	if s == "" || s == "." || s == ".." || len(s) > 100 {
+		return false
+	}
+
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+
+	return true
 }
 
 func checkNames(l, before AllowList, exists func(string) error) error {

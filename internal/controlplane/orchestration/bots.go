@@ -185,6 +185,8 @@ func (s *Service) saveBot(ctx context.Context, chat string, b Bot, save botSave)
 		return Bot{}, fmt.Errorf("%w: a bot uses or reads the owner's accounts", ErrInvalid)
 	}
 
+	normalScopes(b.Scopes)
+
 	if b.ID == "" {
 		name, err := botName(b.Name)
 		if err != nil {
@@ -216,6 +218,11 @@ func (s *Service) saveBot(ctx context.Context, chat string, b Bot, save botSave)
 
 		if err := updateBot(ctx, q, now, b); err != nil {
 			return err
+		}
+
+		// Only the owner changes the repositories a Bot's gh reaches (issue #2237), as he sets its repos.
+		if chat != "" && githubScopes(b.Scopes) != githubScopes(stored.Scopes) {
+			return fmt.Errorf("%w: only the owner changes the GitHub repositories a bot reaches", ErrForbidden)
 		}
 
 		// Only the owner changes what a Bot may do with his own accounts, like a Routine's access (routinestore).
@@ -260,6 +267,10 @@ func (s *Service) makeBot(ctx context.Context, q *store.Queries, now int64, chat
 
 	if err := checkBot(ctx, q, &b, nil); err != nil {
 		return err
+	}
+
+	if chat != "" && githubScopes(b.Scopes) != githubScopes(nil) {
+		return fmt.Errorf("%w: only the owner changes the GitHub repositories a bot reaches", ErrForbidden)
 	}
 
 	if err := insertBot(ctx, q, now, b); err != nil {

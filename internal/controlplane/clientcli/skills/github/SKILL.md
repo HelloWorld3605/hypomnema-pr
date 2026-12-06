@@ -58,4 +58,5 @@ gh api repos/OWNER/REPO/contents/README.md --jq '.content' | base64 -d
   he approves.
 - Write only what the owner asked for in this chat. Use `--body-file` for a body with backticks or code.
 - A `403` or `Resource not accessible` means the account's token does not reach that repository or action: report
-  it, do not look for another way.
+  it, do not look for another way. When your prompt names the only GitHub repositories you reach, a `404` about any
+  other repository means the same.

@@ -472,6 +472,11 @@ func toScopes(scopes map[string]orchestration.ConnectionScope) map[string]openap
 	out := make(map[string]openapi.ConnectionScope, len(scopes))
 	for use, sc := range scopes {
 		out[use] = openapi.ConnectionScope{Dashboards: append([]int64{}, sc.Dashboards...)}
+		if len(sc.Repositories) > 0 {
+			out[use] = openapi.ConnectionScope{
+				Dashboards: []int64{}, Repositories: new(append([]string{}, sc.Repositories...)),
+			}
+		}
 	}
 
 	return out
@@ -486,7 +491,9 @@ func fromScopes(in map[string]openapi.ConnectionScope) map[string]orchestration.
 
 	out := make(map[string]orchestration.ConnectionScope, len(in))
 	for use, sc := range in {
-		out[use] = orchestration.ConnectionScope{Dashboards: append([]int64{}, sc.Dashboards...)}
+		out[use] = orchestration.ConnectionScope{
+			Dashboards: append([]int64{}, sc.Dashboards...), Repositories: append([]string(nil), val(sc.Repositories)...),
+		}
 	}
 
 	return out

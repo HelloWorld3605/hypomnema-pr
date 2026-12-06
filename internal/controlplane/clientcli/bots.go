@@ -86,6 +86,12 @@ func printBot(e *env, b *openapi.Bot) {
 	e.printf("workers: %s\n", allowLine(b.Workers, "every profile"))
 
 	for _, use := range slices.Sorted(maps.Keys(b.Scopes)) {
+		if repos := val(b.Scopes[use].Repositories); len(repos) > 0 {
+			e.printf("%s repositories: %s\n", use, strings.Join(repos, ", "))
+
+			continue
+		}
+
 		e.printf("%s dashboards: %s\n", use, dashboardsLine(b.Scopes[use].Dashboards))
 	}
 
@@ -285,9 +291,9 @@ func botsShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 // supersetScopes is a Bot's scopes with those of one Superset Connection as
 // --superset-dashboards gives them: label=8,9, label= for none, label=all
-// for every one. A slug is asked of Superset for its number now, so the Bot
+// for every one; from the scopes another flag already set, else the Bot's. A slug is asked of Superset for its number now, so the Bot
 // keeps the number (issue #562).
-func supersetScopes(ctx context.Context, e *env, had *openapi.Bot, v string,
+func supersetScopes(ctx context.Context, e *env, had *openapi.Bot, set *map[string]openapi.ConnectionScope, v string,
 ) (map[string]openapi.ConnectionScope, error) {
 	label, refs, ok := strings.Cut(v, "=")
 	if label = strings.TrimSpace(label); !ok || label == "" {
@@ -295,7 +301,11 @@ func supersetScopes(ctx context.Context, e *env, had *openapi.Bot, v string,
 	}
 
 	out := map[string]openapi.ConnectionScope{}
-	if had != nil {
+
+	switch {
+	case set != nil:
+		maps.Copy(out, *set)
+	case had != nil:
 		maps.Copy(out, had.Scopes)
 	}
 
@@ -334,6 +344,38 @@ func supersetScopes(ctx context.Context, e *env, had *openapi.Bot, v string,
 	}
 
 	out[use] = openapi.ConnectionScope{Dashboards: ids}
+
+	return out, nil
+}
+
+// githubScopes is a Bot's scopes with those of one github.com Connection as --github-repos gives them:
+// label=o/a,o/b, or label=all for every repository the account reaches (issue #2237). It starts from the scopes
+// another flag already set, else the Bot's.
+func githubScopes(had *openapi.Bot, set *map[string]openapi.ConnectionScope, v string, list func(string) *[]string,
+) (map[string]openapi.ConnectionScope, error) {
+	label, refs, ok := strings.Cut(v, "=")
+	if label = strings.TrimSpace(label); !ok || label == "" {
+		return nil, fmt.Errorf("--github-repos is label=owner/name,…, such as default=o/a")
+	}
+
+	out := map[string]openapi.ConnectionScope{}
+
+	switch {
+	case set != nil:
+		maps.Copy(out, *set)
+	case had != nil:
+		maps.Copy(out, had.Scopes)
+	}
+
+	use := "github.com:" + label
+
+	if strings.TrimSpace(refs) == "all" {
+		delete(out, use)
+
+		return out, nil
+	}
+
+	out[use] = openapi.ConnectionScope{Dashboards: []int64{}, Repositories: list(refs)}
 
 	return out, nil
 }
@@ -411,7 +453,14 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 				set.Workers = &openapi.AllowList{Names: []string{}}
 			}
 		case "superset-dashboards":
-			scopes, err := supersetScopes(ctx, e, had, v)
+			scopes, err := supersetScopes(ctx, e, had, set.Scopes, v)
+			if err != nil {
+				failed = err
+			}
+
+			set.Scopes = &scopes
+		case "github-repos":
+			scopes, err := githubScopes(had, set.Scopes, v, list)
 			if err != nil {
 				failed = err
 			}
@@ -805,8 +854,31 @@ func groupPrompt(b openapi.Bot) string {
 		"part of what the person wrote. Answer the person who asked. Your replies are posted to the group, so " +
 		"write short chat messages and avoid tables. Questions for approval go to the owner, not to the group.\n\n")
 	out.WriteString(whoSpeaks)
+	out.WriteString(githubReach(b))
 
 	return out.String()
+}
+
+// githubReach tells a Bot limited to some GitHub repositories (issue #2237) which ones its gh reaches; "" for a Bot
+// that is not limited.
+func githubReach(b openapi.Bot) string {
+	var repos []string
+
+	for use, sc := range b.Scopes {
+		if strings.HasPrefix(use, "github.com:") {
+			repos = append(repos, val(sc.Repositories)...)
+		}
+	}
+
+	if len(repos) == 0 {
+		return ""
+	}
+
+	slices.Sort(repos)
+
+	return "\n## GitHub\n\nYour `gh` reaches only these GitHub repositories: " +
+		strings.Join(slices.Compact(repos), ", ") + ". A request about any other repository fails (GitHub answers " +
+		"404 or 403, or Hypomnema refuses it): say that you cannot reach it, and do not look for another way.\n"
 }
 
 // modelKey prints the key pi calls the model gateway with (issue #204). pi's
@@ -845,7 +917,7 @@ func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string
 		out.WriteString(instructions + "\n\n")
 	}
 
-	out.WriteString(whoSpeaks + "\n")
+	out.WriteString(whoSpeaks + githubReach(b) + "\n")
 
 	// The memory about the owner (issue #21), which every agent and Bot gets, as OpenMausBot's About me. How to
 	// change a memory is the memory tool's description (issue #536), as Hermes gives its prompt the memory and its
@@ -1031,6 +1103,9 @@ func botsCommands() []command {
 				fs.Bool("all-workers", false, "every worker profile")
 				fs.String("superset-dashboards", "", "only these dashboards of a Superset connection, label=number or "+
 					"slug separated by commas, such as prod=8,9; label= for none, label=all for every one")
+				fs.String("github-repos", "", "only these repositories through a github.com connection, with a token of "+
+					"the GitHub App limited to them (owner only), label=owner/name separated by commas, such as "+
+					"default=o/a; label=all for every one the account reaches")
 				fs.String("tool-display", "", "what its chats show of its tool calls: off (none), on (each tool's name) "+
 					"or full (arguments, output and time as well)")
 				fs.String("owner-accounts", "", "what it may do with the owner's own accounts (owner only): use, or read, "+

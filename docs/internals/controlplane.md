@@ -49,6 +49,14 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   remote MCP), tools hold placeholders and call through the service proxy, which evaluates policies (`ALLOW`, `DENY`,
   `ASK` — fail closed) in Go and attaches the account's real token upstream
   ([ADR](../decisions/2026-11-11-service-proxy-in-the-control-plane.md)).
+- **A Bot's `gh` goes through the proxy.** A Bot's pi runs `gh` with a placeholder token; the proxy adds the
+  `github.com` Connection's token, or the GitHub App's installation token for a request that names a repository the App
+  covers (`serviceproxy/github_app.go`). A Bot whose scope of a `github.com` Connection names repositories
+  (`ConnectionScope.Repositories`, set by the owner only: `hypomnema bots set --github-repos default=o/a`) gets, for
+  every request, a token of the App limited to them (`repository_ids`, the App's own permissions,
+  `githubapp.App.TokenOfRepos`), cached until 15 minutes before its hour ends. A repository the App does not cover, or
+  repositories of several installations, refuse the request naming the repository; it never falls back to the
+  Connection's token (issue #2237). Bots have no git on github.com; workers get theirs below.
 - **Git hosts bypass the proxy.** Git tokens (or short-lived GitHub App installation tokens from `githubapp`) are
   scoped to the Dispatch's repositories without merge rights and passed to the worker environment; git traffic is not
   proxied ([ADR](../decisions/2026-11-13-worker-credentials-in-the-environment.md)).

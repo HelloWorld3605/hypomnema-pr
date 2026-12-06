@@ -13572,13 +13572,20 @@ components:
         The part of a Connection a Bot may reach. For Superset, the dashboards
         it may read, by number, and none when the list is empty; such a Bot
         reads only through the dashboards, dashboard and chart reads, and is
-        refused the API relay for that Connection.
+        refused the API relay for that Connection. For github.com, the
+        repositories its gh reaches, with a token of the owner's GitHub App
+        limited to them (issue #2237); dashboards is then empty. Only the
+        owner changes a github.com scope.
       additionalProperties: false
       required: [dashboards]
       properties:
         dashboards:
           type: array
           items: { type: integer, format: int64 }
+        repositories:
+          type: array
+          description: Of a github.com Connection, owner/name of each repository its gh reaches.
+          items: { type: string }
     AllowList:
       type: object
       description: >-

@@ -82,8 +82,8 @@ func runUses(ctx context.Context, q *store.Queries, asked []string, byCoordinato
 		// A worker reads a Connection whole: one the Bot reaches only part of is not passed on (issue #562).
 		if bot != nil {
 			if _, limited := bot.ScopeOf(Use(integration, label)); limited {
-				return nil, fmt.Errorf("%w: bot %s may read only some dashboards of %s:%s, so it cannot give it to a "+
-					"run", ErrForbidden, bot.Name, integration, label)
+				return nil, fmt.Errorf("%w: bot %s reaches only part of %s:%s, so it cannot give it to a run",
+					ErrForbidden, bot.Name, integration, label)
 			}
 		}
 

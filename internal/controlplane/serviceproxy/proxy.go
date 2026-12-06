@@ -76,6 +76,10 @@ type Caller struct {
 	// issue #1023): through his Lark sign-in, his Google, his Zalo and his WhatsApp, only reads run, whatever the
 	// owner's answers or grants say.
 	OwnerReadOnly bool
+	// GitHubRepos are, by github.com Connection (integration:label), the repositories the caller's Bot reaches
+	// there (orchestration.Bot.GitHubRepos, issue #2237): its requests go with ReposToken's token, never the
+	// Connection's.
+	GitHubRepos map[string][]string
 }
 
 // Agents says who a request's credential belongs to and what it may use: the
@@ -120,6 +124,9 @@ type Config struct {
 	// RepoToken gives the owner's GitHub App's token for a request to GitHub that names a repository the App is
 	// installed on, in place of the Connection's (issue #1262); nil: never.
 	RepoToken RepoToken
+	// ReposToken gives a token of the owner's GitHub App limited to a Bot's repositories (Caller.GitHubRepos, issue
+	// #2237); nil refuses that Bot's requests.
+	ReposToken ReposToken
 	// AppReviews ties each review the App's token makes on a pull request to its Inbox attempt (issue #1232); nil:
 	// nobody.
 	AppReviews AppReviews
@@ -251,6 +258,7 @@ func (p *Proxy) again(ctx context.Context, s *session) (refusal string, err erro
 	}
 
 	s.caller.ReadRun, s.caller.OwnerReadOnly = caller.ReadRun, caller.OwnerReadOnly
+	s.caller.GitHubRepos = caller.GitHubRepos
 	s.ownerReadOnly = false
 
 	return "", p.readsOnly(ctx, s)
@@ -1038,6 +1046,15 @@ func (p *Proxy) upstream(ctx context.Context, req *http.Request, body []byte, ac
 		if refused := p.signAgain(ctx, req, upstream, body, s); refused != "" {
 			return nil, http.StatusForbidden, refused
 		}
+	} else if repos, limited := s.caller.GitHubRepos[s.connection()]; limited && !action.Plumbing {
+		token, refused := p.reposToken(ctx, s, repos)
+		if refused != "" {
+			return nil, http.StatusForbidden, refused
+		}
+
+		upstream.Header.Set("Authorization", "Bearer "+token)
+
+		asApp = true
 	} else if token, ok := p.appToken(ctx, req, body, s); !action.Plumbing && ok {
 		upstream.Header.Set("Authorization", "Bearer "+token)
 

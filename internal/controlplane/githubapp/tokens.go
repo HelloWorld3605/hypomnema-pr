@@ -2,6 +2,9 @@ package githubapp
 
 import (
 	"context"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -24,7 +27,8 @@ type Tokens struct {
 type tokenKey struct {
 	app          int64
 	installation int64
-	repository   int64
+	// repositories are GitHub's ids of the repositories the token reaches, sorted and joined by commas.
+	repositories string
 }
 
 type tokenEntry struct {
@@ -35,7 +39,24 @@ type tokenEntry struct {
 // Of is a token of the installation for one repository, by GitHub's id of it, from the cache or made now: a token
 // reaches that repository alone, as Omnara's cache keeps a token a repository (installationTokenKey).
 func (t *Tokens) Of(ctx context.Context, cred Credential, installation, repository int64) (Token, error) {
-	key := tokenKey{app: cred.AppID, installation: installation, repository: repository}
+	return t.OfRepositories(ctx, cred, installation, []int64{repository})
+}
+
+// OfRepositories is a token of the installation limited to several of its repositories, by GitHub's ids of them, in
+// one request's repository_ids (GitHub's "Create an installation access token for an app"), with the App's own
+// permissions: a Bot's gh limited to its repositories (issue #2237), as Omnigent's bot App reaches only the
+// repositories it is installed on (docs/OMNIGENT_BOT_SETUP.md).
+func (t *Tokens) OfRepositories(ctx context.Context, cred Credential, installation int64, repositories []int64,
+) (Token, error) {
+	ids := slices.Sorted(slices.Values(repositories))
+	ids = slices.Compact(ids)
+
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+
+	key := tokenKey{app: cred.AppID, installation: installation, repositories: strings.Join(parts, ",")}
 
 	t.mu.Lock()
 	if t.entries == nil {
@@ -60,7 +81,7 @@ func (t *Tokens) Of(ctx context.Context, cred Credential, installation, reposito
 		return e.token, nil
 	}
 
-	fresh, err := t.Client.mint(ctx, cred, installation, []int64{repository})
+	fresh, err := t.Client.mint(ctx, cred, installation, ids)
 	if err != nil {
 		return Token{}, err
 	}
