@@ -265,3 +265,99 @@ test("Stop/Send swap keeps focus in the composer instead of dropping to body", a
   expect(onSend).toHaveBeenCalledWith("hello", [])
   expect(document.activeElement).toBe(box)
 })
+
+const testSkills = [
+  { name: "code-review", description: "Review pull requests" },
+  { name: "deploy", description: "Ship release artifacts" },
+]
+
+const testMentions = [
+  { kind: "bot" as const, id: "bot_builder", name: "builder", subtitle: "Bot" },
+  { kind: "routine" as const, id: "rtn_daily", name: "daily-standup", subtitle: "Routine" },
+]
+
+test("slash picker selects skill chip with keyboard, sends prefixed message, and supports removal", async () => {
+  const user = userEvent.setup()
+  const onSend = vi.fn<(text: string, files: unknown[]) => Promise<void>>(async () => {})
+  render(
+    <Composer
+      onSend={onSend}
+      onStop={() => {}}
+      working={false}
+      botName="coordinator"
+      skills={testSkills}
+      mentions={testMentions}
+    />,
+  )
+
+  const box = screen.getByRole("textbox", { name: "Message" })
+  await user.type(box, "/")
+  expect(screen.getByTestId("slash-picker")).toBeInTheDocument()
+
+  // ArrowDown + Enter selects the second skill without sending.
+  await user.keyboard("{ArrowDown}{Enter}")
+  expect(onSend).not.toHaveBeenCalled()
+  expect(screen.getByTestId("skill-chip")).toHaveTextContent("/deploy")
+  expect(box).toHaveValue("")
+
+  // Removing the skill chip via its button clears it.
+  await user.click(screen.getByRole("button", { name: "Remove skill deploy" }))
+  expect(screen.queryByTestId("skill-chip")).not.toBeInTheDocument()
+
+  // Re-pick first skill and send with body text.
+  await user.type(box, "/rev{Enter}please check PR #42{Enter}")
+  expect(onSend).toHaveBeenCalledWith("/code-review\nplease check PR #42", [])
+  expect(screen.queryByTestId("skill-chip")).not.toBeInTheDocument()
+})
+
+test("mid-path `/foo/bar` never opens slash picker and Enter sends normally", async () => {
+  const user = userEvent.setup()
+  const onSend = vi.fn<(text: string, files: unknown[]) => Promise<void>>(async () => {})
+  render(
+    <Composer
+      onSend={onSend}
+      onStop={() => {}}
+      working={false}
+      botName="coordinator"
+      skills={testSkills}
+    />,
+  )
+
+  const box = screen.getByRole("textbox", { name: "Message" })
+  await user.type(box, "/foo/bar")
+  expect(screen.queryByTestId("slash-picker")).not.toBeInTheDocument()
+
+  await user.keyboard("{Enter}")
+  expect(onSend).toHaveBeenCalledWith("/foo/bar", [])
+})
+
+test("@mention picker filters bots and routines, completes on Tab, and dismisses on Escape", async () => {
+  const user = userEvent.setup()
+  const onSend = vi.fn<(text: string, files: unknown[]) => Promise<void>>(async () => {})
+  render(
+    <Composer
+      onSend={onSend}
+      onStop={() => {}}
+      working={false}
+      botName="coordinator"
+      mentions={testMentions}
+    />,
+  )
+
+  const box = screen.getByRole("textbox", { name: "Message" })
+  await user.type(box, "ask @dai")
+  expect(screen.getByTestId("mention-picker")).toBeInTheDocument()
+  expect(screen.getByRole("option", { name: "@daily-standup, Routine" })).toBeInTheDocument()
+
+  await user.keyboard("{Tab}")
+  expect(box).toHaveValue("ask @daily-standup ")
+  expect(screen.queryByTestId("mention-picker")).not.toBeInTheDocument()
+  expect(document.activeElement).toBe(box)
+
+  // Opening and dismissing with Escape leaves text intact and does not send.
+  await user.type(box, "@bui")
+  expect(screen.getByTestId("mention-picker")).toBeInTheDocument()
+  await user.keyboard("{Escape}")
+  expect(screen.queryByTestId("mention-picker")).not.toBeInTheDocument()
+  expect(onSend).not.toHaveBeenCalled()
+})

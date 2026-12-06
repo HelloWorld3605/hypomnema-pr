@@ -518,7 +518,10 @@ func (s *Server) antigravityNeedsVerification(ctx context.Context, token Account
 		return
 	}
 
-	if _, err := v.NeedsVerification(context.WithoutCancel(ctx), token, f.ValidationURL, f.Message); err != nil {
+	if _, err := v.NeedsVerification(
+		context.WithoutCancel(ctx), token,
+		persistedUpstreamText(ctx, f.ValidationURL), persistedUpstreamText(ctx, f.Message),
+	); err != nil {
 		s.logger.ErrorContext(ctx, "marking an Antigravity account to verify",
 			slog.String("event", "modelgateway.antigravity_verify_mark_failed"),
 			slog.String("account_id", token.AccountID), slog.String("error", err.Error()))
@@ -550,6 +553,7 @@ func (s *Server) antigravitySucceeded(ctx context.Context, token AccountToken) {
 // antigravityAppeal keeps Google's link to appeal an account it suspended, for
 // the accounts page. It is never logged.
 func (s *Server) antigravityAppeal(ctx context.Context, token AccountToken, url string) {
+	url = persistedUpstreamText(ctx, url)
 	if url == "" {
 		return
 	}
@@ -603,7 +607,7 @@ func (s *Server) antigravitySuspended(ctx context.Context, token AccountToken, f
 		// or a log (OmniRoute's antigravityVerification.ts).
 		s.antigravityAppeal(ctx, token, f.URL)
 
-		if s.takeAccountOff(ctx, antigravityRuntime, token, antigravity.ReasonTermsViolation+": "+reason) {
+		if s.takeAccountOff(ctx, antigravityRuntime, token, antigravity.ReasonTermsViolation, reason) {
 			return
 		}
 	}
@@ -626,10 +630,10 @@ func (s *Server) antigravityPark(
 
 	s.logger.ErrorContext(ctx, "an Antigravity account was taken out of use",
 		slog.String("event", "modelgateway.antigravity_account_parked"), slog.String("account_id", token.AccountID),
-		slog.String("reason", f.Reason), slog.Time("until", until))
+		slog.String("reason", persistedUpstreamText(ctx, f.Reason)), slog.Time("until", until))
 
 	err := s.accounts.CoolDown(context.WithoutCancel(ctx), antigravityRuntime, token.AccountID, until, CoolingAuth,
-		reason)
+		persistedUpstreamText(ctx, reason))
 	if err != nil {
 		s.logger.ErrorContext(ctx, "parking an Antigravity account",
 			slog.String("event", "modelgateway.antigravity_park_failed"), slog.String("account_id", token.AccountID),

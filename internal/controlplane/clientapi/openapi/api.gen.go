@@ -1317,6 +1317,24 @@ func (e GatewayRequestSource) Valid() bool {
 	}
 }
 
+// Defines values for GatewayTaskUsageKind.
+const (
+	GatewayTaskUsageKindChat     GatewayTaskUsageKind = "chat"
+	GatewayTaskUsageKindDispatch GatewayTaskUsageKind = "dispatch"
+)
+
+// Valid indicates whether the value is a known member of the GatewayTaskUsageKind enum.
+func (e GatewayTaskUsageKind) Valid() bool {
+	switch e {
+	case GatewayTaskUsageKindChat:
+		return true
+	case GatewayTaskUsageKindDispatch:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GatewayTool.
 const (
 	GatewayToolClaudeCode GatewayTool = "claude_code"
@@ -3999,6 +4017,27 @@ func (e WebSearchRest) Valid() bool {
 	}
 }
 
+// Defines values for WhatsAppChannelMode.
+const (
+	WhatsAppChannelModeAllowlist WhatsAppChannelMode = "allowlist"
+	WhatsAppChannelModeEveryone  WhatsAppChannelMode = "everyone"
+	WhatsAppChannelModeOwner     WhatsAppChannelMode = "owner"
+)
+
+// Valid indicates whether the value is a known member of the WhatsAppChannelMode enum.
+func (e WhatsAppChannelMode) Valid() bool {
+	switch e {
+	case WhatsAppChannelModeAllowlist:
+		return true
+	case WhatsAppChannelModeEveryone:
+		return true
+	case WhatsAppChannelModeOwner:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkspaceKind.
 const (
 	WorkspaceKindBot  WorkspaceKind = "bot"
@@ -4140,6 +4179,27 @@ func (e ListGatewayRequestsParamsStatus) Valid() bool {
 	case ListGatewayRequestsParamsStatusOk:
 		return true
 	case ListGatewayRequestsParamsStatusRetried:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListGatewayUsageTasksParamsPeriod.
+const (
+	ListGatewayUsageTasksParamsPeriodN24h ListGatewayUsageTasksParamsPeriod = "24h"
+	ListGatewayUsageTasksParamsPeriodN30d ListGatewayUsageTasksParamsPeriod = "30d"
+	ListGatewayUsageTasksParamsPeriodN7d  ListGatewayUsageTasksParamsPeriod = "7d"
+)
+
+// Valid indicates whether the value is a known member of the ListGatewayUsageTasksParamsPeriod enum.
+func (e ListGatewayUsageTasksParamsPeriod) Valid() bool {
+	switch e {
+	case ListGatewayUsageTasksParamsPeriodN24h:
+		return true
+	case ListGatewayUsageTasksParamsPeriodN30d:
+		return true
+	case ListGatewayUsageTasksParamsPeriodN7d:
 		return true
 	default:
 		return false
@@ -6472,6 +6532,83 @@ type GatewayRequestList struct {
 // GatewayRequestSource Who recorded the row (issue #2118): gateway for a request the model gateway served; worker for a turn of a worker that called its model from its node with no gateway between (the native agy worker), whose node reported its consumption when the turn ended. A turn's tokens are consumption summed over the worker's own model calls, not a context's size.
 type GatewayRequestSource string
 
+// GatewayTaskUsage defines model for GatewayTaskUsage.
+type GatewayTaskUsage struct {
+	// AccountCount Number of distinct subscription accounts used in the group.
+	AccountCount int64 `json:"account_count"`
+
+	// AccountId Most frequent subscription account ID in the group, when one served it.
+	AccountId *string `json:"account_id,omitempty"`
+
+	// AccountLabel Label of the most frequent subscription account.
+	AccountLabel *string `json:"account_label,omitempty"`
+
+	// AccountRuntime Runtime of the most frequent subscription account.
+	AccountRuntime *string `json:"account_runtime,omitempty"`
+
+	// BotName The Bot's name when kind is chat.
+	BotName          *string `json:"bot_name,omitempty"`
+	CacheWriteTokens int64   `json:"cache_write_tokens"`
+	CachedTokens     int64   `json:"cached_tokens"`
+
+	// ChatId The chat ID for linking when kind is chat and the chat still exists.
+	ChatId *string `json:"chat_id,omitempty"`
+
+	// ChatTitle The chat's title when kind is chat, or a fallback label if removed.
+	ChatTitle        *string `json:"chat_title,omitempty"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	CostMicros       int64   `json:"cost_micros"`
+	DurationMs       int64   `json:"duration_ms"`
+	Failed           int64   `json:"failed"`
+	GatewayRequests  int64   `json:"gateway_requests"`
+
+	// Id Opaque stable row key for this Dispatch or chat group.
+	Id           string               `json:"id"`
+	Kind         GatewayTaskUsageKind `json:"kind"`
+	LastActiveAt time.Time            `json:"last_active_at"`
+
+	// Model Most frequent requested model in the group.
+	Model string `json:"model"`
+
+	// ModelCount Number of distinct models used in the group.
+	ModelCount   int64 `json:"model_count"`
+	PromptTokens int64 `json:"prompt_tokens"`
+
+	// Provider Most frequent provider in the group.
+	Provider        string `json:"provider"`
+	ReasoningTokens int64  `json:"reasoning_tokens"`
+
+	// Repository The Run's repository when kind is dispatch and the Run names one.
+	Repository *string `json:"repository,omitempty"`
+	Requests   int64   `json:"requests"`
+
+	// Running True while a Dispatch is still active (queued, starting, running, or stopping).
+	Running bool `json:"running"`
+
+	// Runtime Worker runtime (claude, codex, omp, opencode, agy) or pi for a Bot chat.
+	Runtime   *string   `json:"runtime,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+
+	// TaskId The Task ID for linking when kind is dispatch and the Task still exists.
+	TaskId *string `json:"task_id,omitempty"`
+
+	// TaskTitle First line of the Task spec when kind is dispatch, or a fallback label if removed.
+	TaskTitle   *string `json:"task_title,omitempty"`
+	Unpriced    int64   `json:"unpriced"`
+	WorkerTurns int64   `json:"worker_turns"`
+}
+
+// GatewayTaskUsageKind defines model for GatewayTaskUsageKind.
+type GatewayTaskUsageKind string
+
+// GatewayTaskUsageList defines model for GatewayTaskUsageList.
+type GatewayTaskUsageList struct {
+	Data []GatewayTaskUsage `json:"data"`
+
+	// HasMore Older Dispatches or chats of the period follow.
+	HasMore bool `json:"has_more"`
+}
+
 // GatewayTool A tool that can be configured from the Connect a tool button on Gateway keys.
 type GatewayTool string
 
@@ -8529,6 +8666,12 @@ type NewTokenAccount struct {
 
 // NewTokenAccountRuntime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account, or Qoder (issue #1736), whose Personal Access Token (pt-…) is the account.
 type NewTokenAccountRuntime string
+
+// NewWhatsAppChannelPerson defines model for NewWhatsAppChannelPerson.
+type NewWhatsAppChannelPerson struct {
+	// Who Their WhatsApp number, with its country code.
+	Who string `json:"who"`
+}
 
 // Node defines model for Node.
 type Node struct {
@@ -11478,6 +11621,115 @@ type WebSearchUsage struct {
 	Today        WebSearchTally `json:"today"`
 }
 
+// WhatsAppChannel A WhatsApp Channel as the owner set it up, and whether it is connected: a number of the bot's own, never the owner's.
+type WhatsAppChannel struct {
+	// Bot The id of the Bot a chat opened through the Channel talks with.
+	Bot string `json:"bot"`
+
+	// Connected Whether the number's device is connected to WhatsApp.
+	Connected bool `json:"connected"`
+
+	// ConnectedNumber The number the connection was opened as, when the Channel was linked again since: the control plane must start again to use the new device.
+	ConnectedNumber *string   `json:"connected_number,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+
+	// Enabled Whether the Channel takes messages.
+	Enabled bool `json:"enabled"`
+
+	// Groups The WhatsApp groups the number is in, the most recently asked first.
+	Groups []WhatsAppChannelGroup `json:"groups"`
+
+	// LastError Why the last attempt to connect failed.
+	LastError *string `json:"last_error,omitempty"`
+
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+	Mode WhatsAppChannelMode `json:"mode"`
+
+	// Name The Channel's name.
+	Name string `json:"name"`
+
+	// Number The bot's own WhatsApp number, such as +15550100000.
+	Number string `json:"number"`
+
+	// Owner The owner's own WhatsApp number, by which his messages are known.
+	Owner     string                  `json:"owner"`
+	People    []WhatsAppChannelPerson `json:"people"`
+	UpdatedAt time.Time               `json:"updated_at"`
+
+	// WebLink Whether a reply in a direct chat ends with a link to the chat in the web client. A reply in a group never has one.
+	WebLink bool `json:"web_link"`
+}
+
+// WhatsAppChannelGroup A WhatsApp group the Channel's number is in, found when it joins one or in WhatsApp's list of its groups, read every ten minutes.
+type WhatsAppChannelGroup struct {
+	// Always Whether the bot answers every message there, not only one that mentions it or replies to it. Off until the owner sets it.
+	Always bool `json:"always"`
+
+	// AskedAt When someone last asked the bot in the group; absent when nobody has.
+	AskedAt *time.Time `json:"asked_at,omitempty"`
+
+	// ChatId The group's id at WhatsApp.
+	ChatId    string    `json:"chat_id"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Enabled Whether the bot answers in the group. A group is off until the owner switches it on.
+	Enabled bool `json:"enabled"`
+
+	// Name The group's name; empty when WhatsApp gave none.
+	Name string `json:"name"`
+}
+
+// WhatsAppChannelGroupSettings defines model for WhatsAppChannelGroupSettings.
+type WhatsAppChannelGroupSettings struct {
+	Always  *bool `json:"always,omitempty"`
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// WhatsAppChannelLink defines model for WhatsAppChannelLink.
+type WhatsAppChannelLink struct {
+	ExpiresInSeconds int    `json:"expires_in_seconds"`
+	Id               string `json:"id"`
+
+	// QrCode What the QR code the bot's phone scans shows. A new one comes about every 20 seconds: read the linking again for it. Absent once the linking ended.
+	QrCode *string `json:"qr_code,omitempty"`
+
+	// QrExpiresAt When the QR code stops being valid.
+	QrExpiresAt *time.Time `json:"qr_expires_at,omitempty"`
+}
+
+// WhatsAppChannelList defines model for WhatsAppChannelList.
+type WhatsAppChannelList struct {
+	Data []WhatsAppChannel `json:"data"`
+}
+
+// WhatsAppChannelMode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+type WhatsAppChannelMode string
+
+// WhatsAppChannelPerson defines model for WhatsAppChannelPerson.
+type WhatsAppChannelPerson struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Name Their name as the bot's phone knows it; empty when it knows none.
+	Name string `json:"name"`
+
+	// Number Their WhatsApp number, such as +15550100001.
+	Number string `json:"number"`
+}
+
+// WhatsAppChannelSettings defines model for WhatsAppChannelSettings.
+type WhatsAppChannelSettings struct {
+	// Bot The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none.
+	Bot     *string `json:"bot,omitempty"`
+	Enabled *bool   `json:"enabled,omitempty"`
+
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+	Mode *WhatsAppChannelMode `json:"mode,omitempty"`
+
+	// Owner The owner's own WhatsApp number, with its country code; needed to link a new Channel.
+	Owner   *string `json:"owner,omitempty"`
+	WebLink *bool   `json:"web_link,omitempty"`
+}
+
 // WorkUsage What a Task's or a Run's Dispatches used. The model gateway's requests are counted through each Dispatch's keys, and kept on the Dispatch when it settles, so they outlive the requests' 31 days. A Dispatch whose runtime did not go through the gateway adds the tokens its runtime reported, with no cost.
 type WorkUsage struct {
 	CacheWriteTokens int64 `json:"cache_write_tokens"`
@@ -12039,6 +12291,22 @@ type ListGatewayRequestsParamsPeriod string
 // ListGatewayRequestsParamsStatus defines parameters for ListGatewayRequests.
 type ListGatewayRequestsParamsStatus string
 
+// ListGatewayUsageTasksParams defines parameters for ListGatewayUsageTasks.
+type ListGatewayUsageTasksParams struct {
+	Period ListGatewayUsageTasksParamsPeriod `form:"period" json:"period"`
+
+	// Model Only rows for this requested model name.
+	Model *string `form:"model,omitempty" json:"model,omitempty"`
+
+	// AccountId Only rows served by this subscription account ID.
+	AccountId *string `form:"account_id,omitempty" json:"account_id,omitempty"`
+	Offset    *int    `form:"offset,omitempty" json:"offset,omitempty"`
+	Limit     *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListGatewayUsageTasksParamsPeriod defines parameters for ListGatewayUsageTasks.
+type ListGatewayUsageTasksParamsPeriod string
+
 // ListTodosParams defines parameters for ListTodos.
 type ListTodosParams struct {
 	// State Only these states.
@@ -12543,6 +12811,18 @@ type SetLarkChannelGroupJSONRequestBody = LarkChannelGroupSettings
 
 // AddLarkChannelPersonJSONRequestBody defines body for AddLarkChannelPerson for application/json ContentType.
 type AddLarkChannelPersonJSONRequestBody = NewLarkChannelPerson
+
+// PutWhatsAppChannelJSONRequestBody defines body for PutWhatsAppChannel for application/json ContentType.
+type PutWhatsAppChannelJSONRequestBody = WhatsAppChannelSettings
+
+// SetWhatsAppChannelGroupJSONRequestBody defines body for SetWhatsAppChannelGroup for application/json ContentType.
+type SetWhatsAppChannelGroupJSONRequestBody = WhatsAppChannelGroupSettings
+
+// BeginWhatsAppChannelLinkJSONRequestBody defines body for BeginWhatsAppChannelLink for application/json ContentType.
+type BeginWhatsAppChannelLinkJSONRequestBody = WhatsAppChannelSettings
+
+// AddWhatsAppChannelPersonJSONRequestBody defines body for AddWhatsAppChannelPerson for application/json ContentType.
+type AddWhatsAppChannelPersonJSONRequestBody = NewWhatsAppChannelPerson
 
 // CreateChatJSONRequestBody defines body for CreateChat for application/json ContentType.
 type CreateChatJSONRequestBody = NewChat
@@ -13875,6 +14155,110 @@ type ClientInterface interface {
 	// Corresponds with DELETE /channels/lark/{channel}/people/{person} (the `RemoveLarkChannelPerson` operationId).
 	RemoveLarkChannelPerson(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListWhatsAppChannels The WhatsApp Channels, the oldest first; only the owner
+	//
+	// A WhatsApp Channel is a WhatsApp number of the bot's own, linked as a device by QR, and who may talk through it (issue #2153). It is never the owner's own number, which is the Integration whatsapp. A person's direct message to the number is a message of a chat with the Channel's Bot.
+	//
+	// Corresponds with GET /channels/whatsapp (the `ListWhatsAppChannels` operationId).
+	ListWhatsAppChannels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteWhatsAppChannel Forget a WhatsApp Channel and its people, and log its number's device out; only the owner
+	//
+	// The chats that were opened through it stay.
+	//
+	// Corresponds with DELETE /channels/whatsapp/{channel} (the `DeleteWhatsAppChannel` operationId).
+	DeleteWhatsAppChannel(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetWhatsAppChannel A WhatsApp Channel, who may talk through it and whether it is connected; only the owner
+	//
+	// Corresponds with GET /channels/whatsapp/{channel} (the `GetWhatsAppChannel` operationId).
+	GetWhatsAppChannel(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutWhatsAppChannelWithBody Change a WhatsApp Channel that was linked; only the owner
+	//
+	// A field left out keeps what the Channel had. A new Channel is made by linking its number.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /channels/whatsapp/{channel} (the `PutWhatsAppChannel` operationId).
+	PutWhatsAppChannelWithBody(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutWhatsAppChannel Change a WhatsApp Channel that was linked; only the owner
+	//
+	// A field left out keeps what the Channel had. A new Channel is made by linking its number.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /channels/whatsapp/{channel} (the `PutWhatsAppChannel` operationId).
+	PutWhatsAppChannel(ctx context.Context, channel LarkChannelName, body PutWhatsAppChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetWhatsAppChannelGroupWithBody Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+	//
+	// A group the Channel's number is in is off until the owner switches it on. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who mentions it or replies to its message; the other messages are kept as context for its next answer there. A group set to always answers every such member's message. A field left out keeps what the group has.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /channels/whatsapp/{channel}/groups/{group} (the `SetWhatsAppChannelGroup` operationId).
+	SetWhatsAppChannelGroupWithBody(ctx context.Context, channel LarkChannelName, group string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetWhatsAppChannelGroup Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+	//
+	// A group the Channel's number is in is off until the owner switches it on. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who mentions it or replies to its message; the other messages are kept as context for its next answer there. A group set to always answers every such member's message. A field left out keeps what the group has.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /channels/whatsapp/{channel}/groups/{group} (the `SetWhatsAppChannelGroup` operationId).
+	SetWhatsAppChannelGroup(ctx context.Context, channel LarkChannelName, group string, body SetWhatsAppChannelGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginWhatsAppChannelLinkWithBody Start linking a WhatsApp Channel's number by QR; only the owner
+	//
+	// Answers the first QR code, which the bot's phone scans in WhatsApp › Linked devices › Link a device. A new Channel needs the owner's own number; what is given is kept with the linking and saved with the Channel when the phone scanned a code. A Channel that exists is linked again: its new device replaces the old one, which is logged out. A new Channel is off and takes messages from its owner only.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /channels/whatsapp/{channel}/links (the `BeginWhatsAppChannelLink` operationId).
+	BeginWhatsAppChannelLinkWithBody(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginWhatsAppChannelLink Start linking a WhatsApp Channel's number by QR; only the owner
+	//
+	// Answers the first QR code, which the bot's phone scans in WhatsApp › Linked devices › Link a device. A new Channel needs the owner's own number; what is given is kept with the linking and saved with the Channel when the phone scanned a code. A Channel that exists is linked again: its new device replaces the old one, which is logged out. A new Channel is off and takes messages from its owner only.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /channels/whatsapp/{channel}/links (the `BeginWhatsAppChannelLink` operationId).
+	BeginWhatsAppChannelLink(ctx context.Context, channel LarkChannelName, body BeginWhatsAppChannelLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetWhatsAppChannelLink The current QR code of a linking in progress; only the owner
+	//
+	// The code changes about every 20 seconds. Absent once the linking ended; completing it answers how.
+	//
+	// Corresponds with GET /channels/whatsapp/{channel}/links/{link} (the `GetWhatsAppChannelLink` operationId).
+	GetWhatsAppChannelLink(ctx context.Context, channel LarkChannelName, link string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CompleteWhatsAppChannelLink Wait until the phone scanned the code, and answer the Channel; only the owner
+	//
+	// Corresponds with POST /channels/whatsapp/{channel}/links/{link} (the `CompleteWhatsAppChannelLink` operationId).
+	CompleteWhatsAppChannelLink(ctx context.Context, channel LarkChannelName, link string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddWhatsAppChannelPersonWithBody Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /channels/whatsapp/{channel}/people (the `AddWhatsAppChannelPerson` operationId).
+	AddWhatsAppChannelPersonWithBody(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddWhatsAppChannelPerson Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /channels/whatsapp/{channel}/people (the `AddWhatsAppChannelPerson` operationId).
+	AddWhatsAppChannelPerson(ctx context.Context, channel LarkChannelName, body AddWhatsAppChannelPersonJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveWhatsAppChannelPerson Take someone off a WhatsApp Channel's list; only the owner
+	//
+	// Corresponds with DELETE /channels/whatsapp/{channel}/people/{person} (the `RemoveWhatsAppChannelPerson` operationId).
+	RemoveWhatsAppChannelPerson(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListChats The owner's chats with the coordinator, the most recently active first
 	//
 	// Corresponds with GET /chats (the `ListChats` operationId).
@@ -14886,6 +15270,11 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /gateway/usage/requests (the `ListGatewayRequests` operationId).
 	ListGatewayRequests(ctx context.Context, params *ListGatewayRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+	//
+	// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
+	ListGatewayUsageTasks(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	//
@@ -18609,6 +18998,250 @@ func (c *Client) RemoveLarkChannelPerson(ctx context.Context, channel LarkChanne
 	return c.Client.Do(req)
 }
 
+// ListWhatsAppChannels The WhatsApp Channels, the oldest first; only the owner
+//
+// A WhatsApp Channel is a WhatsApp number of the bot's own, linked as a device by QR, and who may talk through it (issue #2153). It is never the owner's own number, which is the Integration whatsapp. A person's direct message to the number is a message of a chat with the Channel's Bot.
+//
+// Corresponds with GET /channels/whatsapp (the `ListWhatsAppChannels` operationId).
+func (c *Client) ListWhatsAppChannels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListWhatsAppChannelsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteWhatsAppChannel Forget a WhatsApp Channel and its people, and log its number's device out; only the owner
+//
+// The chats that were opened through it stay.
+//
+// Corresponds with DELETE /channels/whatsapp/{channel} (the `DeleteWhatsAppChannel` operationId).
+func (c *Client) DeleteWhatsAppChannel(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteWhatsAppChannelRequest(c.Server, channel)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetWhatsAppChannel A WhatsApp Channel, who may talk through it and whether it is connected; only the owner
+//
+// Corresponds with GET /channels/whatsapp/{channel} (the `GetWhatsAppChannel` operationId).
+func (c *Client) GetWhatsAppChannel(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetWhatsAppChannelRequest(c.Server, channel)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutWhatsAppChannelWithBody Change a WhatsApp Channel that was linked; only the owner
+//
+// A field left out keeps what the Channel had. A new Channel is made by linking its number.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /channels/whatsapp/{channel} (the `PutWhatsAppChannel` operationId).
+func (c *Client) PutWhatsAppChannelWithBody(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutWhatsAppChannelRequestWithBody(c.Server, channel, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutWhatsAppChannel Change a WhatsApp Channel that was linked; only the owner
+//
+// A field left out keeps what the Channel had. A new Channel is made by linking its number.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /channels/whatsapp/{channel} (the `PutWhatsAppChannel` operationId).
+func (c *Client) PutWhatsAppChannel(ctx context.Context, channel LarkChannelName, body PutWhatsAppChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutWhatsAppChannelRequest(c.Server, channel, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetWhatsAppChannelGroupWithBody Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+//
+// A group the Channel's number is in is off until the owner switches it on. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who mentions it or replies to its message; the other messages are kept as context for its next answer there. A group set to always answers every such member's message. A field left out keeps what the group has.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /channels/whatsapp/{channel}/groups/{group} (the `SetWhatsAppChannelGroup` operationId).
+func (c *Client) SetWhatsAppChannelGroupWithBody(ctx context.Context, channel LarkChannelName, group string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetWhatsAppChannelGroupRequestWithBody(c.Server, channel, group, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetWhatsAppChannelGroup Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+//
+// A group the Channel's number is in is off until the owner switches it on. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who mentions it or replies to its message; the other messages are kept as context for its next answer there. A group set to always answers every such member's message. A field left out keeps what the group has.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /channels/whatsapp/{channel}/groups/{group} (the `SetWhatsAppChannelGroup` operationId).
+func (c *Client) SetWhatsAppChannelGroup(ctx context.Context, channel LarkChannelName, group string, body SetWhatsAppChannelGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetWhatsAppChannelGroupRequest(c.Server, channel, group, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginWhatsAppChannelLinkWithBody Start linking a WhatsApp Channel's number by QR; only the owner
+//
+// Answers the first QR code, which the bot's phone scans in WhatsApp › Linked devices › Link a device. A new Channel needs the owner's own number; what is given is kept with the linking and saved with the Channel when the phone scanned a code. A Channel that exists is linked again: its new device replaces the old one, which is logged out. A new Channel is off and takes messages from its owner only.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /channels/whatsapp/{channel}/links (the `BeginWhatsAppChannelLink` operationId).
+func (c *Client) BeginWhatsAppChannelLinkWithBody(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginWhatsAppChannelLinkRequestWithBody(c.Server, channel, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginWhatsAppChannelLink Start linking a WhatsApp Channel's number by QR; only the owner
+//
+// Answers the first QR code, which the bot's phone scans in WhatsApp › Linked devices › Link a device. A new Channel needs the owner's own number; what is given is kept with the linking and saved with the Channel when the phone scanned a code. A Channel that exists is linked again: its new device replaces the old one, which is logged out. A new Channel is off and takes messages from its owner only.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /channels/whatsapp/{channel}/links (the `BeginWhatsAppChannelLink` operationId).
+func (c *Client) BeginWhatsAppChannelLink(ctx context.Context, channel LarkChannelName, body BeginWhatsAppChannelLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginWhatsAppChannelLinkRequest(c.Server, channel, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetWhatsAppChannelLink The current QR code of a linking in progress; only the owner
+//
+// The code changes about every 20 seconds. Absent once the linking ended; completing it answers how.
+//
+// Corresponds with GET /channels/whatsapp/{channel}/links/{link} (the `GetWhatsAppChannelLink` operationId).
+func (c *Client) GetWhatsAppChannelLink(ctx context.Context, channel LarkChannelName, link string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetWhatsAppChannelLinkRequest(c.Server, channel, link)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CompleteWhatsAppChannelLink Wait until the phone scanned the code, and answer the Channel; only the owner
+//
+// Corresponds with POST /channels/whatsapp/{channel}/links/{link} (the `CompleteWhatsAppChannelLink` operationId).
+func (c *Client) CompleteWhatsAppChannelLink(ctx context.Context, channel LarkChannelName, link string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteWhatsAppChannelLinkRequest(c.Server, channel, link)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddWhatsAppChannelPersonWithBody Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /channels/whatsapp/{channel}/people (the `AddWhatsAppChannelPerson` operationId).
+func (c *Client) AddWhatsAppChannelPersonWithBody(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddWhatsAppChannelPersonRequestWithBody(c.Server, channel, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddWhatsAppChannelPerson Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /channels/whatsapp/{channel}/people (the `AddWhatsAppChannelPerson` operationId).
+func (c *Client) AddWhatsAppChannelPerson(ctx context.Context, channel LarkChannelName, body AddWhatsAppChannelPersonJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddWhatsAppChannelPersonRequest(c.Server, channel, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveWhatsAppChannelPerson Take someone off a WhatsApp Channel's list; only the owner
+//
+// Corresponds with DELETE /channels/whatsapp/{channel}/people/{person} (the `RemoveWhatsAppChannelPerson` operationId).
+func (c *Client) RemoveWhatsAppChannelPerson(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveWhatsAppChannelPersonRequest(c.Server, channel, person)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListChats The owner's chats with the coordinator, the most recently active first
 //
 // Corresponds with GET /chats (the `ListChats` operationId).
@@ -20991,6 +21624,21 @@ func (c *Client) GetGatewayUsage(ctx context.Context, params *GetGatewayUsagePar
 // Corresponds with GET /gateway/usage/requests (the `ListGatewayRequests` operationId).
 func (c *Client) ListGatewayRequests(ctx context.Context, params *ListGatewayRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListGatewayRequestsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+//
+// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
+func (c *Client) ListGatewayUsageTasks(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListGatewayUsageTasksRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -28750,6 +29398,419 @@ func NewRemoveLarkChannelPersonRequest(server string, channel LarkChannelName, p
 	return req, nil
 }
 
+// NewListWhatsAppChannelsRequest constructs an http.Request for the ListWhatsAppChannels method
+func NewListWhatsAppChannelsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/whatsapp")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteWhatsAppChannelRequest constructs an http.Request for the DeleteWhatsAppChannel method
+func NewDeleteWhatsAppChannelRequest(server string, channel LarkChannelName) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/whatsapp/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetWhatsAppChannelRequest constructs an http.Request for the GetWhatsAppChannel method
+func NewGetWhatsAppChannelRequest(server string, channel LarkChannelName) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/whatsapp/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutWhatsAppChannelRequest calls the generic PutWhatsAppChannel builder with application/json body
+func NewPutWhatsAppChannelRequest(server string, channel LarkChannelName, body PutWhatsAppChannelJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutWhatsAppChannelRequestWithBody(server, channel, "application/json", bodyReader)
+}
+
+// NewPutWhatsAppChannelRequestWithBody constructs an http.Request for the PutWhatsAppChannel method, with any body, and a specified content type
+func NewPutWhatsAppChannelRequestWithBody(server string, channel LarkChannelName, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/whatsapp/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetWhatsAppChannelGroupRequest calls the generic SetWhatsAppChannelGroup builder with application/json body
+func NewSetWhatsAppChannelGroupRequest(server string, channel LarkChannelName, group string, body SetWhatsAppChannelGroupJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetWhatsAppChannelGroupRequestWithBody(server, channel, group, "application/json", bodyReader)
+}
+
+// NewSetWhatsAppChannelGroupRequestWithBody constructs an http.Request for the SetWhatsAppChannelGroup method, with any body, and a specified content type
+func NewSetWhatsAppChannelGroupRequestWithBody(server string, channel LarkChannelName, group string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "group", group, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/whatsapp/%s/groups/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewBeginWhatsAppChannelLinkRequest calls the generic BeginWhatsAppChannelLink builder with application/json body
+func NewBeginWhatsAppChannelLinkRequest(server string, channel LarkChannelName, body BeginWhatsAppChannelLinkJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBeginWhatsAppChannelLinkRequestWithBody(server, channel, "application/json", bodyReader)
+}
+
+// NewBeginWhatsAppChannelLinkRequestWithBody constructs an http.Request for the BeginWhatsAppChannelLink method, with any body, and a specified content type
+func NewBeginWhatsAppChannelLinkRequestWithBody(server string, channel LarkChannelName, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/whatsapp/%s/links", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetWhatsAppChannelLinkRequest constructs an http.Request for the GetWhatsAppChannelLink method
+func NewGetWhatsAppChannelLinkRequest(server string, channel LarkChannelName, link string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "link", link, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/whatsapp/%s/links/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCompleteWhatsAppChannelLinkRequest constructs an http.Request for the CompleteWhatsAppChannelLink method
+func NewCompleteWhatsAppChannelLinkRequest(server string, channel LarkChannelName, link string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "link", link, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/whatsapp/%s/links/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddWhatsAppChannelPersonRequest calls the generic AddWhatsAppChannelPerson builder with application/json body
+func NewAddWhatsAppChannelPersonRequest(server string, channel LarkChannelName, body AddWhatsAppChannelPersonJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddWhatsAppChannelPersonRequestWithBody(server, channel, "application/json", bodyReader)
+}
+
+// NewAddWhatsAppChannelPersonRequestWithBody constructs an http.Request for the AddWhatsAppChannelPerson method, with any body, and a specified content type
+func NewAddWhatsAppChannelPersonRequestWithBody(server string, channel LarkChannelName, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/whatsapp/%s/people", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRemoveWhatsAppChannelPersonRequest constructs an http.Request for the RemoveWhatsAppChannelPerson method
+func NewRemoveWhatsAppChannelPersonRequest(server string, channel LarkChannelName, person string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "person", person, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/whatsapp/%s/people/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListChatsRequest constructs an http.Request for the ListChats method
 func NewListChatsRequest(server string, params *ListChatsParams) (*http.Request, error) {
 	var err error
@@ -33381,6 +34442,104 @@ func NewListGatewayRequestsRequest(server string, params *ListGatewayRequestsPar
 		if params.Search != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "search", *params.Search, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Offset != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "offset", *params.Offset, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListGatewayUsageTasksRequest constructs an http.Request for the ListGatewayUsageTasks method
+func NewListGatewayUsageTasksRequest(server string, params *ListGatewayUsageTasksParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/usage/tasks")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "period", params.Period, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.Model != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "model", *params.Model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.AccountId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "account_id", *params.AccountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -44013,6 +45172,122 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /channels/lark/{channel}/people/{person} (the `RemoveLarkChannelPerson` operationId).
 	RemoveLarkChannelPersonWithResponse(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*RemoveLarkChannelPersonResponse, error)
 
+	// ListWhatsAppChannelsWithResponse The WhatsApp Channels, the oldest first; only the owner
+	//
+	// A WhatsApp Channel is a WhatsApp number of the bot's own, linked as a device by QR, and who may talk through it (issue #2153). It is never the owner's own number, which is the Integration whatsapp. A person's direct message to the number is a message of a chat with the Channel's Bot.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /channels/whatsapp (the `ListWhatsAppChannels` operationId).
+	ListWhatsAppChannelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListWhatsAppChannelsResponse, error)
+
+	// DeleteWhatsAppChannelWithResponse Forget a WhatsApp Channel and its people, and log its number's device out; only the owner
+	//
+	// The chats that were opened through it stay.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /channels/whatsapp/{channel} (the `DeleteWhatsAppChannel` operationId).
+	DeleteWhatsAppChannelWithResponse(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*DeleteWhatsAppChannelResponse, error)
+
+	// GetWhatsAppChannelWithResponse A WhatsApp Channel, who may talk through it and whether it is connected; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /channels/whatsapp/{channel} (the `GetWhatsAppChannel` operationId).
+	GetWhatsAppChannelWithResponse(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*GetWhatsAppChannelResponse, error)
+
+	// PutWhatsAppChannelWithBodyWithResponse Change a WhatsApp Channel that was linked; only the owner
+	//
+	// A field left out keeps what the Channel had. A new Channel is made by linking its number.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /channels/whatsapp/{channel} (the `PutWhatsAppChannel` operationId).
+	PutWhatsAppChannelWithBodyWithResponse(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutWhatsAppChannelResponse, error)
+
+	// PutWhatsAppChannelWithResponse Change a WhatsApp Channel that was linked; only the owner
+	//
+	// A field left out keeps what the Channel had. A new Channel is made by linking its number.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /channels/whatsapp/{channel} (the `PutWhatsAppChannel` operationId).
+	PutWhatsAppChannelWithResponse(ctx context.Context, channel LarkChannelName, body PutWhatsAppChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*PutWhatsAppChannelResponse, error)
+
+	// SetWhatsAppChannelGroupWithBodyWithResponse Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+	//
+	// A group the Channel's number is in is off until the owner switches it on. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who mentions it or replies to its message; the other messages are kept as context for its next answer there. A group set to always answers every such member's message. A field left out keeps what the group has.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /channels/whatsapp/{channel}/groups/{group} (the `SetWhatsAppChannelGroup` operationId).
+	SetWhatsAppChannelGroupWithBodyWithResponse(ctx context.Context, channel LarkChannelName, group string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetWhatsAppChannelGroupResponse, error)
+
+	// SetWhatsAppChannelGroupWithResponse Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+	//
+	// A group the Channel's number is in is off until the owner switches it on. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who mentions it or replies to its message; the other messages are kept as context for its next answer there. A group set to always answers every such member's message. A field left out keeps what the group has.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /channels/whatsapp/{channel}/groups/{group} (the `SetWhatsAppChannelGroup` operationId).
+	SetWhatsAppChannelGroupWithResponse(ctx context.Context, channel LarkChannelName, group string, body SetWhatsAppChannelGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*SetWhatsAppChannelGroupResponse, error)
+
+	// BeginWhatsAppChannelLinkWithBodyWithResponse Start linking a WhatsApp Channel's number by QR; only the owner
+	//
+	// Answers the first QR code, which the bot's phone scans in WhatsApp › Linked devices › Link a device. A new Channel needs the owner's own number; what is given is kept with the linking and saved with the Channel when the phone scanned a code. A Channel that exists is linked again: its new device replaces the old one, which is logged out. A new Channel is off and takes messages from its owner only.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /channels/whatsapp/{channel}/links (the `BeginWhatsAppChannelLink` operationId).
+	BeginWhatsAppChannelLinkWithBodyWithResponse(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginWhatsAppChannelLinkResponse, error)
+
+	// BeginWhatsAppChannelLinkWithResponse Start linking a WhatsApp Channel's number by QR; only the owner
+	//
+	// Answers the first QR code, which the bot's phone scans in WhatsApp › Linked devices › Link a device. A new Channel needs the owner's own number; what is given is kept with the linking and saved with the Channel when the phone scanned a code. A Channel that exists is linked again: its new device replaces the old one, which is logged out. A new Channel is off and takes messages from its owner only.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /channels/whatsapp/{channel}/links (the `BeginWhatsAppChannelLink` operationId).
+	BeginWhatsAppChannelLinkWithResponse(ctx context.Context, channel LarkChannelName, body BeginWhatsAppChannelLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginWhatsAppChannelLinkResponse, error)
+
+	// GetWhatsAppChannelLinkWithResponse The current QR code of a linking in progress; only the owner
+	//
+	// The code changes about every 20 seconds. Absent once the linking ended; completing it answers how.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /channels/whatsapp/{channel}/links/{link} (the `GetWhatsAppChannelLink` operationId).
+	GetWhatsAppChannelLinkWithResponse(ctx context.Context, channel LarkChannelName, link string, reqEditors ...RequestEditorFn) (*GetWhatsAppChannelLinkResponse, error)
+
+	// CompleteWhatsAppChannelLinkWithResponse Wait until the phone scanned the code, and answer the Channel; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /channels/whatsapp/{channel}/links/{link} (the `CompleteWhatsAppChannelLink` operationId).
+	CompleteWhatsAppChannelLinkWithResponse(ctx context.Context, channel LarkChannelName, link string, reqEditors ...RequestEditorFn) (*CompleteWhatsAppChannelLinkResponse, error)
+
+	// AddWhatsAppChannelPersonWithBodyWithResponse Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /channels/whatsapp/{channel}/people (the `AddWhatsAppChannelPerson` operationId).
+	AddWhatsAppChannelPersonWithBodyWithResponse(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddWhatsAppChannelPersonResponse, error)
+
+	// AddWhatsAppChannelPersonWithResponse Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /channels/whatsapp/{channel}/people (the `AddWhatsAppChannelPerson` operationId).
+	AddWhatsAppChannelPersonWithResponse(ctx context.Context, channel LarkChannelName, body AddWhatsAppChannelPersonJSONRequestBody, reqEditors ...RequestEditorFn) (*AddWhatsAppChannelPersonResponse, error)
+
+	// RemoveWhatsAppChannelPersonWithResponse Take someone off a WhatsApp Channel's list; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /channels/whatsapp/{channel}/people/{person} (the `RemoveWhatsAppChannelPerson` operationId).
+	RemoveWhatsAppChannelPersonWithResponse(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*RemoveWhatsAppChannelPersonResponse, error)
+
 	// ListChatsWithResponse The owner's chats with the coordinator, the most recently active first
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -45132,6 +46407,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /gateway/usage/requests (the `ListGatewayRequests` operationId).
 	ListGatewayRequestsWithResponse(ctx context.Context, params *ListGatewayRequestsParams, reqEditors ...RequestEditorFn) (*ListGatewayRequestsResponse, error)
+
+	// ListGatewayUsageTasksWithResponse Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
+	ListGatewayUsageTasksWithResponse(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*ListGatewayUsageTasksResponse, error)
 
 	// GetWebSearchWithResponse The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	//
@@ -50570,6 +51852,472 @@ func (r RemoveLarkChannelPersonResponse) ContentType() string {
 	return ""
 }
 
+type ListWhatsAppChannelsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WhatsAppChannelList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListWhatsAppChannelsResponse) GetJSON200() *WhatsAppChannelList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListWhatsAppChannelsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListWhatsAppChannelsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListWhatsAppChannelsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListWhatsAppChannelsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListWhatsAppChannelsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteWhatsAppChannelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DeleteWhatsAppChannelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteWhatsAppChannelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteWhatsAppChannelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteWhatsAppChannelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteWhatsAppChannelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetWhatsAppChannelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WhatsAppChannel
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetWhatsAppChannelResponse) GetJSON200() *WhatsAppChannel {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetWhatsAppChannelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetWhatsAppChannelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetWhatsAppChannelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetWhatsAppChannelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetWhatsAppChannelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutWhatsAppChannelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WhatsAppChannel
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutWhatsAppChannelResponse) GetJSON200() *WhatsAppChannel {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PutWhatsAppChannelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PutWhatsAppChannelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutWhatsAppChannelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutWhatsAppChannelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutWhatsAppChannelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetWhatsAppChannelGroupResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WhatsAppChannelGroup
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetWhatsAppChannelGroupResponse) GetJSON200() *WhatsAppChannelGroup {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetWhatsAppChannelGroupResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetWhatsAppChannelGroupResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetWhatsAppChannelGroupResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetWhatsAppChannelGroupResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetWhatsAppChannelGroupResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type BeginWhatsAppChannelLinkResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WhatsAppChannelLink
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BeginWhatsAppChannelLinkResponse) GetJSON200() *WhatsAppChannelLink {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r BeginWhatsAppChannelLinkResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BeginWhatsAppChannelLinkResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BeginWhatsAppChannelLinkResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BeginWhatsAppChannelLinkResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BeginWhatsAppChannelLinkResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetWhatsAppChannelLinkResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WhatsAppChannelLink
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetWhatsAppChannelLinkResponse) GetJSON200() *WhatsAppChannelLink {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetWhatsAppChannelLinkResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetWhatsAppChannelLinkResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetWhatsAppChannelLinkResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetWhatsAppChannelLinkResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetWhatsAppChannelLinkResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CompleteWhatsAppChannelLinkResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WhatsAppChannel
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CompleteWhatsAppChannelLinkResponse) GetJSON200() *WhatsAppChannel {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CompleteWhatsAppChannelLinkResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CompleteWhatsAppChannelLinkResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CompleteWhatsAppChannelLinkResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CompleteWhatsAppChannelLinkResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CompleteWhatsAppChannelLinkResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AddWhatsAppChannelPersonResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WhatsAppChannelPerson
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r AddWhatsAppChannelPersonResponse) GetJSON200() *WhatsAppChannelPerson {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AddWhatsAppChannelPersonResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AddWhatsAppChannelPersonResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddWhatsAppChannelPersonResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddWhatsAppChannelPersonResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddWhatsAppChannelPersonResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RemoveWhatsAppChannelPersonResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RemoveWhatsAppChannelPersonResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveWhatsAppChannelPersonResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveWhatsAppChannelPersonResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveWhatsAppChannelPersonResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveWhatsAppChannelPersonResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListChatsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -55095,6 +56843,54 @@ func (r ListGatewayRequestsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListGatewayRequestsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListGatewayUsageTasksResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayTaskUsageList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListGatewayUsageTasksResponse) GetJSON200() *GatewayTaskUsageList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListGatewayUsageTasksResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListGatewayUsageTasksResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListGatewayUsageTasksResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListGatewayUsageTasksResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListGatewayUsageTasksResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -66407,6 +68203,206 @@ func (c *ClientWithResponses) RemoveLarkChannelPersonWithResponse(ctx context.Co
 	return ParseRemoveLarkChannelPersonResponse(rsp)
 }
 
+// ListWhatsAppChannelsWithResponse The WhatsApp Channels, the oldest first; only the owner
+//
+// A WhatsApp Channel is a WhatsApp number of the bot's own, linked as a device by QR, and who may talk through it (issue #2153). It is never the owner's own number, which is the Integration whatsapp. A person's direct message to the number is a message of a chat with the Channel's Bot.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /channels/whatsapp (the `ListWhatsAppChannels` operationId).
+func (c *ClientWithResponses) ListWhatsAppChannelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListWhatsAppChannelsResponse, error) {
+	rsp, err := c.ListWhatsAppChannels(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListWhatsAppChannelsResponse(rsp)
+}
+
+// DeleteWhatsAppChannelWithResponse Forget a WhatsApp Channel and its people, and log its number's device out; only the owner
+//
+// The chats that were opened through it stay.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /channels/whatsapp/{channel} (the `DeleteWhatsAppChannel` operationId).
+func (c *ClientWithResponses) DeleteWhatsAppChannelWithResponse(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*DeleteWhatsAppChannelResponse, error) {
+	rsp, err := c.DeleteWhatsAppChannel(ctx, channel, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteWhatsAppChannelResponse(rsp)
+}
+
+// GetWhatsAppChannelWithResponse A WhatsApp Channel, who may talk through it and whether it is connected; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /channels/whatsapp/{channel} (the `GetWhatsAppChannel` operationId).
+func (c *ClientWithResponses) GetWhatsAppChannelWithResponse(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*GetWhatsAppChannelResponse, error) {
+	rsp, err := c.GetWhatsAppChannel(ctx, channel, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetWhatsAppChannelResponse(rsp)
+}
+
+// PutWhatsAppChannelWithBodyWithResponse Change a WhatsApp Channel that was linked; only the owner
+//
+// A field left out keeps what the Channel had. A new Channel is made by linking its number.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /channels/whatsapp/{channel} (the `PutWhatsAppChannel` operationId).
+func (c *ClientWithResponses) PutWhatsAppChannelWithBodyWithResponse(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutWhatsAppChannelResponse, error) {
+	rsp, err := c.PutWhatsAppChannelWithBody(ctx, channel, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutWhatsAppChannelResponse(rsp)
+}
+
+// PutWhatsAppChannelWithResponse Change a WhatsApp Channel that was linked; only the owner
+//
+// A field left out keeps what the Channel had. A new Channel is made by linking its number.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /channels/whatsapp/{channel} (the `PutWhatsAppChannel` operationId).
+func (c *ClientWithResponses) PutWhatsAppChannelWithResponse(ctx context.Context, channel LarkChannelName, body PutWhatsAppChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*PutWhatsAppChannelResponse, error) {
+	rsp, err := c.PutWhatsAppChannel(ctx, channel, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutWhatsAppChannelResponse(rsp)
+}
+
+// SetWhatsAppChannelGroupWithBodyWithResponse Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+//
+// A group the Channel's number is in is off until the owner switches it on. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who mentions it or replies to its message; the other messages are kept as context for its next answer there. A group set to always answers every such member's message. A field left out keeps what the group has.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /channels/whatsapp/{channel}/groups/{group} (the `SetWhatsAppChannelGroup` operationId).
+func (c *ClientWithResponses) SetWhatsAppChannelGroupWithBodyWithResponse(ctx context.Context, channel LarkChannelName, group string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetWhatsAppChannelGroupResponse, error) {
+	rsp, err := c.SetWhatsAppChannelGroupWithBody(ctx, channel, group, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetWhatsAppChannelGroupResponse(rsp)
+}
+
+// SetWhatsAppChannelGroupWithResponse Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+//
+// A group the Channel's number is in is off until the owner switches it on. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who mentions it or replies to its message; the other messages are kept as context for its next answer there. A group set to always answers every such member's message. A field left out keeps what the group has.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /channels/whatsapp/{channel}/groups/{group} (the `SetWhatsAppChannelGroup` operationId).
+func (c *ClientWithResponses) SetWhatsAppChannelGroupWithResponse(ctx context.Context, channel LarkChannelName, group string, body SetWhatsAppChannelGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*SetWhatsAppChannelGroupResponse, error) {
+	rsp, err := c.SetWhatsAppChannelGroup(ctx, channel, group, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetWhatsAppChannelGroupResponse(rsp)
+}
+
+// BeginWhatsAppChannelLinkWithBodyWithResponse Start linking a WhatsApp Channel's number by QR; only the owner
+//
+// Answers the first QR code, which the bot's phone scans in WhatsApp › Linked devices › Link a device. A new Channel needs the owner's own number; what is given is kept with the linking and saved with the Channel when the phone scanned a code. A Channel that exists is linked again: its new device replaces the old one, which is logged out. A new Channel is off and takes messages from its owner only.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /channels/whatsapp/{channel}/links (the `BeginWhatsAppChannelLink` operationId).
+func (c *ClientWithResponses) BeginWhatsAppChannelLinkWithBodyWithResponse(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginWhatsAppChannelLinkResponse, error) {
+	rsp, err := c.BeginWhatsAppChannelLinkWithBody(ctx, channel, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginWhatsAppChannelLinkResponse(rsp)
+}
+
+// BeginWhatsAppChannelLinkWithResponse Start linking a WhatsApp Channel's number by QR; only the owner
+//
+// Answers the first QR code, which the bot's phone scans in WhatsApp › Linked devices › Link a device. A new Channel needs the owner's own number; what is given is kept with the linking and saved with the Channel when the phone scanned a code. A Channel that exists is linked again: its new device replaces the old one, which is logged out. A new Channel is off and takes messages from its owner only.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /channels/whatsapp/{channel}/links (the `BeginWhatsAppChannelLink` operationId).
+func (c *ClientWithResponses) BeginWhatsAppChannelLinkWithResponse(ctx context.Context, channel LarkChannelName, body BeginWhatsAppChannelLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginWhatsAppChannelLinkResponse, error) {
+	rsp, err := c.BeginWhatsAppChannelLink(ctx, channel, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginWhatsAppChannelLinkResponse(rsp)
+}
+
+// GetWhatsAppChannelLinkWithResponse The current QR code of a linking in progress; only the owner
+//
+// The code changes about every 20 seconds. Absent once the linking ended; completing it answers how.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /channels/whatsapp/{channel}/links/{link} (the `GetWhatsAppChannelLink` operationId).
+func (c *ClientWithResponses) GetWhatsAppChannelLinkWithResponse(ctx context.Context, channel LarkChannelName, link string, reqEditors ...RequestEditorFn) (*GetWhatsAppChannelLinkResponse, error) {
+	rsp, err := c.GetWhatsAppChannelLink(ctx, channel, link, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetWhatsAppChannelLinkResponse(rsp)
+}
+
+// CompleteWhatsAppChannelLinkWithResponse Wait until the phone scanned the code, and answer the Channel; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /channels/whatsapp/{channel}/links/{link} (the `CompleteWhatsAppChannelLink` operationId).
+func (c *ClientWithResponses) CompleteWhatsAppChannelLinkWithResponse(ctx context.Context, channel LarkChannelName, link string, reqEditors ...RequestEditorFn) (*CompleteWhatsAppChannelLinkResponse, error) {
+	rsp, err := c.CompleteWhatsAppChannelLink(ctx, channel, link, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCompleteWhatsAppChannelLinkResponse(rsp)
+}
+
+// AddWhatsAppChannelPersonWithBodyWithResponse Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /channels/whatsapp/{channel}/people (the `AddWhatsAppChannelPerson` operationId).
+func (c *ClientWithResponses) AddWhatsAppChannelPersonWithBodyWithResponse(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddWhatsAppChannelPersonResponse, error) {
+	rsp, err := c.AddWhatsAppChannelPersonWithBody(ctx, channel, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddWhatsAppChannelPersonResponse(rsp)
+}
+
+// AddWhatsAppChannelPersonWithResponse Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /channels/whatsapp/{channel}/people (the `AddWhatsAppChannelPerson` operationId).
+func (c *ClientWithResponses) AddWhatsAppChannelPersonWithResponse(ctx context.Context, channel LarkChannelName, body AddWhatsAppChannelPersonJSONRequestBody, reqEditors ...RequestEditorFn) (*AddWhatsAppChannelPersonResponse, error) {
+	rsp, err := c.AddWhatsAppChannelPerson(ctx, channel, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddWhatsAppChannelPersonResponse(rsp)
+}
+
+// RemoveWhatsAppChannelPersonWithResponse Take someone off a WhatsApp Channel's list; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /channels/whatsapp/{channel}/people/{person} (the `RemoveWhatsAppChannelPerson` operationId).
+func (c *ClientWithResponses) RemoveWhatsAppChannelPersonWithResponse(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*RemoveWhatsAppChannelPersonResponse, error) {
+	rsp, err := c.RemoveWhatsAppChannelPerson(ctx, channel, person, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveWhatsAppChannelPersonResponse(rsp)
+}
+
 // ListChatsWithResponse The owner's chats with the coordinator, the most recently active first
 //
 // Returns a wrapper object for the known response body format(s).
@@ -68353,6 +70349,19 @@ func (c *ClientWithResponses) ListGatewayRequestsWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseListGatewayRequestsResponse(rsp)
+}
+
+// ListGatewayUsageTasksWithResponse Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
+func (c *ClientWithResponses) ListGatewayUsageTasksWithResponse(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*ListGatewayUsageTasksResponse, error) {
+	rsp, err := c.ListGatewayUsageTasks(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListGatewayUsageTasksResponse(rsp)
 }
 
 // GetWebSearchWithResponse The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
@@ -74586,6 +76595,328 @@ func ParseRemoveLarkChannelPersonResponse(rsp *http.Response) (*RemoveLarkChanne
 	return response, nil
 }
 
+// ParseListWhatsAppChannelsResponse parses an HTTP response from a ListWhatsAppChannelsWithResponse call
+func ParseListWhatsAppChannelsResponse(rsp *http.Response) (*ListWhatsAppChannelsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListWhatsAppChannelsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WhatsAppChannelList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteWhatsAppChannelResponse parses an HTTP response from a DeleteWhatsAppChannelWithResponse call
+func ParseDeleteWhatsAppChannelResponse(rsp *http.Response) (*DeleteWhatsAppChannelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteWhatsAppChannelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetWhatsAppChannelResponse parses an HTTP response from a GetWhatsAppChannelWithResponse call
+func ParseGetWhatsAppChannelResponse(rsp *http.Response) (*GetWhatsAppChannelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetWhatsAppChannelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WhatsAppChannel
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutWhatsAppChannelResponse parses an HTTP response from a PutWhatsAppChannelWithResponse call
+func ParsePutWhatsAppChannelResponse(rsp *http.Response) (*PutWhatsAppChannelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutWhatsAppChannelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WhatsAppChannel
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetWhatsAppChannelGroupResponse parses an HTTP response from a SetWhatsAppChannelGroupWithResponse call
+func ParseSetWhatsAppChannelGroupResponse(rsp *http.Response) (*SetWhatsAppChannelGroupResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetWhatsAppChannelGroupResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WhatsAppChannelGroup
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseBeginWhatsAppChannelLinkResponse parses an HTTP response from a BeginWhatsAppChannelLinkWithResponse call
+func ParseBeginWhatsAppChannelLinkResponse(rsp *http.Response) (*BeginWhatsAppChannelLinkResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BeginWhatsAppChannelLinkResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WhatsAppChannelLink
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetWhatsAppChannelLinkResponse parses an HTTP response from a GetWhatsAppChannelLinkWithResponse call
+func ParseGetWhatsAppChannelLinkResponse(rsp *http.Response) (*GetWhatsAppChannelLinkResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetWhatsAppChannelLinkResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WhatsAppChannelLink
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCompleteWhatsAppChannelLinkResponse parses an HTTP response from a CompleteWhatsAppChannelLinkWithResponse call
+func ParseCompleteWhatsAppChannelLinkResponse(rsp *http.Response) (*CompleteWhatsAppChannelLinkResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CompleteWhatsAppChannelLinkResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WhatsAppChannel
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddWhatsAppChannelPersonResponse parses an HTTP response from a AddWhatsAppChannelPersonWithResponse call
+func ParseAddWhatsAppChannelPersonResponse(rsp *http.Response) (*AddWhatsAppChannelPersonResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddWhatsAppChannelPersonResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WhatsAppChannelPerson
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveWhatsAppChannelPersonResponse parses an HTTP response from a RemoveWhatsAppChannelPersonWithResponse call
+func ParseRemoveWhatsAppChannelPersonResponse(rsp *http.Response) (*RemoveWhatsAppChannelPersonResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveWhatsAppChannelPersonResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListChatsResponse parses an HTTP response from a ListChatsWithResponse call
 func ParseListChatsResponse(rsp *http.Response) (*ListChatsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -77711,6 +80042,39 @@ func ParseListGatewayRequestsResponse(rsp *http.Response) (*ListGatewayRequestsR
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest GatewayRequestList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListGatewayUsageTasksResponse parses an HTTP response from a ListGatewayUsageTasksWithResponse call
+func ParseListGatewayUsageTasksResponse(rsp *http.Response) (*ListGatewayUsageTasksResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListGatewayUsageTasksResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayTaskUsageList
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -84833,6 +87197,36 @@ type ServerInterface interface {
 	// RemoveLarkChannelPerson Take someone off a Lark Channel's list; only the owner
 	// (DELETE /channels/lark/{channel}/people/{person})
 	RemoveLarkChannelPerson(w http.ResponseWriter, r *http.Request, channel LarkChannelName, person string)
+	// ListWhatsAppChannels The WhatsApp Channels, the oldest first; only the owner
+	// (GET /channels/whatsapp)
+	ListWhatsAppChannels(w http.ResponseWriter, r *http.Request)
+	// DeleteWhatsAppChannel Forget a WhatsApp Channel and its people, and log its number's device out; only the owner
+	// (DELETE /channels/whatsapp/{channel})
+	DeleteWhatsAppChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName)
+	// GetWhatsAppChannel A WhatsApp Channel, who may talk through it and whether it is connected; only the owner
+	// (GET /channels/whatsapp/{channel})
+	GetWhatsAppChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName)
+	// PutWhatsAppChannel Change a WhatsApp Channel that was linked; only the owner
+	// (PUT /channels/whatsapp/{channel})
+	PutWhatsAppChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName)
+	// SetWhatsAppChannelGroup Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+	// (PUT /channels/whatsapp/{channel}/groups/{group})
+	SetWhatsAppChannelGroup(w http.ResponseWriter, r *http.Request, channel LarkChannelName, group string)
+	// BeginWhatsAppChannelLink Start linking a WhatsApp Channel's number by QR; only the owner
+	// (POST /channels/whatsapp/{channel}/links)
+	BeginWhatsAppChannelLink(w http.ResponseWriter, r *http.Request, channel LarkChannelName)
+	// GetWhatsAppChannelLink The current QR code of a linking in progress; only the owner
+	// (GET /channels/whatsapp/{channel}/links/{link})
+	GetWhatsAppChannelLink(w http.ResponseWriter, r *http.Request, channel LarkChannelName, link string)
+	// CompleteWhatsAppChannelLink Wait until the phone scanned the code, and answer the Channel; only the owner
+	// (POST /channels/whatsapp/{channel}/links/{link})
+	CompleteWhatsAppChannelLink(w http.ResponseWriter, r *http.Request, channel LarkChannelName, link string)
+	// AddWhatsAppChannelPerson Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+	// (POST /channels/whatsapp/{channel}/people)
+	AddWhatsAppChannelPerson(w http.ResponseWriter, r *http.Request, channel LarkChannelName)
+	// RemoveWhatsAppChannelPerson Take someone off a WhatsApp Channel's list; only the owner
+	// (DELETE /channels/whatsapp/{channel}/people/{person})
+	RemoveWhatsAppChannelPerson(w http.ResponseWriter, r *http.Request, channel LarkChannelName, person string)
 	// ListChats The owner's chats with the coordinator, the most recently active first
 	// (GET /chats)
 	ListChats(w http.ResponseWriter, r *http.Request, params ListChatsParams)
@@ -85121,6 +87515,9 @@ type ServerInterface interface {
 	// ListGatewayRequests The requests of a period, newest first, a page at a time; only the owner
 	// (GET /gateway/usage/requests)
 	ListGatewayRequests(w http.ResponseWriter, r *http.Request, params ListGatewayRequestsParams)
+	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+	// (GET /gateway/usage/tasks)
+	ListGatewayUsageTasks(w http.ResponseWriter, r *http.Request, params ListGatewayUsageTasksParams)
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	// (GET /gateway/web-search)
 	GetWebSearch(w http.ResponseWriter, r *http.Request)
@@ -87473,6 +89870,290 @@ func (siw *ServerInterfaceWrapper) RemoveLarkChannelPerson(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RemoveLarkChannelPerson(w, r, channel, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListWhatsAppChannels operation middleware
+func (siw *ServerInterfaceWrapper) ListWhatsAppChannels(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListWhatsAppChannels(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteWhatsAppChannel operation middleware
+func (siw *ServerInterfaceWrapper) DeleteWhatsAppChannel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteWhatsAppChannel(w, r, channel)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetWhatsAppChannel operation middleware
+func (siw *ServerInterfaceWrapper) GetWhatsAppChannel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetWhatsAppChannel(w, r, channel)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutWhatsAppChannel operation middleware
+func (siw *ServerInterfaceWrapper) PutWhatsAppChannel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutWhatsAppChannel(w, r, channel)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetWhatsAppChannelGroup operation middleware
+func (siw *ServerInterfaceWrapper) SetWhatsAppChannelGroup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "group" -------------
+	var group string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "group", r.PathValue("group"), &group, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "group", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetWhatsAppChannelGroup(w, r, channel, group)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginWhatsAppChannelLink operation middleware
+func (siw *ServerInterfaceWrapper) BeginWhatsAppChannelLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginWhatsAppChannelLink(w, r, channel)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetWhatsAppChannelLink operation middleware
+func (siw *ServerInterfaceWrapper) GetWhatsAppChannelLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "link" -------------
+	var link string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "link", r.PathValue("link"), &link, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "link", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetWhatsAppChannelLink(w, r, channel, link)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CompleteWhatsAppChannelLink operation middleware
+func (siw *ServerInterfaceWrapper) CompleteWhatsAppChannelLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "link" -------------
+	var link string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "link", r.PathValue("link"), &link, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "link", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CompleteWhatsAppChannelLink(w, r, channel, link)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddWhatsAppChannelPerson operation middleware
+func (siw *ServerInterfaceWrapper) AddWhatsAppChannelPerson(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddWhatsAppChannelPerson(w, r, channel)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveWhatsAppChannelPerson operation middleware
+func (siw *ServerInterfaceWrapper) RemoveWhatsAppChannelPerson(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "person" -------------
+	var person string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveWhatsAppChannelPerson(w, r, channel, person)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -90560,6 +93241,91 @@ func (siw *ServerInterfaceWrapper) ListGatewayRequests(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListGatewayRequests(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListGatewayUsageTasks operation middleware
+func (siw *ServerInterfaceWrapper) ListGatewayUsageTasks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListGatewayUsageTasksParams
+
+	// ------------- Required query parameter "period" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "period", r.URL.Query(), &params.Period, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "period"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "period", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "model" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "model", r.URL.Query(), &params.Model, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "model"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "account_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "account_id", r.URL.Query(), &params.AccountId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "account_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGatewayUsageTasks(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -97534,6 +100300,16 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/channels/lark/{channel}/people", wrapper.AddLarkChannelPerson)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/channels/lark/{channel}/people/{person}", wrapper.RemoveLarkChannelPerson)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/channels/lark/{channel}/groups/{group}", wrapper.SetLarkChannelGroup)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/channels/whatsapp", wrapper.ListWhatsAppChannels)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/channels/whatsapp/{channel}", wrapper.DeleteWhatsAppChannel)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/channels/whatsapp/{channel}", wrapper.GetWhatsAppChannel)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/channels/whatsapp/{channel}", wrapper.PutWhatsAppChannel)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/channels/whatsapp/{channel}/links", wrapper.BeginWhatsAppChannelLink)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/channels/whatsapp/{channel}/links/{link}", wrapper.GetWhatsAppChannelLink)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/channels/whatsapp/{channel}/links/{link}", wrapper.CompleteWhatsAppChannelLink)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/channels/whatsapp/{channel}/people", wrapper.AddWhatsAppChannelPerson)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/channels/whatsapp/{channel}/people/{person}", wrapper.RemoveWhatsAppChannelPerson)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/channels/whatsapp/{channel}/groups/{group}", wrapper.SetWhatsAppChannelGroup)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/integrations/{integration}/connections/{label}/chats", wrapper.ListMessagingChats)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/integrations/{integration}/connections/{label}/messages", wrapper.ListMessagingMessages)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/integrations/{integration}/connections/{label}/messages/{chat}/{message}/media", wrapper.ReadMessagingMedia)
@@ -97595,6 +100371,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys/{key_id}/connect/{tool}", wrapper.GetGatewayToolConfig)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage", wrapper.GetGatewayUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/requests", wrapper.ListGatewayRequests)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/tasks", wrapper.ListGatewayUsageTasks)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/breakers", wrapper.ListGatewayBreakers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/breakers/reset", wrapper.ResetGatewayBreakers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/web-search", wrapper.GetWebSearch)
@@ -100316,6 +103093,391 @@ type RemoveLarkChannelPersondefaultJSONResponse struct {
 }
 
 func (response RemoveLarkChannelPersondefaultJSONResponse) VisitRemoveLarkChannelPersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListWhatsAppChannelsRequestObject struct {
+}
+
+type ListWhatsAppChannelsResponseObject interface {
+	VisitListWhatsAppChannelsResponse(w http.ResponseWriter) error
+}
+
+type ListWhatsAppChannels200JSONResponse WhatsAppChannelList
+
+func (response ListWhatsAppChannels200JSONResponse) VisitListWhatsAppChannelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListWhatsAppChannelsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListWhatsAppChannelsdefaultJSONResponse) VisitListWhatsAppChannelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteWhatsAppChannelRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+}
+
+type DeleteWhatsAppChannelResponseObject interface {
+	VisitDeleteWhatsAppChannelResponse(w http.ResponseWriter) error
+}
+
+type DeleteWhatsAppChannel204Response struct {
+}
+
+func (response DeleteWhatsAppChannel204Response) VisitDeleteWhatsAppChannelResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteWhatsAppChanneldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response DeleteWhatsAppChanneldefaultJSONResponse) VisitDeleteWhatsAppChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetWhatsAppChannelRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+}
+
+type GetWhatsAppChannelResponseObject interface {
+	VisitGetWhatsAppChannelResponse(w http.ResponseWriter) error
+}
+
+type GetWhatsAppChannel200JSONResponse WhatsAppChannel
+
+func (response GetWhatsAppChannel200JSONResponse) VisitGetWhatsAppChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetWhatsAppChanneldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetWhatsAppChanneldefaultJSONResponse) VisitGetWhatsAppChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutWhatsAppChannelRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Body    *PutWhatsAppChannelJSONRequestBody
+}
+
+type PutWhatsAppChannelResponseObject interface {
+	VisitPutWhatsAppChannelResponse(w http.ResponseWriter) error
+}
+
+type PutWhatsAppChannel200JSONResponse WhatsAppChannel
+
+func (response PutWhatsAppChannel200JSONResponse) VisitPutWhatsAppChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutWhatsAppChanneldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response PutWhatsAppChanneldefaultJSONResponse) VisitPutWhatsAppChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetWhatsAppChannelGroupRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Group   string          `json:"group"`
+	Body    *SetWhatsAppChannelGroupJSONRequestBody
+}
+
+type SetWhatsAppChannelGroupResponseObject interface {
+	VisitSetWhatsAppChannelGroupResponse(w http.ResponseWriter) error
+}
+
+type SetWhatsAppChannelGroup200JSONResponse WhatsAppChannelGroup
+
+func (response SetWhatsAppChannelGroup200JSONResponse) VisitSetWhatsAppChannelGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetWhatsAppChannelGroupdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetWhatsAppChannelGroupdefaultJSONResponse) VisitSetWhatsAppChannelGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginWhatsAppChannelLinkRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Body    *BeginWhatsAppChannelLinkJSONRequestBody
+}
+
+type BeginWhatsAppChannelLinkResponseObject interface {
+	VisitBeginWhatsAppChannelLinkResponse(w http.ResponseWriter) error
+}
+
+type BeginWhatsAppChannelLink200JSONResponse WhatsAppChannelLink
+
+func (response BeginWhatsAppChannelLink200JSONResponse) VisitBeginWhatsAppChannelLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginWhatsAppChannelLinkdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response BeginWhatsAppChannelLinkdefaultJSONResponse) VisitBeginWhatsAppChannelLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetWhatsAppChannelLinkRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Link    string          `json:"link"`
+}
+
+type GetWhatsAppChannelLinkResponseObject interface {
+	VisitGetWhatsAppChannelLinkResponse(w http.ResponseWriter) error
+}
+
+type GetWhatsAppChannelLink200JSONResponse WhatsAppChannelLink
+
+func (response GetWhatsAppChannelLink200JSONResponse) VisitGetWhatsAppChannelLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetWhatsAppChannelLinkdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetWhatsAppChannelLinkdefaultJSONResponse) VisitGetWhatsAppChannelLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteWhatsAppChannelLinkRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Link    string          `json:"link"`
+}
+
+type CompleteWhatsAppChannelLinkResponseObject interface {
+	VisitCompleteWhatsAppChannelLinkResponse(w http.ResponseWriter) error
+}
+
+type CompleteWhatsAppChannelLink200JSONResponse WhatsAppChannel
+
+func (response CompleteWhatsAppChannelLink200JSONResponse) VisitCompleteWhatsAppChannelLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteWhatsAppChannelLinkdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CompleteWhatsAppChannelLinkdefaultJSONResponse) VisitCompleteWhatsAppChannelLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddWhatsAppChannelPersonRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Body    *AddWhatsAppChannelPersonJSONRequestBody
+}
+
+type AddWhatsAppChannelPersonResponseObject interface {
+	VisitAddWhatsAppChannelPersonResponse(w http.ResponseWriter) error
+}
+
+type AddWhatsAppChannelPerson200JSONResponse WhatsAppChannelPerson
+
+func (response AddWhatsAppChannelPerson200JSONResponse) VisitAddWhatsAppChannelPersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddWhatsAppChannelPersondefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response AddWhatsAppChannelPersondefaultJSONResponse) VisitAddWhatsAppChannelPersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveWhatsAppChannelPersonRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Person  string          `json:"person"`
+}
+
+type RemoveWhatsAppChannelPersonResponseObject interface {
+	VisitRemoveWhatsAppChannelPersonResponse(w http.ResponseWriter) error
+}
+
+type RemoveWhatsAppChannelPerson204Response struct {
+}
+
+func (response RemoveWhatsAppChannelPerson204Response) VisitRemoveWhatsAppChannelPersonResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveWhatsAppChannelPersondefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RemoveWhatsAppChannelPersondefaultJSONResponse) VisitRemoveWhatsAppChannelPersonResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -104102,6 +107264,45 @@ type ListGatewayRequestsdefaultJSONResponse struct {
 }
 
 func (response ListGatewayRequestsdefaultJSONResponse) VisitListGatewayRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListGatewayUsageTasksRequestObject struct {
+	Params ListGatewayUsageTasksParams
+}
+
+type ListGatewayUsageTasksResponseObject interface {
+	VisitListGatewayUsageTasksResponse(w http.ResponseWriter) error
+}
+
+type ListGatewayUsageTasks200JSONResponse GatewayTaskUsageList
+
+func (response ListGatewayUsageTasks200JSONResponse) VisitListGatewayUsageTasksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListGatewayUsageTasksdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListGatewayUsageTasksdefaultJSONResponse) VisitListGatewayUsageTasksResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -112764,6 +115965,36 @@ type StrictServerInterface interface {
 	// RemoveLarkChannelPerson Take someone off a Lark Channel's list; only the owner
 	// (DELETE /channels/lark/{channel}/people/{person})
 	RemoveLarkChannelPerson(ctx context.Context, request RemoveLarkChannelPersonRequestObject) (RemoveLarkChannelPersonResponseObject, error)
+	// ListWhatsAppChannels The WhatsApp Channels, the oldest first; only the owner
+	// (GET /channels/whatsapp)
+	ListWhatsAppChannels(ctx context.Context, request ListWhatsAppChannelsRequestObject) (ListWhatsAppChannelsResponseObject, error)
+	// DeleteWhatsAppChannel Forget a WhatsApp Channel and its people, and log its number's device out; only the owner
+	// (DELETE /channels/whatsapp/{channel})
+	DeleteWhatsAppChannel(ctx context.Context, request DeleteWhatsAppChannelRequestObject) (DeleteWhatsAppChannelResponseObject, error)
+	// GetWhatsAppChannel A WhatsApp Channel, who may talk through it and whether it is connected; only the owner
+	// (GET /channels/whatsapp/{channel})
+	GetWhatsAppChannel(ctx context.Context, request GetWhatsAppChannelRequestObject) (GetWhatsAppChannelResponseObject, error)
+	// PutWhatsAppChannel Change a WhatsApp Channel that was linked; only the owner
+	// (PUT /channels/whatsapp/{channel})
+	PutWhatsAppChannel(ctx context.Context, request PutWhatsAppChannelRequestObject) (PutWhatsAppChannelResponseObject, error)
+	// SetWhatsAppChannelGroup Switch a WhatsApp group of a Channel on or off, and set when the bot answers there; only the owner
+	// (PUT /channels/whatsapp/{channel}/groups/{group})
+	SetWhatsAppChannelGroup(ctx context.Context, request SetWhatsAppChannelGroupRequestObject) (SetWhatsAppChannelGroupResponseObject, error)
+	// BeginWhatsAppChannelLink Start linking a WhatsApp Channel's number by QR; only the owner
+	// (POST /channels/whatsapp/{channel}/links)
+	BeginWhatsAppChannelLink(ctx context.Context, request BeginWhatsAppChannelLinkRequestObject) (BeginWhatsAppChannelLinkResponseObject, error)
+	// GetWhatsAppChannelLink The current QR code of a linking in progress; only the owner
+	// (GET /channels/whatsapp/{channel}/links/{link})
+	GetWhatsAppChannelLink(ctx context.Context, request GetWhatsAppChannelLinkRequestObject) (GetWhatsAppChannelLinkResponseObject, error)
+	// CompleteWhatsAppChannelLink Wait until the phone scanned the code, and answer the Channel; only the owner
+	// (POST /channels/whatsapp/{channel}/links/{link})
+	CompleteWhatsAppChannelLink(ctx context.Context, request CompleteWhatsAppChannelLinkRequestObject) (CompleteWhatsAppChannelLinkResponseObject, error)
+	// AddWhatsAppChannelPerson Add someone who may talk through a WhatsApp Channel when its mode is allowlist; only the owner
+	// (POST /channels/whatsapp/{channel}/people)
+	AddWhatsAppChannelPerson(ctx context.Context, request AddWhatsAppChannelPersonRequestObject) (AddWhatsAppChannelPersonResponseObject, error)
+	// RemoveWhatsAppChannelPerson Take someone off a WhatsApp Channel's list; only the owner
+	// (DELETE /channels/whatsapp/{channel}/people/{person})
+	RemoveWhatsAppChannelPerson(ctx context.Context, request RemoveWhatsAppChannelPersonRequestObject) (RemoveWhatsAppChannelPersonResponseObject, error)
 	// ListChats The owner's chats with the coordinator, the most recently active first
 	// (GET /chats)
 	ListChats(ctx context.Context, request ListChatsRequestObject) (ListChatsResponseObject, error)
@@ -113052,6 +116283,9 @@ type StrictServerInterface interface {
 	// ListGatewayRequests The requests of a period, newest first, a page at a time; only the owner
 	// (GET /gateway/usage/requests)
 	ListGatewayRequests(ctx context.Context, request ListGatewayRequestsRequestObject) (ListGatewayRequestsResponseObject, error)
+	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+	// (GET /gateway/usage/tasks)
+	ListGatewayUsageTasks(ctx context.Context, request ListGatewayUsageTasksRequestObject) (ListGatewayUsageTasksResponseObject, error)
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	// (GET /gateway/web-search)
 	GetWebSearch(ctx context.Context, request GetWebSearchRequestObject) (GetWebSearchResponseObject, error)
@@ -115543,6 +118777,296 @@ func (sh *strictHandler) RemoveLarkChannelPerson(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RemoveLarkChannelPersonResponseObject); ok {
 		if err := validResponse.VisitRemoveLarkChannelPersonResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListWhatsAppChannels operation middleware
+func (sh *strictHandler) ListWhatsAppChannels(w http.ResponseWriter, r *http.Request) {
+	var request ListWhatsAppChannelsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListWhatsAppChannels(ctx, request.(ListWhatsAppChannelsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListWhatsAppChannels")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListWhatsAppChannelsResponseObject); ok {
+		if err := validResponse.VisitListWhatsAppChannelsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteWhatsAppChannel operation middleware
+func (sh *strictHandler) DeleteWhatsAppChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName) {
+	var request DeleteWhatsAppChannelRequestObject
+
+	request.Channel = channel
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteWhatsAppChannel(ctx, request.(DeleteWhatsAppChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteWhatsAppChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteWhatsAppChannelResponseObject); ok {
+		if err := validResponse.VisitDeleteWhatsAppChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetWhatsAppChannel operation middleware
+func (sh *strictHandler) GetWhatsAppChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName) {
+	var request GetWhatsAppChannelRequestObject
+
+	request.Channel = channel
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetWhatsAppChannel(ctx, request.(GetWhatsAppChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetWhatsAppChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetWhatsAppChannelResponseObject); ok {
+		if err := validResponse.VisitGetWhatsAppChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutWhatsAppChannel operation middleware
+func (sh *strictHandler) PutWhatsAppChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName) {
+	var request PutWhatsAppChannelRequestObject
+
+	request.Channel = channel
+
+	var body PutWhatsAppChannelJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutWhatsAppChannel(ctx, request.(PutWhatsAppChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutWhatsAppChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutWhatsAppChannelResponseObject); ok {
+		if err := validResponse.VisitPutWhatsAppChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetWhatsAppChannelGroup operation middleware
+func (sh *strictHandler) SetWhatsAppChannelGroup(w http.ResponseWriter, r *http.Request, channel LarkChannelName, group string) {
+	var request SetWhatsAppChannelGroupRequestObject
+
+	request.Channel = channel
+	request.Group = group
+
+	var body SetWhatsAppChannelGroupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetWhatsAppChannelGroup(ctx, request.(SetWhatsAppChannelGroupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetWhatsAppChannelGroup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetWhatsAppChannelGroupResponseObject); ok {
+		if err := validResponse.VisitSetWhatsAppChannelGroupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BeginWhatsAppChannelLink operation middleware
+func (sh *strictHandler) BeginWhatsAppChannelLink(w http.ResponseWriter, r *http.Request, channel LarkChannelName) {
+	var request BeginWhatsAppChannelLinkRequestObject
+
+	request.Channel = channel
+
+	var body BeginWhatsAppChannelLinkJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.BeginWhatsAppChannelLink(ctx, request.(BeginWhatsAppChannelLinkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BeginWhatsAppChannelLink")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BeginWhatsAppChannelLinkResponseObject); ok {
+		if err := validResponse.VisitBeginWhatsAppChannelLinkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetWhatsAppChannelLink operation middleware
+func (sh *strictHandler) GetWhatsAppChannelLink(w http.ResponseWriter, r *http.Request, channel LarkChannelName, link string) {
+	var request GetWhatsAppChannelLinkRequestObject
+
+	request.Channel = channel
+	request.Link = link
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetWhatsAppChannelLink(ctx, request.(GetWhatsAppChannelLinkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetWhatsAppChannelLink")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetWhatsAppChannelLinkResponseObject); ok {
+		if err := validResponse.VisitGetWhatsAppChannelLinkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CompleteWhatsAppChannelLink operation middleware
+func (sh *strictHandler) CompleteWhatsAppChannelLink(w http.ResponseWriter, r *http.Request, channel LarkChannelName, link string) {
+	var request CompleteWhatsAppChannelLinkRequestObject
+
+	request.Channel = channel
+	request.Link = link
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CompleteWhatsAppChannelLink(ctx, request.(CompleteWhatsAppChannelLinkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CompleteWhatsAppChannelLink")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CompleteWhatsAppChannelLinkResponseObject); ok {
+		if err := validResponse.VisitCompleteWhatsAppChannelLinkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddWhatsAppChannelPerson operation middleware
+func (sh *strictHandler) AddWhatsAppChannelPerson(w http.ResponseWriter, r *http.Request, channel LarkChannelName) {
+	var request AddWhatsAppChannelPersonRequestObject
+
+	request.Channel = channel
+
+	var body AddWhatsAppChannelPersonJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddWhatsAppChannelPerson(ctx, request.(AddWhatsAppChannelPersonRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddWhatsAppChannelPerson")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddWhatsAppChannelPersonResponseObject); ok {
+		if err := validResponse.VisitAddWhatsAppChannelPersonResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveWhatsAppChannelPerson operation middleware
+func (sh *strictHandler) RemoveWhatsAppChannelPerson(w http.ResponseWriter, r *http.Request, channel LarkChannelName, person string) {
+	var request RemoveWhatsAppChannelPersonRequestObject
+
+	request.Channel = channel
+	request.Person = person
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveWhatsAppChannelPerson(ctx, request.(RemoveWhatsAppChannelPersonRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveWhatsAppChannelPerson")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveWhatsAppChannelPersonResponseObject); ok {
+		if err := validResponse.VisitRemoveWhatsAppChannelPersonResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -118320,6 +121844,32 @@ func (sh *strictHandler) ListGatewayRequests(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListGatewayRequestsResponseObject); ok {
 		if err := validResponse.VisitListGatewayRequestsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListGatewayUsageTasks operation middleware
+func (sh *strictHandler) ListGatewayUsageTasks(w http.ResponseWriter, r *http.Request, params ListGatewayUsageTasksParams) {
+	var request ListGatewayUsageTasksRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListGatewayUsageTasks(ctx, request.(ListGatewayUsageTasksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListGatewayUsageTasks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListGatewayUsageTasksResponseObject); ok {
+		if err := validResponse.VisitListGatewayUsageTasksResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

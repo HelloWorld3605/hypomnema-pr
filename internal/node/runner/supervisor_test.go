@@ -189,7 +189,11 @@ func hog() {
 // commitInWorktree commits in the worker's directory, its worktree, as a worker's git does, with the environment
 // the worker was started with; what git said when it failed is left in commit-failed.txt.
 func commitInWorktree() {
-	cmd := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "worker") //nolint:noctx // the fake worker's own
+	ctx, cancel := context.WithTimeout(context.Background(), gitRunTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "git", "commit", "-q", "--allow-empty", "-m", "worker")
+	cmd.WaitDelay = 2 * time.Second
 	if out, err := cmd.CombinedOutput(); err != nil {
 		_ = os.WriteFile("commit-failed.txt", append(out, err.Error()...), 0o600)
 	}
@@ -536,11 +540,7 @@ func (r *reporter) Stopped(context.Context, *nodeproto.Checkpoint) error {
 func (r *reporter) wait(t *testing.T) {
 	t.Helper()
 
-	select {
-	case <-r.done:
-	case <-time.After(20 * time.Second):
-		t.Fatal("the worker did not end")
-	}
+	waitDone(t, r.done, 20*time.Second, "worker to end")
 }
 
 type rig struct {
@@ -595,8 +595,8 @@ func shimsUnder(home string) ([]int, error) {
 	var pids []int
 	for _, p := range procs {
 		args, err := p.CmdlineSlice()
-		if err != nil || len(args) != 4 || args[1] != "shim" || args[2] != "--dir" ||
-			!strings.HasPrefix(args[3], home+string(filepath.Separator)) {
+		if err != nil || len(args) < 4 || args[len(args)-3] != "shim" || args[len(args)-2] != "--dir" ||
+			!strings.HasPrefix(args[len(args)-1], home+string(filepath.Separator)) {
 			continue
 		}
 		if status, err := p.Status(); err == nil && slices.Contains(status, process.Zombie) {
@@ -634,7 +634,7 @@ func newTestSupervisor(t testing.TB, s *Supervisor) *Supervisor {
 		s.Logger = slog.New(slog.DiscardHandler)
 	}
 
-	t.Cleanup(s.settle)
+	t.Cleanup(func() { s.settle(t) })
 
 	return s
 }
@@ -663,7 +663,9 @@ func TestEveryTestSupervisorComesFromItsConstructor(t *testing.T) {
 // stops following each worker it still holds, then waits for every journal reader and, after them, for the kills
 // of what their ends left in a scope. A reader adds such a kill as it ends, so the kills are waited for only after
 // the readers: a WaitGroup's first Add must happen before its Wait, which the race detector checks.
-func (s *Supervisor) settle() {
+func (s *Supervisor) settle(t testing.TB) {
+	t.Helper()
+
 	s.mu.Lock()
 	held := make([]*Worker, 0, len(s.jobs))
 	for _, w := range s.jobs {
@@ -682,8 +684,8 @@ func (s *Supervisor) settle() {
 		w.killMu.Unlock()
 	}
 
-	s.tails.Wait()
-	s.ending.Wait()
+	waitGroup(t, &s.tails, 20*time.Second, "supervisor journal readers to settle")
+	waitGroup(t, &s.ending, 20*time.Second, "supervisor post-end scope kills to settle")
 }
 
 func (g *rig) dispatch() statedb.Dispatch {
@@ -708,7 +710,7 @@ func (g *rig) restart() *rig {
 
 	w := g.sup.drop("dsp_1")
 	w.cancel()
-	<-w.done
+	waitDone(g.t, w.done, 20*time.Second, "worker reader to stop on restart")
 
 	again := &rig{
 		t: g.t, worktree: g.worktree, rt: &fake{exe: g.rt.exe, mode: g.rt.mode},
@@ -1029,29 +1031,9 @@ func TestAnUnconfirmedExitDoesNotConfirmCancellation(t *testing.T) {
 func TestStopRevokesShimLaunchBeforePID(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, "hang")
-	realExe := g.sup.Exe
-	wrapper := filepath.Join(g.sup.Home, "delayed-shim")
-	command := `#!/bin/sh
-: > "$3/spawned"
-while [ ! -f "$3/proceed" ]; do /bin/sleep 0.01; done
-exec "` + realExe + `" "$@"
-`
-	require.NoError(t, platform.WriteExecutable(wrapper, command))
-	g.sup.Exe = wrapper
 	dispatch := g.dispatch()
 	dir := g.sup.dir(dispatch.ID)
-	proceed := filepath.Join(dir, "proceed")
-	t.Cleanup(func() {
-		_ = os.WriteFile(proceed, nil, 0o600)
-		if _, err := os.Stat(filepath.Join(dir, "spawned")); err != nil {
-			return
-		}
-		assert.Eventually(t, func() bool {
-			_, err := shim.PID(dir)
-			return err == nil
-		}, 5*time.Second, 10*time.Millisecond)
-		_ = shim.KillRecorded(dir)
-	})
+	proceed := writeDelayedShim(t, g, dir)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -1061,7 +1043,8 @@ exec "` + realExe + `" "$@"
 		return err == nil
 	}, 5*time.Second, 10*time.Millisecond)
 	cancel()
-	require.NoError(t, <-done, "a start that failed after its shim launched is handed to the reader (C8)")
+	require.NoError(t, waitErr(t, done, 30*time.Second, "Supervisor.Start to return"),
+		"a start that failed after its shim launched is handed to the reader (C8)")
 	require.NoFileExists(t, filepath.Join(dir, shim.LaunchingFile), "the canceled Start revokes the launch")
 	require.NoError(t, os.WriteFile(proceed, nil, 0o600))
 	require.Eventually(t, func() bool {
@@ -1088,8 +1071,8 @@ func TestStopRevokesAnAdoptedLaunchBeforeShimPID(t *testing.T) {
 	g.sup.Stop(dispatch.ID)
 
 	require.NoFileExists(t, filepath.Join(dir, shim.LaunchingFile))
-	delayed := exec.CommandContext(t.Context(), g.sup.Exe, "shim", "--dir", dir) //nolint:gosec // the test binary
-	require.ErrorAs(t, delayed.Run(), new(*exec.ExitError))
+	_, err := runCmd(t, 15*time.Second, "revoked shim to exit", g.sup.Exe, "shim", "--dir", dir)
+	require.ErrorAs(t, err, new(*exec.ExitError))
 	require.FileExists(t, filepath.Join(dir, shim.PIDFile))
 	require.NoFileExists(t, filepath.Join(dir, shim.ClaimedFile))
 }
@@ -1387,8 +1370,8 @@ func deadPID(t *testing.T) int {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
-	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^$") //nolint:gosec // the test binary itself
-	require.NoError(t, cmd.Run())
+	cmd, err := runCmd(t, 15*time.Second, "short-lived child for deadPID", exe, "-test.run=^$")
+	require.NoError(t, err)
 
 	return cmd.Process.Pid
 }
@@ -1396,11 +1379,7 @@ func deadPID(t *testing.T) int {
 func waitFor(t *testing.T, c <-chan struct{}) {
 	t.Helper()
 
-	select {
-	case <-c:
-	case <-time.After(20 * time.Second):
-		t.Fatal("timed out")
-	}
+	waitDone(t, c, 20*time.Second, "channel signal")
 }
 
 // waitRead waits until the turn read n lines and the offset was saved after them.
@@ -1844,8 +1823,8 @@ func TestAReleaseOrShutdownDuringD2aLookupKillsNoScope(t *testing.T) {
 			w := &Worker{id: "dsp_1", dir: dir, socketDir: dir, r: r, turn: &fakeTurn{}, started: true}
 			sup.watch(ctx, w)
 			r.wait(t)
-			sup.tails.Wait()
-			sup.ending.Wait()
+			waitGroup(t, &sup.tails, 20*time.Second, "worker reader to exit")
+			waitGroup(t, &sup.ending, 20*time.Second, "D2a scope kill to finish")
 
 			assert.Equal(t, tc.wantSpared, w.spared())
 			assert.Equal(t, tc.during == "release", w.released.Load())

@@ -1463,3 +1463,43 @@ func reviewWakeText(e store.Event, review map[string]any, item string) string {
 		e.TaskID.String, e.RunID.String, review["verdict"], review["pull_request"], review["mergeable"],
 		review["merge_state"], review["checks"], action, e.TaskID.String)
 }
+
+// BotChatTurn is one Bot chat user turn paired with its recorded coordinator reply and the model the chat (or its Bot)
+// runs with (issue #2008).
+type BotChatTurn struct {
+	ChatID    string
+	UserSeq   int64
+	ReplySeq  int64
+	UserText  string
+	ReplyText string
+	Model     string
+	CreatedAt time.Time
+}
+
+// RecentBotChatTurns returns up to limit most recent Bot chat user turns that have a recorded non-empty coordinator
+// reply before the next owner message (issue #2008). Turns with no reply are skipped.
+func (s *Service) RecentBotChatTurns(ctx context.Context, limit int) ([]BotChatTurn, error) {
+	if limit <= 0 {
+		return []BotChatTurn{}, nil
+	}
+
+	rows, err := s.read().ListRecentBotChatTurns(ctx, int64(limit))
+	if err != nil {
+		return nil, fmt.Errorf("listing recent bot chat turns: %w", err)
+	}
+
+	out := make([]BotChatTurn, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, BotChatTurn{
+			ChatID:    r.ChatID,
+			UserSeq:   r.UserSeq,
+			ReplySeq:  r.ReplySeq,
+			UserText:  r.UserText,
+			ReplyText: r.ReplyText,
+			Model:     r.Model,
+			CreatedAt: time.UnixMilli(r.CreatedAt).UTC(),
+		})
+	}
+
+	return out, nil
+}

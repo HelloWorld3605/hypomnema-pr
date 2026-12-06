@@ -21,6 +21,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
+	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	gatewayegress "github.com/kl3inIT/hypomnema/internal/controlplane/egress"
@@ -82,7 +83,7 @@ func initMessaging(
 
 	// The owner's WhatsApp, linked as a device of his (issue #615): its sessions are whatsmeow's, in a database
 	// of their own beside this one, and are opened again as the control plane starts.
-	wa, err := whatsapp.Open(ctx, filepath.Join(filepath.Dir(cfg.Database.Path), "whatsapp.db"), logger)
+	wa, err := whatsapp.Open(ctx, filepath.Join(filepath.Dir(cfg.Database.Path), whatsapp.OwnerSessionsFile), logger)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -622,34 +623,36 @@ func initRoutines(
 }
 
 type clientAPIDeps struct {
-	cfg            Config
-	svc            *orchestration.Service
-	secrets        *vault.Service
-	referrers      vault.Referrers
-	sup            *coordinator.Supervisor
-	gw             gatewayStack
-	gatewayServer  *modelgateway.Server
-	tokens         connections
-	sshKey         *gitSSHKey
-	app            *githubapp.App
-	machineMgr     *machines.Manager
-	nodes          *nodeapi.Server
-	bots           clientapi.BotFiles
-	integrations   *integration.Service
-	proxyInbox     proxyInboxStack
-	agents         *agentapi.Server
-	larkSettings   *larkchannel.Service
-	routineRunner  *routines.Runner
-	looks          *lookaround.Runner
-	meetingWork    *meetings.Service
-	media          mediaStack
-	listen         *listening.Service
-	clis           *agentclis.Service
-	coordSync      *coordinatorSyncBridge
-	alerts         *alerting.Alerting
-	egressResolver *gatewayegress.Resolver
-	pusher         *webpush.Sender
-	logger         *slog.Logger
+	cfg           Config
+	svc           *orchestration.Service
+	secrets       *vault.Service
+	referrers     vault.Referrers
+	sup           *coordinator.Supervisor
+	gw            gatewayStack
+	gatewayServer *modelgateway.Server
+	tokens        connections
+	sshKey        *gitSSHKey
+	app           *githubapp.App
+	machineMgr    *machines.Manager
+	nodes         *nodeapi.Server
+	bots          clientapi.BotFiles
+	integrations  *integration.Service
+	proxyInbox    proxyInboxStack
+	agents        *agentapi.Server
+	larkSettings  *larkchannel.Service
+	// whatsAppSettings are the WhatsApp Channels' (issue #2153).
+	whatsAppSettings *wachannel.Service
+	routineRunner    *routines.Runner
+	looks            *lookaround.Runner
+	meetingWork      *meetings.Service
+	media            mediaStack
+	listen           *listening.Service
+	clis             *agentclis.Service
+	coordSync        *coordinatorSyncBridge
+	alerts           *alerting.Alerting
+	egressResolver   *gatewayegress.Resolver
+	pusher           *webpush.Sender
+	logger           *slog.Logger
 }
 
 // registerClientAPI assembles the client API server, registers its routes and
@@ -669,6 +672,7 @@ func registerClientAPI(ctx context.Context, mux *http.ServeMux, d clientAPIDeps)
 		WithInboxSender(d.proxyInbox.ownerReplies).WithMCPApps(d.agents).
 		WithInboxChats(d.proxyInbox.secretaryChats).
 		WithApprovals(d.proxyInbox.proxy).WithRelay(d.proxyInbox.proxy).WithLarkChannels(d.larkSettings).
+		WithWhatsAppChannels(d.whatsAppSettings).
 		WithSkillSources(skillsource.NewGitHub(&http.Client{Timeout: 2 * time.Minute})).
 		WithSkillDirectory(skillssh.New(&http.Client{Timeout: 30 * time.Second})).
 		WithBuiltinSkills(builtinSkills).

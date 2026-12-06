@@ -56,6 +56,8 @@
 //	hypomnema gateway usage [--limit N]         the latest requests the gateway served
 //	hypomnema gateway usage --by provider|account [--period 7d]
 //	                                           the text models' speed and reliability
+//	hypomnema gateway router-bench [--n N] [--cheap m1,m2] [--judge M] [--seed S] [--dry-run] [--json]
+//	                                           offline replay benchmark for System One chat routing (#2008)
 //
 // Anywhere, over the client API (after login):
 //
@@ -97,19 +99,29 @@ var errUsage = errors.New("usage: hypomnema migrate | serve | doctor [--json] | 
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:], os.Getenv, os.Stdout)
+	code := runMain(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
 
 	stop()
 
-	if err != nil {
-		// A tool run through the launcher ends with the tool's own code and says nothing more.
-		if code, ok := exitCode(err); ok {
-			os.Exit(code)
-		}
-
-		fmt.Fprintln(os.Stderr, "hypomnema:", err)
-		os.Exit(1)
+	if code != 0 {
+		os.Exit(code)
 	}
+}
+
+func runMain(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	err := run(ctx, args, getenv, stdout)
+	if err == nil {
+		return 0
+	}
+
+	// A tool run through the launcher ends with the tool's own code and says nothing more.
+	if code, ok := exitCode(err); ok {
+		return code
+	}
+
+	_, _ = fmt.Fprintln(stderr, "hypomnema:", err)
+
+	return 1
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {

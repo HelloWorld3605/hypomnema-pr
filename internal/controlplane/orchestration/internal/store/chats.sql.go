@@ -1288,6 +1288,84 @@ func (q *Queries) ListChats(ctx context.Context, arg ListChatsParams) ([]ListCha
 	return items, nil
 }
 
+const listRecentBotChatTurns = `-- name: ListRecentBotChatTurns :many
+SELECT u.chat_id,
+       u.seq AS user_seq,
+       r.seq AS reply_seq,
+       u.text AS user_text,
+       r.text AS reply_text,
+       CAST(coalesce(nullif(c.model, ''), nullif(b.model, ''), '') AS TEXT) AS model,
+       u.created_at
+FROM chat_messages u
+JOIN chats c ON c.id = u.chat_id
+LEFT JOIN bots b ON b.id = c.bot_id
+JOIN chat_messages r ON r.seq = (
+    SELECT r2.seq
+    FROM chat_messages r2
+    WHERE r2.chat_id = u.chat_id
+      AND r2.role = 'coordinator'
+      AND trim(r2.text) <> ''
+      AND r2.seq > u.seq
+      AND NOT EXISTS (
+          SELECT 1
+          FROM chat_messages mid
+          WHERE mid.chat_id = u.chat_id
+            AND mid.role = 'owner'
+            AND mid.seq > u.seq
+            AND mid.seq < r2.seq
+      )
+    ORDER BY r2.seq DESC
+    LIMIT 1
+)
+WHERE u.role = 'owner'
+  AND trim(u.text) <> ''
+ORDER BY u.created_at DESC, u.seq DESC
+LIMIT ?1
+`
+
+type ListRecentBotChatTurnsRow struct {
+	ChatID    string
+	UserSeq   int64
+	ReplySeq  int64
+	UserText  string
+	ReplyText string
+	Model     string
+	CreatedAt int64
+}
+
+// Most recent Bot chat user turns that have a recorded non-empty coordinator reply before the next owner message,
+// paired with the model the chat (or its Bot) runs with (issue #2008).
+func (q *Queries) ListRecentBotChatTurns(ctx context.Context, lim int64) ([]ListRecentBotChatTurnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentBotChatTurns, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentBotChatTurnsRow{}
+	for rows.Next() {
+		var i ListRecentBotChatTurnsRow
+		if err := rows.Scan(
+			&i.ChatID,
+			&i.UserSeq,
+			&i.ReplySeq,
+			&i.UserText,
+			&i.ReplyText,
+			&i.Model,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRestartBoots = `-- name: ListRestartBoots :many
 SELECT at FROM restart_boots ORDER BY at DESC
 `

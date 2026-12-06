@@ -9,8 +9,15 @@ import { cn } from "@/lib/utils"
 
 import { AttachmentStrip } from "./attachment-strip"
 import type { Attachments } from "./attachments"
+import { ComposerSkillChip, ComposerTriggerMenu } from "./composer-mentions"
 import { clearDraft, readDraft, saveDrafts, writeDraft } from "./drafts"
 import { recall, type Walk } from "./recall"
+import {
+  serializeComposerMessage,
+  useComposerTriggers,
+  type ComposerMentionOption,
+  type ComposerSkillOption,
+} from "./use-composer-triggers"
 
 function uploadedFiles(items: Attachments["items"]): ChatAttachment[] {
   return items
@@ -58,6 +65,8 @@ export function Composer({
   draft,
   sent,
   put,
+  skills,
+  mentions,
   placeholder,
   submit,
 }: {
@@ -83,6 +92,10 @@ export function Composer({
   // put is a text to put in the box, once for each at: a queued message taken back to edit (issue #497, Omnigent's
   // Edit). It goes after what is typed already.
   put?: { text: string; at: number }
+  // skills are the `/` slash-picker options; without them `/` does not open a menu.
+  skills?: readonly ComposerSkillOption[]
+  // mentions are the `@` mention-picker options (Bots and Routines).
+  mentions?: readonly ComposerMentionOption[]
   // placeholder is what the empty box says, in place of the chat's.
   placeholder?: string
   // submit is the words of the send button, in place of the round arrow.
@@ -112,6 +125,18 @@ export function Composer({
     if (key)
       writeDraft(key, { text: next, ...(chat && { chat }), ...(draftBot && { bot: draftBot }) })
   }
+
+  const triggers = useComposerTriggers({
+    text,
+    skills,
+    mentions,
+    onTextChange: (next, nextCaret) => {
+      walk.current = null
+      caret.current = nextCaret
+      type(next)
+      box.current?.focus()
+    },
+  })
 
   // The files that are up are the draft's; those uploading or not uploaded are not kept. While a message is sent its
   // files are not: they go with it, and come back into the draft if it is not sent.
@@ -148,7 +173,7 @@ export function Composer({
   })
 
   async function send() {
-    const message = text.trim()
+    const message = serializeComposerMessage(text, triggers.selectedSkill)
     if ((!message && files === 0) || sending) return
 
     // If Send held focus when activated, move focus back to the box before the button disables or swaps to Stop.
@@ -174,6 +199,7 @@ export function Composer({
     }
     attachments?.dismiss()
     walk.current = null
+    triggers.reset()
     setText("")
     // The draft goes as the message is sent, not once the send has ended, which on the New chat page is after the
     // chat's page has opened: a page going meanwhile would keep the sent message's files as the next draft (issue
@@ -204,7 +230,8 @@ export function Composer({
     }
   }
 
-  const stop = working && !text.trim() && files === 0
+  const hasContent = Boolean(text.trim()) || triggers.selectedSkill !== null || files > 0
+  const stop = working && !hasContent
 
   // When Stop swaps to Send (e.g. the agent finished while Stop held focus), never drop focus to document.body
   // or leave it stranded on a newly-disabled button (OpenMausBot PanelShell.tsx:59-63).
@@ -230,7 +257,7 @@ export function Composer({
       className={cn(
         "relative isolate mx-auto w-full max-w-(--chat-content-max-width)",
         "[--composer-outline:rgb(0_0_0/8%)] [--composer-surface:var(--card)] dark:[--composer-outline:rgb(255_255_255/5%)] dark:[--composer-surface:var(--surface-raised)]",
-        "before:pointer-events-none before:absolute before:inset-0 before:z-0 before:rounded-2xl before:bg-(--composer-surface)/(--glass-opacity) before:backdrop-blur-(--glass-blur)",
+        "before:pointer-events-none before:absolute before:inset-0 before:z-0 before:rounded-[26px] before:bg-(--composer-surface)/(--glass-opacity) before:backdrop-blur-(--glass-blur)",
       )}
       onSubmit={(event) => {
         event.preventDefault()
@@ -259,11 +286,32 @@ export function Composer({
           </Alert>
         </div>
       )}
-      <div className="relative z-10 w-full rounded-2xl shadow-composer after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-(--composer-outline) dark:shadow-none dark:after:inset-shadow-2xs dark:after:inset-shadow-[rgb(255_255_255/3%)]">
+      <ComposerTriggerMenu
+        listboxId={triggers.listboxId}
+        openKind={triggers.openKind}
+        slashOptions={triggers.slashOptions}
+        mentionOptions={triggers.mentionOptions}
+        activeIndex={triggers.activeIndex}
+        onHighlight={triggers.setHighlightIndex}
+        onPickSkill={triggers.pickSkill}
+        onPickMention={triggers.pickMention}
+      />
+      <div className="relative z-10 w-full rounded-[26px] shadow-composer after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-(--composer-outline) after:transition-colors focus-within:after:border-input dark:shadow-none dark:after:inset-shadow-2xs dark:after:inset-shadow-[rgb(255_255_255/3%)]">
         {attachments && <AttachmentStrip attachments={attachments} />}
+        {triggers.selectedSkill && (
+          <ComposerSkillChip
+            skill={triggers.selectedSkill}
+            onRemove={() => {
+              triggers.removeSkill()
+              box.current?.focus()
+            }}
+          />
+        )}
         <div className="relative px-4 pt-3.5 pb-2 sm:pt-4">
           <textarea
             aria-label="Message"
+            aria-controls={triggers.openKind ? triggers.listboxId : undefined}
+            aria-activedescendant={triggers.activeOptionId}
             placeholder={
               placeholder ??
               (working ? `Add to what ${botName} is doing` : `Ask ${botName} to build something`)
@@ -276,6 +324,19 @@ export function Composer({
             onChange={(event) => {
               walk.current = null
               type(event.target.value)
+              triggers.syncFromField(
+                event.target.value,
+                event.target.selectionStart,
+                event.target.selectionEnd,
+              )
+            }}
+            onSelect={(event) => {
+              if (caret.current !== null) return
+              triggers.syncFromField(
+                event.currentTarget.value,
+                event.currentTarget.selectionStart,
+                event.currentTarget.selectionEnd,
+              )
             }}
             onPaste={(event) => {
               // A pasted image, or files copied in the system's file manager, are attached; text pastes as text.
@@ -285,6 +346,7 @@ export function Composer({
               attachments.attach(pasted)
             }}
             onKeyDown={(event) => {
+              if (triggers.handleKeyDown(event)) return
               if (
                 (event.key === "ArrowUp" || event.key === "ArrowDown") &&
                 sent &&
@@ -322,7 +384,7 @@ export function Composer({
             className="-m-1 block field-sizing-content max-h-52 min-h-[calc(2lh+0.5rem)] w-[calc(100%+0.5rem)] resize-none overflow-y-auto bg-transparent p-1 text-base leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none sm:text-sm"
           />
         </div>
-        <div className="flex min-w-0 items-center justify-end gap-2 px-2 pb-2">
+        <div className="flex min-w-0 items-center justify-end gap-2 px-3 pb-2.5">
           {attachments && (
             <div className="me-auto">
               <button
@@ -384,7 +446,7 @@ export function Composer({
             <Button
               type="submit"
               size="sm"
-              disabled={disabled || sending || (!text.trim() && files === 0)}
+              disabled={disabled || sending || !hasContent}
               onFocus={() => {
                 actionFocused.current = true
               }}
@@ -399,7 +461,7 @@ export function Composer({
             <button
               type="submit"
               aria-label="Send"
-              disabled={disabled || sending || (!text.trim() && files === 0)}
+              disabled={disabled || sending || !hasContent}
               onFocus={() => {
                 actionFocused.current = true
               }}

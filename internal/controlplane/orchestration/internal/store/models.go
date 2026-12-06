@@ -315,6 +315,7 @@ type ChannelGroup struct {
 	Enabled        int64
 	AskedAt        sql.NullInt64
 	CreatedAt      int64
+	Always         int64
 }
 
 type ChannelMessage struct {
@@ -685,6 +686,8 @@ type GatewayKey struct {
 	TpmLimit           sql.NullInt64
 	TokenQuota         sql.NullInt64
 	QuotaResetAt       sql.NullInt64
+	DeletedChatID      sql.NullString
+	OmitErrorText      int64
 }
 
 type GatewayKeyAccount struct {

@@ -154,6 +154,8 @@ type Server struct {
 	// relay sends requests to a Connection that has its own address; nil when the control plane wired none.
 	relay        Relay
 	larkChannels LarkChannels
+	// whatsAppChannels are the WhatsApp Channels' settings (issue #2153).
+	whatsAppChannels WhatsAppChannels
 	// accounts shows the accounts with the state of their sign-ins and removes one; nil when the control plane
 	// wired none, and then an account shows what orchestration knows of it.
 	accounts Accounts
