@@ -26,8 +26,10 @@ to restore `main`'s shared `~/go/pkg/mod` cache read-only without writing tag-sc
 (issue #2100).
 `Static` installs the prebuilt `golangci-lint` binary at the exact version
 pinned in `tools/ci/go.mod` and caches `~/.cache/golangci-lint` on `main`, while
-local `make lint` continues to run `go tool`. Main pushes seed caches by exact
-key; PRs restore with prefix fallback without writing caches. The Playwright
+local `make lint` continues to run `go tool`. Main pushes seed the shared module
+and `golangci-lint` caches by exact key and restore-then-save per-job build caches
+with a Go-version-scoped prefix fallback so dependency bumps stay warm (#2204);
+PRs restore with prefix fallback without writing caches. The Playwright
 jobs restore the pnpm store and the headless Chromium cache; `Web e2e (server)`
 also runs `go mod download` before Playwright so it never downloads Go modules
 inside Playwright's web server (#1459). The setup-web action installs the pinned pnpm
