@@ -416,10 +416,15 @@ test("the Machines open in Settings under Workers", async ({ page, isMobile }) =
     await page.getByRole("link", { name: "Settings" }).click()
     await expect(page).toHaveURL(/\/settings$/)
     const workers = page.getByRole("region", { name: "Workers" })
-    await expect(workers.getByRole("link")).toHaveText(["Agents", "Machines"])
+    await expect(workers.getByRole("link")).toHaveText([
+      "Skills",
+      "Repositories",
+      "Worker profiles",
+      "Machines",
+    ])
     await workers.scrollIntoViewIfNeeded()
     await shot(page, "settings-workers")
-    await workers.getByRole("link", { name: "Agents" }).click()
+    await workers.getByRole("link", { name: "Worker profiles" }).click()
     await expect(page).toHaveURL(/\/settings\/agents$/)
 
     return
@@ -429,7 +434,12 @@ test("the Machines open in Settings under Workers", async ({ page, isMobile }) =
     .getByRole("navigation", { name: "Settings" })
     .locator("div")
     .filter({ has: page.getByText("Workers", { exact: true }) })
-  await expect(workers.getByRole("link")).toHaveText(["Agents", "Machines"])
+  await expect(workers.getByRole("link")).toHaveText([
+    "Skills",
+    "Repositories",
+    "Worker profiles",
+    "Machines",
+  ])
   await expect(workers.getByRole("link", { name: "Machines" })).toHaveClass(/active/)
   await workers.scrollIntoViewIfNeeded()
   await shot(page, "settings-machines")

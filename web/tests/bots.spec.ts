@@ -833,6 +833,37 @@ test("a Bot shows its memory, takes new instructions and refuses to be removed",
   ])
 })
 
+// Scenario (issue #2176): under the memory's field each entry says when it was last written, as the notes below say
+// theirs; an entry kept before dates were says it is undated, and a long entry is cut to one line.
+test("a Bot's memory says when each entry was last written", async ({ page }) => {
+  const memory = [
+    "The owner prefers short answers.",
+    "Release notes go in the pull request body, with a Verification section listing every command and its result.",
+    "Deploys go out on Tuesdays.",
+  ]
+  await fakeServer(page, [
+    bot("coordinator", {
+      memory: memory.join("\n"),
+      memory_entries: [
+        { text: memory[0] },
+        { text: memory[1], updated_at: hours(24 * 9) },
+        { text: memory[2], updated_at: minutesAgo(0) },
+      ],
+    }),
+  ])
+  await page.goto("/bots/coordinator")
+
+  const dates = page.getByRole("region", { name: "Last written" })
+  await expect(dates.getByRole("listitem")).toHaveText([
+    `undated${memory[0]}`,
+    `9d ago${memory[1]}`,
+    `just now${memory[2]}`,
+  ])
+  expect(await fits(page)).toBe(true)
+  await dates.scrollIntoViewIfNeeded()
+  await shot(page, "bot-memory-dates")
+})
+
 // Scenario: a Bot with no chats and no memory is removed, and the list shows without it.
 test("a Bot with nothing kept is removed", async ({ page }) => {
   await fakeServer(page, [coordinator, bot("researcher")])

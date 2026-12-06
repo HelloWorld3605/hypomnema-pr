@@ -28,6 +28,7 @@ import {
 } from "@/api/generated/sdk.gen"
 import type { ChatAttachment, Todo } from "@/api/generated/types.gen"
 import { usePending } from "@/features/approvals/use-approvals"
+import { useLiveConnection } from "@/lib/live-connection"
 import { callsOf } from "@/lib/query-keys"
 
 import { rowsOf } from "./inbox-state"
@@ -37,9 +38,12 @@ import type { Write } from "./inbox-thread"
 // the asks from their own lists (issue #1093, section 6). A to-do changes without an event on the stream, so the
 // lists are read again every few seconds while the page is open, as the Approvals are (use-approvals.ts).
 const everyMs = 10_000
+const countEveryLiveMs = 30_000
+const questionsEveryLiveMs = 60_000
 const page = 200
 
 export function useInbox(now: number) {
+  const { live } = useLiveConnection()
   const todos = useQuery({
     ...listTodosOptions({ query: { include_snoozed: true, limit: page } }),
     select: (p) => p.data,
@@ -59,7 +63,7 @@ export function useInbox(now: number) {
   const questions = useQuery({
     ...listQuestionsOptions({ query: { status: "open", addressed_to: "owner" } }),
     select: (p) => p.data,
-    refetchInterval: everyMs,
+    refetchInterval: live ? questionsEveryLiveMs : everyMs,
   })
 
   const rows = useMemo(
@@ -85,11 +89,14 @@ export function useInbox(now: number) {
 }
 
 // useInboxCount is the sidebar's count: what Needs you holds, and the proposals not yet triaged.
+// Relaxed to 30 s while /events/stream is live (issue #2210); question.* SSE events and local mutations
+// still invalidate immediately.
 export function useInboxCount() {
+  const { live } = useLiveConnection()
   return useQuery({
     ...getInboxNeedsYouOptions(),
     select: (n) => n.count,
-    refetchInterval: everyMs,
+    refetchInterval: live ? countEveryLiveMs : everyMs,
   })
 }
 

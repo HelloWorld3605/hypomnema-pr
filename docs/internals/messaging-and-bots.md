@@ -14,6 +14,13 @@ Routines, Inbox workflows, and media/meeting pipelines.
 - **RPC protocol invariants.** `pi` speaks LF-delimited JSONL on stdin/stdout (`message_end` authoritative, turn ends
   at `agent_settled`). `pi`'s own auto-retries are disabled so the supervisor owns restart and delivery concurrency
   (`maxDeliveries` bounds concurrent launches on the host, not total running `pi` processes).
+- **Compaction summaries are Hypomnema's, reference-only.** `deploy/coordinator/pi-compaction.mts` answers `pi`'s
+  `session_before_compact` for every chat: a rule goes under Rules only when the owner stated it as standing; a limit
+  given for one list, task or day stays with that item (owner, 2026-12-06, #2176). The summary is stored after a prefix
+  saying the latest message and the Bot's memory win over it (Hermes `context_compressor.py:281-320`). `pi` still keeps
+  the recent turns verbatim (`keepRecentTokens`), and writes its own summary if the hook throws or its request passes
+  its 120-second deadline (OpenClaw's `compactWithSafetyTimeout`, Hermes's compression timeout), from the previous
+  summary without the prefix.
 - **Scoped host launchers.** File browsing (`HYPOMNEMA_BOT_FILES_COMMAND`), deleted chat cleanup
   (`HYPOMNEMA_CHAT_RM_COMMAND`), background commands (`HYPOMNEMA_BACKGROUND_COMMAND`), and script Routines
   (`HYPOMNEMA_ROUTINE_COMMAND`) all cross the OS-user boundary via narrow `sudo -n -u coordinator` launchers. Never

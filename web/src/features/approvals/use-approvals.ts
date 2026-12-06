@@ -10,14 +10,19 @@ import {
 } from "@/api/generated/@tanstack/react-query.gen"
 import { decideApproval } from "@/api/generated/sdk.gen"
 import type { Approval, ApprovalDecision } from "@/api/generated/types.gen"
+import { useLiveConnection } from "@/lib/live-connection"
 import { callsOf } from "@/lib/query-keys"
 
-// Approvals (issue #154): requests agents made to the owner's accounts that wait for his answer. The list is
-// read again every few seconds while a screen that shows it is open, as Onyx reads a session's approvals.
+// Approvals (issue #154): requests agents made to the owner's accounts that wait for his answer. Scoped chat/task
+// views keep the 3 s poll; the always-mounted global sidebar list relaxes to 10 s while /events/stream is live
+// (issue #2210).
 const everyMs = 3000
+const globalWhileLiveMs = 10_000
 
 // usePending lists what waits for the owner: everywhere, in one chat, for one Task, or in one Routine's runs.
 export function usePending(where: { chatId?: string; taskId?: string; routineId?: string } = {}) {
+  const { live } = useLiveConnection()
+  const scoped = Boolean(where.chatId || where.taskId || where.routineId)
   return useQuery({
     ...listApprovalsOptions({
       query: {
@@ -28,7 +33,7 @@ export function usePending(where: { chatId?: string; taskId?: string; routineId?
       },
     }),
     select: (page) => page.data,
-    refetchInterval: everyMs,
+    refetchInterval: !scoped && live ? globalWhileLiveMs : everyMs,
   })
 }
 

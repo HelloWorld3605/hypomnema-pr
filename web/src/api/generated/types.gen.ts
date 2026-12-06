@@ -5287,6 +5287,10 @@ export type BotOwn = {
    */
   memory: string;
   /**
+   * The memory's entries, in order, each with when it was last written (issue
+   */
+  memory_entries?: Array<MemoryEntry>;
+  /**
    * The most characters the memory holds.
    */
   memory_limit: number;
@@ -6003,11 +6007,26 @@ export type Memory = {
    */
   memory: string;
   /**
+   * The entries, in order, each with when it was last written (issue
+   */
+  entries?: Array<MemoryEntry>;
+  /**
    * The most characters the memory holds.
    */
   memory_limit: number;
   /**
    * When it last changed; left out for a memory never written.
+   */
+  updated_at?: string;
+};
+
+/**
+ * One entry of a memory (issue #2176). The store keeps when each entry was last written beside the text, not in it; an entry written before dates were kept has no updated_at and is shown as undated.
+ */
+export type MemoryEntry = {
+  text: string;
+  /**
+   * When the entry was last written; left out for an undated entry.
    */
   updated_at?: string;
 };

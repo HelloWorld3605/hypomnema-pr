@@ -159,3 +159,46 @@ func TestBotsAndWorkersKeepMemoriesWithOneTool(t *testing.T) {
 	assert.NotContains(t, w.logs.String(), "Vietnamese")
 	assert.NotContains(t, w.logs.String(), "DAU counts")
 }
+
+// Scenario (issue #2176): the memory tool tells a Bot's pi, a worker and the owner's agent to write an entry as a
+// fact and not a command, and to replace an entry a new fact contradicts rather than add a second one; the Bot's pi
+// and the worker, which keep notes, are told that procedures go in a note or a skill. These are Hermes's rules
+// (agent/prompt_builder.py:226-236).
+func TestTheMemoryToolSaysFactsNotCommandsAndReplaceWhatIsContradicted(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	_, _, err := w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	chat, err := w.svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	pi, err := w.svc.AddBotToken(ctx, "pi", chat.ID, orchestration.DefaultBotID)
+	require.NoError(t, err)
+
+	_, owner, err := w.svc.AddToken(ctx, "local", bearertoken.Owner)
+	require.NoError(t, err)
+
+	for who, token := range map[string]string{"pi": pi, "worker": w.workerOf("n1", ""), "owner": owner} {
+		var description string
+
+		for _, tool := range w.tools(token) {
+			if tool.Name == "memory" {
+				description = tool.Description
+			}
+		}
+
+		require.NotEmpty(t, description, who)
+		assert.Contains(t, description, "Write each entry as a fact, not a command to yourself", who)
+		assert.Contains(t, description, "When what you learn contradicts an entry, replace that entry with "+
+			"str_replace instead of adding a second one.", who)
+
+		if who != "owner" {
+			assert.Contains(t, description, "Procedures and step-by-step workflows go in a note or a skill, not in "+
+				"MEMORY.md.", who)
+		}
+	}
+}

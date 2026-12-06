@@ -228,7 +228,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.nudges, t.notFoundContinues, t.turnWorked = s.Nudges, s.NotFoundContinues, s.TurnWorked
 		t.interrupted = s.Interrupted
 		t.promptID, t.promptIdle, t.lateAskBy, t.turnID = s.PromptID, s.PromptIdle, s.LateAskBy, s.TurnID
-		t.cancelBy = s.CancelBy
+		t.cancelBy, t.cancelFailure = s.CancelBy, s.CancelFailure
 		t.executeCalls = maps.Clone(s.ExecuteCalls)
 		if t.signsIn {
 			t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
@@ -273,6 +273,7 @@ type saved struct {
 	PromptIdle         bool                `json:"prompt_idle,omitempty"`
 	LateAskBy          time.Time           `json:"late_ask_by,omitzero"`
 	CancelBy           time.Time           `json:"cancel_by,omitzero"`
+	CancelFailure      string              `json:"cancel_failure,omitempty"`
 	ExecuteCalls       map[string]bool     `json:"execute_calls,omitempty"`
 	TurnID             string              `json:"turn_id,omitempty"`
 }
@@ -402,8 +403,11 @@ type turn struct {
 	startupFailure     string
 	pendingPermissions []pendingPermission
 	// cancelBy is when an agy that was sent session/cancel after a canceled permission is stopped if it has not
-	// answered session/prompt (issue #2042); zero when no such cancel waits.
-	cancelBy time.Time
+	// answered session/prompt (issue #2042); zero when no such cancel waits. cancelFailure is persisted once
+	// cancelBy expires so a daemon crash between writeCheckpoint and stopShim still retries the kill on adoption
+	// (issue #2139), matching startupFailure.
+	cancelBy      time.Time
+	cancelFailure string
 	// nudges counts deferred-status nudges already sent on this agy session; turnWorked says the current prompt
 	// attempt invoked a tool or requested permission (issue #2023, gap 9). promptID is the JSON-RPC request id of
 	// the active (or last) session/prompt; promptIdle says the previous prompt ended while waiting for a late ask
@@ -445,7 +449,7 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 	t.catchUpLateDelivery(w)
 
 	t.mu.Lock()
-	timedOut := t.startupFailure != ""
+	timedOut := t.startupFailure != "" || t.cancelFailure != ""
 	t.mu.Unlock()
 	if timedOut {
 		return
@@ -650,7 +654,8 @@ func (t *turn) State() []byte {
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 		PendingPermissions: t.pendingPermissions, Nudges: t.nudges,
 		NotFoundContinues: t.notFoundContinues, Interrupted: t.interrupted, TurnWorked: t.turnWorked,
-		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy, CancelBy: t.cancelBy,
+		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy,
+		CancelBy: t.cancelBy, CancelFailure: t.cancelFailure,
 		ExecuteCalls: maps.Clone(t.executeCalls), TurnID: t.turnID,
 	})
 
@@ -703,6 +708,9 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 
 	if t.startupFailure != "" {
 		return changed, t.startupFailure
+	}
+	if t.cancelFailure != "" {
+		return changed, t.cancelFailure
 	}
 
 	now := time.Now()
@@ -1449,6 +1457,7 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 func (t *turn) agyOutcome(
 	ex nodeproto.Exit, failure, refused, said, replyNotice string, resuming bool, chunkFault *nodeproto.AgyError,
 ) nodeproto.Finished {
+	recordedFailure := failure
 	if failure == "" {
 		failure = runner.FirstLine(said)
 	}
@@ -1493,7 +1502,11 @@ func (t *turn) agyOutcome(
 		f.Class = "needs_auth"
 	default:
 		f.Class = "worker_error"
-		f.Summary = strings.TrimSpace("stopped without finish: " + f.Summary)
+		if recordedFailure != "" && recordedFailure != refused {
+			f.Summary = strings.TrimSpace("stopped without finish: " + recordedFailure)
+		} else {
+			f.Summary = strings.TrimSpace("stopped without finish: " + f.Summary)
+		}
 		markAgySessionSignals(&f, refused, replyNotice, resuming)
 	}
 

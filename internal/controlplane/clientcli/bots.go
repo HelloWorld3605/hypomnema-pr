@@ -855,7 +855,7 @@ func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string
 		"there only lasting facts about him (/memories/USER.md). %d of its %d characters are used.\n\n",
 		utf8.RuneCountInString(owner.text), owner.limit)
 
-	for _, m := range owner.entries() {
+	for _, m := range owner.datedEntries() {
 		out.WriteString("- " + m + "\n")
 	}
 
@@ -868,10 +868,10 @@ func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string
 		"/memories/MEMORY.md, below, is in your prompt: who people are, what they prefer, standing decisions, where "+
 		"things are, and a line for each note saying what it holds. %d of its %d characters are used. A longer "+
 		"subject goes in a note of its own, which you read with the memory tool when it comes up. A change is in "+
-		"your prompt from your next chat on.\n\n",
-		b.Name, b.Id, utf8.RuneCountInString(b.Memory), b.MemoryLimit)
+		"your prompt from your next chat on. %s\n\n",
+		b.Name, b.Id, utf8.RuneCountInString(b.Memory), b.MemoryLimit, agenttool.MemoryDates)
 
-	entries := memoryEntries(b)
+	entries := datedLines(b.Memory, b.MemoryEntries)
 	if len(entries) == 0 {
 		out.WriteString("Your MEMORY.md is empty.\n")
 	} else {
@@ -886,7 +886,7 @@ func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string
 		out.WriteString("\nYour notes, read when their subject comes up:\n\n")
 
 		for _, n := range notes {
-			out.WriteString("- " + agenttool.MemoryNote(n.Path, n.Bytes) + "\n")
+			out.WriteString("- " + agenttool.DatedMemoryNote(n.Path, n.Bytes, n.UpdatedAt) + "\n")
 		}
 	}
 

@@ -61,7 +61,8 @@ import { SearchProviderMark } from "@/components/icons/provider-marks"
 import { Meter } from "@/components/meter"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
-import { SettingsSection, SettingsPage } from "@/components/settings-page"
+import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
+import { MODELS_TABS } from "@/components/settings-search"
 import { TextField } from "@/components/text-field"
 import { said } from "@/lib/said"
 import { since } from "@/lib/time"
@@ -97,6 +98,9 @@ export function WebSearchScreen() {
     <SettingsPage
       title="Web search"
       description="How agents search the web: the providers in the order a search tries them, and how much of each is used."
+      tabs={
+        <SettingsTabs items={MODELS_TABS} active="/settings/web-search" label="Models sections" />
+      }
     >
       <ErrorAlert error={chain.error} />
       {chain.isPending ? (

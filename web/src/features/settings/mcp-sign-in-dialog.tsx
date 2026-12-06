@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react"
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactElement } from "react"
 import { ExternalLink } from "lucide-react"
 
 import { beginIntegrationSignIn, completeIntegrationSignIn } from "@/api/generated/sdk.gen"
@@ -26,19 +26,27 @@ import { useRefreshConnectionActions, useRefreshServices } from "./use-integrati
 export function McpSignInDialog({
   service,
   connection,
+  trigger,
 }: {
   service: Integration
   connection: IntegrationConnection
+  trigger?: ReactElement
 }) {
   const [open, setOpen] = useState(false)
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger
-        render={<Button size="sm" variant={connection.sign_in_required ? "default" : "outline"} />}
-      >
-        {connection.sign_in_required ? "Sign in" : "Sign in again"}
-      </DialogTrigger>
+      {trigger ? (
+        <DialogTrigger render={trigger} />
+      ) : (
+        <DialogTrigger
+          render={
+            <Button size="sm" variant={connection.sign_in_required ? "default" : "outline"} />
+          }
+        >
+          {connection.sign_in_required ? "Sign in" : "Sign in again"}
+        </DialogTrigger>
+      )}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Sign in to {connection.label}</DialogTitle>

@@ -13,13 +13,19 @@ import type {
   ChatToolActivity,
   QueuedChatMessageList,
 } from "@/api/generated/types.gen"
-import { everyCall } from "@/lib/query-keys"
+import { checkSession } from "@/features/auth/session"
 import { formatLiveToolPhrase, noteChatLiveStep } from "@/features/shell/sidebar-working-step-state"
+import { type ConnectionState, useCalmConnectionState } from "@/lib/calm-connection"
+import { everyCall } from "@/lib/query-keys"
+import {
+  createReconnectBackoff,
+  isAuthFailure,
+  isBrowserOnline,
+  waitForReconnect,
+} from "@/lib/reconnect-backoff"
 
 import { chatReducer, emptyChat, type ChatAction } from "./chat-state"
 
-// reopenAfter is the pause before the stream is opened again once the server ended it (a restart).
-const reopenAfter = 2000
 // page is how many messages one read of older history brings (OpenMausBot's MESSAGE_PAGE_SIZE, Orca's history pages).
 const page = 200
 // first is how many the chat opens on (issue #1129): its newest, which fill the screen, so a long chat on a slow link
@@ -31,13 +37,10 @@ const relistAfter = 1000
 // newest is a seq above every message, to read a chat from its end.
 const newest = Number.MAX_SAFE_INTEGER
 
-// useChatStream follows a chat from GET /chats/{id}/stream: its kept messages, then pi's live frames. The generated
-// client reconnects after a network error with Last-Event-ID; when the server ends the stream, this opens it again
-// after the last kept message. Remount (key) to switch chats. While the stream is down the view says it is
-// reconnecting, as Omnigent's ConnectionIndicator (web/src/pages/ChatIndicators.tsx); the server's first frame on
-// every open, the state, says it is back. A usage frame (issue #384) is pi's new report of its context window: it
-// goes into the chat as GET /chats/{id} read it, where the composer's meter reads it. A queue frame is the
-// chat's whole queue (issue #497).
+// useChatStream follows a chat from GET /chats/{id}/stream: its kept messages, then pi's live frames. Uses bounded
+// exponential backoff with jitter and navigator.onLine awareness (issue #2210; OpenClaw) and hides brief reconnect
+// drops behind a calm grace window (Orca's calm-connection-state.ts) while surfacing sustained outages, offline
+// state, and auth failures cleanly. Remount (key) to switch chats.
 //
 // A chat is read from its end (issue #502), as OpenMausBot's message-history.ts and use-transcript.ts read theirs:
 // the newest page first, then the stream from the newest seq it read; loadEarlier brings the page before the
@@ -45,15 +48,46 @@ const newest = Number.MAX_SAFE_INTEGER
 export function useChatStream(chatId: string) {
   const [view, dispatch] = useReducer(chatReducer, emptyChat)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const [conn, setConn] = useState<{ state: ConnectionState; lastConnectedAt: number | null }>({
+    state: "connecting",
+    lastConnectedAt: null,
+  })
   const before = useRef<number | undefined>(undefined)
   const queryClient = useQueryClient()
 
+  const presented = useCalmConnectionState(conn.state, conn.lastConnectedAt)
+  const calmReconnecting =
+    presented === "reconnecting" || presented === "offline" || presented === "auth-failed"
+
+  useEffect(() => {
+    dispatch({ type: "connection", reconnecting: calmReconnecting })
+  }, [calmReconnecting])
+
   useEffect(() => {
     const controller = new AbortController()
+    const backoff = createReconnectBackoff()
     let after = 0
     // read says the newest page was read, after which only the stream is opened again.
     let read = false
-    let down = false
+
+    const setConnection = (next: ConnectionState) => {
+      if (controller.signal.aborted) return
+      setConn((prev) => {
+        if (prev.state === next) return prev
+        const lastConnectedAt = next === "connected" ? Date.now() : prev.lastConnectedAt
+        return { state: next, lastConnectedAt }
+      })
+    }
+
+    const onOffline = () => setConnection("offline")
+    const onOnline = () => {
+      backoff.reset()
+      setConnection("reconnecting")
+    }
+    window.addEventListener("offline", onOffline)
+    window.addEventListener("online", onOnline)
+
+    if (!isBrowserOnline()) setConnection("offline")
 
     // A line of the owner or the Bot changes the chat's last line, which the sidebar's row of its Bot shows (issue
     // #471): the lists of chats are read again, once for lines that come close together.
@@ -64,12 +98,6 @@ export function useChatStream(chatId: string) {
         relist = undefined
         void queryClient.invalidateQueries({ queryKey: everyCall(listChatsQueryKey()) })
       }, relistAfter)
-    }
-
-    const connection = (reconnecting: boolean) => {
-      if (down === reconnecting || controller.signal.aborted) return
-      down = reconnecting
-      dispatch({ type: "connection", reconnecting })
     }
 
     const frame = (event: string | undefined, data: unknown): ChatAction | null => {
@@ -93,6 +121,8 @@ export function useChatStream(chatId: string) {
 
     async function follow() {
       while (!controller.signal.aborted) {
+        let authFailed = false
+
         try {
           if (!read) {
             const { data } = await listChatMessages({
@@ -110,9 +140,20 @@ export function useChatStream(chatId: string) {
             path: { chat_id: chatId },
             query: { after },
             signal: controller.signal,
-            onSseError: () => connection(true),
+            sseMaxRetryAttempts: 1,
+            onSseError: (err) => {
+              if (controller.signal.aborted) return
+              if (isAuthFailure(err)) {
+                authFailed = true
+                setConnection("auth-failed")
+                void checkSession()
+              } else {
+                setConnection(isBrowserOnline() ? "reconnecting" : "offline")
+              }
+            },
             onSseEvent: (e) => {
-              connection(false)
+              backoff.reset()
+              setConnection("connected")
               if (e.event === "usage") {
                 const usage = e.data as unknown as ChatContextUsage
                 queryClient.setQueryData<Chat>(
@@ -149,19 +190,27 @@ export function useChatStream(chatId: string) {
           for await (const _ of stream) {
             // Frames are handled in onSseEvent, where their names are known.
           }
-        } catch {
-          // Reopened below.
+        } catch (err) {
+          if (!controller.signal.aborted && isAuthFailure(err)) {
+            authFailed = true
+            setConnection("auth-failed")
+            void checkSession()
+          }
         }
 
-        connection(true)
+        if (controller.signal.aborted || authFailed) break
 
-        await new Promise((resolve) => setTimeout(resolve, reopenAfter))
+        setConnection(isBrowserOnline() ? "reconnecting" : "offline")
+        const proceed = await waitForReconnect(backoff.nextDelayMs(), controller.signal)
+        if (!proceed) break
       }
     }
 
     void follow()
 
     return () => {
+      window.removeEventListener("offline", onOffline)
+      window.removeEventListener("online", onOnline)
       controller.abort()
       clearTimeout(relist)
       noteChatLiveStep(chatId, undefined)

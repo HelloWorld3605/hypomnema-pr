@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
@@ -22,19 +23,24 @@ import (
 type kept struct {
 	title string
 	text  string
+	// dated is text's entries with when each was last written (issue #2176); nil from a server that does not say.
+	dated *[]openapi.MemoryEntry
 	limit int
 	// value is what --json prints.
 	value any
 }
 
 func keptBot(b *openapi.Bot) kept {
-	return kept{title: "memory of " + b.Name, text: b.Memory, limit: b.MemoryLimit, value: b}
+	return kept{title: "memory of " + b.Name, text: b.Memory, dated: b.MemoryEntries, limit: b.MemoryLimit, value: b}
 }
 
 // keptBotMemory is a Bot's memory as its memory endpoints return it (issue #1336), titled by the name the Bot was
 // named by.
 func keptBotMemory(m *openapi.Memory, label string) kept {
-	return kept{title: "memory of " + cmp.Or(label, val(m.Bot)), text: m.Memory, limit: m.MemoryLimit, value: m}
+	return kept{
+		title: "memory of " + cmp.Or(label, val(m.Bot)), text: m.Memory, dated: m.Entries, limit: m.MemoryLimit,
+		value: m,
+	}
 }
 
 func keptMemory(m *openapi.Memory) kept {
@@ -43,7 +49,35 @@ func keptMemory(m *openapi.Memory) kept {
 		title = "memory of profile " + p
 	}
 
-	return kept{title: title, text: m.Memory, limit: m.MemoryLimit, value: m}
+	return kept{title: title, text: m.Memory, dated: m.Entries, limit: m.MemoryLimit, value: m}
+}
+
+// datedEntries are the entries as a prompt gives them, each after the day it was last written (agenttool.MemoryEntry).
+func (k kept) datedEntries() []string {
+	return datedLines(k.text, k.dated)
+}
+
+// datedLines is a memory's entries, each after the day it was last written (issue #2176); a server that does not say
+// leaves each undated.
+func datedLines(text string, dated *[]openapi.MemoryEntry) []string {
+	if dated == nil {
+		var out []string
+
+		for _, line := range strings.Split(text, "\n") {
+			if line != "" {
+				out = append(out, agenttool.MemoryEntry(line, time.Time{}))
+			}
+		}
+
+		return out
+	}
+
+	out := make([]string, 0, len(*dated))
+	for _, e := range *dated {
+		out = append(out, agenttool.MemoryEntry(e.Text, val(e.UpdatedAt)))
+	}
+
+	return out
 }
 
 func (k kept) entries() []string {

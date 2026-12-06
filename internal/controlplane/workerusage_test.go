@@ -33,6 +33,7 @@ type usageWorld struct {
 	t       *testing.T
 	svc     *orchestration.Service
 	gateway *modelgateway.Service
+	srv     *httptest.Server
 	conn    *websocket.Conn
 	reports int
 }
@@ -80,35 +81,46 @@ func newUsageWorld(t *testing.T) *usageWorld {
 		require.NoError(t, err)
 	}
 
-	_, token, err := svc.AddNode(ctx, "node_a", 4)
-	require.NoError(t, err)
+	w := &usageWorld{t: t, svc: svc, gateway: gateway, srv: srv}
+	w.conn = w.connectNode("node_a")
+
+	return w
+}
+
+func (w *usageWorld) connectNode(name string) *websocket.Conn {
+	w.t.Helper()
+
+	ctx := w.t.Context()
+
+	_, token, err := w.svc.AddNode(ctx, name, 4)
+	require.NoError(w.t, err)
 
 	hello, err := json.Marshal(nodeproto.HelloRequest{
-		InstanceID: "inst_1", DaemonVersion: "test", WorktreeRoot: "/srv/wt",
+		InstanceID: "inst_" + name, DaemonVersion: "test", WorktreeRoot: "/srv/wt",
 		Runtimes: []nodeproto.RuntimeInfo{
 			{Runtime: "agy", Path: "/usr/local/bin/agy", Version: "1.5.24"},
 			{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "2.1.319"},
 			{Runtime: "codex", Path: "/usr/local/bin/codex", Version: "0.159.0"},
 		},
 	})
-	require.NoError(t, err)
+	require.NoError(w.t, err)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+nodeproto.PathHello, bytes.NewReader(hello))
-	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.srv.URL+nodeproto.PathHello, bytes.NewReader(hello))
+	require.NoError(w.t, err)
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := srv.Client().Do(req)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	require.Equal(t, http.StatusOK, resp.StatusCode)
+	resp, err := w.srv.Client().Do(req)
+	require.NoError(w.t, err)
+	require.NoError(w.t, resp.Body.Close())
+	require.Equal(w.t, http.StatusOK, resp.StatusCode)
 
 	//nolint:bodyclose // the library closes the body of a successful upgrade
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+nodeproto.PathSocket,
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(w.srv.URL, "http")+nodeproto.PathSocket,
 		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.CloseNow() })
+	require.NoError(w.t, err)
+	w.t.Cleanup(func() { _ = conn.CloseNow() })
 
-	return &usageWorld{t: t, svc: svc, gateway: gateway, conn: conn}
+	return conn
 }
 
 // dispatch makes a Task of the profile, takes its offer and starts it, and returns the offer.
@@ -144,12 +156,18 @@ func (w *usageWorld) dispatch(profile string) nodeproto.Offer {
 func (w *usageWorld) next(typ nodeproto.Type) nodeproto.Message {
 	w.t.Helper()
 
+	return w.nextOn(w.conn, typ)
+}
+
+func (w *usageWorld) nextOn(conn *websocket.Conn, typ nodeproto.Type) nodeproto.Message {
+	w.t.Helper()
+
 	ctx, cancel := context.WithTimeout(w.t.Context(), 5*time.Second)
 	defer cancel()
 
 	for {
 		var msg nodeproto.Message
-		require.NoError(w.t, wsjson.Read(ctx, w.conn, &msg))
+		require.NoError(w.t, wsjson.Read(ctx, conn, &msg))
 
 		if msg.Type == typ {
 			return msg
@@ -161,6 +179,12 @@ func (w *usageWorld) next(typ nodeproto.Type) nodeproto.Message {
 func (w *usageWorld) report(id string, r nodeproto.Report) nodeproto.ReportAck {
 	w.t.Helper()
 
+	return w.reportOn(w.conn, id, r)
+}
+
+func (w *usageWorld) reportOn(conn *websocket.Conn, id string, r nodeproto.Report) nodeproto.ReportAck {
+	w.t.Helper()
+
 	if id == "" {
 		w.reports++
 		id = fmt.Sprintf("rep_%d", w.reports)
@@ -170,10 +194,10 @@ func (w *usageWorld) report(id string, r nodeproto.Report) nodeproto.ReportAck {
 
 	msg, err := nodeproto.Encode(nodeproto.TypeReport, r)
 	require.NoError(w.t, err)
-	require.NoError(w.t, wsjson.Write(w.t.Context(), w.conn, msg))
+	require.NoError(w.t, wsjson.Write(w.t.Context(), conn, msg))
 
 	var ack nodeproto.ReportAck
-	require.NoError(w.t, json.Unmarshal(w.next(nodeproto.TypeReportAck).Payload, &ack))
+	require.NoError(w.t, json.Unmarshal(w.nextOn(conn, nodeproto.TypeReportAck).Payload, &ack))
 	require.Equal(w.t, id, ack.ReportID)
 
 	return ack
@@ -374,4 +398,111 @@ func TestOnlyANativeAgyWorkersTurnsAreRecorded(t *testing.T) {
 	}
 
 	assert.Empty(t, w.rows(modelgateway.UsageRequestsFilter{}))
+}
+
+// Regression (issue #2132): a turn_usage report from another node or with Turn < 1 is rejected and records no row.
+func TestWorkerUsageRejectsAnotherNodeAndInvalidTurn(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newUsageWorld(t)
+
+	_, err := w.svc.SaveAccountLogin(ctx, orchestration.AccountLogin{
+		Runtime: "antigravity", ExternalID: "g-1", Email: "worker@example.com",
+	}, func(id string) string { return "vault:account-" + id })
+	require.NoError(t, err)
+
+	offer := w.dispatch("agy-worker")
+	otherNode := w.connectNode("node_b")
+	turns := twoTurns(time.Now().Add(-time.Hour).Truncate(time.Millisecond).UTC())
+
+	ack := w.reportOn(otherNode, "", turnReport(offer.DispatchID, turns[0], t))
+	assert.Equal(t, nodeproto.AckRejected, ack.Status)
+	assert.Contains(t, ack.Error, "not this node's")
+
+	for _, badTurn := range []int{0, -1} {
+		invalid := turns[0]
+		invalid.Turn = badTurn
+
+		ack = w.report("", turnReport(offer.DispatchID, invalid, t))
+		assert.Equal(t, nodeproto.AckRejected, ack.Status, "turn %d", badTurn)
+	}
+
+	assert.Empty(t, w.rows(modelgateway.UsageRequestsFilter{}))
+}
+
+// Regression (issue #2132): turn 1 recorded before a Task is canceled (with no Finished report) is kept.
+func TestWorkerUsageKeepsRecordedTurnAfterCancelWithoutFinished(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newUsageWorld(t)
+
+	_, err := w.svc.SaveAccountLogin(ctx, orchestration.AccountLogin{
+		Runtime: "antigravity", ExternalID: "g-1", Email: "worker@example.com",
+	}, func(id string) string { return "vault:account-" + id })
+	require.NoError(t, err)
+
+	offer := w.dispatch("agy-worker")
+	turns := twoTurns(time.Now().Add(-time.Hour).Truncate(time.Millisecond).UTC())
+
+	ack := w.report("", turnReport(offer.DispatchID, turns[0], t))
+	require.Equal(t, nodeproto.AckCommitted, ack.Status, ack.Error)
+
+	require.NoError(t, w.svc.CancelTask(ctx, offer.TaskID))
+
+	rows := w.rows(modelgateway.UsageRequestsFilter{})
+	require.Len(t, rows, 1)
+	assert.Equal(t, modelgateway.UsageSourceWorker, rows[0].Source)
+	assert.Equal(t, turns[0].Usage.Output, rows[0].Tokens.Completion)
+	assert.NotNil(t, rows[0].CostMicros)
+}
+
+// Regression (issue #2132): when no antigravity_subscription provider exists in the store and workerUsage falls back
+// to defaultAgyProvider, effort-suffixed models still resolve their base price under antigravity_subscription.
+func TestWorkerUsagePricesEffortModelWhenNoAntigravityProviderExists(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
+		func(context.Context, string) (string, error) { return "", nil })
+
+	// No antigravity_subscription provider is registered, so providerOf returns "" and gateway.providers returns not-found.
+	wu := workerUsage{
+		gateway:    gateway,
+		providerOf: func(context.Context, string) (string, error) { return "", nil },
+	}
+
+	turn := twoTurns(time.Now().Add(-time.Hour).Truncate(time.Millisecond).UTC())[0]
+	require.NoError(t, wu.Record(ctx, nodeapi.WorkerUsage{
+		DispatchID:     "disp_no_provider",
+		AccountID:      "acct_agy_1",
+		AccountRuntime: "antigravity",
+		Model:          "gemini-4-neon-high",
+		Turn:           turn,
+	}))
+
+	rows, _, err := gateway.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{}, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+
+	price, ok := prices.Lookup("antigravity_subscription", "gemini-4-neon-high")
+	require.True(t, ok)
+
+	u := turn.Usage
+	want := prices.Cost(price, prices.Tokens{
+		Input: u.Input + u.CacheRead + u.CacheWrite, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output,
+	})
+
+	assert.Equal(t, defaultAgyProvider, rows[0].Provider)
+	assert.Equal(t, defaultAgyProvider+"/gemini-4-neon-high", rows[0].Model)
+	if assert.NotNil(t, rows[0].CostMicros) {
+		assert.Equal(t, want, *rows[0].CostMicros)
+	}
 }

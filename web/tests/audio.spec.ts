@@ -262,6 +262,7 @@ const row = (page: Page, label: string) => page.getByLabel(label, { exact: true 
 test("the owner sees the audio providers and each kind's order", async ({ page }) => {
   await fakeServer(page)
   await page.goto("/settings")
+  await page.getByRole("link", { name: "Models" }).first().click()
   await page.getByRole("link", { name: "Audio" }).first().click()
 
   await expect(page.getByRole("heading", { name: "Audio", level: 1 })).toBeVisible()

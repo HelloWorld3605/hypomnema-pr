@@ -27,7 +27,8 @@ import { getMuseOptions, getMuseQueryKey } from "@/api/generated/@tanstack/react
 import type { Muse, MuseAccount } from "@/api/generated/types.gen"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
-import { SettingsPage, SettingsSection } from "@/components/settings-page"
+import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
+import { INTEGRATIONS_TABS } from "@/components/settings-search"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -52,6 +53,13 @@ export function MuseScreen() {
     <SettingsPage
       title="Muse"
       description="Meta's Muse answers agents' research questions through your Muse accounts, each with its own sign-in."
+      tabs={
+        <SettingsTabs
+          items={INTEGRATIONS_TABS}
+          active="/settings/muse"
+          label="Integrations sections"
+        />
+      }
     >
       <ErrorAlert error={muse.error} />
       <Alert>
