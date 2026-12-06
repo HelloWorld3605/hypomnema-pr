@@ -29,7 +29,13 @@ func TestABotsDashboardScopeIsChecked(t *testing.T) {
 		scopes map[string]ConnectionScope
 		want   string
 	}{
-		{map[string]ConnectionScope{"google:work": {Dashboards: []int64{1}}}, "a scope is of a superset connection"},
+		{map[string]ConnectionScope{"google:work": {Dashboards: []int64{1}}}, "a scope is of a superset or github.com"},
+		{map[string]ConnectionScope{"superset:prod": {Repositories: []string{"o/a"}}}, "names dashboards, not repos"},
+		{map[string]ConnectionScope{"github.com:default": {Dashboards: []int64{8}}}, "names repositories, not dash"},
+		{map[string]ConnectionScope{"github.com:default": {}}, "at least one repository"},
+		{map[string]ConnectionScope{"github.com:default": {Repositories: []string{"o/a", "O/A"}}}, "named twice"},
+		{map[string]ConnectionScope{"github.com:default": {Repositories: []string{"o"}}}, "not a repository's"},
+		{map[string]ConnectionScope{"github.com:gone": {Repositories: []string{"o/a"}}}, "has no connection gone"},
 		{map[string]ConnectionScope{"superset:prod": {Dashboards: []int64{8, 8}}}, "named twice"},
 		{map[string]ConnectionScope{"superset:prod": {Dashboards: []int64{0}}}, "not a dashboard's number"},
 		{map[string]ConnectionScope{"superset:gone": {Dashboards: []int64{8}}}, "has no connection gone"},
