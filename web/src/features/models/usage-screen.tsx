@@ -59,7 +59,7 @@ import { formatAccountLabel } from "@/lib/privacy"
 import { said } from "@/lib/said"
 
 import { PrivacyToggle } from "./privacy-toggle"
-import { UsageByTask } from "./usage-by-task"
+import { type TaskUsageFilter, UsageByTask } from "./usage-by-task"
 import {
   buildRequestCopyText,
   computeRequestsSignature,
@@ -486,6 +486,18 @@ const statusFilterOptions: { value: RequestStatusFilter; label: string }[] = [
 // RequestsOf lists the requests and By Task view of a period they are still kept for, and says why a longer one has none.
 function RequestsOf({ period, usage }: { period: Period; usage: GatewayUsage }) {
   const kept = requestPeriod(period)
+  const [requestFilter, setRequestFilter] = useState<RequestLogsFilter>(emptyRequestLogsFilter)
+  const [requestOffset, setRequestOffset] = useState(0)
+  const [liveRefresh, setLiveRefresh] = useState(false)
+  const [taskFilter, setTaskFilter] = useState<TaskUsageFilter>({ model: "", accountId: "" })
+  const [taskOffset, setTaskOffset] = useState(0)
+  const [prevPeriod, setPrevPeriod] = useState(period)
+
+  if (prevPeriod !== period) {
+    setPrevPeriod(period)
+    setRequestOffset(0)
+    setTaskOffset(0)
+  }
 
   if (kept) {
     return (
@@ -499,10 +511,26 @@ function RequestsOf({ period, usage }: { period: Period; usage: GatewayUsage }) 
             <TabsTrigger value="tasks">By Task</TabsTrigger>
           </TabsList>
           <TabsContent value="requests">
-            <Requests period={kept} usage={usage} />
+            <Requests
+              period={kept}
+              usage={usage}
+              filter={requestFilter}
+              onFilterChange={setRequestFilter}
+              offset={requestOffset}
+              onOffsetChange={setRequestOffset}
+              liveRefresh={liveRefresh}
+              onLiveRefreshChange={setLiveRefresh}
+            />
           </TabsContent>
           <TabsContent value="tasks">
-            <UsageByTask period={kept} usage={usage} />
+            <UsageByTask
+              period={kept}
+              usage={usage}
+              filter={taskFilter}
+              onFilterChange={setTaskFilter}
+              offset={taskOffset}
+              onOffsetChange={setTaskOffset}
+            />
           </TabsContent>
         </Tabs>
       </section>
@@ -522,11 +550,26 @@ function RequestsOf({ period, usage }: { period: Period; usage: GatewayUsage }) 
   )
 }
 
-function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsage }) {
-  const [filter, setFilter] = useState<RequestLogsFilter>(emptyRequestLogsFilter)
-  const [offset, setOffset] = useState(0)
+function Requests({
+  period,
+  usage,
+  filter,
+  onFilterChange,
+  offset,
+  onOffsetChange,
+  liveRefresh,
+  onLiveRefreshChange,
+}: {
+  period: RequestPeriod
+  usage: GatewayUsage
+  filter: RequestLogsFilter
+  onFilterChange: (next: RequestLogsFilter) => void
+  offset: number
+  onOffsetChange: (next: number) => void
+  liveRefresh: boolean
+  onLiveRefreshChange: (next: boolean) => void
+}) {
   const [open, setOpen] = useState<GatewayRequest | null>(null)
-  const [liveRefresh, setLiveRefresh] = useState(false)
   const [tabVisible, setTabVisible] = useState(resolveInitialVisibility)
 
   useEffect(() => {
@@ -553,8 +596,8 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
   const options = deriveRequestFilterOptions(usage, rows)
   const activeFilterCount = countActiveRequestFilters(filter)
   const updateFilter = (patch: Partial<RequestLogsFilter>) => {
-    setFilter((prev) => ({ ...prev, ...patch }))
-    setOffset(0)
+    onFilterChange({ ...filter, ...patch })
+    onOffsetChange(0)
   }
 
   return (
@@ -567,7 +610,7 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
           <Switch
             id="live-refresh"
             checked={liveRefresh}
-            onCheckedChange={(checked: boolean) => setLiveRefresh(checked)}
+            onCheckedChange={(checked: boolean) => onLiveRefreshChange(checked)}
           />
           <Label htmlFor="live-refresh">Live</Label>
           {liveRefresh && !autoRefreshActive && (
@@ -710,8 +753,8 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
             variant="ghost"
             size="sm"
             onClick={() => {
-              setFilter(emptyRequestLogsFilter)
-              setOffset(0)
+              onFilterChange(emptyRequestLogsFilter)
+              onOffsetChange(0)
             }}
           >
             <X data-icon="inline-start" />
@@ -877,7 +920,7 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
             variant="outline"
             size="sm"
             disabled={offset === 0}
-            onClick={() => setOffset(Math.max(offset - pageSize, 0))}
+            onClick={() => onOffsetChange(Math.max(offset - pageSize, 0))}
           >
             <ChevronLeft data-icon="inline-start" />
             Newer
@@ -886,7 +929,7 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
             variant="outline"
             size="sm"
             disabled={!requests.data?.has_more}
-            onClick={() => setOffset(offset + pageSize)}
+            onClick={() => onOffsetChange(offset + pageSize)}
           >
             Older
             <ChevronRight data-icon="inline-end" />

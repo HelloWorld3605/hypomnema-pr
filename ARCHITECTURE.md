@@ -79,7 +79,7 @@ Read the matching doc before changing code in that area:
 |---|---|
 | Orchestration state machine, SQLite stores, fencing, events, scheduler | [docs/internals/orchestration.md](docs/internals/orchestration.md) |
 | Control plane wiring, auth, vault, service proxy, browser egress, doctor | [docs/internals/controlplane.md](docs/internals/controlplane.md) |
-| Model gateway, virtual keys, subscription adapters, cooling, pricing | [docs/internals/model-gateway.md](docs/internals/model-gateway.md) |
+| Model gateway, virtual keys, subscription adapters, cooling, pricing, Usage page | [docs/internals/model-gateway.md](docs/internals/model-gateway.md) |
 | Node daemon, shim survival, cgroup v2 memory ceiling, disk & worktree policy | [docs/internals/node-and-disk.md](docs/internals/node-and-disk.md) |
 | Coordinator (`pi`), Channels (Lark, WhatsApp), linked messaging, Inbox, Routines, media | [docs/internals/messaging-and-bots.md](docs/internals/messaging-and-bots.md) |
 | Web SPA, OpenAPI codegen, shadcn/lint boundaries, Orca plugin | [docs/internals/web-client.md](docs/internals/web-client.md) |
@@ -98,7 +98,8 @@ internal/node/            Daemon, shim, runner/runtimes (claude, codex, acp, agy
 internal/shared/          Small cross-binary packages: platform, sqlite, nodeproto, toolsmcp,
                           agenttool, githost, skillpack, artifactpack, release, workspacefs, ...
 internal/e2e/             Test-only control-plane + node integration suite
-web/                      Embedded React/Vite/TanStack SPA (web/embed.go) + Playwright tests
+web/                      Embedded React/Vite/TanStack SPA (web/embed.go: Chats, Grid, Inbox, Models & Usage,
+                          Settings) + Playwright tests
 orca/                     Standalone Orca plugin following /events/stream and /questions
 deploy/                   Control plane, coordinator (bubblewrap/sudoers), worker, and profile setup
 ```
