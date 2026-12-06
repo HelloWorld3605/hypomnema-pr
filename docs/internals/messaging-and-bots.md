@@ -50,7 +50,9 @@ Routines, Inbox workflows, and media/meeting pipelines.
 - **Settings are scoped by kind.** Every kind shares `channels.Service`, and each kind's API takes `Service.Of(kind)`:
   the Lark API never lists, changes or removes a WhatsApp Channel, and the reverse. A name is one Channel's across kinds.
 - **Groups: off, then mention or reply, else context.** A group is off until the owner switches it on. In one that is
-  on, the bot answers a mention of it. A Lark group drops every other message, `@all` included, before it is kept. A
+  on, the bot answers a mention of it. A Lark group drops messages with no mentions before they are kept
+  (`channels/ingress.go`); messages with other mentions (`@all` included) have their id kept in the de-duplication
+  record and never reach the Bot's context (`channels/groups.go`). A
   WhatsApp group (`GroupContext`) also answers a reply to the bot's own message (`Message.ReplyToSender`), or every
   message when the owner set the group so; its other messages from senders the mode allows are kept in memory, the
   last 50 a group, and open the next answered message between OpenClaw's markers (`channels/history.go`); a restart

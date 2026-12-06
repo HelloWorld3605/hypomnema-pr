@@ -230,8 +230,8 @@ func (cn *conn) replyAnswer(ctx context.Context, questionID, text string) (orche
 func choiceOf(text string, options []orchestration.Option) (int, bool) {
 	text = strings.TrimSpace(text)
 
-	if n, err := strconv.Atoi(text); err == nil && strings.Trim(text, "0123456789") == "" {
-		return n - 1, n >= 1 && n <= len(options)
+	if n, err := strconv.Atoi(text); err == nil && strings.Trim(text, "0123456789") == "" && n >= 1 && n <= len(options) {
+		return n - 1, true
 	}
 
 	for i, o := range options {
