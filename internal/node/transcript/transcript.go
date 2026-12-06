@@ -96,8 +96,8 @@ func left(dir string) bool {
 	if Sent(dir) {
 		return true
 	}
-	info, err := os.Lstat(filepath.Join(dir, shim.TrimmedFile))
-	return err == nil && info.Mode().IsRegular()
+	_, ok := shim.ReadTrimmed(dir, filepath.Base(dir))
+	return ok
 }
 
 // FormatOf is the format the journal under dir names; "" when it names none.
@@ -262,6 +262,13 @@ func (f *Forwarder) step(ctx context.Context, s *transcript) {
 	_, exited, _ := shim.ReadExit(s.dir)
 
 	items, next, err := readBatch(s.dir, s.offset, s.seq, newDecoder(), exited)
+	// Re-check after decoding: if the node's GC marked the directory freed while readBatch ran, drop the batch
+	// without sending it or rewriting the cursor (issue #2112).
+	if left(s.dir) {
+		f.leave(s.id)
+
+		return
+	}
 	if err != nil {
 		f.Logger.WarnContext(ctx, "reading a worker's transcript",
 			slog.String("event", "node.transcript_read_failed"), slog.String("dispatch_id", s.id),

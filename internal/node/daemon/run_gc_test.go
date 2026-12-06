@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -194,16 +195,37 @@ func TestCleanRunDirsPreservesDispatchesReferencedByWorktrees(t *testing.T) {
 		if worktreeDir != "" {
 			require.NoError(t, shim.WriteSpec(dir, shim.Spec{Dir: worktreeDir}))
 			require.NoError(t, os.Chtimes(filepath.Join(dir, shim.SpecFile), expiredAt, expiredAt))
+			require.NoError(t, os.Chtimes(filepath.Join(dir, shim.WorktreeFile), expiredAt, expiredAt))
 		}
 		require.NoError(t, os.Chtimes(dir, expiredAt, expiredAt))
 		return dir
 	}
 
-	// 1. Expired dispatch whose managed worktree still exists on disk (e.g. open Run or dirty worktree) -> skipped.
+	// 1. Expired dispatch whose managed worktree still exists on disk (e.g. open Run or dirty worktree) -> skipped,
+	//    even after shim.Main deletes spec.json (issue #2112).
 	wtPath := filepath.Join(wtRoot, platform.NewID("run"), platform.NewID("tsk"))
 	require.NoError(t, os.MkdirAll(wtPath, 0o700))
 	wtHeldID := platform.NewID("dsp")
-	makeExpiredRun(wtHeldID, wtPath)
+	wtHeldDir := makeExpiredRun(wtHeldID, wtPath)
+	require.NoError(t, os.Remove(filepath.Join(wtHeldDir, shim.SpecFile)))
+	require.NoError(t, os.Chtimes(filepath.Join(wtHeldDir, shim.WorktreeFile), expiredAt, expiredAt))
+	require.NoError(t, os.Chtimes(wtHeldDir, expiredAt, expiredAt))
+
+	// 1b. Pre-upgrade expired dispatch without spec.json or worktree file, but with bridge/agent.json -> skipped.
+	bridgeWTPath := filepath.Join(wtRoot, platform.NewID("run"), platform.NewID("tsk"))
+	require.NoError(t, os.MkdirAll(bridgeWTPath, 0o700))
+	bridgeHeldID := platform.NewID("dsp")
+	bridgeHeldDir := makeExpiredRun(bridgeHeldID, "")
+	require.NoError(t, os.MkdirAll(filepath.Join(bridgeHeldDir, "bridge"), 0o700))
+	agentRaw, err := json.Marshal(struct {
+		Worktree string `json:"worktree"`
+	}{Worktree: bridgeWTPath})
+	require.NoError(t, err)
+	agentPath := filepath.Join(bridgeHeldDir, "bridge", "agent.json")
+	require.NoError(t, os.WriteFile(agentPath, agentRaw, 0o600))
+	require.NoError(t, os.Chtimes(agentPath, expiredAt, expiredAt))
+	require.NoError(t, os.Chtimes(filepath.Join(bridgeHeldDir, "bridge"), expiredAt, expiredAt))
+	require.NoError(t, os.Chtimes(bridgeHeldDir, expiredAt, expiredAt))
 
 	// 2. Expired dispatch whose managed worktree was already removed -> removed.
 	goneWT := filepath.Join(wtRoot, platform.NewID("run"), platform.NewID("tsk"))
@@ -241,18 +263,21 @@ func TestCleanRunDirsPreservesDispatchesReferencedByWorktrees(t *testing.T) {
 
 	assert.ElementsMatch(t, []string{wtGoneID, customID}, removed)
 	assert.DirExists(t, filepath.Join(shimRoot, wtHeldID))
+	assert.DirExists(t, filepath.Join(shimRoot, bridgeHeldID))
 	assert.DirExists(t, filepath.Join(shimRoot, keptByMapID))
 	assert.NoDirExists(t, filepath.Join(shimRoot, wtGoneID))
 	assert.NoDirExists(t, filepath.Join(shimRoot, customID))
 
-	// Once the managed worktree is removed from disk, the next pass removes its run dir.
+	// Once the managed worktrees are removed from disk, the next pass removes their run dirs.
 	require.NoError(t, os.RemoveAll(wtPath))
+	require.NoError(t, os.RemoveAll(bridgeWTPath))
 	removed = nil
 	var secondReport CleanupReport
 	d.cleanRunDirs(t.Context(), &secondReport, nil)
 
-	assert.ElementsMatch(t, []string{wtHeldID, keptByMapID}, removed)
+	assert.ElementsMatch(t, []string{wtHeldID, bridgeHeldID, keptByMapID}, removed)
 	assert.NoDirExists(t, filepath.Join(shimRoot, wtHeldID))
+	assert.NoDirExists(t, filepath.Join(shimRoot, bridgeHeldID))
 	assert.NoDirExists(t, filepath.Join(shimRoot, keptByMapID))
 }
 
@@ -272,10 +297,12 @@ func TestCleanRunDirsSkipsADirectoryAlreadyFreed(t *testing.T) {
 	freed := platform.NewID("dsp")
 	dir := filepath.Join(shimRoot, freed)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	for _, name := range []string{"trimmed", transcriptSentDone} {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
-		require.NoError(t, os.Chtimes(filepath.Join(dir, name), old, old))
-	}
+	trimmedRaw, err := json.Marshal(shim.Trimmed{DispatchID: freed})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.TrimmedFile), trimmedRaw, 0o600))
+	require.NoError(t, os.Chtimes(filepath.Join(dir, shim.TrimmedFile), old, old))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, transcriptSentDone), nil, 0o600))
+	require.NoError(t, os.Chtimes(filepath.Join(dir, transcriptSentDone), old, old))
 	require.NoError(t, os.Chtimes(dir, old, old))
 
 	var called []string
@@ -342,10 +369,12 @@ func TestCleanRunDirsFinishesAHalfFreedDirectoryFirst(t *testing.T) {
 		require.NoError(t, os.Chtimes(sent, ts, ts))
 		if half {
 			marked := now.Add(-time.Minute)
-			for _, name := range []string{transcriptSentDone, "trimmed"} {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
-				require.NoError(t, os.Chtimes(filepath.Join(dir, name), marked, marked))
-			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, transcriptSentDone), nil, 0o600))
+			require.NoError(t, os.Chtimes(filepath.Join(dir, transcriptSentDone), marked, marked))
+			trimmedRaw, err := json.Marshal(shim.Trimmed{DispatchID: id})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, shim.TrimmedFile), trimmedRaw, 0o600))
+			require.NoError(t, os.Chtimes(filepath.Join(dir, shim.TrimmedFile), marked, marked))
 			require.NoError(t, os.Chtimes(dir, marked, marked))
 			return id
 		}
