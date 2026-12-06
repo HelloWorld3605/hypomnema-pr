@@ -18,6 +18,7 @@ import {
 import "@/api/client"
 import { HypomnemaIcon, HypomnemaWordmark } from "@/components/icons/brand-icons"
 import { Sidebar, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
+import { Spinner } from "@/components/ui/spinner"
 import { signOut } from "@/features/auth/session"
 import { useInboxCount } from "@/features/inbox/use-inbox"
 import { useLiveUpdates, useWork } from "@/features/work/use-work"
@@ -28,6 +29,8 @@ import { gridPanes } from "@/features/workbench/grid-layout"
 import { paneChats } from "@/features/workbench/pane"
 import { useSoloChat } from "@/features/workbench/solo-chat"
 import { useBench, useGridOffered } from "@/features/workbench/use-grid"
+import { useCalmConnectionState } from "@/lib/calm-connection"
+import { useLiveConnection } from "@/lib/live-connection"
 import { cn } from "@/lib/utils"
 
 import { BotList } from "./bot-list"
@@ -41,12 +44,39 @@ import { useChats } from "./chats"
 // sidebar-footer.tsx:130-260). On a phone the sidebar hides and the header's ≡ opens the same content as a drawer
 // from the left (AppDrawer, issue #604).
 
-// LiveUpdates keeps every page current from the event stream, from the Tasks' cursor.
+// LiveUpdates keeps every page current from the event stream, from the Tasks' cursor, and renders
+// a calm global connection banner only when genuinely offline, auth-failed, or disconnected past
+// the grace window (issue #2210; From: Orca calm-connection-state.ts).
 export function LiveUpdates() {
   const { after } = useWork()
   useLiveUpdates(after)
 
-  return null
+  return <ConnectionBanner />
+}
+
+function ConnectionBanner() {
+  const { state, lastConnectedAt } = useLiveConnection()
+  const presented = useCalmConnectionState(state, lastConnectedAt)
+
+  const label =
+    presented === "offline"
+      ? "Offline — waiting for network"
+      : presented === "auth-failed"
+        ? "Session expired — sign in again"
+        : presented === "reconnecting" && lastConnectedAt !== null
+          ? "Live updates reconnecting…"
+          : null
+
+  if (label === null) return null
+
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-2 z-50 flex justify-center px-3">
+      <output className="inline-flex items-center gap-2 rounded-full border border-border bg-background/95 px-3 py-1 text-xs font-medium text-muted-foreground shadow-sm backdrop-blur-sm">
+        {presented === "reconnecting" && <Spinner aria-hidden="true" />}
+        {label}
+      </output>
+    </div>
+  )
 }
 
 const placeClass =

@@ -1,14 +1,23 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { KeyRound, TriangleAlert } from "lucide-react"
+import { Code2, KeyRound, TriangleAlert } from "lucide-react"
 import { useId, useState } from "react"
 
 import "@/api/client"
 import { getGatewayToolConfigOptions } from "@/api/generated/@tanstack/react-query.gen"
 import type { GatewayKey, GatewayTool } from "@/api/generated/types.gen"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
 import {
   CodeBlock,
   CodeBlockActions,
@@ -72,7 +81,7 @@ const tools: { id: GatewayTool; runtime: string; name: string; description: stri
 // (issue #887), as 9router's ApiKeySelect offers its keys; a key opened from its row on Gateway keys is chosen even
 // without one, and its file holds a placeholder. Writing the file onto the machine (9router's "Apply") is not done
 // here: the page runs in a browser, away from the machine the tool runs on.
-export function ConnectScreen({ keyId }: { keyId?: string }) {
+function ConnectToolCards({ keyId }: { keyId?: string }) {
   const keys = useGatewayKeys()
   const gatewayModels = useGatewayModels()
   const offered = connectKeys(keys.data?.data ?? [], keyId)
@@ -80,10 +89,7 @@ export function ConnectScreen({ keyId }: { keyId?: string }) {
   const displayNames = connectModelNames(gatewayModels.data ?? [])
 
   return (
-    <SettingsPage
-      title="Connect a tool"
-      description="Point Claude Code, Codex, omp or OpenCode at the gateway: pick a key and a model, then copy the file."
-    >
+    <div className="flex flex-col gap-4">
       {keys.isPending && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Spinner />
@@ -117,6 +123,40 @@ export function ConnectScreen({ keyId }: { keyId?: string }) {
             displayNames={displayNames}
           />
         ))}
+    </div>
+  )
+}
+
+export function ConnectToolDialog({ keyId }: { keyId?: string }) {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger render={<Button variant="outline" />}>
+        <Code2 data-icon="inline-start" />
+        Config snippets
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Config snippets</DialogTitle>
+          <DialogDescription>
+            Point Claude Code, Codex, omp or OpenCode at the gateway: pick a key and a model, then
+            copy the file.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>{open && <ConnectToolCards keyId={keyId} />}</DialogPanel>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function ConnectScreen({ keyId }: { keyId?: string }) {
+  return (
+    <SettingsPage
+      title="Connect a tool"
+      description="Point Claude Code, Codex, omp or OpenCode at the gateway: pick a key and a model, then copy the file."
+    >
+      <ConnectToolCards keyId={keyId} />
     </SettingsPage>
   )
 }

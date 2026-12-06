@@ -802,7 +802,7 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
         )}
       </div>
       <ErrorAlert error={requests.error} />
-      <div className="min-w-0 overflow-x-auto rounded-xl border bg-card">
+      <div className="min-w-0 overflow-hidden rounded-xl border bg-card">
         <Table aria-label="Requests">
           <TableHeader>
             <TableRow>
@@ -949,19 +949,15 @@ function Requests({ period, usage }: { period: RequestPeriod; usage: GatewayUsag
                 </TableRow>
               )
             })}
-            {requests.data && rows.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={12}>
-                  <p className="py-6 text-center text-muted-foreground">
-                    {hasActiveRequestFilters(filter)
-                      ? "No request matches the current filters."
-                      : "No request in this period."}
-                  </p>
-                </TableCell>
-              </TableRow>
-            )}
           </TableBody>
         </Table>
+        {requests.data && rows.length === 0 && (
+          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+            {hasActiveRequestFilters(filter)
+              ? "No request matches the current filters."
+              : "No request in this period."}
+          </p>
+        )}
       </div>
       {(offset > 0 || requests.data?.has_more) && (
         <div className="flex items-center justify-end gap-2">

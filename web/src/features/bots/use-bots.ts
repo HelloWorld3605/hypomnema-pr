@@ -31,6 +31,7 @@ import type {
   LookAround,
   LookAroundChange,
 } from "@/api/generated/types.gen"
+import { useLiveConnection } from "@/lib/live-connection"
 import { callsOf } from "@/lib/query-keys"
 
 import { reorderBots } from "@/features/shell/bot-rows"
@@ -38,15 +39,17 @@ import { reorderBots } from "@/features/shell/bot-rows"
 import { botNameOf, mainBotOf } from "./bots-state"
 
 // whileOpen is how often the Bots are read again while a page shows them: a Bot writes its own memory in a
-// chat, without an event.
+// chat, without an event. Always-mounted list reads relax to 30 s while /events/stream is live (issue #2210).
 const whileOpen = 10_000
+const listWhileLive = 30_000
 
 // useBots reads every Bot, with its instructions and memory.
 export function useBots() {
+  const { live } = useLiveConnection()
   return useQuery({
     ...listBotsOptions(),
     select: (page) => page.data,
-    refetchInterval: whileOpen,
+    refetchInterval: live ? listWhileLive : whileOpen,
   })
 }
 
@@ -58,7 +61,11 @@ export function useMainBot() {
 // useBotNames names Bots by their ids: each by its name, read with the Bots, since it may change (issue #466); a Bot
 // removed since by the name it had or as "A removed Bot", never by its id (issue #1139); its id until they are read.
 export function useBotNames() {
-  const list = useQuery({ ...listBotsOptions(), refetchInterval: whileOpen }).data
+  const { live } = useLiveConnection()
+  const list = useQuery({
+    ...listBotsOptions(),
+    refetchInterval: live ? listWhileLive : whileOpen,
+  }).data
 
   return useCallback((id: string) => botNameOf(list, id), [list])
 }

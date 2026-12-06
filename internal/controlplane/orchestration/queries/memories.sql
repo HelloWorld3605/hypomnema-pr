@@ -2,8 +2,10 @@
 SELECT * FROM memories WHERE kind = @kind AND name = @name;
 
 -- name: SetMemory :exec
-INSERT INTO memories (kind, name, memory, updated_at) VALUES (@kind, @name, @memory, @now)
-ON CONFLICT (kind, name) DO UPDATE SET memory = excluded.memory, updated_at = excluded.updated_at;
+-- entry_dates holds when each entry was last written (issue #2176), kept with the entries in one write.
+INSERT INTO memories (kind, name, memory, entry_dates, updated_at) VALUES (@kind, @name, @memory, @entry_dates, @now)
+ON CONFLICT (kind, name) DO UPDATE SET memory = excluded.memory, entry_dates = excluded.entry_dates,
+  updated_at = excluded.updated_at;
 
 -- name: ListMemoryNotes :many
 -- The notes of a memory directory (issue #589), by path.

@@ -46,7 +46,8 @@ import { McpServerDialog } from "./mcp-server-dialog"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
 import { TextField } from "@/components/text-field"
-import { SettingsPage } from "@/components/settings-page"
+import { SettingsPage, SettingsTabs } from "@/components/settings-page"
+import { INTEGRATIONS_TABS } from "@/components/settings-search"
 import { said } from "@/lib/said"
 import {
   hostName,
@@ -70,6 +71,13 @@ export function IntegrationsScreen() {
     <SettingsPage
       title="Integrations"
       description="The services Hypomnema works with, and the access it has to each."
+      tabs={
+        <SettingsTabs
+          items={INTEGRATIONS_TABS}
+          active="/settings/integrations"
+          label="Integrations sections"
+        />
+      }
       actions={
         <IntegrationCatalog
           services={providers}

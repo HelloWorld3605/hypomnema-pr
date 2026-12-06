@@ -17,6 +17,10 @@ worker itself.
 - **Store import invariant.** Store packages import generated sqlc queries, `internal/storeutil`, and `storeerr`, never
   the `orchestration` root (the compiler rejects the cycle). Any write that spans domains stays in the root, opens one
   transaction, and calls each store's `*Tx` methods; `*Tx` methods never start a transaction themselves.
+- **Memory entry dates are the store's, not the text's.** Each `MEMORY.md`/`USER.md` line's last write is kept beside
+  the text (`memorystore.Stamp`/`Dated`); a write dates only the lines it adds or changes, and a line from before dates
+  were kept stays undated rather than taking the memory's `updated_at`, which would make a stale fact look fresh
+  (#2176; Claude Code's memory-file timestamps, `CHANGELOG.md:10696`). Prompts show the day; `view` and `old_str` never.
 - **Generated SQL stays inside its owner.** `.golangci.yml` `depguard` restricts sqlc packages to their owning store and
   `database/sql` to packages that own tables.
 

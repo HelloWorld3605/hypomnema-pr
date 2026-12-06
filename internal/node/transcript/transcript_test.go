@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -385,12 +386,14 @@ func TestEachJournalIsReadInItsOwnFormat(t *testing.T) {
 	assert.NotContains(t, g.f.transcripts, "dsp_1", "a released Dispatch is forgotten")
 }
 
-// free marks the rig's run directory as the node's GC leaves it (runner's CleanRunDir, issue #2099): the journal's
-// sent mark and the trim mark, written before anything else goes.
+// free marks the rig's run directory as the node's GC leaves it (runner's CleanRunDir, issues #2099, #2112): the
+// journal's sent mark and the trim mark, written before anything else goes.
 func (g *rig) free() {
 	g.t.Helper()
 	require.NoError(g.t, os.WriteFile(filepath.Join(g.dir, sentDone), nil, 0o600))
-	require.NoError(g.t, os.WriteFile(filepath.Join(g.dir, shim.TrimmedFile), nil, 0o600))
+	raw, err := json.Marshal(shim.Trimmed{DispatchID: filepath.Base(g.dir)})
+	require.NoError(g.t, err)
+	require.NoError(g.t, os.WriteFile(filepath.Join(g.dir, shim.TrimmedFile), raw, 0o600))
 }
 
 // Scenario: review round 1 of PR #2090. A journal the forwarder follows is freed by the node's GC while the
@@ -457,4 +460,42 @@ func TestAnUnsentJournalOfARunDirectoryNotFreedIsStillSent(t *testing.T) {
 	g.ack(2)
 	g.tick()
 	assert.FileExists(t, filepath.Join(g.dir, sentDone))
+}
+
+type hookDecoder struct {
+	inner  Decoder
+	onLine func()
+	once   sync.Once
+}
+
+func (h *hookDecoder) Line(raw []byte) []nodeproto.Item {
+	h.once.Do(h.onLine)
+	return h.inner.Line(raw)
+}
+
+func (h *hookDecoder) OpenSince() int          { return h.inner.OpenSince() }
+func (h *hookDecoder) Flush() []nodeproto.Item { return h.inner.Flush() }
+
+// Scenario: issue #2112. GC writes the freed marks while readBatch is decoding a journal; the forwarder re-checks
+// after decode and drops the batch without sending it or writing a cursor.
+func TestForwarderDropsBatchWhenGCMarksFreedDuringDecode(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t)
+	g.f.Decoders["fake"] = func() Decoder {
+		return &hookDecoder{
+			inner:  newFake(),
+			onLine: func() { g.free() },
+		}
+	}
+	g.journal("m raced\n")
+	g.tick()
+
+	assert.Empty(t, g.p.sent(), "a batch decoded while GC freed the directory must not be sent")
+	assert.NoFileExists(t, filepath.Join(g.dir, sentFile), "no cursor is written into a freed directory")
+	g.f.mu.Lock()
+	tracked, finished := g.f.transcripts["dsp_1"], g.f.finished["dsp_1"]
+	g.f.mu.Unlock()
+	assert.Nil(t, tracked)
+	assert.True(t, finished)
 }

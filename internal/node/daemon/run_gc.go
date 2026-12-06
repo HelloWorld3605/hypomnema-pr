@@ -31,20 +31,23 @@ const (
 	transcriptSentDone = transcript.SentFile
 )
 
-// FreedRunEntries are what a run directory the GC freed keeps (runner's CleanRunDir; issue #2099): its trim mark,
-// which stands for its stop proof, and the journal's sent mark, which keeps the transcript forwarder away.
+// FreedRunEntries are what a run directory the GC freed keeps (runner's CleanRunDir; issues #2099, #2112): its trim
+// mark, which stands for its stop proof, and the journal's sent mark, which keeps the transcript forwarder away.
+// exit.json is intentionally neither required nor kept: once statedb.End persists the final report and the Dispatch is
+// no longer held live, no live reader needs it, and never-started or prior-boot crashed Dispatches have none.
 func FreedRunEntries() []string { return []string{shim.TrimmedFile, transcriptSentDone} }
 
-// trimmedRun says the run directory dir has its trim mark: its freeing began, after its worker was proven stopped.
-func trimmedRun(dir string) bool {
-	info, err := os.Lstat(filepath.Join(dir, shim.TrimmedFile))
-	return err == nil && info.Mode().IsRegular()
+// trimmedRun says the run directory dir has a valid trim mark for id: its freeing began, after its worker was proven
+// stopped (issues #2099, #2112).
+func trimmedRun(dir, id string) bool {
+	_, ok := shim.ReadTrimmed(dir, id)
+	return ok
 }
 
 // freedRun says the run directory dir was freed already: it holds its trim mark and nothing but FreedRunEntries. One
 // whose freeing stopped half-way still holds more, and the next pass finishes it (cleanRunDirs).
-func freedRun(dir string) bool {
-	if !trimmedRun(dir) {
+func freedRun(dir, id string) bool {
+	if !trimmedRun(dir, id) {
 		return false
 	}
 	entries, err := os.ReadDir(dir)
@@ -111,10 +114,10 @@ func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport, keptWorktre
 			continue
 		}
 		dir := filepath.Join(d.cfg.Maintenance.ShimRoot, id)
-		if freedRun(dir) {
+		if freedRun(dir, id) {
 			continue
 		}
-		if trimmedRun(dir) {
+		if trimmedRun(dir, id) {
 			half = append(half, runDirCandidate{id: id, path: dir, bytes: runDirSize(ctx, dir)})
 			continue
 		}
@@ -249,29 +252,49 @@ func keepDispatches(kept map[string]struct{}, ids []string) {
 	}
 }
 
-// runDirWorktreePresent reports whether dir's spec.json references a managed worktree
-// (<WorktreeRoot>/<runID>/<taskID>) that still exists on disk. Preserving the run directory while its
-// worktree remains on disk keeps its stop-proof files intact until cleanWorktrees removes the worktree.
+// runDirWorktreePresent reports whether dir references a managed worktree (<WorktreeRoot>/<runID>/<taskID>) that
+// still exists on disk. Preserving the run directory while its worktree remains on disk keeps its stop-proof files
+// intact until cleanWorktrees removes the worktree. It reads durable worktree metadata that survives shim.Main
+// (shim.WorktreeFile, then bridge/agent.json), falling back to spec.json for never-started pre-upgrade dirs
+// (issue #2112).
 func (d *Daemon) runDirWorktreePresent(dir string) bool {
 	if d.cfg.WorktreeRoot == "" {
 		return false
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, shim.SpecFile)) //nolint:gosec // the daemon's own run directory
-	if err != nil {
-		return false
-	}
-	var spec struct {
-		Dir string `json:"dir"`
-	}
-	if err := json.Unmarshal(raw, &spec); err != nil {
-		return false
-	}
-	wtPath, ok := managedWorktreePath(spec.Dir, d.cfg.WorktreeRoot, d.worktreeScanRoot())
+	wtPath, ok := managedWorktreePath(runDirWorktreeDir(dir), d.cfg.WorktreeRoot, d.worktreeScanRoot())
 	if !ok {
 		return false
 	}
-	_, err = os.Lstat(wtPath)
+	_, err := os.Lstat(wtPath)
 	return !errors.Is(err, os.ErrNotExist)
+}
+
+func runDirWorktreeDir(dir string) string {
+	wtPath := filepath.Join(dir, shim.WorktreeFile)
+	if raw, err := os.ReadFile(wtPath); err == nil { //nolint:gosec // the daemon's own run directory
+		if wt := strings.TrimSpace(string(raw)); wt != "" {
+			return wt
+		}
+	}
+	agentPath := filepath.Join(dir, "bridge", "agent.json")
+	if raw, err := os.ReadFile(agentPath); err == nil { //nolint:gosec // the daemon's own run directory
+		var agent struct {
+			Worktree string `json:"worktree"`
+		}
+		if json.Unmarshal(raw, &agent) == nil && agent.Worktree != "" {
+			return agent.Worktree
+		}
+	}
+	specPath := filepath.Join(dir, shim.SpecFile)
+	if raw, err := os.ReadFile(specPath); err == nil { //nolint:gosec // the daemon's own run directory
+		var spec struct {
+			Dir string `json:"dir"`
+		}
+		if json.Unmarshal(raw, &spec) == nil && spec.Dir != "" {
+			return spec.Dir
+		}
+	}
+	return ""
 }
 
 // managedWorktreePath returns the on-disk path of a managed worktree (<root>/<runID>/<taskID>) when specDir

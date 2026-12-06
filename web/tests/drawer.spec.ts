@@ -152,14 +152,13 @@ test("Settings on a phone is a list of sections", async ({ page, isMobile }) => 
   await page.goto("/settings")
 
   const list = page.getByRole("navigation", { name: "Settings" })
-  await expect(list.getByRole("region")).toHaveCount(5)
+  await expect(list.getByRole("region")).toHaveCount(4)
   await expect(list.getByRole("link").first()).toHaveText("General")
   await expect(list.getByRole("region", { name: "General" }).getByRole("link")).toHaveText([
     "General",
   ])
   await expect(list.getByRole("heading", { level: 2 })).toHaveText([
-    "Gateway",
-    "Agents",
+    "AI & Gateway",
     "Connections",
     "Workers",
   ])
@@ -167,7 +166,9 @@ test("Settings on a phone is a list of sections", async ({ page, isMobile }) => 
   await expect(list.getByRole("link", { name: "About you" })).toHaveCount(0)
   await expect(list.getByRole("link", { name: "Notifications" })).toHaveCount(0)
   await expect(list.getByRole("region", { name: "Workers" }).getByRole("link")).toHaveText([
-    "Agents",
+    "Skills",
+    "Repositories",
+    "Worker profiles",
     "Machines",
   ])
   await expect(list.getByRole("region", { name: "Connections" }).getByRole("link")).toHaveText([
@@ -199,7 +200,7 @@ test("Settings on a desktop opens on a section", async ({ page, isMobile }) => {
   await fakeServer(page)
   await page.goto("/settings")
 
-  await expect(page).toHaveURL(/\/settings\/integrations$/)
+  await expect(page).toHaveURL(/\/settings\/general$/)
   await expect(menu(page)).toBeHidden()
   await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeHidden()
 })

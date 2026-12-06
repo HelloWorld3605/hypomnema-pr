@@ -22,6 +22,10 @@ import (
 // model whose tokens have no price stays unpriced, its searches too. A cost the
 // provider's answer gives itself, as a decision's does (issue #1216), is kept.
 func (s *Service) price(ctx context.Context, u *Usage) {
+	s.priceWithKind(ctx, u, "")
+}
+
+func (s *Service) priceWithKind(ctx context.Context, u *Usage, fallbackKind string) {
 	switch {
 	case u.CostMicros != nil:
 		// The provider's own bill, as a decision's answer says it (issue #1216): it is what was paid.
@@ -48,8 +52,8 @@ func (s *Service) price(ctx context.Context, u *Usage) {
 		return
 	}
 
-	kind := ""
-	if p, err := s.providers(ctx, u.Provider); err == nil {
+	kind := fallbackKind
+	if p, err := s.providers(ctx, u.Provider); err == nil && p.Kind != "" {
 		kind = p.Kind
 	}
 

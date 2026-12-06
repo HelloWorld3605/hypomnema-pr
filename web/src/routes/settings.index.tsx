@@ -8,7 +8,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 export const Route = createFileRoute("/settings/")({
   component: function SettingsIndex() {
     const phone = useIsMobile()
-    if (!phone) return <Navigate to="/settings/integrations" replace />
+    if (!phone) return <Navigate to="/settings/general" replace />
 
     return <SettingsList />
   },

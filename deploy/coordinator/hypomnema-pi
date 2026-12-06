@@ -25,6 +25,7 @@ images=/usr/local/lib/hypomnema/pi-image-eviction.mts
 read_files=/usr/local/lib/hypomnema/pi-read-run.mts
 background=/usr/local/lib/hypomnema/pi-background.mts
 secrets=/usr/local/lib/hypomnema/pi-secret-mask.mts
+compaction=/usr/local/lib/hypomnema/pi-compaction.mts
 
 home="$user_home/.hypomnema-coordinator"
 
@@ -186,6 +187,13 @@ set -- "$@" --extension "$secrets"
 # many screenshots would fail every call once its history is too large, so pi does not start.
 [ -r "$images" ] || fail "pi's image extension $images is not installed (setup-coordinator.sh installs it)"
 set -- "$@" --extension "$images"
+
+# pi's extension that writes the chat's summary when pi compacts it (issue #2176): Hypomnema's sections, where a rule
+# given for one list, task or day stays with that item, after a prefix saying the summary is background reference
+# that the latest message and the Bot's memory win over. Without it a limit the owner gave for one list would come back
+# as a rule for all work, so pi does not start.
+[ -r "$compaction" ] || fail "pi's compaction extension $compaction is not installed (setup-coordinator.sh installs it)"
+set -- "$@" --extension "$compaction"
 
 # pi's models.json is written as pi starts (issue #204): the providers that are the model gateway and their models,
 # as the control plane lists them now, so a Bot given another model needs nothing changed on this machine. Omnigent

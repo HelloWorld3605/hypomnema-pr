@@ -1,144 +1,134 @@
-import { Link, useNavigate } from "@tanstack/react-router"
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
 import { HypomnemaIcon } from "@/components/icons/brand-icons"
-import {
-  ArrowLeft,
-  AudioLines,
-  BookOpen,
-  BrainCog,
-  ChevronLeft,
-  ChevronRight,
-  Box,
-  ChartColumn,
-  FolderGit2,
-  Globe,
-  ImageIcon,
-  Telescope,
-  KeyRound,
-  KeySquare,
-  Link2,
-  MessagesSquare,
-  Plug,
-  Radar,
-  Server,
-  SquareTerminal,
-  UserRound,
-  type LucideIcon,
-} from "lucide-react"
-import type { ReactNode } from "react"
+import { ArrowLeft, ChevronLeft, ChevronRight, Search, X, type LucideIcon } from "lucide-react"
+import { useState, type ReactNode } from "react"
 
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { PageHeader, PageHeading } from "@/components/page-header"
+import {
+  SETTINGS_NAV_GROUPS,
+  isSectionActive,
+  searchSettings,
+  type SettingsRoute,
+  type SettingsSearchEntry,
+  type SettingsTabItem,
+} from "@/components/settings-search"
 import { appPage } from "@/lib/back-from-settings"
 import { cn } from "@/lib/utils"
 
-// Settings is what the owner sets up once, kept apart from the places of daily work. The references whose sidebar
-// lists sessions put setup behind one entry at its foot and, inside, sections under headings one level deep, a
-// route a section (docs/research/2026-11-10-menus-and-settings.md): the headings are t3code's
-// (components/settings/settingsSearch.ts SETTINGS_NAV_GROUPS), and the sidebar's body gives way to the sections
-// with a way back as Omnigent's does (web/src/shell/settingsNav.tsx). A section appears here once it has a page.
-type Section = {
-  to:
-    | "/settings/general"
-    | "/settings/models"
-    | "/settings/web-search"
-    | "/settings/images"
-    | "/settings/muse"
-    | "/settings/social-listening"
-    | "/settings/audio"
-    | "/settings/decisions"
-    | "/settings/gateway-keys"
-    | "/settings/usage"
-    | "/settings/repositories"
-    | "/settings/integrations"
-    | "/settings/channels"
-    | "/settings/shared-links"
-    | "/settings/vault"
-    | "/settings/skills"
-    | "/settings/agents"
-    | "/settings/machines"
-  label: string
-  icon: LucideIcon
+const rowClass =
+  "flex h-8 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-foreground [&.active]:bg-sidebar-row-active [&.active]:text-foreground data-active:bg-sidebar-row-active data-active:text-foreground"
+
+function SettingsSearchInput({
+  value,
+  onChange,
+  onSubmitFirst,
+}: {
+  value: string
+  onChange: (value: string) => void
+  onSubmitFirst?: () => void
+}) {
+  return (
+    <InputGroup>
+      <InputGroupAddon>
+        <Search className="size-3.5" aria-hidden />
+      </InputGroupAddon>
+      <InputGroupInput
+        type="search"
+        autoComplete="off"
+        aria-label="Search settings"
+        placeholder="Search settings…"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && onSubmitFirst) {
+            event.preventDefault()
+            onSubmitFirst()
+          } else if (event.key === "Escape" && value) {
+            event.preventDefault()
+            onChange("")
+          }
+        }}
+      />
+      {value && (
+        <InputGroupAddon align="inline-end">
+          <button
+            type="button"
+            aria-label="Clear settings search"
+            onClick={() => onChange("")}
+            className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" aria-hidden />
+          </button>
+        </InputGroupAddon>
+      )}
+    </InputGroup>
+  )
 }
 
-// What every meeting is set up with, the dictionary and the notes model, was the group "Meetings" from issue #762 until
-// issue #1121 moved it behind a gear on the Meetings page (owner, 2026-11-23). The group "Gateway" holds the model gateway's models and keys (issue #199), as LiteLLM's sidebar heading "AI
-// Gateway" and Coder's "AI Gateway keys": called "Models" until the owner renamed it, so that no item reads like its
-// group (issue #293, 2026-11-13), and its web search (issue #354), images (issue #431) and audio (issue #694), as
-// OmniRoute and 9router keep their search and media providers beside their models; not "Agents", a group of its own (2026-11-12). "Connections" holds
-// what reaches outside, as OpenClaw's group of that name holds its Channels and t3code's its Secrets, and the
-// view-only links to artifacts (issue #765), as LibreChat, Open WebUI and Metabase keep theirs in settings. The group "Agents" holds what is given to the agents' CLIs:
-// their skills (issue #21; prototype the owner accepted, 2026-11-12) and the repositories agents work in, as
-// t3code's Settings lists its Projects (apps/web/src/components/settings/settingsSearch.ts) and Orca's its
-// repositories (src/renderer/src/components/settings/navigation/SettingsSidebar.tsx), in this group by the owner's
-// choice (issue #647, 2026-11-16). "Workers", last, holds what the workers are and run on: the agents (worker Profiles)
-// and the machines (Nodes), out of the app's sidebar since issue #857 (owner, 2026-11-18), as OpenClaw's Settings
-// holds its agents, devices and cloud workers (ui/src/app-navigation.ts SETTINGS_NAVIGATION_GROUPS), ordered by
-// attention with the system's plumbing last, and Coder's deployment settings hold its infrastructure
-// (site/src/modules/management/DeploymentSidebarView.tsx). Their pages keep their own heads.
-// A group without a heading is shown without one; its name stays for a screen reader on the phone's list.
-const groups: { name: string; heading?: string; sections: Section[] }[] = [
-  // General, the owner's own settings on one page (issue #1377, owner, 2026-11-29), comes first with no heading, as
-  // OpenClaw's first entry (ui/src/app-navigation.ts:255, labelKey: null), and is named as MemoryOS's and t3code's
-  // (apps/web/src/components/settings/settingsSearch.ts:102) with MemoryOS's icon (app-shell.tsx). It replaced the group
-  // "Preferences", which held About you (issue #1296) and Notifications (issue #1047).
-  {
-    name: "General",
-    sections: [{ to: "/settings/general", label: "General", icon: UserRound }],
-  },
-  {
-    name: "Gateway",
-    heading: "Gateway",
-    sections: [
-      { to: "/settings/models", label: "Models", icon: Box },
-      { to: "/settings/web-search", label: "Web search", icon: Globe },
-      { to: "/settings/images", label: "Images", icon: ImageIcon },
-      { to: "/settings/muse", label: "Muse", icon: Telescope },
-      // Social listening (issue #1290) after Web search and Muse, with no group of its own: a group of one entry adds
-      // nothing (docs/research/2026-11-27-social-listening.md, §5b "Menu").
-      { to: "/settings/social-listening", label: "Social listening", icon: Radar },
-      { to: "/settings/audio", label: "Audio", icon: AudioLines },
-      // The decision models of /v1/systemone (issue #1751) beside the other media kinds, as 9Router lists System One
-      // after speech in its media kinds (src/shared/constants/providers.js:84, icon "psychology").
-      { to: "/settings/decisions", label: "Decisions", icon: BrainCog },
-      { to: "/settings/gateway-keys", label: "Gateway keys", icon: KeySquare },
-      { to: "/settings/usage", label: "Usage", icon: ChartColumn },
-    ],
-  },
-  {
-    name: "Agents",
-    heading: "Agents",
-    sections: [
-      { to: "/settings/skills", label: "Skills", icon: BookOpen },
-      { to: "/settings/repositories", label: "Repositories", icon: FolderGit2 },
-    ],
-  },
-  {
-    name: "Connections",
-    heading: "Connections",
-    sections: [
-      { to: "/settings/integrations", label: "Integrations", icon: Plug },
-      { to: "/settings/channels", label: "Channels", icon: MessagesSquare },
-      { to: "/settings/shared-links", label: "Shared links", icon: Link2 },
-      { to: "/settings/vault", label: "Vault", icon: KeyRound },
-    ],
-  },
-  {
-    name: "Workers",
-    heading: "Workers",
-    sections: [
-      { to: "/settings/agents", label: "Agents", icon: SquareTerminal },
-      { to: "/settings/machines", label: "Machines", icon: Server },
-    ],
-  },
-]
+function SearchResults({
+  results,
+  mobile,
+  onPick,
+}: {
+  results: readonly SettingsSearchEntry[]
+  mobile?: boolean
+  onPick: () => void
+}) {
+  if (results.length === 0) {
+    return (
+      <output className="block px-2.5 py-4 text-xs text-muted-foreground">
+        No matching settings.
+      </output>
+    )
+  }
 
-const rowClass =
-  "flex h-8 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-foreground [&.active]:bg-sidebar-row-active [&.active]:text-foreground"
+  return (
+    <section className="flex flex-col gap-0.5" aria-label="Search results">
+      {results.map((entry) => (
+        <Link
+          key={entry.id}
+          to={entry.to}
+          onClick={onPick}
+          className={
+            mobile
+              ? "flex h-11 items-center gap-3 rounded-lg px-2 text-sm text-foreground hover:bg-sidebar-row-hover"
+              : cn(rowClass, "h-auto py-1.5")
+          }
+        >
+          <entry.icon
+            className={cn("size-4 shrink-0", mobile && "text-muted-foreground")}
+            aria-hidden
+          />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate">{entry.label}</span>
+            <span className="truncate text-xs font-normal text-muted-foreground">
+              {entry.parent ? `${entry.group} · ${entry.parent}` : entry.group}
+            </span>
+          </span>
+          {mobile && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+        </Link>
+      ))}
+    </section>
+  )
+}
 
 // SettingsSidebar stands where the app's sidebar stands while the owner is in Settings. "Back to app" returns to the
 // page the owner came from (lib/back-from-settings.ts, issue #747), else home.
 export function SettingsSidebar() {
   const navigate = useNavigate()
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
   const back = appPage()
+  const [query, setQuery] = useState("")
+  const searching = query.trim().length > 0
+  const results = searching ? searchSettings(query) : []
+
+  function goFirst() {
+    const first = results[0]
+    if (!first) return
+    setQuery("")
+    void navigate({ to: first.to })
+  }
 
   return (
     <aside className="hidden h-full w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground md:flex">
@@ -146,9 +136,12 @@ export function SettingsSidebar() {
         <HypomnemaIcon className="size-6 shrink-0" />
         <span className="text-sm font-semibold tracking-tight">Settings</span>
       </div>
+      <div className="px-2 pb-2">
+        <SettingsSearchInput value={query} onChange={setQuery} onSubmitFirst={goFirst} />
+      </div>
       <nav
         aria-label="Settings"
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2"
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-3"
       >
         <a
           href={back}
@@ -163,21 +156,33 @@ export function SettingsSidebar() {
           <ArrowLeft className="size-4" />
           Back to app
         </a>
-        {groups.map((group) => (
-          <div key={group.name} className="flex flex-col gap-px">
-            {group.heading && (
-              <p className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">
-                {group.heading}
-              </p>
-            )}
-            {group.sections.map((section) => (
-              <Link key={section.to} to={section.to} className={rowClass}>
-                <section.icon className="size-4" />
-                {section.label}
-              </Link>
-            ))}
-          </div>
-        ))}
+        {searching ? (
+          <SearchResults results={results} onPick={() => setQuery("")} />
+        ) : (
+          SETTINGS_NAV_GROUPS.map((group) => (
+            <div key={group.name} className="flex flex-col gap-px">
+              {group.heading && (
+                <p className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">
+                  {group.heading}
+                </p>
+              )}
+              {group.sections.map((section) => {
+                const active = isSectionActive(section, pathname)
+                return (
+                  <Link
+                    key={section.to}
+                    to={section.to}
+                    data-active={active ? "" : undefined}
+                    className={rowClass}
+                  >
+                    <section.icon className="size-4" />
+                    {section.label}
+                  </Link>
+                )
+              })}
+            </div>
+          ))
+        )}
       </nav>
     </aside>
   )
@@ -189,35 +194,93 @@ export function SettingsSidebar() {
 // OpenHands' SettingsMobileHub (MIT, Copyright (c) 2025 OpenHands contributors, https://github.com/OpenHands/OpenHands;
 // frontend/src/routes/settings-index.tsx). A desktop opens a section instead (issue #604).
 export function SettingsList() {
+  const navigate = useNavigate()
+  const [query, setQuery] = useState("")
+  const searching = query.trim().length > 0
+  const results = searching ? searchSettings(query) : []
+
+  function goFirst() {
+    const first = results[0]
+    if (!first) return
+    setQuery("")
+    void navigate({ to: first.to })
+  }
+
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader />
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-8">
         <nav aria-label="Settings" className="mx-auto flex w-full max-w-3xl flex-col gap-4 pt-2">
           <h1 className="px-2 text-2xl leading-tight font-semibold text-foreground">Settings</h1>
-          {groups.map((group) => (
-            <section key={group.name} aria-label={group.name} className="flex flex-col gap-0.5">
-              {group.heading && (
-                <h2 className="px-2 pb-1 text-xs font-medium text-muted-foreground">
-                  {group.heading}
-                </h2>
-              )}
-              {group.sections.map((section) => (
-                <Link
-                  key={section.to}
-                  to={section.to}
-                  className="flex h-11 items-center gap-3 rounded-lg px-2 text-sm text-foreground hover:bg-sidebar-row-hover"
-                >
-                  <section.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">{section.label}</span>
-                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                </Link>
-              ))}
-            </section>
-          ))}
+          <div className="px-1">
+            <SettingsSearchInput value={query} onChange={setQuery} onSubmitFirst={goFirst} />
+          </div>
+          {searching ? (
+            <SearchResults results={results} mobile onPick={() => setQuery("")} />
+          ) : (
+            SETTINGS_NAV_GROUPS.map((group) => (
+              <section key={group.name} aria-label={group.name} className="flex flex-col gap-0.5">
+                {group.heading && (
+                  <h2 className="px-2 pb-1 text-xs font-medium text-muted-foreground">
+                    {group.heading}
+                  </h2>
+                )}
+                {group.sections.map((section) => (
+                  <Link
+                    key={section.to}
+                    to={section.to}
+                    className="flex h-11 items-center gap-3 rounded-lg px-2 text-sm text-foreground hover:bg-sidebar-row-hover"
+                  >
+                    <section.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">{section.label}</span>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  </Link>
+                ))}
+              </section>
+            ))
+          )}
         </nav>
       </div>
     </main>
+  )
+}
+
+// SettingsTabs is a horizontal route-backed tab bar shared by consolidated Settings pages (Models and Integrations,
+// issue #2208) so folded sub-pages stay one click away while preserving every direct /settings/* URL.
+export function SettingsTabs({
+  items,
+  active,
+  label,
+}: {
+  items: readonly SettingsTabItem[]
+  active: SettingsRoute
+  label: string
+}) {
+  return (
+    <nav
+      aria-label={label}
+      className="-mx-1 flex items-center gap-1 overflow-x-auto border-b border-border px-1 pb-2"
+    >
+      {items.map((item) => {
+        const current = item.to === active
+        return (
+          <Link
+            key={item.to}
+            to={item.to}
+            aria-current={current ? "page" : undefined}
+            className={cn(
+              "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium whitespace-nowrap transition-colors",
+              current
+                ? "bg-secondary text-foreground shadow-xs"
+                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            )}
+          >
+            <item.icon className="size-3.5 shrink-0" aria-hidden />
+            {item.label}
+          </Link>
+        )
+      })}
+    </nav>
   )
 }
 
@@ -228,6 +291,7 @@ export function SettingsPage({
   title,
   description,
   actions,
+  tabs,
   wide,
   children,
 }: {
@@ -235,6 +299,8 @@ export function SettingsPage({
   // description is said under the title; a page that leads with something else says it itself.
   description?: string
   actions?: ReactNode
+  // tabs renders a horizontal sub-navigation strip under the heading for consolidated sections.
+  tabs?: ReactNode
   // wide gives the page the room a table needs.
   wide?: boolean
   children: ReactNode
@@ -252,6 +318,7 @@ export function SettingsPage({
           <PageHeading title={title} description={description}>
             {actions}
           </PageHeading>
+          {tabs}
           {children}
         </div>
       </div>

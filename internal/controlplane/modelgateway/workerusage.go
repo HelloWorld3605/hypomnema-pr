@@ -36,6 +36,7 @@ type WorkerTurn struct {
 	At            time.Time
 	Duration      time.Duration
 	Provider      string
+	ProviderKind  string
 	UpstreamModel string
 	AccountID     string
 	Usage         nodeproto.Usage
@@ -65,8 +66,12 @@ func (s *Service) RecordWorkerTurn(ctx context.Context, dispatchID string, t Wor
 		UpstreamModel: t.UpstreamModel, Attempts: 1, Outcome: OutcomeOK, AccountID: t.AccountID,
 		Tokens: agyTokens(t.Usage), Duration: t.Duration, Source: UsageSourceWorker, CreatedAt: at,
 	}
-	s.price(ctx, &u)
-	u.Effort = usageEffort(s.providerKindFor(ctx, nil, u.Provider, u.Model), "", u.UpstreamModel, u.Model)
+	s.priceWithKind(ctx, &u, t.ProviderKind)
+	kind := t.ProviderKind
+	if kind == "" {
+		kind = s.providerKindFor(ctx, nil, u.Provider, u.Model)
+	}
+	u.Effort = usageEffort(kind, "", u.UpstreamModel, u.Model)
 
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
 		ms := u.CreatedAt.UnixMilli()

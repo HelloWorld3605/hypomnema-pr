@@ -58,17 +58,7 @@ func forgetLaunch(dir string) error {
 		return err
 	}
 
-	handle, err := os.Open(dir) //nolint:gosec // the runner's own directory
-	if err != nil {
-		return err
-	}
-
-	err = handle.Sync()
-	if closeErr := handle.Close(); err == nil {
-		err = closeErr
-	}
-
-	return err
+	return syncDir(dir)
 }
 
 // freshLaunch says dir holds the fresh start's marker, a regular file: its worker was launched here and not adopted.
@@ -108,7 +98,11 @@ func writeSynced(dir, name string, raw []byte) error {
 		return err
 	}
 
-	return os.Rename(temp.Name(), filepath.Join(dir, name))
+	if err := os.Rename(temp.Name(), filepath.Join(dir, name)); err != nil {
+		return err
+	}
+
+	return syncDir(dir)
 }
 
 // writeStopRecord keeps what a kill of the Dispatch's scope proved in its run directory, through a temporary file of
