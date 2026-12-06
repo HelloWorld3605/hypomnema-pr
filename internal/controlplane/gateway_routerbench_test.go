@@ -20,8 +20,10 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/routerbench"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
@@ -926,4 +928,125 @@ func TestGatewayRouterBenchPrivacyIncludesSystemPromptAndHistory(t *testing.T) {
 		assert.NotContains(t, textOut, m, "text report must never leak %s", m)
 		assert.NotContains(t, jsonOut, m, "JSON report must never leak %s", m)
 	}
+}
+
+type fixedBenchClock struct{ now time.Time }
+
+func (c *fixedBenchClock) Now() time.Time { return c.now }
+
+// TestGatewayRouterBenchPromptMatchesBotsPromptAndExcludesFutureMemory verifies that router-bench
+// renders the Bot's prompt through the same dated-memory path as `hypomnema bots prompt` and
+// excludes memory entries written after the turn's CreatedAt (PR #2227 P1 #1).
+func TestGatewayRouterBenchPromptMatchesBotsPromptAndExcludesFutureMemory(t *testing.T) {
+	t.Parallel()
+
+	cfg := migratedConfig(t)
+	ctx := t.Context()
+
+	db, err := sqlite.Open(ctx, cfg.Database)
+	require.NoError(t, err)
+
+	t1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	t3 := time.Date(2026, 12, 5, 18, 0, 0, 0, time.UTC)
+	clk := &fixedBenchClock{now: t1}
+	svc := orchestration.New(db, clk, platform.NewID,
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
+
+	bot, err := svc.GetBot(ctx, orchestration.DefaultBotID)
+	require.NoError(t, err)
+	bot.Instructions = "BENCH_DATED_INSTRUCTIONS: be concise."
+	_, err = svc.PutBot(ctx, bot)
+	require.NoError(t, err)
+
+	_, err = svc.SetBotMemory(ctx, bot.ID, "BOT_FACT_BEFORE_TURN")
+	require.NoError(t, err)
+	_, err = svc.Memories().SetOwnerMemory(ctx, "OWNER_FACT_BEFORE_TURN")
+	require.NoError(t, err)
+
+	// Advance clock to t2 and record the turn.
+	clk.now = t2
+	chat, err := svc.CreateChat(ctx, bot.ID, "dated prompt test")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "question at t2")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, "reply at t2")
+	require.NoError(t, err)
+
+	// Advance clock to t3 (after the turn) and add new memory entries.
+	clk.now = t3
+	_, err = svc.ChangeBotMemory(ctx, bot.ID, memorystore.Op{Kind: memorystore.Add, Text: "BOT_FACT_AFTER_TURN"})
+	require.NoError(t, err)
+	_, err = svc.Memories().ChangeOwnerMemory(ctx, memorystore.Op{Kind: memorystore.Add, Text: "OWNER_FACT_AFTER_TURN"})
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	var gotSystemPrompt string
+	gwSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/systemone":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "opencode-free/jev-1.13-free",
+				"answers": map[string]any{
+					"difficulty": map[string]any{
+						"choice":        "easy",
+						"probabilities": map[string]float64{"easy": 0.9, "hard": 0.1},
+					},
+				},
+				"usage": map[string]any{"cost": 0.0},
+			})
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			reply := "cheap reply"
+			if req.Model == routerbench.DefaultJudgeModel {
+				prompt := req.Messages[len(req.Messages)-1].Content
+				ansA, ansB, ok := extractBenchJudgeAnswers(prompt)
+				switch {
+				case ok && isBenchSanityBadAnswer(ansA):
+					reply = "[[B_CLEARLY_BETTER]]"
+				case ok && isBenchSanityBadAnswer(ansB):
+					reply = "[[A_CLEARLY_BETTER]]"
+				default:
+					reply = "[[SAME]]"
+				}
+			} else if gotSystemPrompt == "" && len(req.Messages) > 0 && req.Messages[0].Role == "system" {
+				gotSystemPrompt = req.Messages[0].Content
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": req.Model,
+				"choices": []map[string]any{
+					{"message": map[string]any{"role": "assistant", "content": reply}},
+				},
+				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.001},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gwSrv.Close()
+
+	_, err = command(t, cfg, "gateway", "router-bench", "--n", "1",
+		"--cheap", "claude-subscription/claude-sonnet-5-5", "--gateway-url", gwSrv.URL)
+	require.NoError(t, err)
+
+	wantBotDated := "- " + agenttool.MemoryEntry("BOT_FACT_BEFORE_TURN", t1)
+	wantOwnerDated := "- " + agenttool.MemoryEntry("OWNER_FACT_BEFORE_TURN", t1)
+	assert.Contains(t, gotSystemPrompt, wantBotDated,
+		"bench must carry the same dated Bot memory entry as bots prompt")
+	assert.Contains(t, gotSystemPrompt, wantOwnerDated,
+		"bench must carry the same dated owner memory entry as bots prompt")
+	assert.Contains(t, gotSystemPrompt, "To search file contents, use the `grep` tool",
+		"bench must include the shared bots prompt file-search rule")
+	assert.NotContains(t, gotSystemPrompt, "BOT_FACT_AFTER_TURN",
+		"bench must exclude Bot memory entries dated after turn.CreatedAt")
+	assert.NotContains(t, gotSystemPrompt, "OWNER_FACT_AFTER_TURN",
+		"bench must exclude owner memory entries dated after turn.CreatedAt")
 }

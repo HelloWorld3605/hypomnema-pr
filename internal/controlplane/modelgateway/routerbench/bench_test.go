@@ -1168,3 +1168,222 @@ func TestJudgeSanityFailureStopsRunWithInsufficientData(t *testing.T) {
 	require.NoError(t, routerbench.FormatReport(&human, rep))
 	assert.Contains(t, human.String(), "judge_sanity=fail")
 }
+
+// TestComparableHardTurnAnsweredAndJudged verifies that comparable turns classified as "hard"
+// are still answered and judged for every cheap model, while the routing gate only routes "easy" turns (PR #2227 P1 #2).
+func TestComparableHardTurnAnsweredAndJudged(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu         sync.Mutex
+		cheapCalls = map[string]int{}
+		judgeCalls int
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			var req struct {
+				State struct {
+					Message string `json:"message"`
+				} `json:"state"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			if strings.Contains(req.State.Message, "HARD_TURN") {
+				writeJSON(w, http.StatusOK, systemOneResp("hard", 0.92, 0.0001))
+				return
+			}
+			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.92, 0.0001))
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			if req.Model == "judge-m" {
+				prompt := req.Messages[len(req.Messages)-1].Content
+				if handleSanityJudge(w, req.Model, prompt) {
+					return
+				}
+				mu.Lock()
+				judgeCalls++
+				mu.Unlock()
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "[[SAME]]", 0.001))
+				return
+			}
+			mu.Lock()
+			cheapCalls[req.Model]++
+			mu.Unlock()
+			writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap reply", 0.001))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return []routerbench.Turn{
+				{ChatID: "cht_1", UserSeq: 1, ReplySeq: 2, UserText: "EASY_TURN", ReplyText: "easy reply", Model: "opus"},
+				{ChatID: "cht_2", UserSeq: 1, ReplySeq: 2, UserText: "HARD_TURN", ReplyText: "hard reply", Model: "opus"},
+			}, nil
+		},
+		GatewayURL:  srv.URL,
+		GatewayKey:  "gw_fake",
+		N:           2,
+		CheapModels: []string{"cheap-a", "cheap-b"},
+		JudgeModel:  "judge-m",
+		Seed:        1,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, rep.ComparableTurns)
+	assert.Equal(t, 1, rep.DecisionEasy)
+	assert.Equal(t, 1, rep.DecisionHard)
+
+	mu.Lock()
+	callsA, callsB, jCalls := cheapCalls["cheap-a"], cheapCalls["cheap-b"], judgeCalls
+	mu.Unlock()
+
+	assert.Equal(t, 2, callsA, "cheap-a must answer both easy and hard comparable turns")
+	assert.Equal(t, 2, callsB, "cheap-b must answer both easy and hard comparable turns")
+	assert.Equal(t, 4, jCalls, "judge must score both easy and hard turns for both cheap models")
+	require.Len(t, rep.Models, 2)
+	for _, mr := range rep.Models {
+		assert.Equal(t, 2, mr.CheapAnswered, "model %s must answer both easy and hard turns", mr.Model)
+		assert.Equal(t, 2, mr.Judged, "model %s must be judged on both easy and hard turns", mr.Model)
+	}
+}
+
+// TestTruncatedRepliesCountedAndNotJudged verifies that cheap or judge responses with finish_reason="length"
+// are counted as truncated per model, never judged or scored as valid verdicts, and never produce PASS (PR #2227 P2).
+func TestTruncatedRepliesCountedAndNotJudged(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name            string
+		truncateStage   string
+		wantCheapTrunc  int
+		wantJudgeTrunc  int
+		wantCheapAns    int
+		wantRealJudge   int
+	}{
+		{
+			name:           "cheap_truncated_not_judged",
+			truncateStage:  "cheap",
+			wantCheapTrunc: 1,
+			wantJudgeTrunc: 0,
+			wantCheapAns:   0,
+			wantRealJudge:  0,
+		},
+		{
+			name:           "judge_truncated_not_scored",
+			truncateStage:  "judge",
+			wantCheapTrunc: 0,
+			wantJudgeTrunc: 1,
+			wantCheapAns:   1,
+			wantRealJudge:  1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var realJudgeCalls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/systemone":
+					writeJSON(w, http.StatusOK, systemOneResp("easy", 0.95, 0.0001))
+				case "/v1/chat/completions":
+					var req struct {
+						Model    string `json:"model"`
+						Messages []struct {
+							Content string `json:"content"`
+						} `json:"messages"`
+					}
+					if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+						return
+					}
+					if req.Model == "judge-m" {
+						prompt := req.Messages[len(req.Messages)-1].Content
+						if handleSanityJudge(w, req.Model, prompt) {
+							return
+						}
+						realJudgeCalls.Add(1)
+						finishReason := "stop"
+						if tc.truncateStage == "judge" {
+							finishReason = "length"
+						}
+						writeJSON(w, http.StatusOK, map[string]any{
+							"model": req.Model,
+							"choices": []map[string]any{
+								{"finish_reason": finishReason, "message": map[string]any{"role": "assistant", "content": "[[SAME]]"}},
+							},
+							"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.001},
+						})
+						return
+					}
+
+					finishReason := "stop"
+					if tc.truncateStage == "cheap" {
+						finishReason = "length"
+					}
+					writeJSON(w, http.StatusOK, map[string]any{
+						"model": req.Model,
+						"choices": []map[string]any{
+							{"finish_reason": finishReason, "message": map[string]any{"role": "assistant", "content": "partial answer"}},
+						},
+						"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 4096, "cost": 0.001},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			rep, err := routerbench.Run(t.Context(), routerbench.Config{
+				Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+					return syntheticTurns(1), nil
+				},
+				GatewayURL:  srv.URL,
+				GatewayKey:  "gw_fake",
+				N:           1,
+				CheapModels: []string{"cheap-a"},
+				JudgeModel:  "judge-m",
+				Seed:        1,
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, int32(tc.wantRealJudge), realJudgeCalls.Load(), "truncated cheap reply must not be sent to judge")
+			assert.Equal(t, tc.wantCheapAns, rep.CheapAnswered)
+			assert.Equal(t, 0, rep.Judged, "truncated reply must not be counted as judged")
+			assert.Equal(t, routerbench.GateStatusInsufficientData, rep.Gate.Status,
+				"truncated reply must never produce PASS gate")
+
+			raw, err := json.Marshal(rep)
+			require.NoError(t, err)
+			var decoded struct {
+				CheapTruncated int `json:"cheap_truncated"`
+				JudgeTruncated int `json:"judge_truncated"`
+				Models         []struct {
+					CheapTruncated int `json:"cheap_truncated"`
+					JudgeTruncated int `json:"judge_truncated"`
+				} `json:"models"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &decoded))
+			assert.Equal(t, tc.wantCheapTrunc, decoded.CheapTruncated)
+			assert.Equal(t, tc.wantJudgeTrunc, decoded.JudgeTruncated)
+			require.Len(t, decoded.Models, 1)
+			assert.Equal(t, tc.wantCheapTrunc, decoded.Models[0].CheapTruncated)
+			assert.Equal(t, tc.wantJudgeTrunc, decoded.Models[0].JudgeTruncated)
+		})
+	}
+}
