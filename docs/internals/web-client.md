@@ -45,6 +45,9 @@ TanStack Form + zod, TanStack Table, Tailwind CSS, and shadcn/ui on Base UI.
   a new chat starts only from a Bot (Bot row when it has no chat, Bot row menu "New chat", or Bot page "New chat",
   opening `/?bot=<id>`). Opening `/` without `?bot=` resumes the last place or opens the main Bot's main chat (or
   `/?bot=<main>` when it has none).
+- **Unified inline grant cards.** `GrantRequestCard` (`web/src/features/approvals/connection-request-card.tsx`) renders
+  inline Bot capability requests for Connections (including personal messaging accounts `telegram`/`whatsapp`/`zalo`
+  with a safety note), Skills, and Repositories, sharing `handoffApprovalFocus` with `ApprovalCard`.
 
 ## Orca plugin (`orca/`)
 

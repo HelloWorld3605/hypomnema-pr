@@ -4,12 +4,27 @@ import { openMenu } from "./menu.js"
 import { shot } from "./shot.js"
 import { stubPush } from "./push-stub.js"
 
-// The grant card (issue #471, part D), built, against a fake client API: a Bot whose Connections list is limited asked,
-// from its main chat, for one it was not given. The card is in the chat above the composer, in the Approval card's
-// shape, with exactly two answers, Always for this Bot and Decline (owner, 2026-11-21); the pending request makes the
-// Bot's row and its department's count Needs you. The answer is a line in the chat, which wakes the Bot.
+// The grant card (issues #471, #2230), against a fake client API: a Bot asks, from its main chat, for a Connection
+// (including personal messaging accounts), a library Skill, or an unowned Repository. The card is in the chat above
+// the composer, in the Approval card's shape, with exactly two answers, Always for this Bot and Decline (owner,
+// 2026-11-21); the pending request makes the Bot's row and its department's count Needs you. The answer is a line in
+// the chat, which wakes the Bot.
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString()
+
+type GrantRequest = {
+  id: string
+  bot: string
+  chat_id: string
+  kind: "connection" | "skill" | "repo"
+  target: string
+  display_label?: string
+  integration: string
+  label: string
+  reason: string
+  state: "pending" | "granted" | "declined" | "stale"
+  created_at: string
+}
 
 const bot = (id: string, position: number, more: object = {}) => ({
   id,
@@ -41,10 +56,12 @@ const chat = (id: string, name: string, title: string) => ({
   updated_at: ago(600),
 })
 
-const asked = {
+const asked: GrantRequest = {
   id: "cnr_1",
   bot: "hr",
   chat_id: "cht_hr",
+  kind: "connection",
+  target: "lark:report",
   integration: "lark",
   label: "report",
   reason: "To read this week's attendance report in Lark for the summary you asked for.",
@@ -52,11 +69,30 @@ const asked = {
   created_at: ago(60),
 }
 
+function noticeText(r: GrantRequest, decision: string): string {
+  const target = r.display_label || r.target || `${r.integration}:${r.label}`
+  if (r.kind === "skill") {
+    return decision === "grant"
+      ? `Skill granted: the owner enabled skill ${target}, always for this Bot. Go on with what you asked it for.`
+      : `Skill declined: the owner did not enable skill ${target}. Do not ask for it again now; go on without it, or tell the owner what it would take.`
+  }
+  if (r.kind === "repo") {
+    return decision === "grant"
+      ? `Repository granted: the owner assigned repository ${target}, always for this Bot. Go on with what you asked it for.`
+      : `Repository declined: the owner did not assign repository ${target}. Do not ask for it again now; go on without it, or tell the owner what it would take.`
+  }
+
+  return decision === "grant"
+    ? `Connection granted: the owner gave you ${target}, always for this Bot. Go on with what you asked it for.`
+    : `Connection declined: the owner did not give you ${target}. Do not ask for it again now; go on without it, or tell the owner what it would take.`
+}
+
 // fakeServer answers as the control plane. A decision is kept: the request leaves the pending list and its line is
 // in the chat's history, as orchestration.DecideConnectionRequest writes it.
-async function fakeServer(page: Page) {
-  const request = { ...asked }
-  const decisions: string[] = []
+async function fakeServer(page: Page, initialRequests: GrantRequest[] = [asked]) {
+  const requests = initialRequests.map((r) => ({ ...r }))
+  const decisions: Array<{ id: string; decision: string }> = []
+  let seq = 2
   const messages: object[] = [
     {
       seq: 1,
@@ -89,26 +125,28 @@ async function fakeServer(page: Page) {
     const json = (body: unknown, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
 
-    if (path === "/connection-requests/cnr_1/decision" && req.method() === "POST") {
+    const decisionMatch = /^\/connection-requests\/([^/]+)\/decision$/.exec(path)
+    if (decisionMatch && req.method() === "POST") {
+      const target = requests.find((r) => r.id === decisionMatch[1])
+      if (!target) return json({ code: "not_found", message: "not found" }, 404)
       const decision: string = req.postDataJSON().decision
-      decisions.push(decision)
-      request.state = decision === "grant" ? "granted" : "declined"
+      decisions.push({ id: target.id, decision })
+      target.state = decision === "grant" ? "granted" : "declined"
+      seq += 1
       messages.push({
-        seq: 3,
+        seq,
         chat_id: "cht_hr",
         role: "system",
         kind: "wake",
-        text:
-          decision === "grant"
-            ? "Connection granted: the owner gave you lark:report, always for this Bot. Go on with what you asked it for."
-            : "Connection declined: the owner did not give you lark:report. Do not ask for it again now; go on without it, or tell the owner what it would take.",
+        text: noticeText(target, decision),
         created_at: new Date().toISOString(),
       })
 
-      return json({ ...request, decided_at: new Date().toISOString() })
+      return json({ ...target, decided_at: new Date().toISOString() })
     }
-    if (path === "/connection-requests")
-      return json({ data: request.state === "pending" ? [request] : [] })
+    if (path === "/connection-requests") {
+      return json({ data: requests.filter((r) => r.state === "pending") })
+    }
 
     const open = chats.find((c) => path.startsWith(`/chats/${c.id}`))
     if (open && path.endsWith("/stream")) {
@@ -188,11 +226,11 @@ test("the grant card answers Always for this Bot", async ({ page }) => {
 
   await card(page).getByRole("button", { name: "Always for this Bot" }).click()
   await expect(card(page)).toHaveCount(0)
-  expect(decisions).toEqual(["grant"])
+  expect(decisions).toEqual([{ id: "cnr_1", decision: "grant" }])
 
   await page.reload()
   await expect(page.getByRole("note", { name: "Update from the control plane" })).toContainText(
-    "Connection granted",
+    /Connection granted.*lark:report/,
   )
   await shot(page, "grant-card-granted")
 })
@@ -204,16 +242,100 @@ test("the grant card answers Decline", async ({ page }) => {
 
   await card(page).getByRole("button", { name: "Decline" }).click()
   await expect(card(page)).toHaveCount(0)
-  expect(decisions).toEqual(["decline"])
+  expect(decisions).toEqual([{ id: "cnr_1", decision: "decline" }])
 
   await page.reload()
   await expect(page.getByRole("note", { name: "Update from the control plane" })).toContainText(
-    "Connection declined",
+    /Connection declined.*lark:report/,
   )
   await openMenu(page)
   await expect(sidebar(page).getByRole("link", { name: /^hr/ })).not.toContainText("Needs you")
   if ((page.viewportSize()?.width ?? 1280) < 768) await page.keyboard.press("Escape")
   await shot(page, "grant-card-declined")
+})
+
+// Scenario: unified inline grants (issue #2230) — personal messaging account (telegram) with safety note, library
+// skill, and unowned repository answered inline in chat, with focus handoff and humanized notices.
+test("unified grant cards handle telegram connection, skill, and repo inline", async ({ page }) => {
+  const decisions = await fakeServer(page, [
+    {
+      id: "cnr_tg",
+      bot: "hr",
+      chat_id: "cht_hr",
+      kind: "connection",
+      target: "telegram:me",
+      integration: "telegram",
+      label: "me",
+      reason: "Read your latest Telegram messages to draft a summary.",
+      state: "pending",
+      created_at: ago(90),
+    },
+    {
+      id: "cnr_skill",
+      bot: "hr",
+      chat_id: "cht_hr",
+      kind: "skill",
+      target: "code-review",
+      integration: "",
+      label: "",
+      reason: "Follow the team checklist when reviewing changes.",
+      state: "pending",
+      created_at: ago(60),
+    },
+    {
+      id: "cnr_repo",
+      bot: "hr",
+      chat_id: "cht_hr",
+      kind: "repo",
+      target: "hypomnema",
+      display_label: "github.com/kl3inIT/hypomnema",
+      integration: "",
+      label: "",
+      reason: "Open a pull request with the onboarding fix.",
+      state: "pending",
+      created_at: ago(30),
+    },
+  ])
+  await page.goto("/chats/cht_hr")
+
+  const tgCard = page.getByRole("region", { name: "Connection asked for: telegram:me" })
+  const skillCard = page.getByRole("region", { name: "Skill asked for: code-review" })
+  const repoCard = page.getByRole("region", {
+    name: "Repository asked for: github.com/kl3inIT/hypomnema",
+  })
+
+  await expect(tgCard).toBeVisible()
+  await expect(tgCard).toContainText(
+    "Personal account: reads run only on your turn; sending messages still asks your approval.",
+  )
+  await expect(tgCard.getByRole("link", { name: "Manage on hr's page" })).toHaveAttribute(
+    "href",
+    "/bots/hr",
+  )
+  await expect(skillCard).toContainText("hr asks for code-review")
+  await expect(repoCard).toContainText("hr asks for github.com/kl3inIT/hypomnema")
+  await shot(page, "grant-cards-unified")
+
+  await tgCard.getByRole("button", { name: "Always for this Bot" }).click()
+  await expect(tgCard).toHaveCount(0)
+
+  await skillCard.getByRole("button", { name: "Always for this Bot" }).click()
+  await expect(skillCard).toHaveCount(0)
+
+  await repoCard.getByRole("button", { name: "Decline" }).click()
+  await expect(repoCard).toHaveCount(0)
+
+  expect(decisions).toEqual([
+    { id: "cnr_tg", decision: "grant" },
+    { id: "cnr_skill", decision: "grant" },
+    { id: "cnr_repo", decision: "decline" },
+  ])
+
+  await page.reload()
+  const notes = page.getByRole("note", { name: "Update from the control plane" })
+  await expect(notes.nth(0)).toContainText(/Connection granted.*telegram:me/)
+  await expect(notes.nth(1)).toContainText(/Skill granted.*code-review/)
+  await expect(notes.nth(2)).toContainText(/Repository declined.*github\.com\/kl3inIT\/hypomnema/)
 })
 
 // Scenario: something waits on the owner in this chat (issue #1047): the chat offers notifications once, above the

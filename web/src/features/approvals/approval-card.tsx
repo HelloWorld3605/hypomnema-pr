@@ -20,6 +20,7 @@ import {
 import { toast } from "@/components/ui/toast"
 import { errorText } from "@/lib/server-error"
 
+import { handoffApprovalFocus } from "./focus-handoff"
 import { readable, sessionOf, sessionScope, useDecide, usePending } from "./use-approvals"
 
 // The mark of the service an action belongs to, by the first part of the action's id (gmail.send).
@@ -196,20 +197,4 @@ export function PendingApprovals({
       ))}
     </div>
   )
-}
-
-function handoffApprovalFocus(leaving: HTMLElement) {
-  const cards = Array.from(document.querySelectorAll<HTMLElement>("[data-approval-card]"))
-  const idx = cards.indexOf(leaving)
-  const sibling = (idx >= 0 ? (cards[idx + 1] ?? cards[idx - 1]) : undefined) ?? null
-  const nextButton = sibling?.querySelector<HTMLButtonElement>("button:not(:disabled)")
-  if (nextButton) {
-    nextButton.focus()
-
-    return
-  }
-  const composer = document.querySelector<HTMLTextAreaElement>(
-    'textarea[aria-label="Message"]:not(:disabled)',
-  )
-  composer?.focus()
 }
