@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/cloudcode"
@@ -52,6 +53,12 @@ const (
 	// alone when the accounts keep no mark of it (the opencode plugin); the
 	// control plane's do, on a growing schedule (verifications).
 	antigravityVerify = 10 * time.Minute
+	// antigravitySameAccountRetries is how many times a passing failure is sent again on the same account
+	// (CLIProxyAPI, AntigravityMaxTPURetries).
+	antigravitySameAccountRetries = 3
+	// antigravityRetryBackoff is the first wait before a request is sent again on the same account, doubling each
+	// time (CLIProxyAPI, AntigravityInitialTPURetryBackoff).
+	antigravityRetryBackoff = 100 * time.Millisecond
 )
 
 // antigravitySubscription serves chat from Google's Cloud Code backend.
@@ -73,12 +80,18 @@ type antigravityState struct {
 	// refusals are request bodies Antigravity refused with 429, by fingerprint, until when they are answered
 	// locally instead of sent again (issue #1841).
 	refusals map[string]antigravityRefusal
+
+	// signatures are the thought signatures of tool calls, replayed when the history comes back (issue #2223).
+	signatures *antigravitySignatures
+	// retryBackoff is the first wait before a request is sent again on the same account; tests shorten it.
+	retryBackoff time.Duration
 }
 
 func newAntigravityState(manifestURL string, now func() time.Time) *antigravityState {
 	return &antigravityState{
 		identity: cloudcode.NewIdentity(manifestURL, now), waiting: map[string]Rest{},
-		refusals: map[string]antigravityRefusal{},
+		refusals: map[string]antigravityRefusal{}, signatures: newAntigravitySignatures(now),
+		retryBackoff: antigravityRetryBackoff,
 	}
 }
 
@@ -214,13 +227,43 @@ func (s *Server) antigravityAttempt(
 
 	built, err := antigravity.BuildRequest(call.req.raw, antigravity.Options{
 		Model: model, Project: token.Project, RequestID: "agent-" + cacheKey(s.svc.newID("req")),
-		SystemReplacements: s.svc.antigravityReplacements(ctx),
+		SystemReplacements: s.svc.antigravityReplacements(ctx), Signatures: s.antigravity.signatures.Signature,
 	})
 	if err != nil {
 		// A request that cannot be translated is the client's to fix: it
 		// gets a 400, not a failover.
 		return openAIError(http.StatusBadRequest, typeInvalidRequest, "invalid_request", err.Error(), 0), nil
 	}
+
+	// A passing failure is sent again on the same account before the account cools and the request moves on, as
+	// CLIProxyAPI's same-auth retries (antigravity_executor_execute.go:369-397,577-582; three, from 100 ms doubling,
+	// helps/antigravity_rpc_error.go:20-23,106-115) and 9router (open-sse/executors/antigravity.js:557-577) do
+	// (issue #2223).
+	for try := 0; ; try++ {
+		last := try >= antigravitySameAccountRetries
+		resp, again, err := s.antigravitySend(ctx, call, &token, budget, built, last)
+
+		if err != nil || !again || last || ctx.Err() != nil {
+			return resp, err
+		}
+
+		drain(resp)
+
+		if !waitFor(ctx, s.antigravity.retryBackoff<<try) {
+			return nil, fmt.Errorf("calling Antigravity: %w", ctx.Err())
+		}
+	}
+}
+
+// antigravitySend sends a built request once under an account. again says the failure passes and the request may be
+// sent again on the same account: a 5xx with no reason of Google's, or an answer with nothing in it that has not
+// reached the client yet; then nothing has cooled, unless last, when the failure is done with as any other.
+func (s *Server) antigravitySend(
+	ctx context.Context, call chatCall, tokenRef *AccountToken, budget *antigravity429Spent, built antigravity.Request,
+	last bool,
+) (*http.Response, bool, error) {
+	model := call.upstream.Model
+	token := *tokenRef
 
 	resp, err := s.antigravityPost(ctx, call.upstream.Provider, token, built)
 	// A token the backend refuses is refreshed once, and the request sent again.
@@ -229,15 +272,16 @@ func (s *Server) antigravityAttempt(
 			func(fresh AccountToken) (*http.Response, error) {
 				return s.antigravityPost(ctx, call.upstream.Provider, fresh, built)
 			})
+		*tokenRef = token
 	}
 
 	if err != nil {
 		if errors.Is(err, ErrAccountResting) {
 			// Marked meanwhile by another request (issue #822): the next account serves this one.
-			return antigravityResting(), nil
+			return antigravityResting(), false, nil
 		}
 
-		return nil, err
+		return nil, false, err
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -262,10 +306,14 @@ func (s *Server) antigravityAttempt(
 			block, strikes := s.antigravity.rememberRefusal(budget.fingerprint, failure.RetryAfter,
 				s.svc.clock.Now())
 
-			return antigravityRefusalAnswer(block, strikes), nil
+			return antigravityRefusalAnswer(block, strikes), false, nil
 		}
 
-		return s.antigravityRefused(ctx, token, model, failure), nil
+		if passing(failure) && !last {
+			return openAIError(failure.Status, typeServer, failure.Code, failure.Message, 0), true, nil
+		}
+
+		return s.antigravityRefused(ctx, token, model, failure), false, nil
 	}
 
 	// The account's quota orders the accounts: it is read at the 200, apart from its failures in a row, which are
@@ -273,8 +321,11 @@ func (s *Server) antigravityAttempt(
 	s.readQuota(ctx, token.AccountID)
 
 	stream := antigravity.NewStream(s.svc.newID("chatcmpl"), s.svc.clock.Now().Unix(), call.model, built.Names)
+	stream.KeepSignatures(s.antigravity.signatures.Keep)
 
-	return s.translated(ctx, call, resp, translation{
+	var empty atomic.Bool
+
+	answer, err := s.translated(ctx, call, resp, translation{
 		event: stream.Event, finished: stream.Finished, completion: stream.Completion,
 		failed: func() bool { return stream.Failed() != nil },
 		opened: func() { s.accountState.served(token.AccountID) },
@@ -290,14 +341,46 @@ func (s *Server) antigravityAttempt(
 				}
 			}
 
-			if !rest {
-				// What antigravityRefused answers for an answer that ended early, with nothing rested (issue #1621).
+			if !rest || failure.Empty && !last {
+				// What antigravityRefused answers for an answer that ended early, with nothing rested (issue #1621),
+				// and for an empty answer that is sent again (issue #2223).
+				empty.Store(failure.Empty)
+
 				return openAIError(failure.Status, typeServer, failure.Code, failure.Message, 0)
 			}
 
 			return s.antigravityRefused(ctx, token, model, failure)
 		},
 	})
+
+	// Only a refusal is sent again: a 200 means the answer's start has gone to the client already.
+	return answer, err == nil && answer != nil && answer.StatusCode != http.StatusOK && empty.Load(), err
+}
+
+// passing says a refused request may be sent again on the same account: a server error with no reason of Google's,
+// so neither a quota, a suspension, a verification nor a model without room (CLIProxyAPI
+// shouldAntigravitySameAuthMicroRetry, antigravity_executor_credits.go:594-612).
+func passing(f *antigravity.Failure) bool {
+	switch f.Status {
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return f.Reason == "" && !f.UntypedDenial
+	default:
+		return false
+	}
+}
+
+// waitFor waits d, false when ctx ends first.
+func waitFor(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // antigravityPost sends a built request under an account, with the IDE's

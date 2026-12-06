@@ -46,6 +46,9 @@ type Failure struct {
 	// VALIDATION_REQUIRED, and nothing else: the link the owner verifies the
 	// account at (issue #822). Empty when that detail names none.
 	ValidationURL string
+	// Empty says the answer ended with no text and no tool call: nothing the client can use, and worth sending again
+	// on the same account (issue #2223).
+	Empty bool
 	// UntypedDenial says a legacy detail named a policy reason with no
 	// google.rpc.ErrorInfo type: the refusal stops the request and changes
 	// nothing of the account (issue #1841).
@@ -87,7 +90,15 @@ type Stream struct {
 	finish    string
 	usage     *Usage
 	failure   *Failure
+
+	// keep is told the thought signature of each tool call; lastSignature is the last signature of the answer, which
+	// a call that has none of its own takes (issue #2223).
+	keep          func(callID, signature string)
+	lastSignature string
 }
+
+// KeepSignatures has the stream tell keep the thought signature of each tool call it reads.
+func (s *Stream) KeepSignatures(keep func(callID, signature string)) { s.keep = keep }
 
 // NewStream returns a translator for one answer. id, created and model are
 // what the chunks carry; names maps function names back to the client's.
@@ -122,9 +133,10 @@ type chunk struct {
 }
 
 type part struct {
-	Text         string `json:"text"`
-	Thought      bool   `json:"thought"`
-	FunctionCall *struct {
+	Text             string `json:"text"`
+	Thought          bool   `json:"thought"`
+	ThoughtSignature string `json:"thoughtSignature"`
+	FunctionCall     *struct {
 		ID   string          `json:"id"`
 		Name string          `json:"name"`
 		Args json.RawMessage `json:"args"`
@@ -164,6 +176,10 @@ func (s *Stream) Event(data []byte) [][]byte {
 
 	for _, candidate := range ev.Response.Candidates {
 		for _, p := range candidate.Content.Parts {
+			if p.ThoughtSignature != "" && p.FunctionCall == nil {
+				s.lastSignature = p.ThoughtSignature
+			}
+
 			switch {
 			case p.FunctionCall != nil:
 				out = append(out, s.call(p)...)
@@ -204,6 +220,17 @@ func (s *Stream) Event(data []byte) [][]byte {
 		return out
 	}
 
+	if s.empty(reason) {
+		// Nothing to show, or a call Gemini could not form: a failure the gateway may send again, not a stop with no
+		// answer (CLIProxyAPI, internal/runtime/executor/helps/gemini_zero_output.go:39-46,321-336).
+		s.failure = &Failure{
+			Status: http.StatusBadGateway, Code: "upstream_empty_answer", Empty: true,
+			Message: "Antigravity ended its answer with no output (" + reason + ")",
+		}
+
+		return out
+	}
+
 	s.finish = finishReason(reason, len(s.calls) > 0)
 	out = append(out, s.chunk(object{}, s.finish))
 
@@ -230,6 +257,19 @@ func (s *Stream) call(p part) [][]byte {
 		id = fmt.Sprintf("call_%s_%d", s.id, len(s.calls))
 	}
 
+	// A call without its own signature takes the last one of the answer (9router-go,
+	// internal/translator/gemini_response.go:52-59).
+	signature := p.ThoughtSignature
+	if signature == "" {
+		signature = s.lastSignature
+	} else {
+		s.lastSignature = signature
+	}
+
+	if signature != "" && s.keep != nil {
+		s.keep(id, signature)
+	}
+
 	c := toolCall{id: id, name: s.names.Original(p.FunctionCall.Name), arguments: arguments}
 	s.calls = append(s.calls, c)
 
@@ -237,6 +277,22 @@ func (s *Stream) call(p part) [][]byte {
 		"index": len(s.calls) - 1, "id": c.id, "type": "function",
 		"function": object{"name": c.name, "arguments": c.arguments},
 	}}}, "")}
+}
+
+// empty says an answer that ends for reason gave the client no text and no tool call, for a malformed call or any
+// reason but the output limit and the safety ones, which the client is told as they are (CLIProxyAPI,
+// gemini_zero_output.go:39-46,200-205 for the malformed reasons, :321-336 for an answer with no output).
+func (s *Stream) empty(reason string) bool {
+	if len(s.calls) > 0 || strings.TrimSpace(s.content.String()) != "" {
+		return false
+	}
+
+	switch reason {
+	case "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "MALFORMED_RESPONSE":
+		return true
+	}
+
+	return finishReason(reason, false) == "stop"
 }
 
 // finishReason says the backend's reason in OpenAI's words.
