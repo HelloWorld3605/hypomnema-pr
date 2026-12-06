@@ -7,6 +7,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // workerUsage records the turns of a worker that calls its model from its node, the native agy worker (issue
@@ -33,8 +34,10 @@ func (w workerUsage) Record(ctx context.Context, u nodeapi.WorkerUsage) error {
 		provider = defaultAgyProvider
 	}
 
+	kind, _ := profilestore.KindForAccountRuntime(u.AccountRuntime)
+
 	return w.gateway.RecordWorkerTurn(ctx, u.DispatchID, modelgateway.WorkerTurn{
 		Turn: u.Turn.Turn, At: u.Turn.At, Duration: time.Duration(u.Turn.DurationMs) * time.Millisecond,
-		Provider: provider, UpstreamModel: u.Model, AccountID: u.AccountID, Usage: u.Turn.Usage,
+		Provider: provider, ProviderKind: kind, UpstreamModel: u.Model, AccountID: u.AccountID, Usage: u.Turn.Usage,
 	})
 }
