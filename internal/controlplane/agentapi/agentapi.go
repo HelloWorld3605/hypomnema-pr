@@ -102,10 +102,14 @@ type Store interface {
 	Channels() *channelstore.Store
 	// Routines keeps the Routines, for a Bot's pi's routines tool (issue #536).
 	Routines() *routinestore.Store
-	// GrantableConnections, IsMainChat and RequestConnection serve request_connection (issue #471, part D).
+	// Grantable*, IsMainChat and Request* serve request_connection, request_skill and request_repo (#471, #2230).
 	GrantableConnections(ctx context.Context, bot orchestration.Bot) ([]orchestration.Connection, error)
+	GrantableSkills(ctx context.Context, bot orchestration.Bot) ([]orchestration.Skill, error)
+	GrantableRepos(ctx context.Context, bot orchestration.Bot) ([]orchestration.Repo, error)
 	IsMainChat(ctx context.Context, botID, chatID string) (bool, error)
 	RequestConnection(ctx context.Context, botID, chatID, use, reason string) (orchestration.ConnectionRequest, error)
+	RequestSkill(ctx context.Context, botID, chatID, skill, reason string) (orchestration.ConnectionRequest, error)
+	RequestRepo(ctx context.Context, botID, chatID, repo, reason string) (orchestration.ConnectionRequest, error)
 	// Inbox keeps the owner's to-dos, for a Bot's pi's inbox tools (issue #1004); InboxWorkOf is where a pi works
 	// on them, its chat or the Routine's run the chat was opened for, and InboxAttempt its attempt at the item it
 	// names, which an Approval it asks records.

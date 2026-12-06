@@ -90,9 +90,17 @@ func (s *Server) standingTools(ctx context.Context, a agent) []string {
 		names = append(names, agenttool.MeetingTools...)
 	}
 
-	// request_connection while the Bot has a Connection to ask for: the block is the same for each of its chats,
-	// and the tool's line says it is its main chat's (agenttool.ToolFamilies).
+	// request_connection, request_skill and request_repo while the Bot has something to ask for: the block is the same
+	// for each of its chats, and the tools' line says they are its main chat's (agenttool.ToolFamilies).
 	if t, ok := s.requestConnectionTool(ctx, a); ok {
+		names = append(names, t.Name)
+	}
+
+	if t, ok := s.requestSkillTool(ctx, a); ok {
+		names = append(names, t.Name)
+	}
+
+	if t, ok := s.requestRepoTool(ctx, a); ok {
 		names = append(names, t.Name)
 	}
 

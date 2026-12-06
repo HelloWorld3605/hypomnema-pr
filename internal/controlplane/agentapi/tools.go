@@ -94,6 +94,14 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 		out = append(out, t)
 	}
 
+	if t, ok := s.requestSkillTool(ctx, a); ok {
+		out = append(out, t)
+	}
+
+	if t, ok := s.requestRepoTool(ctx, a); ok {
+		out = append(out, t)
+	}
+
 	out = append(out, inboxTools(a)...)
 	out = append(out, inboxChatsTool(a)...)
 	out = append(out, s.meetingTools(a)...)
@@ -278,6 +286,14 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 		s.requestConnectionCall(w, r, a, asked)
 	case asked.Tool == agenttool.ToolRequestConnection:
 		// Not the browser's: an agent that is no Bot's pi has none.
+		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
+	case asked.Tool == agenttool.ToolRequestSkill && asksConnections(a):
+		s.requestSkillCall(w, r, a, asked)
+	case asked.Tool == agenttool.ToolRequestSkill:
+		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
+	case asked.Tool == agenttool.ToolRequestRepo && asksConnections(a):
+		s.requestRepoCall(w, r, a, asked)
+	case asked.Tool == agenttool.ToolRequestRepo:
 		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
 	case asked.Tool == agenttool.ToolInboxChats && readsChatChoices(a):
 		s.inboxChatsCall(w, r, a)

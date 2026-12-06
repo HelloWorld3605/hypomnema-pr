@@ -2516,9 +2516,9 @@ export const decideApprovalMutation = (options?: Partial<Options<DecideApprovalD
 export const listConnectionRequestsQueryKey = (options?: Options<ListConnectionRequestsData>) => createQueryKey('listConnectionRequests', options);
 
 /**
- * The requests Bots made for a Connection they were not given; only the owner
+ * The requests Bots made for a Connection, skill or repository they were not given; only the owner
  *
- * A Bot whose Connections list is limited asks, from its pi in its main chat, for one outside it that is switched on for chats (issue #471, part D). The owner answers each on a card.
+ * A Bot asks, from its pi in its main chat, for a Connection, library skill or unowned registered repository outside what it was given (issues #471, #2230). The owner answers each on a card.
  */
 export const listConnectionRequestsOptions = (options?: Options<ListConnectionRequestsData>) => queryOptions<ListConnectionRequestsResponse, ListConnectionRequestsError, ListConnectionRequestsResponse, ReturnType<typeof listConnectionRequestsQueryKey>>({
   queryFn: async ({ queryKey, signal }) => {
@@ -2534,9 +2534,9 @@ export const listConnectionRequestsOptions = (options?: Options<ListConnectionRe
 });
 
 /**
- * Answer a Bot's request for a Connection; only the owner
+ * Answer a Bot's request for a Connection, skill or repository; only the owner
  *
- * The first answer wins; the same answer again returns the request, a contrary one is a conflict. grant checks again that the Connection is on for chats and not the owner's own account, that the Bot's list is limited and that the chat is still its main chat, then adds the Connection to the Bot's list; when a check fails the request is stale and nothing is granted. Either answer leaves a line in the chat that wakes the Bot.
+ * The first answer wins; the same answer again returns the request, a contrary one is a conflict. grant re-verifies the target and main-chat guards inside one transaction, then grants the Connection, skill or repository to the Bot; when a check fails the request becomes stale and nothing is granted. Either answer leaves a line in the chat that wakes the Bot.
  */
 export const decideConnectionRequestMutation = (options?: Partial<Options<DecideConnectionRequestData>>): UseMutationOptions<DecideConnectionRequestResponse, DecideConnectionRequestError, Options<DecideConnectionRequestData>> => {
   const mutationOptions: UseMutationOptions<DecideConnectionRequestResponse, DecideConnectionRequestError, Options<DecideConnectionRequestData>> = {

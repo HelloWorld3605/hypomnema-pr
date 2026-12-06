@@ -449,16 +449,19 @@ type Connection struct {
 }
 
 type ConnectionRequest struct {
-	ID          string
-	BotID       string
-	ChatID      string
-	Integration string
-	Label       string
-	Reason      string
-	Turn        string
-	State       string
-	CreatedAt   int64
-	DecidedAt   sql.NullInt64
+	ID           string
+	BotID        string
+	ChatID       string
+	Kind         string
+	Target       string
+	DisplayLabel string
+	Integration  string
+	Label        string
+	Reason       string
+	Turn         string
+	State        string
+	CreatedAt    int64
+	DecidedAt    sql.NullInt64
 }
 
 type Conversation struct {

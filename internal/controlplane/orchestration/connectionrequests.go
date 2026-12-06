@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
 // Connection requests (issue #471, part D, the grant card; design approved by the owner on 2026-11-21, #471 comment
@@ -20,6 +22,15 @@ import (
 // is told the outcome as a message (apps/server/src/peer/PeerLinkRequests.ts). It is a record of its own, not an
 // Approval (review P1-3). Revoking is the Bot's page's, as for any Connection of its list: MayUse is read at every
 // use.
+
+// GrantKind is what capability a Bot asks for on an inline grant card (issue #2230).
+type GrantKind string
+
+const (
+	GrantConnection GrantKind = "connection"
+	GrantSkill      GrantKind = "skill"
+	GrantRepo       GrantKind = "repo"
+)
 
 // ConnectionRequestState is where a Connection request stands.
 type ConnectionRequestState string
@@ -35,16 +46,19 @@ const (
 // maxConnectionRequests bounds a list of them.
 const maxConnectionRequests = 200
 
-// ConnectionRequest is a Bot's request for one Connection it was not given.
+// ConnectionRequest is a Bot's request for one Connection, library skill or unowned repository it was not given.
 type ConnectionRequest struct {
-	ID          string
-	Bot         string
-	Chat        string
-	Integration string
-	Label       string
-	Reason      string
-	State       ConnectionRequestState
-	CreatedAt   time.Time
+	ID           string
+	Bot          string
+	Chat         string
+	Kind         GrantKind
+	Target       string
+	DisplayLabel string
+	Integration  string
+	Label        string
+	Reason       string
+	State        ConnectionRequestState
+	CreatedAt    time.Time
 	// DecidedAt is when the owner answered; zero while pending.
 	DecidedAt time.Time
 	// Why says, of a request that became stale on this answer, which check failed; empty otherwise and when read
@@ -54,6 +68,19 @@ type ConnectionRequest struct {
 
 // Use is the request's Connection as integration:label.
 func (r ConnectionRequest) Use() string { return Use(r.Integration, r.Label) }
+
+// DisplayTarget is the human-readable target of the request: DisplayLabel when set, else Target, else Use.
+func (r ConnectionRequest) DisplayTarget() string {
+	if r.DisplayLabel != "" {
+		return r.DisplayLabel
+	}
+
+	if r.Target != "" {
+		return r.Target
+	}
+
+	return r.Use()
+}
 
 // ConnectionRequestFilter selects Connection requests; empty fields match every one.
 type ConnectionRequestFilter struct {
@@ -80,6 +107,37 @@ func (s *Service) GrantableConnections(ctx context.Context, bot Bot) ([]Connecti
 
 func grantable(bot Bot, c Connection) bool {
 	return bot.Connections.Limited && c.Chats && !c.AppSignIn() && !bot.Connections.Allows(Use(c.Integration, c.Label))
+}
+
+func botSkillEnabled(bot Bot, name string, everyone bool) bool {
+	return slices.Contains(bot.Skills, name) || (everyone && !slices.Contains(bot.SkillsOff, name))
+}
+
+// GrantableSkills are the library skills not yet enabled on the Bot (issue #2230).
+func (s *Service) GrantableSkills(ctx context.Context, bot Bot) ([]Skill, error) {
+	all, err := s.ListSkills(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(all, func(sk Skill) bool {
+		return botSkillEnabled(bot, sk.Name, sk.Everyone)
+	}), nil
+}
+
+// GrantableRepos are the registered, unowned repositories a non-main Bot may ask for (issue #2230).
+// The main Bot owns no repository (botrepos.go:39), and a repository already owned by another Bot is never offered.
+func (s *Service) GrantableRepos(ctx context.Context, bot Bot) ([]Repo, error) {
+	if bot.ID == DefaultBotID {
+		return nil, nil
+	}
+
+	all, err := s.ListRepos(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(all, func(r Repo) bool { return r.Bot != "" }), nil
 }
 
 // IsMainChat says whether a chat is its Bot's main chat (issue #471): the only chat whose pi may ask for a Connection
@@ -158,7 +216,9 @@ func (s *Service) RequestConnection(ctx context.Context, botID, chatID, use, rea
 			return fmt.Errorf("%w: bot %s may use every connection switched on for chats", ErrConflict, bot.Name)
 		}
 
-		key := store.LatestConnectionRequestParams{BotID: botID, ChatID: chatID, Integration: integration, Label: label}
+		key := store.LatestConnectionRequestParams{
+			BotID: botID, ChatID: chatID, Kind: string(GrantConnection), Target: use,
+		}
 
 		latest, err := q.LatestConnectionRequest(ctx, key)
 		found := err == nil
@@ -199,8 +259,8 @@ func (s *Service) RequestConnection(ctx context.Context, botID, chatID, use, rea
 
 		id := s.newID("cnr")
 		if err := q.InsertConnectionRequest(ctx, store.InsertConnectionRequestParams{
-			ID: id, BotID: botID, ChatID: chatID, Integration: integration, Label: label, Reason: reason, Turn: turn,
-			Now: now,
+			ID: id, BotID: botID, ChatID: chatID, Kind: string(GrantConnection), Target: use,
+			Integration: integration, Label: label, Reason: reason, Turn: turn, Now: now,
 		}); err != nil {
 			return fmt.Errorf("recording the request for %s: %w", use, err)
 		}
@@ -221,6 +281,212 @@ func (s *Service) RequestConnection(ctx context.Context, botID, chatID, use, rea
 	})
 	if err != nil {
 		return ConnectionRequest{}, fmt.Errorf("asking for connection %s: %w", use, err)
+	}
+
+	return out, nil
+}
+
+// RequestSkill is a Bot's pi's ask, from its main chat, for a library skill not yet enabled on the Bot (issue #2230).
+// It follows the same main-chat, owner-started-turn, and idempotency rules as RequestConnection.
+func (s *Service) RequestSkill(
+	ctx context.Context, botID, chatID, skillName, reason string,
+) (ConnectionRequest, error) {
+	skillName = strings.TrimSpace(skillName)
+	if skillName == "" {
+		return ConnectionRequest{}, fmt.Errorf("%w: skill name is required", ErrInvalid)
+	}
+
+	var out ConnectionRequest
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		main, err := isMainChat(ctx, q, botID, chatID)
+		if err != nil {
+			return err
+		}
+
+		if !main {
+			return fmt.Errorf("%w: a skill is asked for only from the bot's main chat", ErrForbidden)
+		}
+
+		row, err := q.GetBot(ctx, botID)
+		if err != nil {
+			return notFound(err, "bot", botID)
+		}
+
+		bot := botFromRow(row)
+
+		key := store.LatestConnectionRequestParams{
+			BotID: botID, ChatID: chatID, Kind: string(GrantSkill), Target: skillName,
+		}
+
+		latest, err := q.LatestConnectionRequest(ctx, key)
+		found := err == nil
+
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("reading the requests for skill %s: %w", skillName, err)
+		}
+
+		sk, err := q.GetSkill(ctx, skillName)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("reading skill %s: %w", skillName, err)
+		}
+
+		if err != nil {
+			return fmt.Errorf("%w: there is no skill %s to ask for", ErrNotFound, skillName)
+		}
+
+		if botSkillEnabled(bot, skillName, sk.Everyone == 1) {
+			if found && latest.State == string(RequestGranted) {
+				out = connectionRequestFromRow(latest)
+
+				return nil
+			}
+
+			return fmt.Errorf("%w: bot %s already has skill %s", ErrConflict, bot.Name, skillName)
+		}
+
+		turn, ownerTurn, err := chatTurnOf(ctx, q, chatID)
+		if err != nil {
+			return err
+		}
+
+		if found && (latest.State == string(RequestPending) || latest.Turn == turn || !ownerTurn) {
+			out = connectionRequestFromRow(latest)
+
+			return nil
+		}
+
+		id := s.newID("cnr")
+		if err := q.InsertConnectionRequest(ctx, store.InsertConnectionRequestParams{
+			ID: id, BotID: botID, ChatID: chatID, Kind: string(GrantSkill), Target: skillName,
+			Reason: reason, Turn: turn, Now: now,
+		}); err != nil {
+			return fmt.Errorf("recording the request for skill %s: %w", skillName, err)
+		}
+
+		if err := queuePush(ctx, q, now, PushConnectionRequest, id); err != nil {
+			return err
+		}
+
+		made, err := q.GetConnectionRequest(ctx, id)
+		if err != nil {
+			return fmt.Errorf("reading request %s: %w", id, err)
+		}
+
+		out = connectionRequestFromRow(made)
+
+		return q.TouchChat(ctx, store.TouchChatParams{ID: chatID, Now: now})
+	})
+	if err != nil {
+		return ConnectionRequest{}, fmt.Errorf("asking for skill %s: %w", skillName, err)
+	}
+
+	return out, nil
+}
+
+// RequestRepo is a non-main Bot's pi's ask, from its main chat, for a registered unowned repository (issue #2230).
+// The main Bot owns no repository (botrepos.go:39), and a repository owned by another Bot is never grantable.
+func (s *Service) RequestRepo(ctx context.Context, botID, chatID, repoName, reason string) (ConnectionRequest, error) {
+	repoName = strings.TrimSpace(repoName)
+	if repoName == "" {
+		return ConnectionRequest{}, fmt.Errorf("%w: repository name is required", ErrInvalid)
+	}
+
+	var out ConnectionRequest
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		main, err := isMainChat(ctx, q, botID, chatID)
+		if err != nil {
+			return err
+		}
+
+		if !main {
+			return fmt.Errorf("%w: a repository is asked for only from the bot's main chat", ErrForbidden)
+		}
+
+		if botID == DefaultBotID {
+			return fmt.Errorf("%w: the main bot owns no repository", ErrForbidden)
+		}
+
+		row, err := q.GetBot(ctx, botID)
+		if err != nil {
+			return notFound(err, "bot", botID)
+		}
+
+		bot := botFromRow(row)
+
+		key := store.LatestConnectionRequestParams{
+			BotID: botID, ChatID: chatID, Kind: string(GrantRepo), Target: repoName,
+		}
+
+		latest, err := q.LatestConnectionRequest(ctx, key)
+		found := err == nil
+
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("reading the requests for repository %s: %w", repoName, err)
+		}
+
+		repo, err := q.GetRepo(ctx, repoName)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("reading repository %s: %w", repoName, err)
+		}
+
+		if err != nil {
+			return fmt.Errorf("%w: there is no repository %s to ask for", ErrNotFound, repoName)
+		}
+
+		holder, err := q.OwnerOfRepo(ctx, store.OwnerOfRepoParams{Host: repo.Host, Path: repo.Path})
+		switch {
+		case err == nil && holder.BotID == botID:
+			if found && latest.State == string(RequestGranted) {
+				out = connectionRequestFromRow(latest)
+
+				return nil
+			}
+
+			return fmt.Errorf("%w: bot %s already owns repository %s", ErrConflict, bot.Name, repoName)
+		case err == nil:
+			return fmt.Errorf("%w: there is no repository %s to ask for", ErrNotFound, repoName)
+		case !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("reading the owner of repository %s: %w", repoName, err)
+		}
+
+		turn, ownerTurn, err := chatTurnOf(ctx, q, chatID)
+		if err != nil {
+			return err
+		}
+
+		if found && (latest.State == string(RequestPending) || latest.Turn == turn || !ownerTurn) {
+			out = connectionRequestFromRow(latest)
+
+			return nil
+		}
+
+		displayLabel := githost.Repo{Host: repo.Host, Path: repo.Path}.String()
+
+		id := s.newID("cnr")
+		if err := q.InsertConnectionRequest(ctx, store.InsertConnectionRequestParams{
+			ID: id, BotID: botID, ChatID: chatID, Kind: string(GrantRepo), Target: repoName,
+			DisplayLabel: displayLabel, Reason: reason, Turn: turn, Now: now,
+		}); err != nil {
+			return fmt.Errorf("recording the request for repository %s: %w", repoName, err)
+		}
+
+		if err := queuePush(ctx, q, now, PushConnectionRequest, id); err != nil {
+			return err
+		}
+
+		made, err := q.GetConnectionRequest(ctx, id)
+		if err != nil {
+			return fmt.Errorf("reading request %s: %w", id, err)
+		}
+
+		out = connectionRequestFromRow(made)
+
+		return q.TouchChat(ctx, store.TouchChatParams{ID: chatID, Now: now})
+	})
+	if err != nil {
+		return ConnectionRequest{}, fmt.Errorf("asking for repository %s: %w", repoName, err)
 	}
 
 	return out, nil
@@ -314,7 +580,14 @@ func (s *Service) DecideConnectionRequest(ctx context.Context, id string, grant 
 		state, why := want, ""
 
 		if grant {
-			why, err = s.grantConnection(ctx, q, row, now)
+			switch GrantKind(row.Kind) {
+			case GrantSkill:
+				why, err = s.grantSkill(ctx, q, row, now)
+			case GrantRepo:
+				why, err = s.grantRepo(ctx, q, row, now)
+			default:
+				why, err = s.grantConnection(ctx, q, row, now)
+			}
 			if err != nil {
 				return err
 			}
@@ -420,24 +693,169 @@ func (s *Service) grantConnection(
 	return "", s.keepBotVersion(ctx, q, now, "", &bot, granted, botSave{source: BotVersionSave})
 }
 
+// grantSkill enables a request's library skill on its Bot after re-verifying inside the transaction; why is the check
+// that failed when nothing was granted.
+func (s *Service) grantSkill(
+	ctx context.Context, q *store.Queries, r store.ConnectionRequest, now int64,
+) (why string, err error) {
+	bot, found, err := botIfAny(ctx, q, r.BotID)
+	if err != nil {
+		return "", err
+	}
+
+	main := false
+	if found {
+		if main, err = isMainChat(ctx, q, r.BotID, r.ChatID); err != nil {
+			return "", err
+		}
+	}
+
+	sk, err := q.GetSkill(ctx, r.Target)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("reading skill %s: %w", r.Target, err)
+	}
+
+	switch {
+	case !found:
+		return "the bot was removed", nil
+	case !main:
+		return "this chat is no longer the bot's main chat", nil
+	case errors.Is(err, sql.ErrNoRows):
+		return "the skill was removed", nil
+	case botSkillEnabled(bot, r.Target, sk.Everyone == 1):
+		return "the skill is already enabled for this bot", nil
+	}
+
+	skills := slices.Clone(bot.Skills)
+	skillsOff := slices.Clone(bot.SkillsOff)
+
+	if sk.Everyone == 1 {
+		skillsOff = slices.DeleteFunc(skillsOff, func(name string) bool { return name == r.Target })
+	} else {
+		skills = append(skills, r.Target)
+	}
+
+	if err := q.SetBotSkills(ctx, store.SetBotSkillsParams{
+		Skills: strings.Join(skills, ","), SkillsOff: strings.Join(skillsOff, ","), Now: now, ID: r.BotID,
+	}); err != nil {
+		return "", fmt.Errorf("giving bot %s skill %s: %w", r.BotID, r.Target, err)
+	}
+
+	granted := bot
+	granted.Skills = skills
+	granted.SkillsOff = skillsOff
+
+	return "", s.keepBotVersion(ctx, q, now, "", &bot, granted, botSave{source: BotVersionSave})
+}
+
+// grantRepo assigns a registered unowned repository to its non-main Bot after re-verifying inside the transaction;
+// why is the check that failed when nothing was granted.
+func (s *Service) grantRepo(
+	ctx context.Context, q *store.Queries, r store.ConnectionRequest, now int64,
+) (why string, err error) {
+	_, found, err := botIfAny(ctx, q, r.BotID)
+	if err != nil {
+		return "", err
+	}
+
+	main := false
+	if found {
+		if main, err = isMainChat(ctx, q, r.BotID, r.ChatID); err != nil {
+			return "", err
+		}
+	}
+
+	repo, err := q.GetRepo(ctx, r.Target)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("reading repository %s: %w", r.Target, err)
+	}
+
+	switch {
+	case !found:
+		return "the bot was removed", nil
+	case r.BotID == DefaultBotID:
+		return "the main bot owns no repository", nil
+	case !main:
+		return "this chat is no longer the bot's main chat", nil
+	case errors.Is(err, sql.ErrNoRows):
+		return "the repository was removed", nil
+	}
+
+	holder, err := q.OwnerOfRepo(ctx, store.OwnerOfRepoParams{Host: repo.Host, Path: repo.Path})
+	switch {
+	case err == nil && holder.BotID == r.BotID:
+		return "the repository is already owned by this bot", nil
+	case err == nil:
+		return "the repository is already owned by another bot", nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return "", fmt.Errorf("reading the owner of repository %s: %w", r.Target, err)
+	}
+
+	if err := q.InsertBotRepo(ctx, store.InsertBotRepoParams{
+		Host: repo.Host, Path: repo.Path, BotID: r.BotID, Now: now,
+	}); err != nil {
+		return "", fmt.Errorf("giving bot %s repository %s: %w", r.BotID, r.Target, err)
+	}
+
+	return "", nil
+}
+
 // connectionRequestNotice is the chat's line of the owner's answer, which pi is given: what it may do now.
 func connectionRequestNotice(r ConnectionRequest) string {
-	switch r.State {
-	case RequestGranted:
-		return fmt.Sprintf("Connection granted: the owner gave you %s, always for this Bot. Go on with what you "+
-			"asked it for.", r.Use())
-	case RequestStale:
-		return fmt.Sprintf("Connection not granted: %s was not given, since %s. Do not ask for it again now; go on "+
-			"without it, or tell the owner what it would take.", r.Use(), r.Why)
+	switch r.Kind {
+	case GrantSkill:
+		switch r.State {
+		case RequestGranted:
+			return fmt.Sprintf("Skill granted: the owner enabled skill %s, always for this Bot. Go on with what "+
+				"you asked it for.", r.DisplayTarget())
+		case RequestStale:
+			return fmt.Sprintf("Skill not granted: %s was not enabled, since %s. Do not ask for it again now; go on "+
+				"without it, or tell the owner what it would take.", r.DisplayTarget(), r.Why)
+		default:
+			return fmt.Sprintf("Skill declined: the owner did not enable skill %s. Do not ask for it again now; "+
+				"go on without it, or tell the owner what it would take.", r.DisplayTarget())
+		}
+	case GrantRepo:
+		switch r.State {
+		case RequestGranted:
+			return fmt.Sprintf("Repository granted: the owner assigned repository %s, always for this Bot. Go on "+
+				"with what you asked it for.", r.DisplayTarget())
+		case RequestStale:
+			return fmt.Sprintf("Repository not granted: %s was not assigned, since %s. Do not ask for it again now; "+
+				"go on without it, or tell the owner what it would take.", r.DisplayTarget(), r.Why)
+		default:
+			return fmt.Sprintf("Repository declined: the owner did not assign repository %s. Do not ask for it again "+
+				"now; go on without it, or tell the owner what it would take.", r.DisplayTarget())
+		}
 	default:
-		return fmt.Sprintf("Connection declined: the owner did not give you %s. Do not ask for it again now; go on "+
-			"without it, or tell the owner what it would take.", r.Use())
+		switch r.State {
+		case RequestGranted:
+			return fmt.Sprintf("Connection granted: the owner gave you %s, always for this Bot. Go on with what you "+
+				"asked it for.", r.Use())
+		case RequestStale:
+			return fmt.Sprintf("Connection not granted: %s was not given, since %s. Do not ask for it again now; go on "+
+				"without it, or tell the owner what it would take.", r.Use(), r.Why)
+		default:
+			return fmt.Sprintf("Connection declined: the owner did not give you %s. Do not ask for it again now; go on "+
+				"without it, or tell the owner what it would take.", r.Use())
+		}
 	}
 }
 
 func connectionRequestFromRow(r store.ConnectionRequest) ConnectionRequest {
+	kind := GrantKind(r.Kind)
+	if kind == "" {
+		kind = GrantConnection
+	}
+
+	target := r.Target
+	if target == "" && r.Integration != "" && r.Label != "" {
+		target = Use(r.Integration, r.Label)
+	}
+
 	out := ConnectionRequest{
-		ID: r.ID, Bot: r.BotID, Chat: r.ChatID, Integration: r.Integration, Label: r.Label, Reason: r.Reason,
+		ID: r.ID, Bot: r.BotID, Chat: r.ChatID, Kind: kind, Target: target, DisplayLabel: r.DisplayLabel,
+		Integration: r.Integration, Label: r.Label, Reason: r.Reason,
 		State: ConnectionRequestState(r.State), CreatedAt: millis(r.CreatedAt),
 	}
 

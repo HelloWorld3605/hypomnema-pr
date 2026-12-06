@@ -2449,10 +2449,10 @@ paths:
   /connection-requests:
     get:
       operationId: ListConnectionRequests
-      summary: The requests Bots made for a Connection they were not given; only the owner
+      summary: The requests Bots made for a Connection, skill or repository they were not given; only the owner
       description: >-
-        A Bot whose Connections list is limited asks, from its pi in its main chat, for one outside it that is
-        switched on for chats (issue #471, part D). The owner answers each on a card.
+        A Bot asks, from its pi in its main chat, for a Connection, library skill or unowned registered repository
+        outside what it was given (issues #471, #2230). The owner answers each on a card.
       parameters:
         - name: state
           in: query
@@ -2475,12 +2475,12 @@ paths:
         schema: { type: string, maxLength: 64 }
     post:
       operationId: DecideConnectionRequest
-      summary: Answer a Bot's request for a Connection; only the owner
+      summary: Answer a Bot's request for a Connection, skill or repository; only the owner
       description: >-
         The first answer wins; the same answer again returns the request, a contrary one is a conflict. grant
-        checks again that the Connection is on for chats and not the owner's own account, that the Bot's list is
-        limited and that the chat is still its main chat, then adds the Connection to the Bot's list; when a check
-        fails the request is stale and nothing is granted. Either answer leaves a line in the chat that wakes the Bot.
+        re-verifies the target and main-chat guards inside one transaction, then grants the Connection, skill or
+        repository to the Bot; when a check fails the request becomes stale and nothing is granted. Either answer
+        leaves a line in the chat that wakes the Bot.
       requestBody:
         required: true
         content:
@@ -10993,6 +10993,10 @@ components:
             the Run or the chat that asked; approve_routine, for a request a Routine's run made, stops asking
             for the action in that Routine's later runs too, until its prompt, script or schedule changes or the
             owner takes it back; reject refuses it.
+    ConnectionRequestKind:
+      type: string
+      description: What capability the Bot asked for (issue #2230).
+      enum: [connection, skill, repo]
     ConnectionRequestState:
       type: string
       description: stale is a grant whose checks failed; it granted nothing.
@@ -11000,12 +11004,22 @@ components:
     ConnectionRequest:
       type: object
       description: >-
-        A Bot's request for a Connection it was not given (issue #471, part D). It is not an Approval.
-      required: [id, bot, chat_id, integration, label, reason, state, created_at]
+        A Bot's request for a Connection, skill or repository it was not given (issues #471, #2230). It is not an
+        Approval.
+      required: [id, bot, chat_id, kind, target, integration, label, reason, state, created_at]
       properties:
         id: { type: string }
         bot: { type: string, description: The id of the Bot that asked. }
         chat_id: { type: string, description: "The Bot's main chat, where it asked." }
+        kind: { $ref: "#/components/schemas/ConnectionRequestKind" }
+        target:
+          type: string
+          description: >-
+            What the Bot asked for: integration:label for a connection, the skill's name for a skill, or the
+            registered repository's name for a repo.
+        display_label:
+          type: string
+          description: Optional human-readable label for the target (for example, a repository's owner/name).
         integration: { type: string }
         label: { type: string }
         reason: { type: string, description: "Why the Bot needs it, in its words." }

@@ -344,14 +344,25 @@ func (s *Service) connectionRequestNotice(ctx context.Context, id string) (PushN
 		return PushNotice{}, err
 	}
 
-	body := req.Use()
+	var noun string
+
+	switch req.Kind {
+	case GrantSkill:
+		noun = "a skill"
+	case GrantRepo:
+		noun = "a repository"
+	default:
+		noun = "a connection"
+	}
+
+	body := req.DisplayTarget()
 	if reason := strings.TrimSpace(req.Reason); reason != "" {
 		body += ": " + reason
 	}
 
 	return PushNotice{
 		Waiting: req.State == RequestPending,
-		Title:   who + " asks for a connection", Body: body, Path: "/chats/" + req.Chat,
+		Title:   who + " asks for " + noun, Body: body, Path: "/chats/" + req.Chat,
 	}, nil
 }
 

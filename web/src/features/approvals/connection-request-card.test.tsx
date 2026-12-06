@@ -17,12 +17,16 @@ function json(body: unknown, status = 200) {
 }
 
 function makeRequest(over: Partial<ConnectionRequest> = {}): ConnectionRequest {
+  const integration = over.integration ?? "telegram"
+  const label = over.label ?? "me"
   return {
     id: "cnr_1",
     bot: "bot_1",
     chat_id: "cht_1",
-    integration: "telegram",
-    label: "me",
+    kind: "connection",
+    target: `${integration}:${label}`,
+    integration,
+    label,
     reason: "Read your latest Telegram messages",
     state: "pending",
     created_at: "2026-12-06T05:00:00Z",

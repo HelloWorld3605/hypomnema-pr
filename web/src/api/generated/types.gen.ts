@@ -3203,12 +3203,17 @@ export type ApprovalDecision = {
 };
 
 /**
+ * What capability the Bot asked for (issue
+ */
+export type ConnectionRequestKind = 'connection' | 'skill' | 'repo';
+
+/**
  * stale is a grant whose checks failed; it granted nothing.
  */
 export type ConnectionRequestState = 'pending' | 'granted' | 'declined' | 'stale';
 
 /**
- * A Bot's request for a Connection it was not given (issue #471, part D). It is not an Approval.
+ * A Bot's request for a Connection, skill or repository it was not given (issues #471, #2230). It is not an Approval.
  */
 export type ConnectionRequest = {
   id: string;
@@ -3220,6 +3225,15 @@ export type ConnectionRequest = {
    * The Bot's main chat, where it asked.
    */
   chat_id: string;
+  kind: ConnectionRequestKind;
+  /**
+   * What the Bot asked for: integration:label for a connection, the skill's name for a skill, or the registered repository's name for a repo.
+   */
+  target: string;
+  /**
+   * Optional human-readable label for the target (for example, a repository's owner/name).
+   */
+  display_label?: string;
   integration: string;
   label: string;
   /**
