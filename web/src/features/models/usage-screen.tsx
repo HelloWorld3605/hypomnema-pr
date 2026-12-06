@@ -36,7 +36,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
-import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import {
   Table,
@@ -52,6 +51,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ProviderMark } from "@/components/icons/model-mark"
 import { RequestMark } from "@/components/icons/provider-marks"
 import { ErrorAlert } from "@/components/error-alert"
+import { TableSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage } from "@/components/settings-page"
 import { usePrivacyMask } from "@/hooks/use-privacy"
 import { modelName } from "@/lib/model-name"
@@ -154,12 +154,7 @@ export function UsageScreen() {
         </div>
       }
     >
-      {usage.isPending && (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Spinner />
-          Loading…
-        </p>
-      )}
+      {usage.isPending && <TableSkeleton rows={5} columns={5} />}
       <ErrorAlert error={usage.error} />
       {usage.data && usage.data.totals.requests === 0 && (
         <Empty>

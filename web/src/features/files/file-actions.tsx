@@ -1,16 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useId, useState } from "react"
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -171,39 +162,27 @@ export function FileActionDialogs({
           )}
         </DialogContent>
       </Dialog>
-      <AlertDialog open={deleting !== null} onOpenChange={(open) => !open && close()}>
-        <AlertDialogContent>
-          {deleting && (
-            <>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Delete {baseName(deleting.path)}?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  {deleting.directory
-                    ? "The folder and everything in it are deleted for good, on the machine that holds them. There is no Trash."
-                    : "The file is deleted for good, on the machine that holds it. There is no Trash."}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              {problem && <output className="px-6 text-sm text-destructive">{problem}</output>}
-              <AlertDialogFooter>
-                <AlertDialogCancel>Keep it</AlertDialogCancel>
-                <AlertDialogAction
-                  variant="destructive"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await deleteEntry(chat, workspace, deleting.path)
-                      onGone(deleting.path)
-                    })
-                  }
-                >
-                  {busy && <Spinner />}
-                  Delete
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </>
-          )}
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && close()}
+        title={deleting ? `Delete ${baseName(deleting.path)}?` : ""}
+        consequence={
+          deleting?.directory
+            ? "The folder and everything in it are deleted for good, on the machine that holds them. There is no Trash."
+            : "The file is deleted for good, on the machine that holds it. There is no Trash."
+        }
+        cancel="Keep it"
+        action="Delete"
+        run={async () => {
+          if (!deleting) return
+          await deleteEntry(chat, workspace, deleting.path)
+        }}
+        onDone={() => {
+          if (!deleting) return
+          onGone(deleting.path)
+          refreshFolder(queryClient, chat, workspace)
+        }}
+      />
     </>
   )
 }

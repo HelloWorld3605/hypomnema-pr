@@ -27,6 +27,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/co
 import { Switch } from "@/components/ui/switch"
 import { ProviderMark } from "@/components/icons/model-mark"
 import { ErrorAlert } from "@/components/error-alert"
+import { DetailSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
 import { MODELS_TABS } from "@/components/settings-search"
 import { said } from "@/lib/said"
@@ -53,7 +54,7 @@ export function ImagesScreen() {
     >
       <ErrorAlert error={images.error} />
       {images.isPending ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+        <DetailSkeleton />
       ) : (
         images.data && (
           <SettingsSection

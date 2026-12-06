@@ -1,24 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Clapperboard, Download, Film, Pause, Play, Trash2 } from "lucide-react"
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from "react"
 
 import {
-  deleteTakeMutation,
   getTakeQueryKey,
   listTakesQueryKey,
   listVideosOptions,
 } from "@/api/generated/@tanstack/react-query.gen"
+import { deleteTake } from "@/api/generated/sdk.gen"
 import type { Take } from "@/api/generated/types.gen"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { MakeVideo } from "@/features/studio/make-video"
@@ -68,14 +59,6 @@ export function TakeView({
   const noSteps = useId()
   const [deleting, setDeleting] = useState(false)
   const queryClient = useQueryClient()
-  const remove = useMutation({
-    ...deleteTakeMutation(),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: listTakesQueryKey() })
-      queryClient.removeQueries({ queryKey: getTakeQueryKey({ path: { take_id: id } }) })
-      onClose()
-    },
-  })
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="take-view">
@@ -144,35 +127,20 @@ export function TakeView({
           </div>
         </div>
       )}
-      <AlertDialog open={deleting} onOpenChange={setDeleting}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this take?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Its video and steps are removed from the server, and from the phone's machine if it
-              still holds them. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {remove.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {errorText(remove.error)}
-            </p>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={(event) => {
-                event.preventDefault()
-                remove.mutate({ path: { take_id: id } })
-              }}
-            >
-              Delete the take
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title="Delete this take?"
+        consequence="Its video and steps are removed from the server, and from the phone's machine if it still holds them. This cannot be undone."
+        cancel="Keep it"
+        action="Delete the take"
+        run={() => deleteTake({ path: { take_id: id } })}
+        onDone={() => {
+          void queryClient.invalidateQueries({ queryKey: listTakesQueryKey() })
+          queryClient.removeQueries({ queryKey: getTakeQueryKey({ path: { take_id: id } }) })
+          onClose()
+        }}
+      />
     </div>
   )
 }

@@ -45,6 +45,7 @@ import { McpServerCard } from "./mcp-server-card"
 import { McpServerDialog } from "./mcp-server-dialog"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
+import { ListSkeleton } from "@/components/screen-skeleton"
 import { TextField } from "@/components/text-field"
 import { SettingsPage, SettingsTabs } from "@/components/settings-page"
 import { INTEGRATIONS_TABS } from "@/components/settings-search"
@@ -124,12 +125,7 @@ export function IntegrationsScreen() {
             Where workers clone repositories, push their branches and open pull requests.
           </p>
         </div>
-        {hosts.isPending && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner />
-            Loading…
-          </p>
-        )}
+        {hosts.isPending && <ListSkeleton rows={3} />}
         <ErrorAlert error={hosts.error} />
         {hosts.data &&
           products.map((product) => (

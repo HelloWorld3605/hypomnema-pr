@@ -24,6 +24,7 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { ProviderMark } from "@/components/icons/model-mark"
 import { ErrorAlert } from "@/components/error-alert"
+import { ListSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
 import { MODELS_TABS } from "@/components/settings-search"
 import { usePrivacyMask } from "@/hooks/use-privacy"
@@ -82,7 +83,7 @@ export function ModelsScreen() {
     >
       <ErrorAlert error={accounts.error ?? providers.error ?? gatewayModels.error} />
       {loading ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+        <ListSkeleton rows={4} />
       ) : (
         <>
           <SettingsSection

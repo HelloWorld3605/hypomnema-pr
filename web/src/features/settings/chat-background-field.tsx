@@ -1,16 +1,16 @@
-import { Radio } from "@base-ui/react/radio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, ImageOff } from "lucide-react"
+import { ImageOff } from "lucide-react"
 import { useRef } from "react"
 
 import { putChatBackground } from "@/api/generated/sdk.gen"
 import { Field, FieldTitle } from "@/components/ui/field"
-import { RadioGroup } from "@/components/ui/radio-group"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
   chatBackgroundOf,
   chatBackgrounds,
   useChatBackgroundOptions,
 } from "@/features/chat/chat-background-preference"
+import { cn } from "@/lib/utils"
 
 export function ChatBackgroundField() {
   const options = useChatBackgroundOptions()
@@ -48,33 +48,40 @@ export function ChatBackgroundField() {
         }}
         style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 6.25rem), 1fr))" }}
       >
-        {chatBackgrounds.map(({ id, name }) => (
-          <Radio.Root
-            key={id}
-            value={id}
-            aria-label={name}
-            className="cursor-pointer overflow-hidden rounded-lg border bg-card text-center text-xs outline-none hover:border-ring/60 focus-visible:ring-2 focus-visible:ring-ring data-checked:border-ring data-checked:ring-1 data-checked:ring-ring"
-          >
-            <span className="relative flex aspect-video items-center justify-center bg-muted">
-              {id === "none" ? (
-                <ImageOff aria-hidden="true" className="size-5 text-muted-foreground" />
-              ) : (
-                <img
-                  className="size-full object-cover"
-                  src={`/chat-backgrounds/thumbnails/${id}.webp`}
-                  alt=""
-                  width={256}
-                  height={144}
-                  draggable={false}
-                />
+        {chatBackgrounds.map(({ id, name }) => {
+          const itemId = `chat-bg-${id}`
+          const checked = selected === id
+
+          return (
+            <label
+              key={id}
+              htmlFor={itemId}
+              className={cn(
+                "block min-w-0 cursor-pointer overflow-hidden rounded-lg border bg-card text-center text-xs outline-none hover:border-ring/60 has-focus-visible:ring-2 has-focus-visible:ring-ring",
+                checked && "border-ring ring-1 ring-ring",
               )}
-              <Radio.Indicator className="absolute end-1 top-1 rounded-full bg-card p-0.5 text-card-foreground">
-                <Check aria-hidden="true" className="size-3.5" />
-              </Radio.Indicator>
-            </span>
-            <span className="block px-1 py-2">{name}</span>
-          </Radio.Root>
-        ))}
+            >
+              <span className="relative flex aspect-video items-center justify-center overflow-hidden bg-muted">
+                {id === "none" ? (
+                  <ImageOff aria-hidden="true" className="size-5 text-muted-foreground" />
+                ) : (
+                  <img
+                    className="size-full object-cover"
+                    src={`/chat-backgrounds/thumbnails/${id}.webp`}
+                    alt=""
+                    width={256}
+                    height={144}
+                    draggable={false}
+                  />
+                )}
+                <span className="absolute end-1.5 top-1.5">
+                  <RadioGroupItem id={itemId} value={id} aria-label={name} />
+                </span>
+              </span>
+              <span className="block px-1 py-2">{name}</span>
+            </label>
+          )
+        })}
       </RadioGroup>
       {save.isError && (
         <p role="alert" className="text-sm text-destructive">

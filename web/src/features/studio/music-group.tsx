@@ -2,17 +2,8 @@ import { CircleAlert, Music, Pause, Play, Plus, Trash2 } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 
 import type { VideoMusic, VideoMusicTrack } from "@/api/generated/types.gen"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -246,51 +237,26 @@ export function MusicGroup({
         onEnded={player.onStop}
         onError={player.onError}
       />
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== undefined}
         onOpenChange={(open) => open || setDeleting(undefined)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete “{deleting?.name}”?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Videos made with it keep their sound. A retry or a look change of them is made without
-              music. If your saved look uses it, it uses no music after this.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {remove.error && (
-            <Alert variant="destructive">
-              <AlertDescription>{errorText(remove.error)}</AlertDescription>
-            </Alert>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={(event) => {
-                event.preventDefault()
-                const track = deleting
-                if (!track) return
-                remove.mutate(
-                  { path: { music_id: track.id } },
-                  {
-                    onSuccess: () => {
-                      setDeleting(undefined)
-                      if (player.playing === track.id) player.stop()
-                      const now = latest.current
-                      if (now.music.track === track.id) now.onMusic({ ...now.music, track: "none" })
-                    },
-                  },
-                )
-              }}
-            >
-              {remove.isPending && <Spinner data-icon="inline-start" />}
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={`Delete “${deleting?.name ?? ""}”?`}
+        consequence="Videos made with it keep their sound. A retry or a look change of them is made without music. If your saved look uses it, it uses no music after this."
+        cancel="Keep it"
+        action="Delete"
+        run={async () => {
+          const track = deleting
+          if (!track) return
+          await remove.mutateAsync({ path: { music_id: track.id } })
+        }}
+        onDone={() => {
+          const track = deleting
+          if (!track) return
+          if (player.playing === track.id) player.stop()
+          const now = latest.current
+          if (now.music.track === track.id) now.onMusic({ ...now.music, track: "none" })
+        }}
+      />
     </div>
   )
 }

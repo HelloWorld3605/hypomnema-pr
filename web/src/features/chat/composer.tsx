@@ -5,6 +5,7 @@ import type { ChatAttachment } from "@/api/generated/types.gen"
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { errorText } from "@/lib/server-error"
 import { cn } from "@/lib/utils"
 
 import { AttachmentStrip } from "./attachment-strip"
@@ -576,10 +577,3 @@ export function Composer({
 // License 2.0, Copyright 2026 Milind Soni and OpenMausBot contributors).
 const lostPause = 1000
 const lost = (err: unknown) => err instanceof Error && err.name !== "AbortError"
-
-// errorText is the server's words for a refused send, or a plain line when it gave none (a network error).
-function errorText(err: unknown) {
-  if (err && typeof err === "object" && "message" in err && err.message) return String(err.message)
-
-  return "the server could not be reached. Try again."
-}

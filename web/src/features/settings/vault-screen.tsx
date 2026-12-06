@@ -62,6 +62,7 @@ import { cn } from "@/lib/utils"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
+import { TableSkeleton } from "@/components/screen-skeleton"
 import { TextField } from "@/components/text-field"
 import { SettingsPage } from "@/components/settings-page"
 import { errorText } from "@/lib/server-error"
@@ -206,12 +207,7 @@ export function VaultScreen() {
       description="The secrets Hypomnema keeps. Only you can read a value here; agents never can."
       actions={<AddSecret />}
     >
-      {secrets.isPending && (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Spinner />
-          Loading…
-        </p>
-      )}
+      {secrets.isPending && <TableSkeleton rows={4} columns={4} />}
       <ErrorAlert error={secrets.error} />
       {secrets.data && secrets.data.length === 0 && (
         <Empty>

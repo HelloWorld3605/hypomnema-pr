@@ -18,6 +18,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { toast } from "@/components/ui/toast"
+import { errorText } from "@/lib/server-error"
 
 import { readable, sessionOf, sessionScope, useDecide, usePending } from "./use-approvals"
 
@@ -211,12 +212,4 @@ function handoffApprovalFocus(leaving: HTMLElement) {
     'textarea[aria-label="Message"]:not(:disabled)',
   )
   composer?.focus()
-}
-
-function errorText(error: unknown) {
-  if (error && typeof error === "object" && "message" in error && error.message) {
-    return String(error.message)
-  }
-
-  return "the server refused. Try again."
 }

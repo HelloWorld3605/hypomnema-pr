@@ -4,6 +4,14 @@ import { useState } from "react"
 
 import type { AllowList, Bot } from "@/api/generated/types.gen"
 import { Button, buttonVariants } from "@/components/ui/button"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { effortLabel } from "@/features/agents/profiles-state"
 import { IntegrationMark } from "@/features/settings/service-cards"
@@ -274,26 +282,22 @@ function BotsTable({ bots }: { bots: Bot[] }) {
   const models = useModels().data
 
   return (
-    <div className="relative max-w-full overflow-auto rounded-lg border">
-      <table className="w-full text-sm">
-        <thead className="border-b text-muted-foreground">
-          <tr>
+    <div className="min-w-0 overflow-x-auto rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow>
             {["Name", "Model", "Effort", "Memory", "Changed"].map((name) => (
-              <th
-                key={name}
-                scope="col"
-                className="h-10 px-3 text-start text-xs font-medium whitespace-nowrap"
-              >
+              <TableHead key={name} scope="col">
                 {name}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {bots.map((bot) => (
-            <tr key={bot.id} data-testid="bot" className="border-b last:border-b-0">
-              <td className="max-w-80 px-3 py-2.5">
-                <span className="flex min-w-0 items-center gap-2.5">
+            <TableRow key={bot.id} data-testid="bot">
+              <TableCell>
+                <span className="flex max-w-80 min-w-0 items-center gap-2.5">
                   <AgentAvatar name={bot.name} className="size-8 shrink-0" />
                   <span className="min-w-0 flex-1">
                     <BotLink bot={bot} className="font-medium hover:underline" />
@@ -303,8 +307,8 @@ function BotsTable({ bots }: { bots: Bot[] }) {
                   </span>
                   <SettingsLink bot={bot} />
                 </span>
-              </td>
-              <td className="px-3 py-2.5 whitespace-nowrap">
+              </TableCell>
+              <TableCell>
                 <span className="inline-flex items-center gap-1.5">
                   <ModelMark name={bot.model ?? ""} className="size-3.5 shrink-0" />
                   <span
@@ -316,18 +320,16 @@ function BotsTable({ bots }: { bots: Bot[] }) {
                 {bot.provider && (
                   <span className="ms-1.5 text-xs text-muted-foreground">({bot.provider})</span>
                 )}
-              </td>
-              <td className="px-3 py-2.5 whitespace-nowrap">
-                {bot.effort ? effortLabel(bot.effort) : "Default"}
-              </td>
-              <td className="px-3 py-2.5 whitespace-nowrap">{memoryLine(bot)}</td>
-              <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
-                {since(bot.updated_at)}
-              </td>
-            </tr>
+              </TableCell>
+              <TableCell>{bot.effort ? effortLabel(bot.effort) : "Default"}</TableCell>
+              <TableCell>{memoryLine(bot)}</TableCell>
+              <TableCell>
+                <span className="text-muted-foreground">{since(bot.updated_at)}</span>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   )
 }

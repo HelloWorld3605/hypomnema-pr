@@ -1,8 +1,17 @@
 import { useState, type ReactNode } from "react"
 
 import type { Node } from "@/api/generated/types.gen"
+import { TableSkeleton } from "@/components/screen-skeleton"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { PageHeader, PageHeading } from "@/components/page-header"
 import { SettingsBack } from "@/components/settings-page"
@@ -112,7 +121,7 @@ export function MachinesScreen() {
             The machines could not be read.
           </p>
         ) : machines.isPending ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+          <TableSkeleton rows={4} columns={5} />
         ) : all.length === 0 ? (
           <Empty />
         ) : status !== "all" && nodes.length === 0 ? (
@@ -140,16 +149,12 @@ export function MachinesScreen() {
 // MachinesTable is Beszel's AllSystemsTable: it scrolls inside its box.
 function MachinesTable({ nodes, columns }: { nodes: Node[]; columns: Column[] }) {
   return (
-    <div className="relative max-w-full overflow-auto rounded-lg border">
-      <table className="w-full text-sm">
-        <thead className="border-b text-muted-foreground">
-          <tr>
+    <div className="min-w-0 overflow-x-auto rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow>
             {columns.map((column) => (
-              <th
-                key={column.id}
-                scope="col"
-                className="h-10 px-3 text-start text-xs font-medium whitespace-nowrap"
-              >
+              <TableHead key={column.id} scope="col">
                 {column.id === "actions" ? (
                   <span className="sr-only">{column.name}</span>
                 ) : (
@@ -158,34 +163,32 @@ function MachinesTable({ nodes, columns }: { nodes: Node[]; columns: Column[] })
                     <Hinted column={column}>{column.name}</Hinted>
                   </span>
                 )}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {nodes.map((node) => (
-            <tr
-              key={node.id}
-              data-testid="machine"
-              className={cn("border-b last:border-b-0", !node.connected && "text-foreground/70")}
-            >
+            <TableRow key={node.id} data-testid="machine">
               {columns.map((column) => (
-                <td
-                  key={column.id}
-                  className={cn(
-                    "h-14 px-3 py-0",
-                    ["cpu", "memory", "disk", "gpu", "gpu_memory"].includes(column.id) &&
-                      "min-w-32",
-                    column.id === "gpu" && "min-w-44",
-                  )}
-                >
-                  {column.cell(node)}
-                </td>
+                <TableCell key={column.id}>
+                  <div
+                    className={cn(
+                      "flex min-h-10 items-center",
+                      !node.connected && "text-foreground/70",
+                      ["cpu", "memory", "disk", "gpu", "gpu_memory"].includes(column.id) &&
+                        "min-w-32",
+                      column.id === "gpu" && "min-w-44",
+                    )}
+                  >
+                    {column.cell(node)}
+                  </div>
+                </TableCell>
               ))}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   )
 }

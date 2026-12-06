@@ -3,6 +3,7 @@ import { Plus, Repeat2 } from "lucide-react"
 import { useState } from "react"
 
 import type { Routine } from "@/api/generated/types.gen"
+import { ListSkeleton } from "@/components/screen-skeleton"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -103,7 +104,7 @@ export function RoutinesScreen({
                 </Button>
               </div>
             ) : routines.isPending ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">Loading…</p>
+              <ListSkeleton rows={4} />
             ) : listed.length === 0 ? (
               <section aria-label="No Routines" className="px-6 py-16 text-center">
                 <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">

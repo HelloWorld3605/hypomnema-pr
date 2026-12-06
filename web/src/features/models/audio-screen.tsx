@@ -64,6 +64,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
+import { DetailSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
 import { MODELS_TABS } from "@/components/settings-search"
 import { TextField } from "@/components/text-field"
@@ -104,11 +105,7 @@ export function AudioScreen() {
       tabs={<SettingsTabs items={MODELS_TABS} active="/settings/audio" label="Models sections" />}
     >
       <ErrorAlert error={audio.error} />
-      {audio.isPending ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
-      ) : (
-        audio.data && <AudioSettings audio={audio.data} />
-      )}
+      {audio.isPending ? <DetailSkeleton /> : audio.data && <AudioSettings audio={audio.data} />}
     </SettingsPage>
   )
 }

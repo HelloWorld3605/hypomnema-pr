@@ -5,6 +5,15 @@ import { useState, type ReactNode } from "react"
 import type { BuiltinSkill, Skill } from "@/api/generated/types.gen"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { TableSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage } from "@/components/settings-page"
 import { since } from "@/lib/time"
 
@@ -107,7 +116,7 @@ export function SkillsScreen() {
         {skills.error ? (
           <p className="py-6 text-center text-sm text-destructive">The skills could not be read.</p>
         ) : skills.isPending ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
+          <TableSkeleton rows={4} columns={4} />
         ) : added.length === 0 ? (
           <Empty searching={query.trim() !== ""} />
         ) : layout === "table" ? (
@@ -258,33 +267,23 @@ function BuiltinCard({ skill }: { skill: BuiltinSkill }) {
   )
 }
 
-const thClass = "h-10 px-3 text-start text-xs font-medium whitespace-nowrap"
-
 // AddedTable is the Machines page's table: it scrolls inside its box.
 function AddedTable({ rows }: { rows: { skill: Skill; users: Users }[] }) {
   return (
-    <div className="relative max-w-full overflow-auto rounded-lg border">
-      <table className="w-full text-sm">
-        <thead className="border-b text-muted-foreground">
-          <tr>
-            <th scope="col" className={thClass}>
-              Skill
-            </th>
-            <th scope="col" className={thClass}>
-              Source
-            </th>
-            <th scope="col" className={thClass}>
-              Version
-            </th>
-            <th scope="col" className={thClass}>
-              Used by
-            </th>
-          </tr>
-        </thead>
-        <tbody>
+    <div className="min-w-0 overflow-x-auto rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Skill</TableHead>
+            <TableHead scope="col">Source</TableHead>
+            <TableHead scope="col">Version</TableHead>
+            <TableHead scope="col">Used by</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map(({ skill, users }) => (
-            <tr key={skill.name} data-testid="skill" className="border-b last:border-b-0">
-              <td className="h-12 px-3">
+            <TableRow key={skill.name} data-testid="skill">
+              <TableCell>
                 <Link
                   to="/settings/skills/$name"
                   params={{ name: skill.name }}
@@ -294,21 +293,21 @@ function AddedTable({ rows }: { rows: { skill: Skill; users: Users }[] }) {
                   {skill.name}
                   {skill.everyone && <EveryoneBadge />}
                 </Link>
-              </td>
-              <td className="px-3 whitespace-nowrap">
+              </TableCell>
+              <TableCell>
                 <span className="flex items-center gap-2">
                   <SourceIcon source={skill.latest.source} className="size-3.5" />
                   {sourceLine(skill.latest)}
                 </span>
-              </td>
-              <td className="px-3 whitespace-nowrap">
+              </TableCell>
+              <TableCell>
                 {skill.latest.revision} · {since(skill.latest.created_at)}
-              </td>
-              <td className="px-3">{usersLine(users)}</td>
-            </tr>
+              </TableCell>
+              <TableCell>{usersLine(users)}</TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   )
 }
@@ -323,25 +322,19 @@ function BuiltinTable({
   skills: BuiltinSkill[]
 }) {
   return (
-    <div className="relative max-w-full overflow-auto rounded-lg border">
-      <table className="w-full text-sm">
-        <thead className="border-b text-muted-foreground">
-          <tr>
-            <th scope="col" className={thClass}>
-              Skill
-            </th>
-            <th scope="col" className={thClass}>
-              Description
-            </th>
-            <th scope="col" className={thClass}>
-              Used by
-            </th>
-          </tr>
-        </thead>
-        <tbody>
+    <div className="min-w-0 overflow-x-auto rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Skill</TableHead>
+            <TableHead scope="col">Description</TableHead>
+            <TableHead scope="col">Used by</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {stored.map(({ skill, users }) => (
-            <tr key={skill.name} data-testid="skill" className="border-b last:border-b-0">
-              <td className="h-12 px-3">
+            <TableRow key={skill.name} data-testid="skill">
+              <TableCell>
                 <Link
                   to="/settings/skills/$name"
                   params={{ name: skill.name }}
@@ -350,29 +343,33 @@ function BuiltinTable({
                   <SkillMark name={skill.name} />
                   {skill.name}
                 </Link>
-              </td>
-              <td className="max-w-md px-3 text-muted-foreground">
-                <span className="line-clamp-1">{skill.latest.description}</span>
-              </td>
-              <td className="px-3 whitespace-nowrap">{usersLine(users)}</td>
-            </tr>
+              </TableCell>
+              <TableCell>
+                <span className="line-clamp-1 max-w-md whitespace-normal text-muted-foreground">
+                  {skill.latest.description}
+                </span>
+              </TableCell>
+              <TableCell>{usersLine(users)}</TableCell>
+            </TableRow>
           ))}
           {skills.map((skill) => (
-            <tr key={skill.name} data-testid="built-in-skill" className="border-b last:border-b-0">
-              <td className="h-12 px-3">
+            <TableRow key={skill.name} data-testid="built-in-skill">
+              <TableCell>
                 <span className="flex items-center gap-2.5 font-medium whitespace-nowrap">
                   <SkillMark name={skill.name} builtin />
                   {skill.name}
                 </span>
-              </td>
-              <td className="max-w-md px-3 text-muted-foreground">
-                <span className="line-clamp-1">{skill.description}</span>
-              </td>
-              <td className="px-3 whitespace-nowrap">{builtinUsers(skill.name)}</td>
-            </tr>
+              </TableCell>
+              <TableCell>
+                <span className="line-clamp-1 max-w-md whitespace-normal text-muted-foreground">
+                  {skill.description}
+                </span>
+              </TableCell>
+              <TableCell>{builtinUsers(skill.name)}</TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   )
 }

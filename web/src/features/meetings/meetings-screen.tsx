@@ -5,6 +5,7 @@ import { useDeferredValue, useState, type ReactNode } from "react"
 
 import type { Meeting } from "@/api/generated/types.gen"
 import { PageHeader, PageHeading } from "@/components/page-header"
+import { TableSkeleton } from "@/components/screen-skeleton"
 import { buttonVariants } from "@/components/ui/button"
 import {
   Empty,
@@ -113,7 +114,7 @@ function MeetingsTab() {
   }
 
   if (meetings.isPending) {
-    return <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+    return <TableSkeleton rows={5} columns={5} />
   }
 
   if (meetings.error) {

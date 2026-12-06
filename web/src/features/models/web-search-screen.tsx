@@ -61,6 +61,7 @@ import { SearchProviderMark } from "@/components/icons/provider-marks"
 import { Meter } from "@/components/meter"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
+import { DetailSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
 import { MODELS_TABS } from "@/components/settings-search"
 import { TextField } from "@/components/text-field"
@@ -103,11 +104,7 @@ export function WebSearchScreen() {
       }
     >
       <ErrorAlert error={chain.error} />
-      {chain.isPending ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
-      ) : (
-        chain.data && <Chain web={chain.data} />
-      )}
+      {chain.isPending ? <DetailSkeleton /> : chain.data && <Chain web={chain.data} />}
     </SettingsPage>
   )
 }

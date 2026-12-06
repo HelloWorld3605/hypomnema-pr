@@ -32,6 +32,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { ModelMark, ProviderMark } from "@/components/icons/model-mark"
 import { ErrorAlert } from "@/components/error-alert"
+import { DetailSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
 import { MODELS_TABS } from "@/components/settings-search"
 import { said } from "@/lib/said"
@@ -70,7 +71,7 @@ export function DecisionsScreen() {
     >
       <ErrorAlert error={decisions.error} />
       {decisions.isPending ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+        <DetailSkeleton />
       ) : (
         decisions.data && (
           <SettingsSection

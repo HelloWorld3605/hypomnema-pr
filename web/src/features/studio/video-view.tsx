@@ -14,25 +14,16 @@ import { useState } from "react"
 import "@/api/client"
 import {
   approveVideoRevisionMutation,
-  deleteVideoMutation,
   getVideoQueryKey,
   listStudioItemsInfiniteQueryKey,
   listVideosQueryKey,
   requestVideoChangesMutation,
   retryVideoRevisionMutation,
 } from "@/api/generated/@tanstack/react-query.gen"
+import { deleteVideo } from "@/api/generated/sdk.gen"
 import type { Video, VideoRevision } from "@/api/generated/types.gen"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -88,15 +79,6 @@ export function VideoView({
   const rev = video?.revisions.find((r) => r.rev === picked) ?? (video && latest(video))
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: listStudioItemsInfiniteQueryKey() })
-  const remove = useMutation({
-    ...deleteVideoMutation(),
-    onSuccess: () => {
-      void refresh()
-      void queryClient.invalidateQueries({ queryKey: listVideosQueryKey() })
-      queryClient.removeQueries({ queryKey: getVideoQueryKey({ path: { video_id: id } }) })
-      onClose()
-    },
-  })
   // A change that made a revision, or a make again, shows the new one.
   const changed = (next: Video) => {
     queryClient.setQueryData(getVideoQueryKey({ path: { video_id: id } }), next)
@@ -190,35 +172,21 @@ export function VideoView({
         // Keyed by its revision, as Made is: Make again of another revision is another request, with its own key.
         <Making key={`${id}-${rev.rev}`} video={video} rev={rev} onChanged={changed} />
       )}
-      <AlertDialog open={deleting} onOpenChange={setDeleting}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this video?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Every revision and its file are removed from the server. The take it was made of
-              stays. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {remove.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {errorText(remove.error)}
-            </p>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={(event) => {
-                event.preventDefault()
-                remove.mutate({ path: { video_id: id } })
-              }}
-            >
-              Delete the video
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title="Delete this video?"
+        consequence="Every revision and its file are removed from the server. The take it was made of stays. This cannot be undone."
+        cancel="Keep it"
+        action="Delete the video"
+        run={() => deleteVideo({ path: { video_id: id } })}
+        onDone={() => {
+          void refresh()
+          void queryClient.invalidateQueries({ queryKey: listVideosQueryKey() })
+          queryClient.removeQueries({ queryKey: getVideoQueryKey({ path: { video_id: id } }) })
+          onClose()
+        }}
+      />
     </div>
   )
 }

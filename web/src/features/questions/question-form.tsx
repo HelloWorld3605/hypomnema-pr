@@ -12,6 +12,7 @@ import { answerQuestion } from "@/api/generated/sdk.gen"
 import type { Choice, Question, QuestionPart } from "@/api/generated/types.gen"
 import { since } from "@/lib/time"
 import { callsOf } from "@/lib/query-keys"
+import { errorText } from "@/lib/server-error"
 import { cn } from "@/lib/utils"
 
 // answeredReads matches what an answer changes: the Tasks, the questions and each Run.
@@ -337,10 +338,4 @@ function DecisionRows({
       )}
     </div>
   )
-}
-
-function errorText(error: unknown) {
-  if (error && typeof error === "object" && "message" in error) return String(error.message)
-
-  return "try again"
 }

@@ -10,6 +10,7 @@ import type {
 } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogClose,
@@ -363,9 +364,10 @@ function HeaderFields({ saved, clearable }: { saved: boolean; clearable?: boolea
         </Button>
       </div>
       {saved && clearable && (
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="clear-headers" /> Clear saved headers
-        </label>
+        <Field orientation="horizontal">
+          <Checkbox id={`${id}-clear-headers`} name="clear-headers" />
+          <FieldLabel htmlFor={`${id}-clear-headers`}>Clear saved headers</FieldLabel>
+        </Field>
       )}
     </div>
   )

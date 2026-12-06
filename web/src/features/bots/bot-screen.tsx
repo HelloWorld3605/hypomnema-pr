@@ -5,6 +5,7 @@ import { useState } from "react"
 
 import { getBotQueryKey, listBotsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import type { Bot, Model } from "@/api/generated/types.gen"
+import { DetailSkeleton } from "@/components/screen-skeleton"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -88,7 +89,7 @@ export function BotScreen({ id }: { id: string }) {
               </Link>
             </div>
           ) : !b ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+            <DetailSkeleton />
           ) : (
             <>
               <header className="flex items-center gap-3.5">

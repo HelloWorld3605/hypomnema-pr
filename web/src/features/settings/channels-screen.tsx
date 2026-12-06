@@ -91,6 +91,7 @@ import {
 } from "./channels-state"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
+import { ListSkeleton } from "@/components/screen-skeleton"
 import { TextField } from "@/components/text-field"
 import { SettingsPage } from "@/components/settings-page"
 import { useLarkChannels, useRefreshChannels } from "./use-channels"
@@ -143,10 +144,7 @@ export function ChannelsScreen() {
         </div>
         <ErrorAlert error={channels.error} />
         {channels.isPending ? (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner />
-            Loading…
-          </p>
+          <ListSkeleton rows={3} />
         ) : list.length === 0 ? (
           !channels.error && <NoChannelCard bots={bots} />
         ) : (

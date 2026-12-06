@@ -9,6 +9,7 @@ import {
   listProfileVersionsQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import type { Model, Profile } from "@/api/generated/types.gen"
+import { DetailSkeleton, ListSkeleton } from "@/components/screen-skeleton"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { MemoryEditor } from "@/features/memory/memory-editor"
@@ -77,7 +78,7 @@ export function ProfileScreen({ name }: { name: string }) {
               </Link>
             </div>
           ) : !p ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+            <DetailSkeleton />
           ) : (
             <>
               <header className="flex items-center gap-3.5">
@@ -155,7 +156,7 @@ function Versions({ profile }: { profile: Profile }) {
     return <p className="py-6 text-sm text-destructive">The versions could not be read.</p>
   }
 
-  if (!versions.data) return <p className="py-6 text-sm text-muted-foreground">Loading…</p>
+  if (!versions.data) return <ListSkeleton rows={3} />
 
   return (
     <ol className="flex flex-col gap-2" aria-label="Versions">
@@ -266,7 +267,7 @@ function AgentMemory({ name }: { name: string }) {
     return <p className="py-6 text-sm text-destructive">The memory could not be read.</p>
   }
 
-  if (!memory.data) return <p className="py-6 text-sm text-muted-foreground">Loading…</p>
+  if (!memory.data) return <DetailSkeleton sections={1} />
 
   return (
     <div className="flex flex-col gap-5">
@@ -356,7 +357,7 @@ export function NewAgentScreen({ from }: { from?: string }) {
             </p>
           </header>
           {waiting ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+            <DetailSkeleton />
           ) : (
             <NewAgentForm
               initial={start}

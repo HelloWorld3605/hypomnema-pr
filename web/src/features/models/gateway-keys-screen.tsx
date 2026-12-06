@@ -70,6 +70,7 @@ import {
 import { ModelMark, ProviderMark } from "@/components/icons/model-mark"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
+import { TableSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage } from "@/components/settings-page"
 import { said } from "@/lib/said"
 import { modelName } from "@/lib/model-name"
@@ -211,12 +212,7 @@ export function GatewayKeysScreen() {
       }
     >
       <BaseURL />
-      {keys.isPending && (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Spinner />
-          Loading…
-        </p>
-      )}
+      {keys.isPending && <TableSkeleton rows={4} columns={4} />}
       <ErrorAlert error={keys.error} />
       {keys.data && keys.data.data.length === 0 && (
         <Empty>

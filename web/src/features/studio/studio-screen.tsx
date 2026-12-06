@@ -4,10 +4,19 @@ import { useDeferredValue, useState } from "react"
 
 import type { StudioItem } from "@/api/generated/types.gen"
 import { PageHeader, PageHeading } from "@/components/page-header"
+import { TableSkeleton } from "@/components/screen-skeleton"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { clock, sourceName } from "@/features/takes/take-state"
 import { since } from "@/lib/time"
@@ -141,7 +150,7 @@ export function StudioScreen() {
             The Studio could not be read.
           </p>
         ) : studio.isPending ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+          <TableSkeleton rows={5} columns={6} />
         ) : items.length === 0 ? (
           <p className="mx-auto max-w-sm py-16 text-center text-sm text-muted-foreground">
             {filtered
@@ -305,34 +314,29 @@ function StudioCard({ item }: { item: StudioItem }) {
 // StudioTable is the same items as rows, as the Machines page's table.
 function StudioTable({ items }: { items: StudioItem[] }) {
   return (
-    <div className="relative max-w-full overflow-auto rounded-lg border">
-      <table className="w-full text-sm">
-        <thead className="border-b text-muted-foreground">
-          <tr>
+    <div className="min-w-0 overflow-x-auto rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow>
             {["Title", "Kind", "State", "Length", "Bot", "Made"].map((h) => (
-              <th
-                key={h}
-                scope="col"
-                className="h-10 px-3 text-start text-xs font-medium whitespace-nowrap"
-              >
+              <TableHead key={h} scope="col">
                 {h}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {items.map((item) => (
-            <tr
-              key={`${item.kind}:${item.id}`}
-              data-testid="studio-item"
-              className="border-b last:border-b-0"
-            >
-              <td className="h-12 max-w-64 px-3">
-                <ItemLink item={item} className="block truncate font-medium hover:underline">
+            <TableRow key={`${item.kind}:${item.id}`} data-testid="studio-item">
+              <TableCell>
+                <ItemLink
+                  item={item}
+                  className="block max-w-64 truncate font-medium hover:underline"
+                >
                   {item.title}
                 </ItemLink>
-              </td>
-              <td className="px-3 whitespace-nowrap">
+              </TableCell>
+              <TableCell>
                 <span className="flex items-center gap-1.5">
                   <KindIcon kind={item.kind} className="size-3.5 text-muted-foreground" />
                   {item.kind === "take" ? "Take" : `Video · rev ${item.rev ?? 1}`}
@@ -340,21 +344,25 @@ function StudioTable({ items }: { items: StudioItem[] }) {
                     <span className="text-muted-foreground">· {sourceName(item.source)}</span>
                   )}
                 </span>
-              </td>
-              <td className="px-3">
+              </TableCell>
+              <TableCell>
                 <StateChip item={item} />
-              </td>
-              <td className="px-3 text-muted-foreground tabular-nums">
-                {item.length_ms > 0 ? clock(item.length_ms) : "—"}
-              </td>
-              <td className="max-w-48 truncate px-3 text-muted-foreground">{item.bot}</td>
-              <td className="px-3 whitespace-nowrap text-muted-foreground">
-                {since(item.created_at)}
-              </td>
-            </tr>
+              </TableCell>
+              <TableCell>
+                <span className="text-muted-foreground tabular-nums">
+                  {item.length_ms > 0 ? clock(item.length_ms) : "—"}
+                </span>
+              </TableCell>
+              <TableCell>
+                <span className="block max-w-48 truncate text-muted-foreground">{item.bot}</span>
+              </TableCell>
+              <TableCell>
+                <span className="text-muted-foreground">{since(item.created_at)}</span>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   )
 }

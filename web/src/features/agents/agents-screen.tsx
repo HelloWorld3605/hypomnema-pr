@@ -6,6 +6,14 @@ import type { Profile, RoleRoutingChain, RoleRoutingRole } from "@/api/generated
 import { Button, buttonVariants } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import {
   isVisible,
   useColumnVisibility,
   useStatusFilter,
@@ -388,7 +396,7 @@ const tableColumns: TableColumn[] = [
     id: "name",
     name: "Name",
     enableHiding: false,
-    className: "max-w-64",
+    className: "max-w-56 overflow-hidden",
     cell: (profile) => (
       <span className="flex min-w-0 items-center gap-2.5">
         <Face profile={profile} />
@@ -410,7 +418,7 @@ const tableColumns: TableColumn[] = [
   {
     id: "now",
     name: "Now",
-    className: "max-w-56 text-xs whitespace-nowrap",
+    className: "max-w-48 overflow-hidden text-xs whitespace-nowrap",
     cell: (profile) => (
       <span className="flex min-w-0" title={standing(profile)?.text}>
         <StandingText profile={profile} />
@@ -476,33 +484,29 @@ function AgentsTable({
   columns: TableColumn[]
 }) {
   return (
-    <div className="relative max-w-full overflow-auto rounded-lg border">
-      <table className="w-full text-sm">
-        <thead className="border-b text-muted-foreground">
-          <tr>
+    <div className="min-w-0 overflow-x-auto rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow>
             {columns.map((column) => (
-              <th
-                key={column.id}
-                scope="col"
-                className="h-10 px-3 text-start text-xs font-medium whitespace-nowrap"
-              >
+              <TableHead key={column.id} scope="col">
                 {column.name}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {profiles.map((profile) => (
-            <tr key={profile.name} data-testid="agent" className="border-b last:border-b-0">
+            <TableRow key={profile.name} data-testid="agent">
               {columns.map((column) => (
-                <td key={column.id} className={cn("px-3 py-2.5", column.className)}>
-                  {column.cell(profile, roles)}
-                </td>
+                <TableCell key={column.id}>
+                  <div className={column.className}>{column.cell(profile, roles)}</div>
+                </TableCell>
               ))}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   )
 }

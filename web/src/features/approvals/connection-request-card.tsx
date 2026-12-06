@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useBotName } from "@/features/bots/use-bots"
+import { errorText } from "@/lib/server-error"
 
 import { useDecideConnectionRequest, usePendingConnectionRequests } from "./use-connection-requests"
 
@@ -120,12 +121,4 @@ export function PendingConnectionRequests({ chatId }: { chatId: string }) {
       ))}
     </div>
   )
-}
-
-function errorText(error: unknown) {
-  if (error && typeof error === "object" && "message" in error && error.message) {
-    return String(error.message)
-  }
-
-  return "the server refused. Try again."
 }

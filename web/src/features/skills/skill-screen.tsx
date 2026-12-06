@@ -10,8 +10,17 @@ import type { Skill } from "@/api/generated/types.gen"
 import { GitHubIcon } from "@/components/icons/brand-icons"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
+import { DetailSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage } from "@/components/settings-page"
 import { since } from "@/lib/time"
 
@@ -45,7 +54,7 @@ export function SkillScreen({ name }: { name: string }) {
     return (
       <SettingsPage title={name}>
         <Back />
-        <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+        <DetailSkeleton />
       </SettingsPage>
     )
   }
@@ -170,48 +179,48 @@ function Loaded({ skill }: { skill: Skill }) {
 
       <section aria-label="Versions" className="flex flex-col gap-3">
         <h2 className="text-sm font-medium">Versions</h2>
-        <div className="relative max-w-full overflow-auto rounded-lg border">
-          <table className="w-full text-sm">
-            <thead className="border-b text-muted-foreground">
-              <tr>
+        <div className="min-w-0 overflow-x-auto rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow>
                 {["#", "Added", "Source", "Commit", "Files", "Size", "Digest"].map((h) => (
-                  <th
-                    key={h}
-                    scope="col"
-                    className="h-10 px-3 text-start text-xs font-medium whitespace-nowrap"
-                  >
+                  <TableHead key={h} scope="col">
                     {h}
-                  </th>
+                  </TableHead>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {revisions.map((r) => (
-                <tr key={r.revision} data-testid="revision" className="border-b last:border-b-0">
-                  <td className="h-11 px-3">{r.revision}</td>
-                  <td className="px-3 whitespace-nowrap">{since(r.created_at)}</td>
-                  <td className="px-3 whitespace-nowrap">
+                <TableRow key={r.revision} data-testid="revision">
+                  <TableCell>{r.revision}</TableCell>
+                  <TableCell>{since(r.created_at)}</TableCell>
+                  <TableCell>
                     <span className="flex items-center gap-2">
                       <SourceIcon source={r.source} className="size-3.5" />
                       {sourceLine(r)}
                     </span>
-                  </td>
-                  <td className="px-3 font-mono text-xs">
-                    {r.commit ? (
-                      r.commit.slice(0, 12)
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </td>
-                  <td className="px-3">{r.files}</td>
-                  <td className="px-3 whitespace-nowrap">{size(r.size)}</td>
-                  <td className="px-3 font-mono text-xs text-muted-foreground" title={r.digest}>
-                    {r.digest.slice(0, 12)}
-                  </td>
-                </tr>
+                  </TableCell>
+                  <TableCell>
+                    <span className="font-mono text-xs">
+                      {r.commit ? (
+                        r.commit.slice(0, 12)
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </span>
+                  </TableCell>
+                  <TableCell>{r.files}</TableCell>
+                  <TableCell>{size(r.size)}</TableCell>
+                  <TableCell>
+                    <span className="font-mono text-xs text-muted-foreground" title={r.digest}>
+                      {r.digest.slice(0, 12)}
+                    </span>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
         <p className="text-xs text-muted-foreground">
           A worker keeps the version it was given when its work started; the next one gets the

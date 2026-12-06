@@ -43,6 +43,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
+import { DetailSkeleton, ListSkeleton } from "@/components/screen-skeleton"
 import { TextField } from "@/components/text-field"
 import { SettingsPage, SettingsSection } from "@/components/settings-page"
 import { said } from "@/lib/said"
@@ -86,12 +87,7 @@ export function RepositoriesScreen({
         title="Repositories"
         note="Each is cloned over HTTPS with its host's token, or over SSH with the key above."
       >
-        {repos.isPending && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner />
-            Loading…
-          </p>
-        )}
+        {repos.isPending && <ListSkeleton rows={3} />}
         <ErrorAlert error={repos.error} />
         {repos.data?.length === 0 && (
           <Empty>
@@ -188,12 +184,7 @@ function SSHKeySection({ repos }: { repos?: Repo[] }) {
       note="For repositories cloned over SSH. Add it once to the account that clones, under SSH keys on the git host; the private key stays on the server."
     >
       <div className="flex flex-col gap-2" data-testid="ssh-key">
-        {key.isPending && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner />
-            Loading…
-          </p>
-        )}
+        {key.isPending && <DetailSkeleton sections={1} />}
         <ErrorAlert error={key.error} />
         {key.data && (
           <CodeBlock size="sm">

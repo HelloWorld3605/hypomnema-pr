@@ -13,16 +13,7 @@ import { Suspense, lazy, useRef, useState, type ReactNode } from "react"
 
 import "@/api/client"
 import type { BrowserTab } from "@/api/generated/types.gen"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -464,28 +455,17 @@ export function PaneView({
           />
         )}
       </div>
-      <AlertDialog open={closing !== null} onOpenChange={(open) => !open && setClosing(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Close without saving?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Your changes to this file are not saved. Closing the tab drops them.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                if (closing) onChange(closeTab(pane, closing))
-                setClosing(null)
-              }}
-            >
-              Close without saving
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={closing !== null}
+        onOpenChange={(open) => !open && setClosing(null)}
+        title="Close without saving?"
+        consequence="Your changes to this file are not saved. Closing the tab drops them."
+        cancel="Keep editing"
+        action="Close without saving"
+        run={() => {
+          if (closing) onChange(closeTab(pane, closing))
+        }}
+      />
     </>
   )
 }

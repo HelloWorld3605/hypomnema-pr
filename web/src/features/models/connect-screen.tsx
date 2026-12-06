@@ -39,6 +39,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ModelMark } from "@/components/icons/model-mark"
 import { RuntimeMark } from "@/components/icons/runtime-mark"
 import { ErrorAlert } from "@/components/error-alert"
+import { ListSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage } from "@/components/settings-page"
 
 import { connectKeys, connectModelLabel, connectModelNames, toolNote } from "./connect-state"
@@ -90,12 +91,7 @@ function ConnectToolCards({ keyId }: { keyId?: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      {keys.isPending && (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Spinner />
-          Loading…
-        </p>
-      )}
+      {keys.isPending && <ListSkeleton rows={3} />}
       <ErrorAlert error={keys.error} />
       {keys.data && offered.length === 0 && (
         <Empty>

@@ -62,6 +62,7 @@ import { ProviderMark } from "@/components/icons/model-mark"
 import { Meter } from "@/components/meter"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
+import { DetailSkeleton } from "@/components/screen-skeleton"
 import { SettingsPage, SettingsSection } from "@/components/settings-page"
 import { usePrivacyMask } from "@/hooks/use-privacy"
 import { formatAccountLabel } from "@/lib/privacy"
@@ -132,7 +133,7 @@ export function ProviderScreen({ name }: { name: string }) {
     return (
       <SettingsPage title={name} wide>
         <Back />
-        <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+        <DetailSkeleton />
       </SettingsPage>
     )
   }

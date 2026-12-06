@@ -27,6 +27,14 @@ import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { said } from "@/lib/said"
 import { since } from "@/lib/time"
 import { cn } from "@/lib/utils"
@@ -490,10 +498,10 @@ function BackendList({ source }: { source: ListeningSource }) {
 // SourcesTable is the Machines page's Table: one row a source.
 function SourcesTable({ sources }: { sources: ListeningSource[] }) {
   return (
-    <div className="relative max-w-full overflow-auto rounded-lg border">
-      <table className="w-full text-sm">
-        <thead className="border-b text-muted-foreground">
-          <tr>
+    <div className="min-w-0 overflow-x-auto rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow>
             {[
               "Source",
               "State",
@@ -503,22 +511,18 @@ function SourcesTable({ sources }: { sources: ListeningSource[] }) {
               "Last error",
               "In use",
             ].map((name) => (
-              <th
-                key={name}
-                scope="col"
-                className="h-10 px-3 text-start text-xs font-medium whitespace-nowrap"
-              >
+              <TableHead key={name} scope="col">
                 {name}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {sources.map((source) => (
             <SourceRow key={source.name} source={source} />
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   )
 }
@@ -531,28 +535,33 @@ function SourceRow({ source }: { source: ListeningSource }) {
   const accountBadge = accountState(source)
 
   return (
-    <tr aria-label={source.label} className="border-b align-top last:border-b-0">
-      <td className="px-3 py-2.5 font-medium whitespace-nowrap">
-        {broken && (
-          <span
-            aria-label="Needs you"
-            className="me-1.5 inline-flex size-4 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-white"
-          >
-            !
-          </span>
-        )}
-        <SourceMarkIcon source={source} className="me-1.5 inline-block size-4 align-text-bottom" />
-        {source.label}
-        {source.page && (
-          <Link
-            to={source.page}
-            className="ms-2 text-xs font-normal text-primary underline-offset-4 hover:underline"
-          >
-            Its accounts
-          </Link>
-        )}
-      </td>
-      <td className="px-3 py-2.5">
+    <TableRow aria-label={source.label}>
+      <TableCell>
+        <span className="font-medium">
+          {broken && (
+            <span
+              aria-label="Needs you"
+              className="me-1.5 inline-flex size-4 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-white"
+            >
+              !
+            </span>
+          )}
+          <SourceMarkIcon
+            source={source}
+            className="me-1.5 inline-block size-4 align-text-bottom"
+          />
+          {source.label}
+          {source.page && (
+            <Link
+              to={source.page}
+              className="ms-2 text-xs font-normal text-primary underline-offset-4 hover:underline"
+            >
+              Its accounts
+            </Link>
+          )}
+        </span>
+      </TableCell>
+      <TableCell>
         <span className="flex flex-wrap gap-1">
           <Badge variant={info.tone} title={info.why}>
             {info.label}
@@ -564,15 +573,17 @@ function SourceRow({ source }: { source: ListeningSource }) {
             </Badge>
           )}
         </span>
-      </td>
-      <td className="px-3 py-2.5 text-xs whitespace-nowrap text-muted-foreground">
-        {readLine(source)}
-      </td>
-      <td className="px-3 py-2.5 text-xs whitespace-nowrap text-muted-foreground">
-        {source.last_success_at ? since(source.last_success_at) : "—"}
-      </td>
-      <td className="px-3 py-2.5 text-xs">
-        <ol className="flex flex-col gap-0.5">
+      </TableCell>
+      <TableCell>
+        <span className="text-xs text-muted-foreground">{readLine(source)}</span>
+      </TableCell>
+      <TableCell>
+        <span className="text-xs text-muted-foreground">
+          {source.last_success_at ? since(source.last_success_at) : "—"}
+        </span>
+      </TableCell>
+      <TableCell>
+        <ol className="flex flex-col gap-0.5 text-xs">
           {source.backends.map((b, i) => (
             <li key={b.name} className="whitespace-nowrap">
               <span className="text-muted-foreground">#{i + 1}</span> {backendName(b.name)}
@@ -586,47 +597,49 @@ function SourceRow({ source }: { source: ListeningSource }) {
             </li>
           ))}
         </ol>
-      </td>
-      <td className="max-w-72 px-3 py-2.5 text-xs">
-        {failureShown(source) && source.last_error ? (
-          <span className="flex flex-col gap-1">
-            <span
-              className={
-                failureShown(source) === "before" ? "text-muted-foreground" : "text-destructive"
-              }
-            >
-              {codeLabel(source.last_error.code)}
-              {failureShown(source) === "before" && ", before it worked again"}
-            </span>
-            <span className="text-muted-foreground">{source.last_error.fix}</span>
-            {source.on && (source.group === "broken" || source.group === "unverified") && (
-              <span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  focusableWhenDisabled={test.isPending}
-                  disabled={test.isPending}
-                  onClick={() => test.mutate()}
-                >
-                  {test.isPending ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <RotateCw data-icon="inline-start" />
-                  )}
-                  Test again
-                </Button>
+      </TableCell>
+      <TableCell>
+        <div className="max-w-72 text-xs whitespace-normal">
+          {failureShown(source) && source.last_error ? (
+            <span className="flex flex-col gap-1">
+              <span
+                className={
+                  failureShown(source) === "before" ? "text-muted-foreground" : "text-destructive"
+                }
+              >
+                {codeLabel(source.last_error.code)}
+                {failureShown(source) === "before" && ", before it worked again"}
               </span>
-            )}
-          </span>
-        ) : (
-          <span className="text-muted-foreground">—</span>
-        )}
-        <ErrorAlert error={toggle.error ?? test.error} />
-      </td>
-      <td className="px-3 py-2.5">
+              <span className="text-muted-foreground">{source.last_error.fix}</span>
+              {source.on && (source.group === "broken" || source.group === "unverified") && (
+                <span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    focusableWhenDisabled={test.isPending}
+                    disabled={test.isPending}
+                    onClick={() => test.mutate()}
+                  >
+                    {test.isPending ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <RotateCw data-icon="inline-start" />
+                    )}
+                    Test again
+                  </Button>
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          )}
+          <ErrorAlert error={toggle.error ?? test.error} />
+        </div>
+      </TableCell>
+      <TableCell>
         <InUse source={source} toggle={toggle} />
-      </td>
-    </tr>
+      </TableCell>
+    </TableRow>
   )
 }
 

@@ -25,6 +25,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   consequence,
+  cancel = "Cancel",
   action,
   variant = "destructive",
   run,
@@ -36,12 +37,13 @@ export function ConfirmDialog({
   onOpenChange?: (open: boolean) => void
   title: string
   consequence: string
+  cancel?: string
   action: string
   variant?: "default" | "destructive"
-  run: () => Promise<unknown>
-  onDone: () => Promise<unknown> | void
+  run: () => Promise<unknown> | void
+  onDone?: () => Promise<unknown> | void
   // done is what a toast says once it is taken away.
-  done: string
+  done?: string
 }) {
   const [ownOpen, setOwnOpen] = useState(false)
   const open = shown ?? ownOpen
@@ -50,11 +52,11 @@ export function ConfirmDialog({
     onOpenChange?.(next)
   }
   const remove = useMutation({
-    mutationFn: run,
+    mutationFn: async () => await run(),
     onSuccess: async () => {
-      await onDone()
+      await onDone?.()
       setOpen(false)
-      said(done)
+      if (done) said(done)
     },
   })
 
@@ -74,7 +76,7 @@ export function ConfirmDialog({
         </AlertDialogHeader>
         <ErrorAlert error={remove.error} />
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>{cancel}</AlertDialogCancel>
           <AlertDialogAction
             variant={variant}
             focusableWhenDisabled={remove.isPending}
