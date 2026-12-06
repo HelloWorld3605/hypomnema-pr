@@ -113,13 +113,14 @@ func TestAnEmptyAnswerIsSentAgainOnTheSameAccount(t *testing.T) {
 	assert.False(t, until.IsZero(), "an answer that stays empty cools the account, as any other failure")
 }
 
-// Scenario (issue #2223): Google answers a 500 with no reason. The request is sent again on the same account before
-// the account cools; a 500 that lasts cools the account after three more tries, as before. A refusal with a reason,
-// such as no capacity for the model, is not sent again.
+// Scenario (issue #2223): Google answers a 500 naming one of its passing serving errors. The request is sent again on
+// the same account before the account cools; a 500 that lasts cools the account after three more tries, as before. A
+// bare 503 is not sent again.
 func TestAPassingServerErrorIsSentAgainOnTheSameAccount(t *testing.T) {
 	t.Parallel()
 
-	internal := plain(http.StatusInternalServerError, `{"error":{"code":500,"status":"INTERNAL","message":"oops"}}`)
+	internal := plain(http.StatusInternalServerError,
+		`{"error":{"code":500,"status":"INTERNAL","message":"TPU device returned error"}}`)
 
 	backend, got := cloudCode(t, inTurn(internal, stream(geminiEvents...)))
 	account := &googleAccount{}
@@ -145,4 +146,12 @@ func TestAPassingServerErrorIsSentAgainOnTheSameAccount(t *testing.T) {
 
 	until, _ = down.parked()
 	assert.False(t, until.IsZero(), "a 500 that lasts cools the account")
+
+	bare, gotBare := cloudCode(t, plain(http.StatusServiceUnavailable, `{"error":{"code":503,"status":"UNAVAILABLE"}}`))
+	overloaded := newAntigravityGateway(t, bare, &googleAccount{})
+	overloaded.server.ShortenAntigravityRetries(time.Millisecond)
+
+	status, _, body = overloaded.call(t, overloaded.key, askFlash+`}`)
+	assert.NotEqual(t, http.StatusOK, status, body)
+	assert.Equal(t, 1, gotBare.calls(), "a bare overload moves on at once")
 }

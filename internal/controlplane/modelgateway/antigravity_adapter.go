@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -309,7 +310,7 @@ func (s *Server) antigravitySend(
 			return antigravityRefusalAnswer(block, strikes), false, nil
 		}
 
-		if passing(failure) && !last {
+		if passing(failure, body) && !last {
 			return openAIError(failure.Status, typeServer, failure.Code, failure.Message, 0), true, nil
 		}
 
@@ -357,17 +358,56 @@ func (s *Server) antigravitySend(
 	return answer, err == nil && answer != nil && answer.StatusCode != http.StatusOK && empty.Load(), err
 }
 
-// passing says a refused request may be sent again on the same account: a server error with no reason of Google's,
-// so neither a quota, a suspension, a verification nor a model without room (CLIProxyAPI
-// shouldAntigravitySameAuthMicroRetry, antigravity_executor_credits.go:594-612).
-func passing(f *antigravity.Failure) bool {
+// passing says a refused request may be sent again on the same account: a 500, 502 or 503 with no reason of
+// Google's whose body names one of its passing serving errors, or a 502 in plain words, as CLIProxyAPI's
+// shouldAntigravitySameAuthMicroRetry (antigravity_executor_credits.go:594-631) reads them with the markers of
+// helps/antigravity_rpc_error.go:30-58. Any other server error, such as a bare overload, cools the account and moves on
+// as before.
+func passing(f *antigravity.Failure, body []byte) bool {
 	switch f.Status {
-	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable,
-		http.StatusGatewayTimeout:
-		return f.Reason == "" && !f.UntypedDenial
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable:
 	default:
 		return false
 	}
+
+	if f.Reason != "" || f.UntypedDenial {
+		return false
+	}
+
+	lower := strings.ToLower(string(body))
+
+	for _, marker := range antigravityPassingMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+
+	if f.Status == http.StatusBadGateway {
+		for _, marker := range antigravityPlainBadGateway {
+			if strings.Contains(lower, marker) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// antigravityPassingMarkers are the serving errors of Google's backend that pass (CLIProxyAPI,
+// antigravityTPURetryableMarkers, from the Antigravity IDE's own transports).
+var antigravityPassingMarkers = []string{
+	"prefill_queue_overloaded", "overloaded prefill queue", "prefill_queue_preempted",
+	"overloaded local recovery queue", "overloaded_too_many_retries_per_request",
+	"overloaded_too_many_retries_per_stub",
+	"thread is cancelled before we get prefill results", //nolint:misspell // Google's own words
+	"pony address resolution failed", "decode_preempted", "preempted out of decode queue",
+	"tpu device returned error", "tpu_execute_error", "throttled_task_limit", "incomplete envelope: unexpected eof",
+}
+
+// antigravityPlainBadGateway are the words of a 502 that a proxy in front of the backend answered (CLIProxyAPI,
+// antigravityPlainText502Markers).
+var antigravityPlainBadGateway = []string{
+	"502 bad gateway", "502: bad gateway", "http 502", "status 502", "code 502)", "code: 502",
 }
 
 // waitFor waits d, false when ctx ends first.
