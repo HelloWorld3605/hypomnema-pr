@@ -1,12 +1,15 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/worktree"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 func TestPublishRequiresTheRunRepositoryEvenOverSSH(t *testing.T) {
@@ -56,19 +60,60 @@ func TestTheOfferNamesTheTasksBranches(t *testing.T) {
 		[3]string{startBranch(stacked), pushBranch(stacked), prBase(stacked)})
 }
 
-// gitRun runs git in dir as the test's own setup, with an identity of its own.
+const gitRunTimeout = 30 * time.Second
+
+// gitRun runs git in dir as the test's own setup, with an identity of its own and a per-command deadline.
 func gitRun(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 
-	cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // the test's own git commands
+	return gitRunBounded(t, gitRunTimeout, dir, args...)
+}
+
+// gitRunBounded runs git in dir under deadline d, failing with the test name and command if it times out.
+func gitRunBounded(t testing.TB, d time.Duration, dir string, args ...string) string {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), d)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // the test's own git commands
 	cmd.Dir = dir
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
 
 	out, err := cmd.CombinedOutput()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("%s: timed out after %s running git %s: %s", t.Name(), d, strings.Join(args, " "),
+			strings.TrimSpace(string(out)))
+	}
 	require.NoError(t, err, string(out))
 
 	return strings.TrimSpace(string(out))
+}
+
+func TestGitRunBoundedTimesOutOnStuckGit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture")
+	}
+
+	binDir := t.TempDir()
+	fakeGit := filepath.Join(binDir, "git")
+	require.NoError(t, platform.WriteExecutable(fakeGit, "#!/bin/sh\nexec sleep 60\n"))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	ft := &captureFatalTB{TB: t, name: t.Name()}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		//nolint:testifylint // ft is a fake testing.TB that exits via runtime.Goexit
+		gitRunBounded(ft, 150*time.Millisecond, t.TempDir(), "init", "-q")
+	}()
+	waitDone(t, done, 5*time.Second, "gitRunBounded to time out")
+
+	assert.Contains(t, ft.fatal, t.Name())
+	assert.Contains(t, ft.fatal, "git init -q")
+	assert.Contains(t, ft.fatal, "timed out after 150ms")
 }
 
 // Scenario (issue #991), end to end on the node: the node user's ~/.gitconfig names someone else, as on the node

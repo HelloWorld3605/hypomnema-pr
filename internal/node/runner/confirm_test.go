@@ -363,7 +363,9 @@ func TestAReleaseDuringARetriedStopKillsNoScope(t *testing.T) {
 
 	g := newRig(t, "hang")
 	looking, resume := make(chan struct{}), make(chan struct{})
-	var once sync.Once
+	var once, resumeOnce sync.Once
+	releaseResume := func() { resumeOnce.Do(func() { close(resume) }) }
+	t.Cleanup(releaseResume)
 	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true), finding: func() {
 		once.Do(func() { close(looking) })
 		<-resume
@@ -379,13 +381,9 @@ func TestAReleaseDuringARetriedStopKillsNoScope(t *testing.T) {
 	require.Eventually(t, func() bool { return g.sup.get("dsp_1").isConfirming() }, 5*time.Second, 20*time.Millisecond)
 
 	g.sup.Stop("dsp_1")
-	select {
-	case <-looking:
-	case <-time.After(20 * time.Second):
-		t.Fatal("the retried stop did not look the scope up")
-	}
+	waitDone(t, looking, 20*time.Second, "retried stop to look up scope")
 	g.sup.Release("dsp_1")
-	close(resume)
+	releaseResume()
 
 	assert.Never(t, func() bool { return scopes.killed() > 0 }, time.Second, 20*time.Millisecond)
 	assert.Zero(t, r.ends())
@@ -519,7 +517,12 @@ func TestARetriedStopOfAnAdoptedWorkerKeepsItsScopeOnceTheHolderDies(t *testing.
 	// cgroup.kill kills the holder with the rest of the scope.
 	scopes.before = func() {
 		_ = syscall.Kill(holder.PID, syscall.SIGKILL)
+		deadline := time.Now().Add(5 * time.Second)
 		for lives(holder.PID) {
+			if !time.Now().Before(deadline) {
+				t.Errorf("%s: timed out after 5s waiting for holder pid %d to die", t.Name(), holder.PID)
+				return
+			}
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
@@ -564,7 +567,12 @@ func TestAStopConfirmedAfterTheKillsWaitKeepsItsProof(t *testing.T) {
 	scopes.holder = holder.PID
 	scopes.before = func() {
 		_ = syscall.Kill(holder.PID, syscall.SIGKILL)
+		deadline := time.Now().Add(5 * time.Second)
 		for lives(holder.PID) {
+			if !time.Now().Before(deadline) {
+				t.Errorf("%s: timed out after 5s waiting for holder pid %d to die", t.Name(), holder.PID)
+				return
+			}
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
@@ -636,15 +644,8 @@ func TestACanceledStartAfterTheShimLaunchedIsReportedByTheReader(t *testing.T) {
 	t.Parallel()
 
 	g := newRig(t, "hang")
-	wrapper := filepath.Join(g.sup.Home, "delayed-shim")
-	require.NoError(t, platform.WriteExecutable(wrapper, `#!/bin/sh
-: > "$3/spawned"
-while [ ! -f "$3/proceed" ]; do /bin/sleep 0.01; done
-exec "`+g.sup.Exe+`" "$@"
-`))
-	g.sup.Exe = wrapper
 	dir := g.sup.dir("dsp_1")
-	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "proceed"), nil, 0o600) })
+	writeDelayedShim(t, g, dir)
 
 	r := newReporter()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -657,7 +658,8 @@ exec "`+g.sup.Exe+`" "$@"
 	}, 5*time.Second, 10*time.Millisecond)
 	cancel()
 
-	require.NoError(t, <-done, "the reader reports the start's end")
+	require.NoError(t, waitErr(t, done, 30*time.Second, "Supervisor.Start to return"),
+		"the reader reports the start's end")
 	r.wait(t)
 	assert.Equal(t, 1, r.stops())
 	assert.Empty(t, r.finished)
@@ -698,7 +700,7 @@ exec `+sleep+` 60
 	}, 5*time.Second, 10*time.Millisecond)
 	cancel()
 
-	require.NoError(t, <-done, "the reader keeps the worker")
+	require.NoError(t, waitErr(t, done, 30*time.Second, "Supervisor.Start to return"), "the reader keeps the worker")
 	t.Cleanup(func() { g.sup.Release("dsp_1") })
 	assert.Never(t, func() bool { return r.ends() > 0 }, 3*time.Second, 50*time.Millisecond)
 	assert.NotNil(t, g.sup.get("dsp_1"))
