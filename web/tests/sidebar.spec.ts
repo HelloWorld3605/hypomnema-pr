@@ -213,15 +213,16 @@ async function showList(page: Page) {
 // that chat; a Bot with no main chat opens New chat with it picked.
 test("the sidebar lists the Bots, each opening its main chat", async ({ page }) => {
   await fakeServer(page)
-  await page.goto("/")
+  await page.goto("/chats/cht_2")
   await openMenu(page)
 
-  // Inbox sits at the top of Places, New chat is the compact "+" header link, and secondary places live in More.
-  await expect(page.getByRole("link", { name: "New chat" })).toBeVisible()
+  // Inbox sits at the top of Places, general New chat is removed (#2156), and secondary places live in More.
+  await expect(page.getByRole("link", { name: "New chat" })).toHaveCount(0)
   await expect(page.getByRole("navigation", { name: "Places" }).getByRole("link")).toHaveText([
     "Inbox",
   ])
-  await page.getByRole("button", { name: /^More/ }).click()
+  const moreToggle = page.getByRole("button", { name: /^More(\s+\d+)?$/ })
+  await moreToggle.click()
   await expect(page.getByRole("navigation", { name: "More" }).getByRole("link")).toHaveText([
     "Team",
     "Routines",
@@ -229,7 +230,7 @@ test("the sidebar lists the Bots, each opening its main chat", async ({ page }) 
     "Studio",
     "Bots",
   ])
-  await page.getByRole("button", { name: /^More/ }).click()
+  await moreToggle.click()
 
   await expect(botRow(page, "coordinator")).toContainText("Working…")
   await expect(bots(page).getByTestId("working-ring")).toHaveCount(1)
@@ -317,9 +318,11 @@ test("Bots are sorted into departments from their row's menu", async ({ page }) 
   )
   await page.getByRole("button", { name: "Cancel" }).click()
 
-  // The main Bot's menu holds its main chat's Delete, and no Move.
+  // The main Bot's menu holds New chat, Set as main chat, and Delete chat, and no Move.
   await actionsOf(page, "coordinator")
-  await expect(page.getByRole("menuitem")).toHaveText(["Delete"])
+  await expect(page.getByRole("menuitem", { name: "Move to department" })).toHaveCount(0)
+  await expect(page.getByRole("menuitem", { name: "New chat" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Delete chat" })).toBeVisible()
   await page.keyboard.press("Escape")
 
   await bots(page).getByRole("button", { name: "Collapse VMAP" }).click()

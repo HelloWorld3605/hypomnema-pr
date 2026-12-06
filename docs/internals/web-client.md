@@ -41,6 +41,10 @@ TanStack Form + zod, TanStack Table, Tailwind CSS, and shadcn/ui on Base UI.
   never raw Tailwind palette colors or `dark:` overrides, and never restyle primitives from callers
   (`@shadcn/lint`: `no-raw-colors`, `no-restyle`, `no-unknown-classes`, `require-static-classes`). Use `Select`, never
   `NativeSelect` (linted).
+- **Bot-scoped New chat.** General New chat is removed from the sidebar and the pane `+` menu (#2156, owner 2026-12-05);
+  a new chat starts only from a Bot (Bot row when it has no chat, Bot row menu "New chat", or Bot page "New chat",
+  opening `/?bot=<id>`). Opening `/` without `?bot=` resumes the last place or opens the main Bot's main chat (or
+  `/?bot=<main>` when it has none).
 
 ## Orca plugin (`orca/`)
 

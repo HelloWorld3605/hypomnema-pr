@@ -41,14 +41,14 @@ func TestABotsMainChatThroughTheAPI(t *testing.T) {
 	fresh, err := owner.CreateChatWithResponse(ctx, openapi.NewChat{Id: &id, Title: ptr("a new topic")})
 	require.NoError(t, err)
 	require.NotNil(t, fresh.JSON201, "%s", fresh.Body)
-	assert.Equal(t, id, mainChat(t, owner, orchestration.DefaultBotID), "New chat moves the main chat")
+	assert.Equal(t, made.JSON201.Id, mainChat(t, owner, orchestration.DefaultBotID), "New chat leaves the main chat")
 
 	refused, err := owner.SendChatMessageWithResponse(ctx, id, openapi.NewChatMessage{
 		Text: strings.Repeat("x", orchestration.MaxChatText+1),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, refused.StatusCode())
-	assert.Equal(t, id, mainChat(t, owner, orchestration.DefaultBotID), "a refused first message keeps the chat")
+	assert.Equal(t, made.JSON201.Id, mainChat(t, owner, orchestration.DefaultBotID), "main chat stays unchanged")
 
 	sent, err := owner.SendChatMessageWithResponse(ctx, id, openapi.NewChatMessage{Text: "a new topic"})
 	require.NoError(t, err)
@@ -142,6 +142,96 @@ func mainChat(t *testing.T, c *openapi.ClientWithResponses, bot string) string {
 	require.NotNil(t, r.JSON200, "%s", r.Body)
 
 	return val(r.JSON200.MainChat)
+}
+
+// Scenario: issue #2156. New chat (POST /chats) on a Bot that has a main chat makes a separate chat and leaves
+// bots.main_chat and the main chat's open Runs untouched. On a Bot with no main chat, POST /chats also leaves
+// main_chat empty while POST /chats/main makes one. Reverse: Set as main chat (PATCH /bots/{id}) changes the main
+// chat and moves the open Runs, writing plain display_text with no internal ids while keeping pi's text intact.
+func TestNewChatLeavesMainChatAndOpenRunsUnchanged(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	owner, _ := w.token("owner", bearertoken.Owner)
+	ctx := t.Context()
+
+	// Bot with no main chat: POST /chats makes a separate chat without setting main_chat.
+	spare, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "spare"})
+	require.NoError(t, err)
+	spareSide, err := owner.CreateChatWithResponse(ctx, openapi.NewChat{Bot: &spare.ID, Title: ptr("side task")})
+	require.NoError(t, err)
+	require.NotNil(t, spareSide.JSON201, "%s", spareSide.Body)
+	assert.Empty(t, mainChat(t, owner, spare.ID), "POST /chats on a Bot with no main chat leaves main_chat empty")
+
+	spareMain, err := owner.OpenMainChatWithResponse(ctx, openapi.MainChatRequest{Bot: &spare.ID})
+	require.NoError(t, err)
+	require.NotNil(t, spareMain.JSON201, "%s", spareMain.Body)
+	assert.Equal(t, spareMain.JSON201.Id, mainChat(t, owner, spare.ID), "POST /chats/main sets main_chat when none")
+
+	// Main Bot with a main chat and two open Runs.
+	first, err := owner.OpenMainChatWithResponse(ctx, openapi.MainChatRequest{})
+	require.NoError(t, err)
+	require.NotNil(t, first.JSON201, "%s", first.Body)
+	r1 := w.createRun(owner, "first open run")
+	r2 := w.createRun(owner, "second open run")
+	require.Equal(t, first.JSON201.Id, val(r1.ChatId))
+	require.Equal(t, first.JSON201.Id, val(r2.ChatId))
+
+	side, err := owner.CreateChatWithResponse(ctx, openapi.NewChat{Title: ptr("remove logo")})
+	require.NoError(t, err)
+	require.NotNil(t, side.JSON201, "%s", side.Body)
+	assert.Equal(t, first.JSON201.Id, mainChat(t, owner, orchestration.DefaultBotID),
+		"New chat must not change bots.main_chat")
+
+	for _, runID := range []string{r1.Id, r2.Id} {
+		got, err := w.svc.GetRun(ctx, runID)
+		require.NoError(t, err)
+		assert.Equal(t, first.JSON201.Id, got.ChatID, "open Run must stay bound to the main chat")
+	}
+
+	// Reverse: Set as main chat moves bots.main_chat and the open Runs.
+	moved, err := owner.RenameBotWithResponse(ctx, orchestration.DefaultBotID, openapi.BotChange{
+		MainChat: &side.JSON201.Id,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, moved.JSON200, "%s", moved.Body)
+	assert.Equal(t, side.JSON201.Id, val(moved.JSON200.MainChat))
+
+	for _, runID := range []string{r1.Id, r2.Id} {
+		got, err := w.svc.GetRun(ctx, runID)
+		require.NoError(t, err)
+		assert.Equal(t, side.JSON201.Id, got.ChatID, "Set as main chat moves open Runs")
+	}
+
+	// Moved-Runs notices: stored DB text for pi keeps Run ids; client API prefers display_text with no ids.
+	storedNew, err := w.svc.ListChatMessages(ctx, side.JSON201.Id, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, storedNew, 1)
+	assert.Contains(t, storedNew[0].Text, r1.Id)
+	assert.Contains(t, storedNew[0].Text, r2.Id)
+
+	newMsgs, err := owner.ListChatMessagesWithResponse(ctx, side.JSON201.Id, nil)
+	require.NoError(t, err)
+	require.NotNil(t, newMsgs.JSON200)
+	require.Len(t, newMsgs.JSON200.Data, 1)
+	assert.Equal(t, "2 Runs moved to this chat", newMsgs.JSON200.Data[0].Text)
+	assert.Equal(t, "2 Runs moved to this chat", val(newMsgs.JSON200.Data[0].DisplayText))
+	assert.NotContains(t, newMsgs.JSON200.Data[0].Text, "run_")
+	assert.NotContains(t, newMsgs.JSON200.Data[0].Text, "cht_")
+	assert.NotContains(t, val(newMsgs.JSON200.Data[0].DisplayText), "run_")
+	assert.NotContains(t, val(newMsgs.JSON200.Data[0].DisplayText), "cht_")
+
+	oldMsgs, err := owner.ListChatMessagesWithResponse(ctx, first.JSON201.Id, nil)
+	require.NoError(t, err)
+	require.NotNil(t, oldMsgs.JSON200)
+	require.NotEmpty(t, oldMsgs.JSON200.Data)
+	lastOld := oldMsgs.JSON200.Data[len(oldMsgs.JSON200.Data)-1]
+	assert.Equal(t, "2 Runs moved to the main chat", lastOld.Text)
+	assert.Equal(t, "2 Runs moved to the main chat", val(lastOld.DisplayText))
+	assert.NotContains(t, lastOld.Text, "run_")
+	assert.NotContains(t, lastOld.Text, "cht_")
+	assert.NotContains(t, val(lastOld.DisplayText), "run_")
+	assert.NotContains(t, val(lastOld.DisplayText), "cht_")
 }
 
 // Scenario: the owner makes an older chat of a Bot its main chat through the API (issue #923). The Bot names it at

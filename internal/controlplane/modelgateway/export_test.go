@@ -54,3 +54,7 @@ func (s *Server) ShortenProviderHeaderTimeouts(stream, whole time.Duration) {
 func (s *Server) AntigravityModelRest(account, model string) Rest {
 	return s.antigravity.modelReset(account, model, s.svc.clock.Now())
 }
+
+// ShortenAntigravityRetries makes the waits before a request is sent again on the same Antigravity account d, for
+// tests.
+func (s *Server) ShortenAntigravityRetries(d time.Duration) { s.antigravity.retryBackoff = d }

@@ -75,10 +75,10 @@ test("a sidebar hidden last time opens hidden", async () => {
   expect(screen.queryByRole("button", { name: "Hide sidebar" })).not.toBeInTheDocument()
 })
 
-// Scenario (issue #1093, #2165): Inbox sits at the top of the sidebar with its Needs you count and a subtle working
-// dot while any Bot works; New chat is a compact "+" link in the header, and secondary places live in the collapsible
-// More group above Settings & Sign out.
-test("the sidebar puts Inbox first, compact New chat in header, and secondary places in More", async () => {
+// Scenario (issue #1093, #2156, #2165): Inbox sits at the top of the sidebar with its Needs you count and a subtle
+// working dot while any Bot works; general New chat is removed (new chats start from a Bot), and secondary places live
+// in the collapsible More group above Settings & Sign out.
+test("the sidebar puts Inbox first, omits general New chat, and puts secondary places in More", async () => {
   vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
     const url = new URL(input instanceof Request ? input.url : String(input), "http://h")
     const body = url.pathname.endsWith("/inbox/needs-you")
@@ -126,11 +126,12 @@ test("the sidebar puts Inbox first, compact New chat in header, and secondary pl
   open()
   const user = userEvent.setup()
 
-  // Compact "+" New chat link lives in the sidebar header, not inside Places.
-  expect(await screen.findByRole("link", { name: "New chat" })).toBeInTheDocument()
+  // General New chat is removed from the sidebar (issue #2156); new chats start from a Bot.
+  expect(await screen.findByRole("navigation", { name: "Places" })).toBeInTheDocument()
+  expect(screen.queryByRole("link", { name: "New chat" })).not.toBeInTheDocument()
 
   // Inbox is the sole top-level entry in Places, showing its count and working dot.
-  const places = await screen.findByRole("navigation", { name: "Places" })
+  const places = screen.getByRole("navigation", { name: "Places" })
   const placeLinks = Array.from(places.querySelectorAll("a"), (a) => a.textContent)
   expect(placeLinks).toEqual([expect.stringMatching(/^Inbox/)])
   expect(await screen.findByLabelText("4 need you")).toBeInTheDocument()

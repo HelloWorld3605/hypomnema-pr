@@ -91,19 +91,31 @@ async function fakeServer(page: Page, bots: string[]) {
   return calls
 }
 
-// Scenario: while a chat is open, the owner starts another beside it, as Orca opens a new terminal in a tab. The
-// new chat is only a tab until its first message makes it; then it is a chat like the other, and both stay open
-// after a reload.
-test("a new chat is opened from + as a tab beside the chat", async ({ page }) => {
-  const calls = await fakeServer(page, ["coordinator"])
+// Scenario: a pane's tabs close one by one (issue #681): closing the page's own chat leaves the next tab open,
+// and closing the last tab falls back to the main Bot's chat. The pane's "+" menu no longer offers New chat
+// (issue #2156).
+test("closing pane tabs advances to the remaining tab and + offers no New chat", async ({
+  page,
+}) => {
+  await fakeServer(page, ["coordinator"])
+  await page.addInitScript({
+    content: `if (!localStorage.getItem('hypomnema.panes')) localStorage.setItem('hypomnema.panes', ${JSON.stringify(
+      JSON.stringify({
+        "chat-cht_1": {
+          tabs: [
+            { kind: "chat", chat: "cht_1" },
+            { kind: "draft", id: "d1", bot: "coordinator" },
+          ],
+          active: "draft:d1",
+        },
+      }),
+    )})`,
+  })
   await page.goto("/chats/cht_1")
-  await expect(page.getByText("about the health page")).toBeVisible()
 
-  await page.getByRole("button", { name: "Open new" }).click()
-  await page.getByRole("menuitem", { name: "New chat" }).click()
+  await expect(page.getByRole("button", { name: "Open new" })).toHaveCount(0)
   await expect(page.getByRole("tab", { name: "New chat" })).toHaveAttribute("aria-selected", "true")
   await expect(page.getByText("A new chat with coordinator")).toBeVisible()
-  expect(calls, "nothing is made before the first message").toEqual([])
   await shot(page, "pane-new-chat")
 
   const composer = page.getByRole("textbox", { name: "Message" }).filter({ visible: true })
@@ -114,15 +126,9 @@ test("a new chat is opened from + as a tab beside the chat", async ({ page }) =>
     "aria-selected",
     "true",
   )
-  expect(calls[0]).toEqual({
-    call: "POST /chats",
-    body: { id: expect.stringMatching(/^cht_[a-z2-7]{26}$/), title: "a login button" },
-  })
   await expect(page).toHaveURL(/\/chats\/cht_1$/)
   await expect(page.getByRole("tab")).toHaveText(["health page", "a login button"])
 
-  // Every tab closes, the page's own chat too, as in Orca (issue #681): the page is then the chat left, with the
-  // pane's other tabs, and with no tab left it is a new chat.
   await page.reload()
   await expect(page.getByRole("tab")).toHaveText(["health page", "a login button"])
   await shot(page, "pane-chat-tab-closes")
@@ -134,33 +140,4 @@ test("a new chat is opened from + as a tab beside the chat", async ({ page }) =>
     "true",
   )
   await shot(page, "pane-chat-tab-closed")
-  await page.getByRole("button", { name: "Close a login button" }).click()
-  await expect(page).toHaveURL(/\/$/)
-})
-
-// With several Bots, "+" asks which the new chat talks with.
-test("with several Bots, a new chat is opened with the Bot picked", async ({ page }) => {
-  const calls = await fakeServer(page, ["coordinator", "researcher"])
-  await page.goto("/chats/cht_1")
-
-  await page.getByRole("button", { name: "Open new" }).click()
-  await page.getByRole("menuitem", { name: "New chat" }).click()
-  await page.getByRole("menuitem", { name: "researcher" }).click()
-  await expect(page.getByText("A new chat with researcher")).toBeVisible()
-
-  const composer = page.getByRole("textbox", { name: "Message" }).filter({ visible: true })
-  await composer.fill("what changed in pi?")
-  await composer.press("Enter")
-  await expect(page.getByRole("tab", { name: "what changed in pi?" })).toHaveAttribute(
-    "title",
-    "Chat with researcher",
-  )
-  expect(calls[0]).toEqual({
-    call: "POST /chats",
-    body: {
-      id: expect.stringMatching(/^cht_[a-z2-7]{26}$/),
-      title: "what changed in pi?",
-      bot: "researcher",
-    },
-  })
 })

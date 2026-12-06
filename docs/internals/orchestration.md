@@ -60,6 +60,11 @@ worker itself.
 - **SSE resumability.** Client streams read the event log and resume from `Last-Event-ID`.
 - **Chat wake-ups.** Run/Task/Inbox/Alerting events enqueue wake-ups (`chatqueue.go`, `alertingwake.go`, `inboxwake.go`)
   that trigger the Bot's coordinator turn without blocking the originating transaction.
+- **Run custody and moved-Runs notices.** When Set as main chat changes a Bot's `main_chat` (`chats.go`,
+  `run_custody.go`, #1169, #2156), open Runs bound to the former main chat move to the new main chat and emit wake
+  notices in both chats. Stored `text` keeps Run/chat IDs and CLI instructions for `pi`, while `display_text` holds
+  plain copy with no internal IDs; `clientapi/chat_notice.go` prefers `display_text` when set and falls back to
+  `humanizeSystemWakeNotice` for pre-migration rows whose `display_text` is `NULL`.
 - **Placement and role routing.** `scheduler.go`, `placement.go`, and `role_routing.go` match ready Tasks to eligible,
   non-drained nodes with fresh disk/resource samples, respecting profile fallbacks, account cooldowns, and concurrency
   limits. Each role chain entry runs with its own effort, else its role's default, checked against what its runtime

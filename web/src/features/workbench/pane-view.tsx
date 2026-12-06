@@ -5,7 +5,6 @@ import {
   Film,
   FolderTree,
   Globe,
-  MessageSquarePlus,
   Plus,
   Smartphone,
   X,
@@ -32,9 +31,6 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { AgentAvatar } from "@/components/agent-avatar"
@@ -143,7 +139,7 @@ export function PaneView({
   const strip = paneStrip(pane, browser.data?.tabs)
   const pickBrowser = (from: string, tab: string) =>
     onChange(pickFromStrip(pane, from, tab, browser.data?.tabs))
-  const newChat = (bot: string) => open({ kind: "draft", id: crypto.randomUUID().slice(0, 8), bot })
+  const hasOpenNew = browser.isSuccess || hasPhone(device.data) || theirs.length > 0
   // The Files panel shows the folders of the chat in front, or of the pane's first chat (issue #255).
   const filesOf =
     front?.kind === "chat" || front?.kind === "file" ? front.chat : (paneChats(pane)[0] ?? null)
@@ -248,77 +244,62 @@ export function PaneView({
               }
             }
           })}
-          <div className="ms-1 flex shrink-0 items-center">
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={<Button variant="ghost" size="icon-sm" aria-label="Open new" />}
-              >
-                <Plus />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" width="content">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>Open new</DropdownMenuLabel>
-                  {bots.length > 1 ? (
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger>
-                        <MessageSquarePlus />
-                        New chat
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent>
-                        {bots.map((bot) => (
-                          <DropdownMenuItem key={bot.id} onClick={() => newChat(bot.id)}>
-                            <AgentAvatar name={bot.name} className="size-4" />
-                            {bot.name}
+          {hasOpenNew && (
+            <div className="ms-1 flex shrink-0 items-center">
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={<Button variant="ghost" size="icon-sm" aria-label="Open new" />}
+                >
+                  <Plus />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" width="content">
+                  {(browser.isSuccess || hasPhone(device.data)) && (
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Open new</DropdownMenuLabel>
+                      {browser.isSuccess && (
+                        <DropdownMenuItem onClick={() => open({ kind: "browser", tab: ownerTab })}>
+                          <Globe />
+                          {hasTab(pane, `browser:${ownerTab}`) ? "Go to my browser" : "My browser"}
+                        </DropdownMenuItem>
+                      )}
+                      {hasPhone(device.data) && (
+                        <DropdownMenuItem
+                          onClick={() =>
+                            beside ? beside.open({ kind: "phone" }) : open({ kind: "phone" })
+                          }
+                        >
+                          <Smartphone />
+                          {hasTab(pane, "phone") || beside?.has("phone")
+                            ? "Go to the phone"
+                            : "Phone"}
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuGroup>
+                  )}
+                  {theirs.length > 0 && (
+                    <>
+                      {(browser.isSuccess || hasPhone(device.data)) && <DropdownMenuSeparator />}
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>Tabs of this pane's chats</DropdownMenuLabel>
+                        {theirs.map((tab) => (
+                          <DropdownMenuItem
+                            key={tab.id}
+                            onClick={() => open({ kind: "browser", tab: tab.id })}
+                          >
+                            <Globe />
+                            <span className="truncate">{tabName(tab)}</span>
+                            <span className="ms-auto ps-2 text-xs text-secondary-label">
+                              {whose(tab, botName).mark}
+                            </span>
                           </DropdownMenuItem>
                         ))}
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  ) : (
-                    <DropdownMenuItem onClick={() => newChat("")}>
-                      <MessageSquarePlus />
-                      New chat
-                    </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </>
                   )}
-                  {browser.isSuccess && (
-                    <DropdownMenuItem onClick={() => open({ kind: "browser", tab: ownerTab })}>
-                      <Globe />
-                      {hasTab(pane, `browser:${ownerTab}`) ? "Go to my browser" : "My browser"}
-                    </DropdownMenuItem>
-                  )}
-                  {hasPhone(device.data) && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        beside ? beside.open({ kind: "phone" }) : open({ kind: "phone" })
-                      }
-                    >
-                      <Smartphone />
-                      {hasTab(pane, "phone") || beside?.has("phone") ? "Go to the phone" : "Phone"}
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuGroup>
-                {theirs.length > 0 && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel>Tabs of this pane's chats</DropdownMenuLabel>
-                      {theirs.map((tab) => (
-                        <DropdownMenuItem
-                          key={tab.id}
-                          onClick={() => open({ kind: "browser", tab: tab.id })}
-                        >
-                          <Globe />
-                          <span className="truncate">{tabName(tab)}</span>
-                          <span className="ms-auto ps-2 text-xs text-secondary-label">
-                            {whose(tab, botName).mark}
-                          </span>
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuGroup>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          )}
         </div>
         {front?.kind === "chat" && <ActiveBotLink chatId={front.chat} />}
         {filesOf !== null && (

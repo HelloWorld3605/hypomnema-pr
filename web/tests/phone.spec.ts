@@ -279,7 +279,7 @@ test("the owner opens the phone beside a chat, takes control, and uses it", asyn
   await expect(page.getByText("sign in to the shop app on the phone")).toBeVisible()
 
   await page.getByRole("button", { name: "Open new" }).click()
-  await expect(page.getByRole("menuitem")).toHaveText(["New chat", "Phone"])
+  await expect(page.getByRole("menuitem")).toHaveText(["Phone"])
   await shot(page, "phone-open-new")
   await page.getByRole("menuitem", { name: "Phone" }).click()
 
@@ -452,10 +452,14 @@ test("switching to another tab of the pane keeps the owner's hold on the phone",
   await expect(page.getByText("You hold the phone.")).toBeVisible({ timeout: 10_000 })
 
   const phonePane = page.getByRole("region", { name: "Phone" })
-  await phonePane.getByRole("button", { name: "Open new" }).click()
-  await page.getByRole("menuitem", { name: "New chat" }).click()
-  // With several Bots, New chat asks which.
-  await page.getByRole("menuitem", { name: "coordinator" }).click()
+  const box = (await phonePane.boundingBox())!
+  await page
+    .getByRole("navigation", { name: "Bots" })
+    .getByRole("link", { name: other.title })
+    .hover()
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 })
+  await page.mouse.up()
   await expect(page.getByTestId("phone-view")).toHaveCount(0)
   await expect.poll(() => closed).toBe(1)
   expect(server.of("releaseControl")).toHaveLength(0)
@@ -501,8 +505,7 @@ test("a control plane without a phone offers none", async ({ page }) => {
   await fakeServer(page, { noPhone: true })
   await page.goto("/chats/cht_1")
 
-  await page.getByRole("button", { name: "Open new" }).click()
-  await expect(page.getByRole("menuitem")).toHaveText(["New chat"])
+  await expect(page.getByRole("button", { name: "Open new" })).toHaveCount(0)
   await shot(page, "phone-none")
 })
 

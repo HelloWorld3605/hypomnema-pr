@@ -1622,12 +1622,12 @@ func TestChatWritesToTheBotsMainChat(t *testing.T) {
 
 	var bot openapi.Bot
 	w.jsonCmd(t, &bot, "", "bots", "show", vmap.Id)
-	assert.Equal(t, freshID, val(bot.MainChat), "--new moves the main chat")
+	assert.Equal(t, mainID, val(bot.MainChat), "--new leaves the main chat unchanged")
 
 	shown, err := w.cmd(t, "chat", "--bot", vmap.Id)
 	require.NoError(t, err)
-	assert.Contains(t, shown, "chat "+freshID)
-	assert.Contains(t, shown, "you: a second topic")
+	assert.Contains(t, shown, "chat "+mainID)
+	assert.Contains(t, shown, "you: again")
 
 	none, err := w.cmd(t, "chat", "--bot", maps.Id)
 	require.NoError(t, err)
@@ -1645,14 +1645,53 @@ func TestChatWritesToTheBotsMainChat(t *testing.T) {
 	w.jsonCmd(t, &chats, "", "chats", "--bot", maps.Id)
 	assert.Empty(t, chats.Data, "reading a Bot with no main chat made none")
 
-	// /new is --new without a message: a new main chat, and nothing sent.
+	// /new is --new without a message: a new separate chat, nothing sent, main chat unchanged.
 	started, err := w.cmd(t, "chat", "--bot", vmap.Id, "/new")
 	require.NoError(t, err)
 	startedID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(started)[1]
 	assert.NotContains(t, started, "you: /new")
 	w.jsonCmd(t, &bot, "", "bots", "show", vmap.Id)
-	assert.Equal(t, startedID, val(bot.MainChat), "/new moves the main chat")
+	assert.Equal(t, mainID, val(bot.MainChat), "/new leaves the main chat unchanged")
 	assert.NotEqual(t, freshID, startedID)
+}
+
+// Scenario: issue #2156. `chat --new` and `chat /new` make separate chats without changing the Bot's main chat;
+// `chats main <chat>` is what moves the main chat.
+func TestChatNewAndSlashNewKeepTheMainChat(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldWith(t, nil)
+	w.login(t, bearertoken.Owner)
+
+	var bot openapi.Bot
+	w.jsonCmd(t, &bot, "", "bots", "set", "planner")
+
+	first, err := w.cmd(t, "chat", "--bot", bot.Id, "initial topic")
+	require.NoError(t, err)
+	mainID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(first)[1]
+
+	fresh, err := w.cmd(t, "chat", "--bot", bot.Id, "--new", "side task")
+	require.NoError(t, err)
+	freshID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(fresh)[1]
+	assert.NotEqual(t, mainID, freshID)
+
+	w.jsonCmd(t, &bot, "", "bots", "show", bot.Id)
+	assert.Equal(t, mainID, val(bot.MainChat), "--new must not change the Bot's main chat")
+
+	slash, err := w.cmd(t, "chat", "--bot", bot.Id, "/new")
+	require.NoError(t, err)
+	slashID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(slash)[1]
+	assert.NotEqual(t, mainID, slashID)
+	assert.NotContains(t, slash, "you: /new")
+
+	w.jsonCmd(t, &bot, "", "bots", "show", bot.Id)
+	assert.Equal(t, mainID, val(bot.MainChat), "/new must not change the Bot's main chat")
+
+	// Reverse: chats main moves the main chat to the chosen chat.
+	_, err = w.cmd(t, "chats", "main", freshID)
+	require.NoError(t, err)
+	w.jsonCmd(t, &bot, "", "bots", "show", bot.Id)
+	assert.Equal(t, freshID, val(bot.MainChat), "chats main changes the Bot's main chat")
 }
 
 // Scenario: the owner makes an older chat of a Bot its main chat from the terminal (issue #923). chats main moves the

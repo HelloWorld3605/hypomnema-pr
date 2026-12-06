@@ -1,10 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { FolderMinus, FolderPlus, MoreHorizontal, Star } from "lucide-react"
+import { useNavigate } from "@tanstack/react-router"
+import { FolderMinus, FolderPlus, MoreHorizontal, SquarePen, Star } from "lucide-react"
 import type { ReactNode } from "react"
 
 import "@/api/client"
 import { listChatsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import { Button } from "@/components/ui/button"
+import { useSidebar } from "@/components/ui/sidebar"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -95,6 +97,24 @@ export function SetMainItem({ bot, chat, isMain }: { bot: string; chat: string; 
           <span className="text-xs text-muted-foreground">This is already the main chat</span>
         )}
       </span>
+    </DropdownMenuItem>
+  )
+}
+
+// NewChatItem opens a Bot-scoped New chat (issue #2156): a separate chat with this Bot that leaves its main chat
+// untouched.
+export function NewChatItem({ bot }: { bot: string }) {
+  const navigate = useNavigate()
+  const { setOpenMobile } = useSidebar()
+
+  return (
+    <DropdownMenuItem
+      onClick={() => {
+        setOpenMobile(false)
+        void navigate({ to: "/", search: { bot } })
+      }}
+    >
+      <SquarePen /> New chat
     </DropdownMenuItem>
   )
 }

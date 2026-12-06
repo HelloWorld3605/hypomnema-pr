@@ -39,11 +39,12 @@ func (s *Server) ListChats(ctx context.Context, req openapi.ListChatsRequestObje
 	return out, nil
 }
 
-// CreateChat starts a chat, which becomes its Bot's main chat (issue #471): the web's New chat and the CLI's --new.
+// CreateChat starts a separate chat with a Bot without changing its main chat (issue #2156): the web's New chat and
+// the CLI's --new or /new.
 func (s *Server) CreateChat(ctx context.Context, req openapi.CreateChatRequestObject,
 ) (openapi.CreateChatResponseObject, error) {
 	b := req.Body
-	chat, err := s.svc.StartMainChat(ctx, val(b.Id), val(b.Bot), val(b.Title), orchestration.ChatModel{
+	chat, err := s.svc.CreateChatWithID(ctx, val(b.Id), val(b.Bot), val(b.Title), orchestration.ChatModel{
 		Provider: val(b.Provider), Model: val(b.Model), Effort: val(b.Effort),
 	})
 	if err != nil {
@@ -339,8 +340,8 @@ func (s *Server) toChat(c orchestration.Chat) openapi.Chat {
 
 func toChatMessage(m orchestration.ChatMessage) openapi.ChatMessage {
 	out := openapi.ChatMessage{
-		Seq: m.Seq, ChatId: m.ChatID, Role: openapi.ChatRole(m.Role), Text: m.Text, DeliveredAt: m.DeliveredAt,
-		CreatedAt: m.CreatedAt,
+		Seq: m.Seq, ChatId: m.ChatID, Role: openapi.ChatRole(m.Role), Text: m.Text,
+		DisplayText: opt(m.DisplayText), DeliveredAt: m.DeliveredAt, CreatedAt: m.CreatedAt,
 	}
 
 	if m.EventSeq != 0 {

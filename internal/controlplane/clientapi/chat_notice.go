@@ -54,7 +54,11 @@ func shownChatMessage(d orchestration.ToolDisplay, m orchestration.ChatMessage) 
 			return shown, false
 		}
 
-		shown.Text = humanizeSystemWakeNotice(shown.Text)
+		if shown.DisplayText != "" {
+			shown.Text = shown.DisplayText
+		} else {
+			shown.Text = humanizeSystemWakeNotice(shown.Text)
+		}
 	}
 
 	return shown, true
