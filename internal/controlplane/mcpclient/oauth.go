@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
 )
@@ -196,19 +197,22 @@ func (c *Client) Discover(ctx context.Context, srv Server) (Discovery, error) {
 	ctx, cancel := context.WithTimeout(ctx, srv.connectTimeout())
 	defer cancel()
 
-	challenge, err := c.probe(ctx, srv)
+	probed, err := c.probe(ctx, srv)
 	if err != nil {
 		return Discovery{}, err
 	}
 
-	challenges, err := oauthex.ParseWWWAuthenticate(challenge.Values("WWW-Authenticate"))
-	if err != nil {
-		return Discovery{}, fmt.Errorf("the server's WWW-Authenticate cannot be read: %w", err)
-	}
+	prm := probed.prm
+	if prm == nil {
+		challenges, err := oauthex.ParseWWWAuthenticate(probed.challenge.Values("WWW-Authenticate"))
+		if err != nil {
+			return Discovery{}, fmt.Errorf("the server's WWW-Authenticate cannot be read: %w", err)
+		}
 
-	prm, err := c.resourceMetadata(ctx, challenges, srv)
-	if err != nil {
-		return Discovery{}, err
+		prm, err = c.resourceMetadata(ctx, challenges, srv)
+		if err != nil {
+			return Discovery{}, err
+		}
 	}
 
 	if len(prm.AuthorizationServers) == 0 {
@@ -222,7 +226,7 @@ func (c *Client) Discover(ctx context.Context, srv Server) (Discovery, error) {
 		return Discovery{}, fmt.Errorf("reading the authorization server's metadata at %s: %w", issuer, err)
 	}
 
-	d := Discovery{challenge: challenge}
+	d := Discovery{challenge: probed.challenge}
 
 	if asm == nil {
 		// The 2025-03-26 fallback the SDK takes too: the endpoints at their default paths (authorization_code.go:347-357).
@@ -248,13 +252,151 @@ func (c *Client) Discover(ctx context.Context, srv Server) (Discovery, error) {
 	return d, nil
 }
 
-// probe sends a server a request without a credential and gives back the headers of its refusal.
-func (c *Client) probe(ctx context.Context, srv Server) (http.Header, error) {
-	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}`)
+const probeProtocolVersion = "2026-07-28"
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, bytes.NewReader(body))
+type probeAttempt struct {
+	body            []byte
+	protocolVersion string
+	methodHeader    string
+}
+
+type probeResult struct {
+	challenge http.Header
+	prm       *oauthex.ProtectedResourceMetadata
+}
+
+func legacyProbeProtocolVersion() string {
+	for _, v := range mcp.SupportedProtocolVersions() {
+		if v < probeProtocolVersion {
+			return v
+		}
+	}
+
+	return "2025-11-25"
+}
+
+func isProbeRetryable(status int) bool {
+	return status == http.StatusBadRequest ||
+		status == http.StatusNotFound ||
+		status == http.StatusMethodNotAllowed ||
+		status == http.StatusNotAcceptable
+}
+
+func (c *Client) initializeProbeBody(protocolVersion string) ([]byte, error) {
+	name, version := "hypomnema", ""
+	if c.impl != nil {
+		if c.impl.Name != "" {
+			name = c.impl.Name
+		}
+
+		version = c.impl.Version
+	}
+
+	return json.Marshal(struct {
+		JSONRPC string `json:"jsonrpc"`
+		ID      int    `json:"id"`
+		Method  string `json:"method"`
+		Params  struct {
+			ProtocolVersion string   `json:"protocolVersion"`
+			Capabilities    struct{} `json:"capabilities"`
+			ClientInfo      struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"clientInfo"`
+		} `json:"params"`
+	}{
+		JSONRPC: "2.0",
+		ID:      1,
+		Method:  "initialize",
+		Params: struct {
+			ProtocolVersion string   `json:"protocolVersion"`
+			Capabilities    struct{} `json:"capabilities"`
+			ClientInfo      struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"clientInfo"`
+		}{
+			ProtocolVersion: protocolVersion,
+			ClientInfo: struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			}{Name: name, Version: version},
+		},
+	})
+}
+
+// probe sends a server a request without a credential and gives back the headers of its refusal. If the server
+// rejects the 2026-07-28 probe before authorization (400/404/405/406), it falls back to a legacy initialize
+// (go-sdk mcp/client.go:384-399), then without Mcp-Protocol-Version, and finally to RFC 9728 path metadata
+// (bounded to at most 4 requests).
+func (c *Client) probe(ctx context.Context, srv Server) (probeResult, error) {
+	legacyVersion := legacyProbeProtocolVersion()
+
+	initBody, err := c.initializeProbeBody(legacyVersion)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+		return probeResult{}, fmt.Errorf("building discovery request: %w", err)
+	}
+
+	attempts := []probeAttempt{
+		{
+			body:            []byte(`{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}`),
+			protocolVersion: probeProtocolVersion,
+			methodHeader:    "server/discover",
+		},
+		{
+			body:            initBody,
+			protocolVersion: legacyVersion,
+		},
+		{
+			body: initBody,
+		},
+	}
+
+	var lastStatus int
+
+	for _, attempt := range attempts {
+		status, hdr, err := c.doProbe(ctx, srv, attempt)
+		if err != nil {
+			return probeResult{}, err
+		}
+
+		switch {
+		case status == http.StatusUnauthorized:
+			return probeResult{challenge: hdr}, nil
+		case status >= http.StatusInternalServerError:
+			// A server that is down says nothing of how it is signed in to: it is not a sign-in requirement.
+			return probeResult{}, fmt.Errorf("%w: it answered %d to a discovery request", ErrServerUnavailable, status)
+		case isProbeRetryable(status):
+			lastStatus = status
+		default:
+			return probeResult{}, fmt.Errorf("%w: it answered %d to a request without one", errNoSignIn, status)
+		}
+	}
+
+	at := pathResourceMetadataURL(srv.URL)
+	prm, found, err := c.fetchResourceMetadata(ctx, at)
+	if err != nil {
+		if ctx.Err() != nil {
+			return probeResult{}, &redactedError{
+				text: newRedactor(srv.Headers, srv.Secrets...).text("asking the server how to sign in: " + err.Error()),
+				err:  err,
+			}
+		}
+	} else if found && sameResource(prm.Resource, srv.URL) {
+		if err := validateAuthorizationServers(prm, at, newRedactor(srv.Headers, srv.Secrets...)); err != nil {
+			return probeResult{}, err
+		}
+
+		return probeResult{challenge: http.Header{}, prm: prm}, nil
+	}
+
+	return probeResult{}, fmt.Errorf("%w: it answered %d to a request without one", errNoSignIn, lastStatus)
+}
+
+func (c *Client) doProbe(ctx context.Context, srv Server, attempt probeAttempt) (int, http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, bytes.NewReader(attempt.body))
+	if err != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 
 	for k, v := range srv.Headers {
@@ -265,12 +407,22 @@ func (c *Client) probe(ctx context.Context, srv Server) (http.Header, error) {
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
-	req.Header.Set("Mcp-Method", "server/discover")
+
+	if attempt.protocolVersion != "" {
+		req.Header.Set("Mcp-Protocol-Version", attempt.protocolVersion)
+	} else {
+		req.Header.Del("Mcp-Protocol-Version")
+	}
+
+	if attempt.methodHeader != "" {
+		req.Header.Set("Mcp-Method", attempt.methodHeader)
+	} else {
+		req.Header.Del("Mcp-Method")
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, &redactedError{
+		return 0, nil, &redactedError{
 			text: newRedactor(srv.Headers, srv.Secrets...).text("asking the server how to sign in: " + err.Error()),
 			err:  err,
 		}
@@ -280,15 +432,27 @@ func (c *Client) probe(ctx context.Context, srv Server) (http.Header, error) {
 
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAnswerBytes))
 
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized:
-		return resp.Header.Clone(), nil
-	case resp.StatusCode >= http.StatusInternalServerError:
-		// A server that is down says nothing of how it is signed in to: it is not a sign-in requirement.
-		return nil, fmt.Errorf("%w: it answered %d to a discovery request", ErrServerUnavailable, resp.StatusCode)
-	default:
-		return nil, fmt.Errorf("%w: it answered %d to a request without one", errNoSignIn, resp.StatusCode)
+	return resp.StatusCode, resp.Header.Clone(), nil
+}
+
+func pathResourceMetadataURL(serverURL string) string {
+	ru, _ := url.Parse(serverURL) // CheckURL read it.
+	mu := *ru
+	mu.RawQuery, mu.Fragment = "", ""
+	mu.Path = "/.well-known/oauth-protected-resource/" + strings.TrimLeft(ru.Path, "/")
+
+	return mu.String()
+}
+
+func validateAuthorizationServers(prm *oauthex.ProtectedResourceMetadata, at string, redact redactor) error {
+	for _, as := range prm.AuthorizationServers {
+		if _, err := CheckURL(as); err != nil {
+			return fmt.Errorf("the protected resource metadata at %s names a non-https authorization "+
+				"server %s", redact.text(at), redact.text(as))
+		}
 	}
+
+	return nil
 }
 
 // resourceMetadata is the server's protected resource metadata (RFC 9728), at the address its challenge names, else at
@@ -317,13 +481,12 @@ func (c *Client) resourceMetadata(ctx context.Context, challenges []oauthex.Chal
 	}
 
 	ru, _ := url.Parse(srv.URL) // CheckURL read it.
-	mu := *ru
-	mu.RawQuery, mu.Fragment = "", ""
-	mu.Path = "/.well-known/oauth-protected-resource/" + strings.TrimLeft(ru.Path, "/")
-	candidates = append(candidates, mu.String())
+	candidates = append(candidates, pathResourceMetadataURL(srv.URL))
 
 	root := *ru
 	root.Path, root.RawQuery, root.Fragment = "", "", ""
+	mu := *ru
+	mu.RawQuery, mu.Fragment = "", ""
 	mu.Path = "/.well-known/oauth-protected-resource"
 	if rootMeta := mu.String(); rootMeta != candidates[len(candidates)-1] {
 		candidates = append(candidates, rootMeta)
@@ -345,11 +508,8 @@ func (c *Client) resourceMetadata(ctx context.Context, challenges []oauthex.Chal
 				redact.text(at), redact.text(prm.Resource), redact.text(srv.URL))
 		}
 
-		for _, as := range prm.AuthorizationServers {
-			if _, err := CheckURL(as); err != nil {
-				return nil, fmt.Errorf("the protected resource metadata at %s names a non-https authorization "+
-					"server %s", redact.text(at), redact.text(as))
-			}
+		if err := validateAuthorizationServers(prm, at, redact); err != nil {
+			return nil, err
 		}
 
 		return prm, nil
