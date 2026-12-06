@@ -21,11 +21,16 @@ import (
 type namedServedModels struct {
 	servedModels
 	names map[string]string
+	free  map[string]bool
 }
 
 func (n namedServedModels) ServedName(_ context.Context, kind, upstream string) (string, bool) {
 	name, ok := n.names[kind+"/"+upstream]
 	return name, ok
+}
+
+func (n namedServedModels) ServedFree(_ context.Context, kind, upstream string) bool {
+	return n.free[kind+"/"+upstream]
 }
 
 // Scenario (issue #2021): the Agents page reads the server's stored role routing chains alongside each entry's live
@@ -271,4 +276,114 @@ reviewer: {broad: *saved, narrow: *saved, quick: *saved}
 	require.Len(t, implBroad, 2)
 	assert.Equal(t, "gpt-6.1-sol", implBroad[0].Model, "saved chain replaces default")
 	assert.Equal(t, "claude-sonnet-5-5", implBroad[1].Model)
+}
+
+// Scenario (issue #2107): when every OpenCode Go key rests on usage_limit, the gateway still serves free Go models
+// (TestAGoKeyRestingOnItsAllowanceServesAFreeModel), so GET /role-routing/chains classifies a free Go model as ready
+// while keeping paid Go models cooling. A non-allowance rest (such as auth) or a disabled key still holds both.
+func TestRoleRoutingChainsKeepsFreeOpenCodeGoModelReadyOnUsageLimit(t *testing.T) {
+	t.Parallel()
+
+	clock := &movedClock{}
+	now := clock.Now().UTC().Truncate(time.Second)
+	w := newWorldAt(t, clock)
+	w.srv.now = func() time.Time { return now }
+	ctx := t.Context()
+
+	_, err := w.svc.Profiles().AddProviderModels(ctx, "opencode-go", []string{"beam-free", "glm-5.3"})
+	require.NoError(t, err)
+
+	goAcc, err := w.svc.AddAccount(ctx, orchestration.OpenCodeGoRuntime, "go-1")
+	require.NoError(t, err)
+
+	usageUntil := now.Add(41 * time.Hour)
+	require.NoError(t, w.svc.CoolAccount(ctx, orchestration.OpenCodeGoRuntime, goAcc.ID, usageUntil,
+		string(modelgateway.CoolingUsageLimit), "OpenCode Go usage limit reached (weekly)."))
+
+	signed := &signedIn{
+		svc:     w.svc,
+		states:  map[string]subscription.State{goAcc.ID: subscription.StateActive},
+		expires: now.Add(time.Hour),
+	}
+	w.srv.WithAccounts(signed).WithGatewayModels(namedServedModels{
+		free: map[string]bool{
+			profilestore.ProviderOpenCodeGo + "/beam-free": true,
+		},
+	})
+
+	owner, _ := w.token("owner", bearertoken.Owner)
+
+	routingYAML := `implementer:
+  broad: &go_chain
+    - {runtime: omp, provider: opencode-go, model: beam-free}
+    - {runtime: omp, provider: opencode-go, model: glm-5.3}
+  narrow: *go_chain
+  quick: *go_chain
+architect: {broad: *go_chain, narrow: *go_chain, quick: *go_chain}
+explorer: {broad: *go_chain, narrow: *go_chain, quick: *go_chain}
+reviewer:
+  broad: &rev
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.1-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
+  narrow: *rev
+  quick: *rev
+`
+	put, err := owner.PutRoleRoutingWithResponse(ctx, openapi.Source{Source: routingYAML})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNoContent, put.StatusCode(), string(put.Body))
+
+	// 1. Key resting on usage_limit: free model is ready; paid model is cooling.
+	resp, err := owner.GetRoleRoutingChainsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode(), string(resp.Body))
+	require.NotNil(t, resp.JSON200)
+
+	entries := resp.JSON200.Roles[0].Chains[0].Entries
+	require.Len(t, entries, 2)
+
+	assert.Equal(t, "beam-free", entries[0].Model)
+	assert.Equal(t, openapi.RoleRoutingEntryReady, entries[0].State, "free Go model stays ready on usage_limit")
+	assert.Nil(t, entries[0].CoolingUntil)
+	assert.Nil(t, entries[0].CoolingCode)
+	assert.Nil(t, entries[0].CoolingReason)
+
+	assert.Equal(t, "glm-5.3", entries[1].Model)
+	assert.Equal(t, openapi.RoleRoutingEntryCooling, entries[1].State, "paid Go model cools on usage_limit")
+	require.NotNil(t, entries[1].CoolingUntil)
+	assert.True(t, entries[1].CoolingUntil.Equal(usageUntil))
+	assert.Equal(t, openapi.CoolingUsageLimit, val(entries[1].CoolingCode))
+	assert.Equal(t, "OpenCode Go usage limit reached (weekly).", val(entries[1].CoolingReason))
+
+	// 2. Key resting on auth: both free and paid models are cooling.
+	authUntil := now.Add(48 * time.Hour)
+	require.NoError(t, w.svc.CoolAccount(ctx, orchestration.OpenCodeGoRuntime, goAcc.ID, authUntil,
+		string(modelgateway.CoolingAuth), "invalid key"))
+
+	resp, err = owner.GetRoleRoutingChainsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode(), string(resp.Body))
+	entries = resp.JSON200.Roles[0].Chains[0].Entries
+	require.Len(t, entries, 2)
+
+	for i, model := range []string{"beam-free", "glm-5.3"} {
+		assert.Equal(t, model, entries[i].Model)
+		assert.Equal(t, openapi.RoleRoutingEntryCooling, entries[i].State, "auth rest holds %s", model)
+		require.NotNil(t, entries[i].CoolingUntil)
+		assert.True(t, entries[i].CoolingUntil.Equal(authUntil))
+		assert.Equal(t, openapi.CoolingAuth, val(entries[i].CoolingCode))
+		assert.Equal(t, "invalid key", val(entries[i].CoolingReason))
+	}
+
+	// 3. Disabled key: both free and paid models are disabled.
+	require.NoError(t, w.svc.CoolAccount(ctx, orchestration.OpenCodeGoRuntime, goAcc.ID, usageUntil,
+		string(modelgateway.CoolingUsageLimit), "OpenCode Go usage limit reached (weekly)."))
+	require.NoError(t, w.svc.DisableAccount(ctx, goAcc.ID))
+
+	resp, err = owner.GetRoleRoutingChainsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode(), string(resp.Body))
+	entries = resp.JSON200.Roles[0].Chains[0].Entries
+	require.Len(t, entries, 2)
+	assert.Equal(t, openapi.RoleRoutingEntryDisabled, entries[0].State)
+	assert.Equal(t, openapi.RoleRoutingEntryDisabled, entries[1].State)
 }

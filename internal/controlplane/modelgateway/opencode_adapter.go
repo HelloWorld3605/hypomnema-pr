@@ -313,7 +313,7 @@ func (s *Server) underOpenCode(
 // openCodeFree says OpenCode Go gives a model free: its list prices it 0 in and out (issue #1424; Service.free). A
 // model of no price is not free.
 func (s *Service) openCodeFree(ctx context.Context, p openCodeProvider, model string) bool {
-	return s.free != nil && s.free(ctx, p.kind, model)
+	return s.ServedFree(ctx, p.kind, model)
 }
 
 // openCodeModelResting is the answer of a key whose free model rests (openCodeCool): a 429 Go is not asked for, so

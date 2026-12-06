@@ -50,15 +50,40 @@ func (s *Server) GetRoleRoutingChains(ctx context.Context, _ openapi.GetRoleRout
 		accountsByRuntime[a.Runtime] = append(accountsByRuntime[a.Runtime], a)
 	}
 
+	type availabilityKey struct {
+		provider  string
+		freeModel bool
+	}
+	type freeKey struct {
+		kind  string
+		model string
+	}
+
 	now := s.now()
-	stateCache := make(map[string]roleEntryAvailability, len(providers))
-	stateOf := func(providerName string) (profilestore.Provider, bool, roleEntryAvailability) {
+	freeCache := make(map[freeKey]bool)
+	isFreeModel := func(p profilestore.Provider, hasProvider bool, model string) bool {
+		if !hasProvider || p.Kind != profilestore.ProviderOpenCodeGo || s.gatewayModels == nil {
+			return false
+		}
+		k := freeKey{kind: p.Kind, model: model}
+		if free, hit := freeCache[k]; hit {
+			return free
+		}
+		free := s.gatewayModels.ServedFree(ctx, p.Kind, model)
+		freeCache[k] = free
+		return free
+	}
+
+	stateCache := make(map[availabilityKey]roleEntryAvailability, len(providers))
+	stateOf := func(providerName, model string) (profilestore.Provider, bool, roleEntryAvailability) {
 		p, ok := providerByName[providerName]
-		if cached, hit := stateCache[providerName]; hit {
+		freeModel := isFreeModel(p, ok, model)
+		k := availabilityKey{provider: providerName, freeModel: freeModel}
+		if cached, hit := stateCache[k]; hit {
 			return p, ok, cached
 		}
-		avail := roleProviderAvailability(p, ok, accountsByRuntime, now)
-		stateCache[providerName] = avail
+		avail := roleProviderAvailability(p, ok, accountsByRuntime, now, freeModel)
+		stateCache[k] = avail
 		return p, ok, avail
 	}
 
@@ -68,7 +93,7 @@ func (s *Server) GetRoleRoutingChains(ctx context.Context, _ openapi.GetRoleRout
 		for _, chain := range role.Chains {
 			entries := make([]openapi.RoleRoutingEntry, 0, len(chain.Entries))
 			for _, e := range chain.Entries {
-				p, hasProvider, avail := stateOf(e.Provider)
+				p, hasProvider, avail := stateOf(e.Provider, e.Model)
 				entry := openapi.RoleRoutingEntry{
 					Runtime:       e.Runtime,
 					Provider:      e.Provider,
@@ -117,6 +142,7 @@ func roleProviderAvailability(
 	hasProvider bool,
 	accountsByRuntime map[string][]subscription.Account,
 	now time.Time,
+	freeModel bool,
 ) roleEntryAvailability {
 	if !hasProvider {
 		return roleEntryAvailability{state: openapi.RoleRoutingEntryNoAccount}
@@ -129,7 +155,7 @@ func roleProviderAvailability(
 		}
 
 		if slices.ContainsFunc(accs, func(a subscription.Account) bool {
-			return accountCanServeNow(a, now)
+			return accountCanServeNow(a, now, freeModel)
 		}) {
 			return roleEntryAvailability{state: openapi.RoleRoutingEntryReady}
 		}
@@ -147,13 +173,16 @@ func roleProviderAvailability(
 		}
 
 		var earliest *subscription.Account
+		var earliestUntil *time.Time
 		for i := range accs {
 			a := &accs[i]
-			if a.Status != orchestration.AccountActive || a.CoolingUntil == nil || !a.CoolingUntil.After(now) {
+			until := accountCoolingUntil(*a, freeModel)
+			if a.Status != orchestration.AccountActive || until == nil || !until.After(now) {
 				continue
 			}
-			if earliest == nil || a.CoolingUntil.Before(*earliest.CoolingUntil) {
+			if earliest == nil || until.Before(*earliestUntil) {
 				earliest = a
+				earliestUntil = until
 			}
 		}
 		if earliest != nil {
@@ -163,7 +192,7 @@ func roleProviderAvailability(
 			}
 			avail := roleEntryAvailability{
 				state:        openapi.RoleRoutingEntryCooling,
-				coolingUntil: earliest.CoolingUntil,
+				coolingUntil: earliestUntil,
 				coolingCode:  &code,
 			}
 			if earliest.CoolingReason != "" {
@@ -193,7 +222,7 @@ func roleProviderAvailability(
 	return roleEntryAvailability{state: openapi.RoleRoutingEntryReady}
 }
 
-func accountCanServeNow(a subscription.Account, now time.Time) bool {
+func accountCanServeNow(a subscription.Account, now time.Time, freeModel bool) bool {
 	if a.Status != orchestration.AccountActive || a.OffCode != "" {
 		return false
 	}
@@ -203,10 +232,23 @@ func accountCanServeNow(a subscription.Account, now time.Time) bool {
 	if a.Verification != nil {
 		return false
 	}
-	if a.CoolingUntil != nil && a.CoolingUntil.After(now) {
+	if until := accountCoolingUntil(a, freeModel); until != nil && until.After(now) {
 		return false
 	}
 	return true
+}
+
+// accountCoolingUntil returns until when an account rests for a model, mirroring subscription.restOf (issues #1424,
+// #2107): an OpenCode Go key resting on usage_limit still serves free models, whereas any other rest holds it for free
+// models too.
+func accountCoolingUntil(a subscription.Account, freeModel bool) *time.Time {
+	if a.CoolingUntil == nil {
+		return nil
+	}
+	if freeModel && a.Runtime == subscription.OpenCodeGoRuntime && a.CoolingCode == string(openapi.CoolingUsageLimit) {
+		return nil
+	}
+	return a.CoolingUntil
 }
 
 func (s *Server) PutRoleRouting(ctx context.Context, req openapi.PutRoleRoutingRequestObject,

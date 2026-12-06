@@ -224,6 +224,8 @@ type GatewayModels interface {
 	SetAttributes(ctx context.Context, name string, a modelgateway.Attributes) (modelgateway.Model, error)
 	// ServedName is the full name a subscription's vendor gives one of its models (Qoder, issue #1750).
 	ServedName(ctx context.Context, kind, upstream string) (string, bool)
+	// ServedFree reports whether a subscription's vendor gives one of its models free (OpenCode Go, issues #1424, #2107).
+	ServedFree(ctx context.Context, kind, upstream string) bool
 }
 
 // GatewayKeys manages the keys clients give the gateway

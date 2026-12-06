@@ -589,6 +589,12 @@ func (s *Service) WithServedFree(free func(ctx context.Context, kind, upstream s
 	return s
 }
 
+// ServedFree reports whether a subscription's vendor gives one of its models free (WithServedFree; issues #1424,
+// #2107).
+func (s *Service) ServedFree(ctx context.Context, kind, upstream string) bool {
+	return s.free != nil && s.free(ctx, kind, upstream)
+}
+
 func (s *Service) tableModels(ctx context.Context) ([]Model, error) {
 	q := s.read()
 
