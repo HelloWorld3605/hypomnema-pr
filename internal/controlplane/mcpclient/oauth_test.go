@@ -749,3 +749,186 @@ func TestDiscoverAcceptsResourceWithTrailingSlashDifference(t *testing.T) {
 	assert.Equal(t, as.URL, found.Issuer)
 	assert.True(t, found.MetadataDocument)
 }
+
+// Scenario (#2236): a server that answers 400 to an unknown protocol version on the initial probe (such as
+// Mcp-Protocol-Version: 2026-07-28) before checking credentials. Discovery falls back to a legacy initialize
+// (2025-11-25, then without Mcp-Protocol-Version) and finally to RFC 9728 path metadata, bounded to at most 4
+// requests to the resource server while preserving 200 (no sign-in), 400 without metadata (no sign-in), and 5xx
+// (unavailable) behavior and stripping Authorization headers on every probe.
+func TestDiscoverFallsBackWhenServerRejectsProtocolVersion(t *testing.T) {
+	t.Parallel()
+
+	const (
+		authSecret  = "bearer-secret-never-shown"
+		customValue = "ops-team"
+	)
+
+	for _, tc := range []struct {
+		name      string
+		setup     func(mux *http.ServeMux, baseURL, asURL string)
+		wantFound bool
+		wantErr   string
+		wantIs    error
+		maxReqs   int32
+	}{
+		{
+			name: "version 400 then 401 with resource_metadata",
+			setup: func(mux *http.ServeMux, baseURL, asURL string) {
+				metaURL := baseURL + "/.well-known/oauth-protected-resource/mcp"
+				mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Mcp-Protocol-Version") == "2026-07-28" {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, metaURL))
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              baseURL + "/mcp",
+						"authorization_servers": []string{asURL},
+					})
+				})
+			},
+			wantFound: true,
+			maxReqs:   4,
+		},
+		{
+			name: "any protocol version header 400 then 401 without header",
+			setup: func(mux *http.ServeMux, baseURL, asURL string) {
+				metaURL := baseURL + "/.well-known/oauth-protected-resource/mcp"
+				mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Mcp-Protocol-Version") != "" {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, metaURL))
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              baseURL + "/mcp",
+						"authorization_servers": []string{asURL},
+					})
+				})
+			},
+			wantFound: true,
+			maxReqs:   4,
+		},
+		{
+			name: "400 to everything with path protected resource metadata",
+			setup: func(mux *http.ServeMux, baseURL, asURL string) {
+				mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusBadRequest)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              baseURL + "/mcp",
+						"authorization_servers": []string{asURL},
+					})
+				})
+			},
+			wantFound: true,
+			maxReqs:   4,
+		},
+		{
+			name: "400 to everything and no metadata",
+			setup: func(mux *http.ServeMux, _, _ string) {
+				mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusBadRequest)
+				})
+			},
+			wantErr: "the server does not ask for a sign-in: it answered 400 to a request without one",
+			maxReqs: 4,
+		},
+		{
+			name: "200 to probe with no auth",
+			setup: func(mux *http.ServeMux, baseURL, asURL string) {
+				mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusOK)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              baseURL + "/mcp",
+						"authorization_servers": []string{asURL},
+					})
+				})
+			},
+			wantErr: "the server does not ask for a sign-in: it answered 200 to a request without one",
+			maxReqs: 1,
+		},
+		{
+			name: "5xx stays unavailable",
+			setup: func(mux *http.ServeMux, _, _ string) {
+				mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Mcp-Protocol-Version") == "2026-07-28" {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+
+					w.WriteHeader(http.StatusServiceUnavailable)
+				})
+			},
+			wantErr: "503",
+			wantIs:  mcpclient.ErrServerUnavailable,
+			maxReqs: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			as := oauthtest.NewAuthServer(t)
+			as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, true })
+
+			var (
+				reqs    atomic.Int32
+				sawAuth atomic.Bool
+				mux     = http.NewServeMux()
+			)
+
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reqs.Add(1)
+				if r.Header.Get("Authorization") != "" {
+					sawAuth.Store(true)
+				}
+
+				mux.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+
+			tc.setup(mux, srv.URL, as.URL)
+
+			client := clientOf(t, srv, netip.MustParsePrefix("127.0.0.1/32"))
+			found, err := client.Discover(t.Context(), mcpclient.Server{
+				URL:     srv.URL + "/mcp",
+				Headers: map[string]string{"Authorization": "Bearer " + authSecret, "X-Team": customValue},
+			})
+
+			assert.False(t, sawAuth.Load(), "Authorization header must be stripped on every discovery request")
+			assert.LessOrEqual(t, reqs.Load(), tc.maxReqs, "discovery requests to resource server must stay bounded")
+
+			if tc.wantFound {
+				require.NoError(t, err)
+				assert.Equal(t, as.URL, found.Issuer)
+				assert.True(t, found.MetadataDocument)
+
+				return
+			}
+
+			require.Error(t, err)
+			require.NotErrorIs(t, err, mcpclient.ErrSignInRequired)
+			if tc.wantIs != nil {
+				require.ErrorIs(t, err, tc.wantIs)
+			}
+
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.NotContains(t, err.Error(), authSecret)
+		})
+	}
+}
