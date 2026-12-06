@@ -779,6 +779,7 @@ func botsPrompt(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			Tools:        tools.JSON200.Data,
 			Group:        true,
 			Instructions: botInstructions(*b),
+			GitHubRepos:  botGitHubRepos(*b),
 		}))
 
 		return nil
@@ -855,6 +856,8 @@ type BotPromptInput struct {
 	OwnerMemoryEntries []string
 	OwnerMemoryLimit   int
 	Notes              []BotMemoryNote
+	// GitHubRepos are the only GitHub repositories the Bot's gh reaches (issue #2237); none when it is not limited.
+	GitHubRepos []string
 }
 
 // FormatBotPrompt renders a Bot's prompt appendix using the same logic as `hypomnema bots prompt`.
@@ -900,14 +903,13 @@ func formatGroupPrompt(in BotPromptInput) string {
 		"part of what the person wrote. Answer the person who asked. Your replies are posted to the group, so " +
 		"write short chat messages and avoid tables. Questions for approval go to the owner, not to the group.\n\n")
 	out.WriteString(whoSpeaks)
-	out.WriteString(githubReach(b))
+	out.WriteString(githubReach(in.GitHubRepos))
 
 	return out.String()
 }
 
-// githubReach tells a Bot limited to some GitHub repositories (issue #2237) which ones its gh reaches; "" for a Bot
-// that is not limited.
-func githubReach(b openapi.Bot) string {
+// botGitHubRepos are the repositories of every github.com scope of a Bot (issue #2237), sorted, each once.
+func botGitHubRepos(b openapi.Bot) []string {
 	var repos []string
 
 	for use, sc := range b.Scopes {
@@ -916,15 +918,21 @@ func githubReach(b openapi.Bot) string {
 		}
 	}
 
+	slices.Sort(repos)
+
+	return slices.Compact(repos)
+}
+
+// githubReach tells a Bot limited to some GitHub repositories which ones its gh reaches; "" for a Bot that is not
+// limited.
+func githubReach(repos []string) string {
 	if len(repos) == 0 {
 		return ""
 	}
 
-	slices.Sort(repos)
-
-	return "\n## GitHub\n\nYour `gh` reaches only these GitHub repositories: " +
-		strings.Join(slices.Compact(repos), ", ") + ". A request about any other repository fails (GitHub answers " +
-		"404 or 403, or Hypomnema refuses it): say that you cannot reach it, and do not look for another way.\n"
+	return "\n## GitHub\n\nYour `gh` reaches only these GitHub repositories: " + strings.Join(repos, ", ") +
+		". A request about any other repository fails (GitHub answers 404 or 403, or Hypomnema refuses it): say " +
+		"that you cannot reach it, and do not look for another way.\n"
 }
 
 // modelKey prints the key pi calls the model gateway with (issue #204). pi's
@@ -981,6 +989,7 @@ func botPromptInput(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo, t
 		OwnerMemoryEntries: owner.datedEntries(),
 		OwnerMemoryLimit:   owner.limit,
 		Notes:              memNotes,
+		GitHubRepos:        botGitHubRepos(b),
 	}
 }
 
@@ -999,7 +1008,7 @@ func formatDirectBotPrompt(in BotPromptInput) string {
 		out.WriteString(in.Instructions + "\n\n")
 	}
 
-	out.WriteString(whoSpeaks + githubReach(b) + "\n")
+	out.WriteString(whoSpeaks + githubReach(in.GitHubRepos) + "\n")
 
 	// The memory about the owner (issue #21), which every agent and Bot gets, as OpenMausBot's About me. How to
 	// change a memory is the memory tool's description (issue #536), as Hermes gives its prompt the memory and its
