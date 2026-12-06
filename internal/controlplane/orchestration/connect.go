@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -524,6 +526,18 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 		PushBranch: task.PushBranch.String, StartFrom: task.StartFrom.String, PRBase: task.PrBase.String,
 		Runtime: conv.Runtime, AccountRef: conv.AccountRef, CLISessionRef: conv.CliSessionRef.String,
 		Model: d.Model.String, Effort: d.Effort.String, Uses: uses, Skills: skills,
-		Memory: memory.Text, OwnerMemory: owner.Text, MemoryNotes: notes, MemoryLimit: limit,
+		Memory: datedMemory(memory.Entries), OwnerMemory: datedMemory(owner.Entries), MemoryNotes: notes,
+		MemoryLimit: limit,
 	}, nil
+}
+
+// datedMemory is a memory's entries as a worker's first message gives them, one a line, each after the day it was last
+// written (issue #2176, agenttool.MemoryEntry). The offer keeps its one string, so a node of any version prints them.
+func datedMemory(entries []memorystore.Entry) string {
+	lines := make([]string, 0, len(entries))
+	for _, e := range entries {
+		lines = append(lines, agenttool.MemoryEntry(e.Text, e.UpdatedAt))
+	}
+
+	return strings.Join(lines, "\n")
 }

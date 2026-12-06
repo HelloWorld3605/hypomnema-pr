@@ -473,16 +473,25 @@ const memoryGuide = "Keep in memory, with the `memory` tool, what will matter in
 func memoryBrief(agent, owner string, notes []string, hasTool bool) string {
 	var b strings.Builder
 
+	kept := false
+
 	for _, m := range []struct{ title, text string }{
 		{"Memory of your agent", agent}, {"About the owner", owner},
 	} {
 		if text := strings.TrimSpace(m.text); text != "" {
+			kept = true
+
 			b.WriteString("\n" + m.title + ":\n")
 
 			for line := range strings.SplitSeq(text, "\n") {
 				b.WriteString("- " + line + "\n")
 			}
 		}
+	}
+
+	// The control plane gives each entry and note the day it was last written (issue #2176).
+	if kept || (hasTool && len(notes) > 0) {
+		b.WriteString("\n" + agenttool.MemoryDates + "\n")
 	}
 
 	if !hasTool {

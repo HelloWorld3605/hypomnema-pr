@@ -371,7 +371,9 @@ func (s *Server) SetBotMemory(ctx context.Context, req openapi.SetBotMemoryReque
 // botMemory is a Bot's memory as a Memory, the shape a profile's has (issue #1336). A Bot keeps no time its memory
 // changed apart from its own.
 func botMemory(b orchestration.Bot) openapi.Memory {
-	return openapi.Memory{Bot: &b.ID, Memory: b.Memory, MemoryLimit: orchestration.MaxMemory}
+	return openapi.Memory{
+		Bot: &b.ID, Memory: b.Memory, Entries: toMemoryEntries(b.MemoryEntries), MemoryLimit: orchestration.MaxMemory,
+	}
 }
 
 // ListBotVersions returns a Bot's versions, newest first (issue #1336), to the tokens that read the Bot.
@@ -453,7 +455,8 @@ func toBot(b orchestration.Bot) openapi.Bot {
 		Fallbacks: append([]string{}, b.Fallbacks...),
 		// persona is the instructions under their name until 2026-11-28, given for one release (issue #1336).
 		Instructions: b.Instructions, Persona: &b.Instructions, Memory: b.Memory, MemoryLimit: orchestration.MaxMemory,
-		Skills: append([]string{}, b.Skills...), SkillsOff: append([]string{}, b.SkillsOff...),
+		MemoryEntries: toMemoryEntries(b.MemoryEntries),
+		Skills:        append([]string{}, b.Skills...), SkillsOff: append([]string{}, b.SkillsOff...),
 		Preset: openapi.ToolPreset(b.Preset), Tools: append([]string{}, b.Tools...),
 		ToolsOff:    append([]string{}, b.ToolsOff...),
 		Connections: toAllowList(b.Connections), Workers: toAllowList(b.Workers), Scopes: toScopes(b.Scopes),

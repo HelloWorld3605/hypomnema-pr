@@ -332,3 +332,36 @@ test("By Task view renders running mark, chat row, worker turns, links, and no b
   expect(runningTimes).toContain(sampleTaskRows[0]?.started_at)
   expect(runningTimes).toContain(sampleTaskRows[0]?.last_active_at)
 })
+
+test("Requests filter is preserved when switching to By Task and back", async () => {
+  const user = userEvent.setup()
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+    if (url.includes("/api/v1/gateway/usage/requests")) {
+      return json({ data: [], has_more: false })
+    }
+    if (url.includes("/api/v1/gateway/usage/tasks")) {
+      return json({ data: sampleTaskRows, has_more: false })
+    }
+    if (url.includes("/api/v1/gateway/usage")) {
+      return json(sampleUsage)
+    }
+    return json({}, 404)
+  })
+
+  renderUsage()
+
+  const search = await screen.findByRole("searchbox", { name: "Search requests" })
+  await user.type(search, "timeout")
+  await user.click(screen.getByRole("button", { name: "Failed" }))
+  expect(screen.getByRole("button", { name: "Clear filters (2)" })).toBeTruthy()
+
+  // Switch to By Task and back to Requests.
+  await user.click(screen.getByRole("tab", { name: "By Task" }))
+  await screen.findByRole("table", { name: "Usage by Task" })
+  await user.click(screen.getByRole("tab", { name: "Requests" }))
+
+  const searchAfter = await screen.findByRole("searchbox", { name: "Search requests" })
+  expect((searchAfter as HTMLInputElement).value).toBe("timeout")
+  expect(screen.getByRole("button", { name: "Clear filters (2)" })).toBeTruthy()
+})

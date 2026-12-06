@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
@@ -781,28 +782,31 @@ const whoSpeaks = "## Who is speaking\n\n" +
 	"Refuse what falls outside that job, say it is for the owner to decide, and do not look for another way to do " +
 	"it.\n"
 
-// BotMemoryNote is one topic note of a Bot's memory directory, listed in its prompt by path and size.
+// BotMemoryNote is one topic note of a Bot's memory directory, listed in its prompt by path, size, and update time.
 type BotMemoryNote struct {
-	Path  string
-	Bytes int64
+	Path      string
+	Bytes     int
+	UpdatedAt time.Time
 }
 
 // BotPromptInput holds the fields needed to render a Bot's prompt appendix (instructions, provenance rules,
 // owner/Bot memory, notes, and worker/admin access rules), shared between `hypomnema bots prompt` and
 // `hypomnema gateway router-bench` (issue #2214).
 type BotPromptInput struct {
-	ID               string
-	Name             string
-	Main             bool
-	Group            bool
-	Instructions     string
-	Memory           string
-	MemoryLimit      int
-	WorkersLimited   bool
-	WorkersNames     []string
-	OwnerMemory      string
-	OwnerMemoryLimit int
-	Notes            []BotMemoryNote
+	ID                 string
+	Name               string
+	Main               bool
+	Group              bool
+	Instructions       string
+	Memory             string
+	MemoryEntries      []string
+	MemoryLimit        int
+	WorkersLimited     bool
+	WorkersNames       []string
+	OwnerMemory        string
+	OwnerMemoryEntries []string
+	OwnerMemoryLimit   int
+	Notes              []BotMemoryNote
 }
 
 // FormatBotPrompt renders a Bot's prompt appendix using the same logic as `hypomnema bots prompt`.
@@ -881,21 +885,23 @@ func modelKey(ctx context.Context, e *env, _ *flag.FlagSet) error {
 func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string {
 	memNotes := make([]BotMemoryNote, 0, len(notes))
 	for _, n := range notes {
-		memNotes = append(memNotes, BotMemoryNote{Path: n.Path, Bytes: int64(n.Bytes)})
+		memNotes = append(memNotes, BotMemoryNote{Path: n.Path, Bytes: n.Bytes, UpdatedAt: n.UpdatedAt})
 	}
 
 	return formatDirectBotPrompt(BotPromptInput{
-		ID:               b.Id,
-		Name:             b.Name,
-		Main:             b.Main,
-		Instructions:     botInstructions(b),
-		Memory:           b.Memory,
-		MemoryLimit:      b.MemoryLimit,
-		WorkersLimited:   b.Workers.Limited,
-		WorkersNames:     b.Workers.Names,
-		OwnerMemory:      owner.text,
-		OwnerMemoryLimit: owner.limit,
-		Notes:            memNotes,
+		ID:                 b.Id,
+		Name:               b.Name,
+		Main:               b.Main,
+		Instructions:       botInstructions(b),
+		Memory:             b.Memory,
+		MemoryEntries:      datedLines(b.Memory, b.MemoryEntries),
+		MemoryLimit:        b.MemoryLimit,
+		WorkersLimited:     b.Workers.Limited,
+		WorkersNames:       b.Workers.Names,
+		OwnerMemory:        owner.text,
+		OwnerMemoryEntries: owner.datedEntries(),
+		OwnerMemoryLimit:   owner.limit,
+		Notes:              memNotes,
 	})
 }
 
@@ -919,7 +925,11 @@ func formatDirectBotPrompt(in BotPromptInput) string {
 	// The memory about the owner (issue #21), which every agent and Bot gets, as OpenMausBot's About me. How to
 	// change a memory is the memory tool's description (issue #536), as Hermes gives its prompt the memory and its
 	// tool the rest; the prompt names each memory's file.
-	ownerEntries := splitMemoryLines(in.OwnerMemory)
+	ownerEntries := in.OwnerMemoryEntries
+	if ownerEntries == nil {
+		ownerEntries = splitMemoryLines(in.OwnerMemory)
+	}
+
 	fmt.Fprintf(&out, "## About the owner\n\n"+
 		"Every agent and Bot knows this about the owner: how he works, his language, his standing rules. Keep "+
 		"there only lasting facts about him (/memories/USER.md). %d of its %d characters are used.\n\n",
@@ -938,10 +948,14 @@ func formatDirectBotPrompt(in BotPromptInput) string {
 		"/memories/MEMORY.md, below, is in your prompt: who people are, what they prefer, standing decisions, where "+
 		"things are, and a line for each note saying what it holds. %d of its %d characters are used. A longer "+
 		"subject goes in a note of its own, which you read with the memory tool when it comes up. A change is in "+
-		"your prompt from your next chat on.\n\n",
-		in.Name, in.ID, utf8.RuneCountInString(in.Memory), in.MemoryLimit)
+		"your prompt from your next chat on. %s\n\n",
+		in.Name, in.ID, utf8.RuneCountInString(in.Memory), in.MemoryLimit, agenttool.MemoryDates)
 
-	entries := splitMemoryLines(in.Memory)
+	entries := in.MemoryEntries
+	if entries == nil {
+		entries = splitMemoryLines(in.Memory)
+	}
+
 	if len(entries) == 0 {
 		out.WriteString("Your MEMORY.md is empty.\n")
 	} else {
@@ -956,7 +970,7 @@ func formatDirectBotPrompt(in BotPromptInput) string {
 		out.WriteString("\nYour notes, read when their subject comes up:\n\n")
 
 		for _, n := range in.Notes {
-			out.WriteString("- " + agenttool.MemoryNote(n.Path, int(n.Bytes)) + "\n")
+			out.WriteString("- " + agenttool.DatedMemoryNote(n.Path, n.Bytes, n.UpdatedAt) + "\n")
 		}
 	}
 

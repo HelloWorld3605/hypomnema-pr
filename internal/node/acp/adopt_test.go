@@ -271,3 +271,117 @@ func TestAnAdoptedAgyTurnKeepsBackgroundCommandState(t *testing.T) {
 		`"name":"run_command","kind":"execute","status":"in_progress"}}`))
 	assert.False(t, other.BackgroundWork())
 }
+
+// Scenario (issue #2139): when agy withdraws its own permission request with $/cancel_request, the node arms
+// agyCancelDeadline so a stalled session/prompt is still stopped instead of waiting for the stall timer.
+func TestAgyAgentCancelRequestArmsCancelDeadline(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	tr := &turn{
+		rt:      rt,
+		signsIn: true,
+		session: "s-1",
+		pendingPermissions: []pendingPermission{{
+			ID:    json.RawMessage(`99`),
+			Seq:   1,
+			Title: "Run command: make deploy",
+		}},
+	}
+
+	tr.Line(t.Context(), nil, []byte(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"id":99}}`))
+
+	assert.Empty(t, tr.pendingPermissions)
+	assert.False(t, tr.cancelBy.IsZero(), "agent-initiated $/cancel_request must arm cancelBy")
+	assert.Contains(t, tr.Result().Failure, "Run command: make deploy")
+	assert.Contains(t, tr.Result().Failure, "agy canceled permission request")
+
+	// Once cancelBy expires with the journal caught up, Poll returns the stop reason.
+	tr.cancelBy = time.Now().Add(-time.Second)
+	changed, reason := tr.Poll(t.Context(), nil, true)
+	assert.True(t, changed)
+	assert.Contains(t, reason, "agy canceled permission request for Run command: make deploy")
+	assert.Contains(t, reason, "agy did not end the turn")
+}
+
+// Scenario (issue #2139): if the daemon crashes after expireCancelLocked checkpoints the cleared cancelBy and before
+// stopShim runs, the adopted turn still returns cancelFailure from Poll so the kill is retried, and ignores late lines.
+func TestAnAdoptedAgyTurnRetriesCancelKillAfterCrash(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt:       rt,
+		signsIn:  true,
+		session:  "s-1",
+		failure:  "agy permission request for deploy timed out waiting for an answer and was canceled",
+		cancelBy: time.Now().Add(-time.Second),
+	}
+
+	changed, reason := before.Poll(t.Context(), nil, true)
+	require.True(t, changed)
+	require.NotEmpty(t, reason)
+	assert.True(t, before.cancelBy.IsZero())
+
+	// Simulate crash between writeCheckpoint and stopShim, then adoption.
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+
+	_, retryReason := after.Poll(t.Context(), nil, true)
+	assert.Equal(t, reason, retryReason, "adopted turn must retry stopShim with the persisted cancelFailure")
+
+	// Late lines after cancelFailure must not overwrite the recorded failure or mark the turn done.
+	//nolint:misspell // ACP's own spelling in JSON-RPC error messages
+	after.Line(t.Context(), nil, []byte(`{"jsonrpc":"2.0","id":3,"error":{"code":-32800,"message":"Request cancelled"}}`))
+	assert.Equal(t, reason, after.Result().Failure)
+	assert.False(t, after.Result().Done)
+
+	got := after.Outcome(nodeproto.Exit{Kind: "killed"})
+	assert.Equal(t, "worker_error", got.Class)
+	assert.Contains(t, got.Summary, "agy did not end the turn")
+	assert.NotContains(t, got.Summary, "Request cancelled") //nolint:misspell // ACP's own spelling
+}
+
+// Scenario (issue #2139): when agy answers a canceled permission with a JSON-RPC error such as "Request canceled",
+// agyOutcome keeps the recorded permission-cancel summary instead of replacing it with "agy: Request canceled".
+func TestAgyRefusedCancelPreservesRecordedFailureSummary(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	ex := nodeproto.Exit{Kind: "exited"}
+	const refusedMsg = "Request cancelled" //nolint:misspell // ACP's own spelling
+
+	t.Run("preserves permission cancel reason on generic JSON-RPC error", func(t *testing.T) {
+		t.Parallel()
+
+		tr := &turn{rt: rt, signsIn: true, session: "s-1"}
+		tr.recordPermissionFailure("agy permission request for deploy timed out waiting for an answer and was canceled")
+		tr.answered = refusedMsg
+
+		got := tr.Outcome(ex)
+		assert.Equal(t, "worker_error", got.Class)
+		assert.Contains(t, got.Summary, "agy permission request for deploy timed out")
+		assert.NotContains(t, got.Summary, refusedMsg)
+	})
+
+	t.Run("keeps agy error summary when no prior failure was recorded", func(t *testing.T) {
+		t.Parallel()
+
+		tr := &turn{rt: rt, signsIn: true, session: "s-1", failure: refusedMsg, answered: refusedMsg}
+
+		got := tr.Outcome(ex)
+		assert.Equal(t, "worker_error", got.Class)
+		assert.Equal(t, "stopped without finish: agy: "+refusedMsg, got.Summary)
+	})
+
+	t.Run("still classifies account quota error from refused", func(t *testing.T) {
+		t.Parallel()
+
+		tr := &turn{rt: rt, signsIn: true, session: "s-1"}
+		tr.recordPermissionFailure("agy permission request for deploy timed out waiting for an answer and was canceled")
+		tr.answered = "RESOURCE_EXHAUSTED: quota exceeded"
+
+		got := tr.Outcome(ex)
+		assert.Equal(t, "rate_limited", got.Class)
+	})
+}

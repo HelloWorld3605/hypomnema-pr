@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
+import { KeyRound } from "lucide-react"
 import { useState } from "react"
 
 import "@/api/client"
@@ -25,7 +26,7 @@ import { PendingApprovals } from "@/features/approvals/approval-card"
 import { PendingConnectionRequests } from "@/features/approvals/connection-request-card"
 import { usePending } from "@/features/approvals/use-approvals"
 import { usePendingConnectionRequests } from "@/features/approvals/use-connection-requests"
-import { useBotName, useMainBot, useRefreshBots } from "@/features/bots/use-bots"
+import { useBotName, useBots, useMainBot, useRefreshBots } from "@/features/bots/use-bots"
 import { NotificationsPrompt } from "@/features/notifications/notifications-prompt"
 import { useSetupChanges } from "@/features/bots/setup-changes"
 import { useRoutines } from "@/features/routines/use-routines"
@@ -39,7 +40,7 @@ import { AttachDrop } from "./attach-drop"
 import { useAttachments } from "./attachments"
 import { ChatBackground } from "./chat-background"
 import { ChatModelControls } from "./chat-model-picker"
-import { choiceOf, type ChatChoice } from "./chat-model-state"
+import { choiceOf, running, type ChatChoice } from "./chat-model-state"
 import { Composer } from "./composer"
 import { ContextMeter } from "./context-meter"
 import { Conversation } from "./conversation"
@@ -51,7 +52,9 @@ import { sentTexts } from "./recall"
 import { useDockedWork } from "./use-docked-work"
 import { useChatStream } from "./use-chat-stream"
 import { useComposerCatalog } from "./use-composer-triggers"
+import { InlineSecretSheet } from "./inline-secret-sheet"
 import { OpenFileContext, type OpenFile } from "./open-file-context"
+import { ProviderAuthBanner } from "./provider-auth-banner"
 import { QueuedStrip } from "./queued-strip"
 
 // ChatBody is a chat without its header: the conversation, what waits for the owner, and the composer. It fills
@@ -103,7 +106,12 @@ export function ChatBody({
     (requests.data?.length ?? 0) > 0 ||
     work.questions.length > 0
   const main = useMainBot()
+  const bots = useBots().data
   const bot = chat.data?.bot ?? main
+  const activeBot = bots?.find((b) => b.id === bot)
+  const activeProvider = chat.data
+    ? running(choiceOf(chat.data), activeBot).provider
+    : (activeBot?.provider ?? "")
   // What the chat's Bot is called, for its replies and the message box; a chat keeps its Bot's id (issue #466).
   const botName = useBotName(bot)
   // The Routines the Bot set up from this chat have their card where they were set up.
@@ -248,6 +256,11 @@ export function ChatBody({
             composer, as Orca docks its task list (issue #314). The cards scroll in their own box, so that the
             message box stays on the screen under them. */}
                   <div className="mx-auto mb-3 flex max-h-[50dvh] w-full max-w-(--chat-content-max-width) flex-col gap-3 overflow-y-auto empty:hidden">
+                    <ProviderAuthBanner
+                      chatProvider={activeProvider}
+                      bot={activeBot}
+                      messages={view.messages}
+                    />
                     <NotificationsPrompt waiting={waiting} />
                     <PendingApprovals chatId={chatId} />
                     <PendingConnectionRequests chatId={chatId} />
@@ -278,6 +291,19 @@ export function ChatBody({
                     controls={
                       chat.data && (
                         <>
+                          <InlineSecretSheet
+                            trigger={
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label="Add secret to Vault"
+                                title="Add secret to Vault"
+                              >
+                                <KeyRound />
+                              </Button>
+                            }
+                          />
                           <ContextMeter
                             chatId={chatId}
                             usage={chat.data.context_usage}

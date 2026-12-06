@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -103,8 +104,8 @@ func (s *Supervisor) proven(id string, missingOK, withoutLaunching bool) (ok boo
 		return false, "", false
 	}
 
-	// A run directory the GC freed was proven stopped before its files went (CleanRunDir, issue #2099).
-	if info, err := os.Lstat(filepath.Join(dir, shim.TrimmedFile)); err == nil && info.Mode().IsRegular() {
+	// A run directory the GC freed was proven stopped before its files went (CleanRunDir, issues #2099, #2112).
+	if trimmedProof(dir, id) {
 		return true, "", false
 	}
 
@@ -164,10 +165,12 @@ func (s *Supervisor) CleanTemp(ctx context.Context, id string) error {
 // the same stop proof, holder stop, mount safety and dry run as CleanTemp (act_runner runner.go:175-289; issue
 // #2082). It keeps the directory with two marks (daemon.FreedRunEntries): the journal's sent mark, written when the
 // forwarder had not, since a freed journal has nothing more to send, and shim.TrimmedFile, written synced right
-// after the proof and before anything goes. A later check of the same Dispatch reads the mark as its proof (proven):
-// a worktree's removal checks every Dispatch the control plane accepted there and takes a missing run directory for
-// one not proven stopped, so removing the whole directory kept the worktree forever (issue #2099). A live process
-// with the Dispatch's tag still keeps it (stopped).
+// after the proof and before anything goes. exit.json is neither required nor kept: once statedb.End has persisted
+// the final report and the Dispatch is no longer held live, no live reader needs it, and never-started or prior-boot
+// crashed Dispatches have no exit.json yet must still be reclaimable (issue #2112). A later check of the same
+// Dispatch reads the mark as its proof (proven): a worktree's removal checks every Dispatch the control plane
+// accepted there and takes a missing run directory for one not proven stopped, so removing the whole directory kept
+// the worktree forever (issue #2099). A live process with the Dispatch's tag still keeps it (stopped).
 func (s *Supervisor) CleanRunDir(ctx context.Context, id string) error {
 	if !platform.IsID("dsp", id) {
 		return fmt.Errorf("not a Dispatch id: %q", id)
@@ -188,7 +191,7 @@ func (s *Supervisor) CleanRunDir(ctx context.Context, id string) error {
 			return false
 		}
 		if !diskguard.DryRun(ctx) {
-			if markErr = markFreed(dir); markErr != nil {
+			if markErr = markFreed(dir, id); markErr != nil {
 				return false
 			}
 		}
@@ -205,16 +208,42 @@ func (s *Supervisor) CleanRunDir(ctx context.Context, id string) error {
 	return err
 }
 
+// trimmedProof says dir holds a valid trim mark written by CleanRunDir for id alongside its sent mark (issues #2099,
+// #2112). A hand-placed empty file, symlink, or mismatched record is rejected. If shim.PIDFile is still present (a
+// half-freed crash or forged marker), the mark is trusted only when the boot changed or the shim's session is gone.
+func trimmedProof(dir, id string) bool {
+	if !transcript.Sent(dir) {
+		return false
+	}
+	record, ok := shim.ReadTrimmed(dir, id)
+	if !ok {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(dir, shim.PIDFile)); !errors.Is(err, os.ErrNotExist) {
+		if boot, err := shim.ProofBootID(); err == nil && boot != "" && record.BootID != "" && record.BootID != boot {
+			return true
+		}
+		return shim.SessionGone(dir)
+	}
+	return true
+}
+
 // markFreed writes a freed run directory's marks, each synced through a temporary file and a rename: the journal's
-// sent mark when the forwarder has not written it, then shim.TrimmedFile.
-func markFreed(dir string) error {
+// sent mark when the forwarder has not written it, then shim.TrimmedFile with the Dispatch's identity and boot.
+func markFreed(dir, id string) error {
 	if !transcript.Sent(dir) {
 		if err := writeSynced(dir, transcript.SentFile, nil); err != nil {
 			return err
 		}
 	}
 
-	return writeSynced(dir, shim.TrimmedFile, nil)
+	boot, _ := shim.ProofBootID()
+	raw, err := json.Marshal(shim.Trimmed{DispatchID: id, BootID: boot})
+	if err != nil {
+		return err
+	}
+
+	return writeSynced(dir, shim.TrimmedFile, raw)
 }
 
 func (s *Supervisor) removeDispatchPath(ctx context.Context, id, path string) error {

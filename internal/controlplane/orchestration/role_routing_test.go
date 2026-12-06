@@ -150,7 +150,7 @@ func TestRoleHandoffPinsEntryAndSharesMemory(t *testing.T) {
 	require.NoError(t, err)
 	offer, err := offerOf(ctx, w.s.read(), row)
 	require.NoError(t, err)
-	assert.Equal(t, "Shared role fact.", offer.Memory)
+	assert.Equal(t, "[2026-11-07] Shared role fact.", offer.Memory, "the entry as written on t0")
 	assert.True(t, offer.RoleRouted, "a role's backup is still the role")
 	require.NoError(t, w.finish(w.begin(second.ID), success("done")))
 	metrics, err := w.s.RoleMetrics(ctx, time.Time{})

@@ -1,6 +1,5 @@
 import { Link } from "@tanstack/react-router"
 import { ChevronLeft, ChevronRight, X } from "lucide-react"
-import { useState } from "react"
 
 import type { GatewayTaskUsage, GatewayUsage } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
@@ -54,14 +53,31 @@ const shortTimeFormat = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
 })
 
+export interface TaskUsageFilter {
+  model: string
+  accountId: string
+}
+
 // UsageByTask shows one row per Dispatch or Bot chat over the retained period (issue #2168), modeled after Orca's
 // recent sessions table (ClaudeUsageDetails.tsx, UsageRecentSessionsTable.tsx): newest last-active first, with the
 // same period, model, and account filters and pagination as the Requests list.
-export function UsageByTask({ period, usage }: { period: RequestPeriod; usage: GatewayUsage }) {
+export function UsageByTask({
+  period,
+  usage,
+  filter,
+  onFilterChange,
+  offset,
+  onOffsetChange,
+}: {
+  period: RequestPeriod
+  usage: GatewayUsage
+  filter: TaskUsageFilter
+  onFilterChange: (next: TaskUsageFilter) => void
+  offset: number
+  onOffsetChange: (next: number) => void
+}) {
   const { masked } = usePrivacyMask()
-  const [model, setModel] = useState("")
-  const [accountId, setAccountId] = useState("")
-  const [offset, setOffset] = useState(0)
+  const { model, accountId } = filter
 
   const tasks = useGatewayUsageTasks(period, { model, accountId }, offset, pageSize)
   const rows = tasks.data?.data ?? []
@@ -88,8 +104,11 @@ export function UsageByTask({ period, usage }: { period: RequestPeriod; usage: G
         <Select
           value={model || allFilterValue}
           onValueChange={(value) => {
-            setModel(!value || value === allFilterValue ? "" : value)
-            setOffset(0)
+            onFilterChange({
+              ...filter,
+              model: !value || value === allFilterValue ? "" : value,
+            })
+            onOffsetChange(0)
           }}
         >
           <SelectTrigger aria-label="Filter tasks by model" size="sm">
@@ -108,8 +127,11 @@ export function UsageByTask({ period, usage }: { period: RequestPeriod; usage: G
           <Select
             value={accountId || allFilterValue}
             onValueChange={(value) => {
-              setAccountId(!value || value === allFilterValue ? "" : value)
-              setOffset(0)
+              onFilterChange({
+                ...filter,
+                accountId: !value || value === allFilterValue ? "" : value,
+              })
+              onOffsetChange(0)
             }}
           >
             <SelectTrigger aria-label="Filter tasks by account" size="sm">
@@ -134,9 +156,8 @@ export function UsageByTask({ period, usage }: { period: RequestPeriod; usage: G
             variant="ghost"
             size="sm"
             onClick={() => {
-              setModel("")
-              setAccountId("")
-              setOffset(0)
+              onFilterChange({ model: "", accountId: "" })
+              onOffsetChange(0)
             }}
           >
             <X data-icon="inline-start" />
@@ -315,7 +336,7 @@ export function UsageByTask({ period, usage }: { period: RequestPeriod; usage: G
             variant="outline"
             size="sm"
             disabled={offset === 0}
-            onClick={() => setOffset(Math.max(offset - pageSize, 0))}
+            onClick={() => onOffsetChange(Math.max(offset - pageSize, 0))}
           >
             <ChevronLeft data-icon="inline-start" />
             Newer
@@ -324,7 +345,7 @@ export function UsageByTask({ period, usage }: { period: RequestPeriod; usage: G
             variant="outline"
             size="sm"
             disabled={!tasks.data?.has_more}
-            onClick={() => setOffset(offset + pageSize)}
+            onClick={() => onOffsetChange(offset + pageSize)}
           >
             Older
             <ChevronRight data-icon="inline-end" />

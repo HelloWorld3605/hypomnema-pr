@@ -5,13 +5,15 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router"
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import { SidebarProvider } from "@/components/ui/sidebar"
+import { CALM_STATUS_SCHEDULE } from "@/lib/calm-connection"
+import { resetLiveConnection, setLiveConnectionState } from "@/lib/live-connection"
 
-import { AppSidebar } from "./app-shell"
+import { AppSidebar, LiveUpdates } from "./app-shell"
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -27,7 +29,11 @@ beforeEach(() => {
     })
   })
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  resetLiveConnection()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 function open(defaultOpen = true) {
   const router = createRouter({
@@ -153,4 +159,52 @@ test("the sidebar puts Inbox first, compact New chat in header, and secondary pl
     "Studio",
     "Bots",
   ])
+})
+
+// Scenario (issue #2210): the global connection banner stays quiet on brief reconnect drops,
+// reveals after the calm grace window, and surfaces offline and auth failures immediately.
+test("LiveUpdates shows the calm connection banner only for sustained drops, offline, or auth failures", () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(10_000)
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <LiveUpdates />
+    </QueryClientProvider>,
+  )
+
+  expect(screen.queryByRole("status")).not.toBeInTheDocument()
+
+  act(() => {
+    setLiveConnectionState("connected", 10_000)
+  })
+  expect(screen.queryByRole("status")).not.toBeInTheDocument()
+
+  // Brief drop stays hidden inside the calm grace window.
+  act(() => {
+    setLiveConnectionState("reconnecting", 10_000)
+  })
+  act(() => {
+    vi.advanceTimersByTime(CALM_STATUS_SCHEDULE.revealDelayMs - 100)
+  })
+  expect(screen.queryByRole("status")).not.toBeInTheDocument()
+
+  // Past the grace window, the subtle banner appears.
+  act(() => {
+    vi.advanceTimersByTime(100)
+  })
+  expect(screen.getByRole("status")).toHaveTextContent("Live updates reconnecting…")
+
+  // Offline surfaces immediately.
+  act(() => {
+    setLiveConnectionState("offline", 14_000)
+  })
+  expect(screen.getByRole("status")).toHaveTextContent("Offline — waiting for network")
+
+  // Auth failure surfaces immediately.
+  act(() => {
+    setLiveConnectionState("auth-failed", 15_000)
+  })
+  expect(screen.getByRole("status")).toHaveTextContent("Session expired — sign in again")
 })

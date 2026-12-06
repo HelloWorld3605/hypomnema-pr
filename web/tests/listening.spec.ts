@@ -309,14 +309,14 @@ const card = (page: Page, label: string) => page.getByRole("article", { name: la
 test("the owner sees each source in one of four counted groups", async ({ page }) => {
   await fakeServer(page)
   await page.goto("/settings")
+  await page.getByRole("link", { name: "Integrations" }).first().click()
 
-  const entries = page.getByRole("navigation", { name: "Settings" }).last().getByRole("link")
-  await expect(entries.filter({ hasText: "Social listening" })).toBeVisible()
-  const names = (await entries.allTextContents()).map((n) => n.trim())
+  const tabs = page.getByRole("navigation", { name: "Integrations sections" }).getByRole("link")
+  await expect(tabs.filter({ hasText: "Social listening" })).toBeVisible()
+  const names = (await tabs.allTextContents()).map((n) => n.trim())
   expect(names.indexOf("Social listening")).toBe(names.indexOf("Muse") + 1)
-  expect(names.indexOf("Social listening")).toBeGreaterThan(names.indexOf("Web search"))
 
-  await page.getByRole("link", { name: "Social listening" }).last().click()
+  await tabs.filter({ hasText: "Social listening" }).click()
   await expect(page.getByRole("heading", { name: "Social listening", level: 1 })).toBeVisible()
 
   const counts = page.getByRole("group", { name: "Sources by state" })

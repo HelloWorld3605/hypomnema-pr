@@ -67,6 +67,8 @@ type Bot struct {
 	Name string
 	// Memory is the Bot's entries, one per line.
 	Memory string
+	// MemoryEntries are Memory's entries with when each was last written (issue #2176).
+	MemoryEntries []memorystore.Entry
 	// Connections are the Connections the Bot may use and Workers the
 	// profiles it may give work to (issue #169, part 3; botaccess.go).
 	Connections AllowList
@@ -113,7 +115,7 @@ func (b Bot) ReadsOwnerAccountsOnly() bool { return b.OwnerAccounts == OwnerAcco
 func botFromRow(r store.Bot) Bot {
 	return Bot{
 		OwnerAccounts: r.OwnerAccounts,
-		ID:            r.ID, Name: r.Name, Memory: r.Memory,
+		ID:            r.ID, Name: r.Name, Memory: r.Memory, MemoryEntries: memorystore.Dated(r.Memory, r.MemoryDates),
 		AgentSpec: AgentSpec{
 			Provider: r.Provider.String, Model: r.Model.String, Effort: r.Effort.String,
 			Fallbacks: splitNames(r.Fallbacks), Instructions: r.Instructions, Skills: splitNames(r.Skills),
@@ -923,12 +925,15 @@ func (s *Service) ChangeBotMemory(ctx context.Context, id string, op MemoryOp) (
 			return notFound(err, "bot", id)
 		}
 
-		memory, err := memorystore.Apply(row.Memory, op, MaxMemory)
+		memory, written, err := memorystore.Apply(row.Memory, op, MaxMemory)
 		if err != nil {
 			return err
 		}
 
-		return q.SetBotMemory(ctx, store.SetBotMemoryParams{ID: id, Memory: memory, Now: now})
+		return q.SetBotMemory(ctx, store.SetBotMemoryParams{
+			ID: id, Memory: memory, Now: now,
+			MemoryDates: memorystore.StampWritten(row.Memory, row.MemoryDates, memory, written, now),
+		})
 	}); err != nil {
 		return Bot{}, fmt.Errorf("changing the memory of bot %s: %w", id, err)
 	}
@@ -948,11 +953,14 @@ func (s *Service) SetBotMemory(ctx context.Context, id, text string) (Bot, error
 	}
 
 	if err := s.write(ctx, func(q *store.Queries, now int64) error {
-		if _, err := q.GetBot(ctx, id); err != nil {
+		row, err := q.GetBot(ctx, id)
+		if err != nil {
 			return notFound(err, "bot", id)
 		}
 
-		return q.SetBotMemory(ctx, store.SetBotMemoryParams{ID: id, Memory: memory, Now: now})
+		return q.SetBotMemory(ctx, store.SetBotMemoryParams{
+			ID: id, Memory: memory, MemoryDates: memorystore.Stamp(row.Memory, row.MemoryDates, memory, now), Now: now,
+		})
 	}); err != nil {
 		return Bot{}, fmt.Errorf("setting the memory of bot %s: %w", id, err)
 	}

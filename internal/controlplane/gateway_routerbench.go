@@ -180,7 +180,11 @@ func (o *owner) loadRouterBenchTurns(ctx context.Context, limit, historyTurns in
 
 			memNotes = make([]clientcli.BotMemoryNote, 0, len(notes))
 			for _, n := range notes {
-				memNotes = append(memNotes, clientcli.BotMemoryNote{Path: n.Path, Bytes: int64(n.Bytes)})
+				memNotes = append(memNotes, clientcli.BotMemoryNote{
+					Path:      n.Path,
+					Bytes:     n.Bytes,
+					UpdatedAt: n.UpdatedAt,
+				})
 			}
 		}
 

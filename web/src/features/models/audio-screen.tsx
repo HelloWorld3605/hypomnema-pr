@@ -64,7 +64,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
-import { SettingsSection, SettingsPage } from "@/components/settings-page"
+import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
+import { MODELS_TABS } from "@/components/settings-search"
 import { TextField } from "@/components/text-field"
 import { said } from "@/lib/said"
 import { since } from "@/lib/time"
@@ -100,6 +101,7 @@ export function AudioScreen() {
     <SettingsPage
       title="Audio"
       description="How agents turn speech into text and text into speech: your providers' keys, and the order each kind asks them in."
+      tabs={<SettingsTabs items={MODELS_TABS} active="/settings/audio" label="Models sections" />}
     >
       <ErrorAlert error={audio.error} />
       {audio.isPending ? (

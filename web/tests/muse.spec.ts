@@ -216,6 +216,7 @@ const row = (page: Page, label: string) => page.getByLabel(label, { exact: true 
 test("the owner sees the Muse accounts with their states and usage", async ({ page }) => {
   await fakeServer(page)
   await page.goto("/settings")
+  await page.getByRole("link", { name: "Integrations" }).first().click()
   await page.getByRole("link", { name: "Muse" }).first().click()
 
   await expect(page.getByRole("heading", { name: "Muse", level: 1 })).toBeVisible()

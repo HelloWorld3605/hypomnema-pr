@@ -196,6 +196,7 @@ const row = (page: Page, label: string) => page.getByLabel(label, { exact: true 
 test("the owner sees the search chain, its keys and what each used", async ({ page }) => {
   await fakeServer(page)
   await page.goto("/settings")
+  await page.getByRole("link", { name: "Models" }).first().click()
   await page.getByRole("link", { name: "Web search" }).first().click()
 
   await expect(page.getByRole("heading", { name: "Web search", level: 1 })).toBeVisible()
@@ -323,9 +324,9 @@ test("the owner drags a keyed provider to the top", async ({ page, isMobile }) =
   const { calls } = await fakeServer(page)
   await page.goto("/settings/web-search")
 
-  await page
-    .getByLabel("Drag Tavily to change the order")
-    .dragTo(row(page, "Exa, With your API keys"))
+  const exa = row(page, "Exa, With your API keys")
+  await exa.evaluate((el) => el.scrollIntoView({ block: "start" }))
+  await page.getByLabel("Drag Tavily to change the order").dragTo(exa)
 
   await expect(row(page, "Tavily, With your API keys")).toContainText("#1")
   await expect(row(page, "Exa, With your API keys")).toContainText("#2")

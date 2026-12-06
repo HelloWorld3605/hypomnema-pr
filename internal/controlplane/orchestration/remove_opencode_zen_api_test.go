@@ -9,10 +9,11 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
-// zenAgents is a control plane on main's schema, before Zen is removed, with a profile and a Bot saved through the
-// API on Zen's kimi-k3 with Go's glm-5.3 as their fallback, as main's API saved them (review of PR #1712, round 1).
-// This code knows no Zen any more, so each is saved on Go's kimi-k3 and then moved to Zen's in the database, in its
-// columns, its YAML and its Bot version alike.
+// zenAgents is a control plane on main's schema, before Zen is removed, with a profile and a Bot on Zen's kimi-k3
+// with Go's glm-5.3 as their fallback, as main's API saved them (review of PR #1712, round 1). This code knows no Zen
+// any more, so the profile is saved on Go's kimi-k3 and then moved to Zen's in the database, and the Bot and its
+// version are written in SQL (issue #2176: this code reads a Bot's columns added after that schema). up migrates to
+// the latest schema, which this code runs on.
 type zenAgents struct {
 	s       *Service
 	up      func()
@@ -34,35 +35,32 @@ func newZenAgents(t *testing.T) zenAgents {
 			"model: {provider: opencode-go, name: kimi-k3}\nfallbacks: [opencode-go/glm-5.3]\n")
 	require.NoError(t, err)
 
-	bot, err := s.PutBot(ctx, Bot{
-		Name: "Zen",
-		AgentSpec: AgentSpec{
-			Provider: "opencode-go", Model: "kimi-k3", Fallbacks: []string{"opencode-go/glm-5.3"},
-		},
-	})
-	require.NoError(t, err)
-
-	versions, err := s.ListBotVersions(ctx, bot.ID)
-	require.NoError(t, err)
-	require.NotEmpty(t, versions)
+	// The Bot is written as main's API wrote it on that schema, in SQL as the other migration tests seed what an
+	// older schema held (removed_bots_test.go, departments_test.go): this code reads columns added after it. Its
+	// fallbacks are stored joined by commas, as insertBot stores them (bots.go), and its version's settings as
+	// botSettings' JSON (setupchanges.go).
+	const botID, botVer = "bot_zen", "bov_zen"
 
 	for _, stmt := range []string{
 		`UPDATE profile_versions SET provider = 'opencode-zen',
 		 source = replace(source, 'provider: opencode-go', 'provider: opencode-zen') WHERE profile = 'zen-profile'`,
-		`UPDATE bots SET provider = 'opencode-zen' WHERE name = 'Zen'`,
-		`UPDATE bot_versions SET settings = json_set(settings, '$.provider', 'opencode-zen')
-		 WHERE bot_id = (SELECT id FROM bots WHERE name = 'Zen')`,
+		`INSERT INTO bots (id, name, provider, model, fallbacks, created_at, updated_at)
+		 VALUES ('` + botID + `', 'Zen', 'opencode-zen', 'kimi-k3', 'opencode-go/glm-5.3', 1, 1)`,
+		`INSERT INTO bot_versions (id, bot_id, version, settings, source, saved_by, created_at)
+		 VALUES ('` + botVer + `', '` + botID + `', 1, '{"provider":"opencode-zen","model":"kimi-k3",` +
+			`"fallbacks":["opencode-go/glm-5.3"],"connections":{"limited":false},"workers":{"limited":false}}',
+		 'save', 'owner', 1)`,
 	} {
 		_, err := db.ExecContext(ctx, stmt)
 		require.NoError(t, err, stmt)
 	}
 
 	return zenAgents{
-		s: s, version: profile.VersionID, bot: bot, botVer: versions[0].ID,
+		s: s, version: profile.VersionID, bot: Bot{ID: botID}, botVer: botVer,
 		up: func() {
 			t.Helper()
 
-			_, err := p.UpTo(ctx, version)
+			_, err := p.Up(ctx)
 			require.NoError(t, err)
 		},
 	}
@@ -147,7 +145,7 @@ func zenProfiles(
 	return s, func() {
 		t.Helper()
 
-		_, err := p.UpTo(ctx, version)
+		_, err := p.Up(ctx)
 		require.NoError(t, err)
 	}, first
 }

@@ -43,6 +43,8 @@ type world struct {
 	url               string
 	home              string
 	coordinatorSecret string
+	// exec runs a statement on the control plane's database, to seed what an earlier release kept.
+	exec func(query string, args ...any)
 	// messageReads counts the pages of chat messages the CLI read.
 	messageReads *atomic.Int64
 	// runner stands in for the runner of the Routines, in a world that has one.
@@ -104,6 +106,10 @@ func newWorldWith(t *testing.T, coord clientapi.Coordinator, with ...func(*clien
 	return &world{
 		svc: svc, url: hs.URL, home: filepath.Join(t.TempDir(), "home"), coordinatorSecret: coordinatorSecret,
 		messageReads: reads,
+		exec: func(query string, args ...any) {
+			_, err := db.ExecContext(t.Context(), query, args...)
+			require.NoError(t, err)
+		},
 	}
 }
 
