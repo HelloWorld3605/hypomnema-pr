@@ -55,7 +55,9 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
 - **Remote MCP servers (`mcpclient`).** Outbound connections pass through SSRF/egress guards (`egress` / `safedial`)
   so untrusted tool endpoints cannot reach private or link-local addresses. OAuth sign-in discovery probes
   `server/discover` (`2026-07-28`), falls back on `400`/`404`/`405`/`406` to legacy `initialize` (`2025-11-25`, then
-  without `Mcp-Protocol-Version`), and finally checks path RFC 9728 protected-resource metadata (bounded to 4 requests).
+  without `Mcp-Protocol-Version`) — closing any opened `Mcp-Session-Id` with `DELETE` — and checks RFC 9728
+  protected-resource metadata (deduplicated; bounded to at most 6 requests to the resource server for the whole
+  discovery, 4 for the probe).
 
 ## Shared browser and egress gate
 

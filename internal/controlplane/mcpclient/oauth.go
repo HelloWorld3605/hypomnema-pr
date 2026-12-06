@@ -254,6 +254,10 @@ func (c *Client) Discover(ctx context.Context, srv Server) (Discovery, error) {
 
 const probeProtocolVersion = "2026-07-28"
 
+// closeProbeSessionTimeout bounds the best-effort session-termination DELETE sent when a fallback initialize
+// probe opens a server session, matching go-sdk's closeDeleteTimeout (mcp/streamable.go:2259-2263).
+const closeProbeSessionTimeout = 5 * time.Second
+
 type probeAttempt struct {
 	body            []byte
 	protocolVersion string
@@ -328,7 +332,8 @@ func (c *Client) initializeProbeBody(protocolVersion string) ([]byte, error) {
 // probe sends a server a request without a credential and gives back the headers of its refusal. If the server
 // rejects the 2026-07-28 probe before authorization (400/404/405/406), it falls back to a legacy initialize
 // (go-sdk mcp/client.go:384-399), then without Mcp-Protocol-Version, and finally to RFC 9728 path metadata
-// (bounded to at most 4 requests).
+// (bounded to at most 4 requests for the probe, and at most 6 for the whole Discover call). Any server session
+// opened by an unauthenticated probe (Mcp-Session-Id) is closed with DELETE.
 func (c *Client) probe(ctx context.Context, srv Server) (probeResult, error) {
 	legacyVersion := legacyProbeProtocolVersion()
 
@@ -358,6 +363,10 @@ func (c *Client) probe(ctx context.Context, srv Server) (probeResult, error) {
 		status, hdr, err := c.doProbe(ctx, srv, attempt)
 		if err != nil {
 			return probeResult{}, err
+		}
+
+		if sid := hdr.Get("Mcp-Session-Id"); sid != "" {
+			c.closeProbeSession(ctx, srv, attempt.protocolVersion, sid)
 		}
 
 		switch {
@@ -391,6 +400,42 @@ func (c *Client) probe(ctx context.Context, srv Server) (probeResult, error) {
 	}
 
 	return probeResult{}, fmt.Errorf("%w: it answered %d to a request without one", errNoSignIn, lastStatus)
+}
+
+// closeProbeSession terminates a server session opened by an unauthenticated fallback initialize probe,
+// matching go-sdk's streamableClientConn.Close (mcp/streamable.go:3054-3067). Best-effort: errors are ignored
+// so the caller still reports the probe's outcome.
+func (c *Client) closeProbeSession(ctx context.Context, srv Server, protocolVersion, sessionID string) {
+	delCtx, cancel := context.WithTimeout(ctx, closeProbeSessionTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(delCtx, http.MethodDelete, srv.URL, nil)
+	if err != nil {
+		return
+	}
+
+	for k, v := range srv.Headers {
+		if !strings.EqualFold(k, "Authorization") {
+			req.Header.Set(k, v)
+		}
+	}
+
+	req.Header.Set("Mcp-Session-Id", sessionID)
+
+	if protocolVersion != "" {
+		req.Header.Set("Mcp-Protocol-Version", protocolVersion)
+	} else {
+		req.Header.Del("Mcp-Protocol-Version")
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return
+	}
+
+	defer resp.Body.Close() //nolint:errcheck // Read to its end below; closing adds nothing.
+
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAnswerBytes))
 }
 
 func (c *Client) doProbe(ctx context.Context, srv Server, attempt probeAttempt) (int, http.Header, error) {
@@ -457,15 +502,21 @@ func validateAuthorizationServers(prm *oauthex.ProtectedResourceMetadata, at str
 
 // resourceMetadata is the server's protected resource metadata (RFC 9728), at the address its challenge names, else at
 // the path of its endpoint, else at its root; else its root is its authorization server, as MCP 2025-03-26 had it. The
-// order and the fallback are the SDK's (authorization_code.go:476-545), which does not export them. A resource_metadata
-// address in WWW-Authenticate must use https, and any document returned must name this server as its resource (RFC 9728
-// §3.3, ignoring a trailing slash as RFC 8414 §3.3 compares issuers): a mismatch is refused before any authorization
-// server is contacted.
+// order and the fallback are the SDK's (authorization_code.go:476-545), which does not export them. Duplicate candidate
+// URLs are not requested again (and when probe itself reads path metadata, it returns prm directly so Discover skips
+// resourceMetadata). A resource_metadata address in WWW-Authenticate must use https, and any document returned must
+// name this server as its resource (RFC 9728 §3.3, ignoring a trailing slash as RFC 8414 §3.3 compares issuers): a
+// mismatch is refused before any authorization server is contacted.
 func (c *Client) resourceMetadata(ctx context.Context, challenges []oauthex.Challenge, srv Server,
 ) (*oauthex.ProtectedResourceMetadata, error) {
 	redact := newRedactor(srv.Headers, srv.Secrets...)
 
 	var candidates []string
+	addCandidate := func(u string) {
+		if u != "" && !slices.Contains(candidates, u) {
+			candidates = append(candidates, u)
+		}
+	}
 
 	for _, ch := range challenges {
 		if u := ch.Params["resource_metadata"]; u != "" && strings.EqualFold(ch.Scheme, "bearer") {
@@ -474,23 +525,21 @@ func (c *Client) resourceMetadata(ctx context.Context, challenges []oauthex.Chal
 					"address", redact.text(u))
 			}
 
-			candidates = append(candidates, u)
+			addCandidate(u)
 
 			break
 		}
 	}
 
 	ru, _ := url.Parse(srv.URL) // CheckURL read it.
-	candidates = append(candidates, pathResourceMetadataURL(srv.URL))
+	addCandidate(pathResourceMetadataURL(srv.URL))
 
 	root := *ru
 	root.Path, root.RawQuery, root.Fragment = "", "", ""
 	mu := *ru
 	mu.RawQuery, mu.Fragment = "", ""
 	mu.Path = "/.well-known/oauth-protected-resource"
-	if rootMeta := mu.String(); rootMeta != candidates[len(candidates)-1] {
-		candidates = append(candidates, rootMeta)
-	}
+	addCandidate(mu.String())
 
 	for _, at := range candidates {
 		prm, found, err := c.fetchResourceMetadata(ctx, at)

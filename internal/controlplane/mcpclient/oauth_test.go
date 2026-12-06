@@ -932,3 +932,254 @@ func TestDiscoverFallsBackWhenServerRejectsProtocolVersion(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (#2240): the request bound covers the whole OAuth discovery against the resource server (at most 6
+// requests: 3 probe POSTs plus up to 3 distinct RFC 9728 metadata GETs), and duplicate metadata candidate URLs
+// (such as WWW-Authenticate resource_metadata matching the path well-known address) are not fetched twice.
+func TestDiscoverBoundsWholeDiscoveryRequests(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name         string
+		setup        func(mux *http.ServeMux, baseURL, asURL string, pathReqs *atomic.Int32)
+		wantReqs     int32
+		wantPathReqs int32
+	}{
+		{
+			name: "401 on 3rd attempt with resource_metadata equal to path returning 404 skips duplicate path fetch",
+			setup: func(mux *http.ServeMux, baseURL, asURL string, pathReqs *atomic.Int32) {
+				metaURL := baseURL + "/.well-known/oauth-protected-resource/mcp"
+				mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Mcp-Protocol-Version") != "" {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, metaURL))
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					pathReqs.Add(1)
+					w.WriteHeader(http.StatusNotFound)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              baseURL + "/mcp",
+						"authorization_servers": []string{asURL},
+					})
+				})
+			},
+			wantReqs:     5,
+			wantPathReqs: 1,
+		},
+		{
+			name: "401 on 3rd attempt with custom resource_metadata 404 and path 404 falls back to root within 6 requests",
+			setup: func(mux *http.ServeMux, baseURL, asURL string, pathReqs *atomic.Int32) {
+				metaURL := baseURL + "/custom-prm"
+				mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Mcp-Protocol-Version") != "" {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, metaURL))
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				mux.HandleFunc("GET /custom-prm", func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusNotFound)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					pathReqs.Add(1)
+					w.WriteHeader(http.StatusNotFound)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              baseURL + "/mcp",
+						"authorization_servers": []string{asURL},
+					})
+				})
+			},
+			wantReqs:     6,
+			wantPathReqs: 1,
+		},
+		{
+			name: "401 on 3rd attempt without resource_metadata and path 404 falls back to root within 5 requests",
+			setup: func(mux *http.ServeMux, baseURL, asURL string, pathReqs *atomic.Int32) {
+				mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Mcp-Protocol-Version") != "" {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+
+					w.Header().Set("WWW-Authenticate", "Bearer")
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+					pathReqs.Add(1)
+					w.WriteHeader(http.StatusNotFound)
+				})
+				mux.HandleFunc("GET /.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"resource":              baseURL + "/mcp",
+						"authorization_servers": []string{asURL},
+					})
+				})
+			},
+			wantReqs:     5,
+			wantPathReqs: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			as := oauthtest.NewAuthServer(t)
+			as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, true })
+
+			var (
+				reqs     atomic.Int32
+				pathReqs atomic.Int32
+				mux      = http.NewServeMux()
+			)
+
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reqs.Add(1)
+				mux.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+
+			tc.setup(mux, srv.URL, as.URL, &pathReqs)
+
+			client := clientOf(t, srv, netip.MustParsePrefix("127.0.0.1/32"))
+			found, err := client.Discover(t.Context(), mcpclient.Server{URL: srv.URL + "/mcp"})
+			require.NoError(t, err)
+			assert.Equal(t, as.URL, found.Issuer)
+			assert.Equal(t, tc.wantReqs, reqs.Load(), "whole discovery must stay within the resource-server request bound")
+			assert.Equal(t, tc.wantPathReqs, pathReqs.Load(), "path metadata URL must not be fetched twice")
+		})
+	}
+}
+
+// Scenario (#2240): when an older server that needs no sign-in answers a fallback initialize probe with
+// Mcp-Session-Id, discovery closes the opened session with DELETE carrying Mcp-Session-Id (matching the
+// SDK's streamableClientConn.Close) while stripping Authorization headers.
+func TestDiscoverClosesFallbackInitializeSession(t *testing.T) {
+	t.Parallel()
+
+	const (
+		authSecret  = "bearer-secret-never-sent-on-delete"
+		customValue = "ops-team"
+	)
+
+	for _, tc := range []struct {
+		name            string
+		rejectAllHeader bool
+		sessionID       string
+		deleteStatus    int
+		wantDelete      bool
+		wantProtocolHdr string
+	}{
+		{
+			name:            "fallback initialize with 2025-11-25 closes session via DELETE",
+			sessionID:       "sess-legacy-2025",
+			deleteStatus:    http.StatusNoContent,
+			wantDelete:      true,
+			wantProtocolHdr: "2025-11-25",
+		},
+		{
+			name:            "fallback initialize without protocol header closes session via DELETE without version header",
+			rejectAllHeader: true,
+			sessionID:       "sess-legacy-no-hdr",
+			deleteStatus:    http.StatusNoContent,
+			wantDelete:      true,
+			wantProtocolHdr: "",
+		},
+		{
+			name:         "stateless fallback initialize without Mcp-Session-Id sends no DELETE",
+			sessionID:    "",
+			deleteStatus: http.StatusNoContent,
+			wantDelete:   false,
+		},
+		{
+			name:            "DELETE returning 405 still reports no sign-in required",
+			sessionID:       "sess-405",
+			deleteStatus:    http.StatusMethodNotAllowed,
+			wantDelete:      true,
+			wantProtocolHdr: "2025-11-25",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				mu            sync.Mutex
+				deleteCount   int
+				deleteSession string
+				deleteProto   string
+				deleteTeam    string
+				sawAuth       atomic.Bool
+				mux           = http.NewServeMux()
+			)
+
+			mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+				pv := r.Header.Get("Mcp-Protocol-Version")
+				if pv == "2026-07-28" || (tc.rejectAllHeader && pv != "") {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+
+				if tc.sessionID != "" {
+					w.Header().Set("Mcp-Session-Id", tc.sessionID)
+				}
+
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25"}}`))
+			})
+
+			mux.HandleFunc("DELETE /mcp", func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				deleteCount++
+				deleteSession = r.Header.Get("Mcp-Session-Id")
+				deleteProto = r.Header.Get("Mcp-Protocol-Version")
+				deleteTeam = r.Header.Get("X-Team")
+				mu.Unlock()
+
+				w.WriteHeader(tc.deleteStatus)
+			})
+
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "" {
+					sawAuth.Store(true)
+				}
+
+				mux.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+
+			client := clientOf(t, srv, netip.MustParsePrefix("127.0.0.1/32"))
+			_, err := client.Discover(t.Context(), mcpclient.Server{
+				URL:     srv.URL + "/mcp",
+				Headers: map[string]string{"Authorization": "Bearer " + authSecret, "X-Team": customValue},
+			})
+
+			require.Error(t, err)
+			require.ErrorContains(t, err, "the server does not ask for a sign-in: it answered 200 to a request without one")
+			assert.False(t, sawAuth.Load(), "Authorization header must be stripped on POST and DELETE")
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			if tc.wantDelete {
+				assert.Equal(t, 1, deleteCount, "must send DELETE once to close opened fallback initialize session")
+				assert.Equal(t, tc.sessionID, deleteSession)
+				assert.Equal(t, tc.wantProtocolHdr, deleteProto)
+				assert.Equal(t, customValue, deleteTeam)
+			} else {
+				assert.Zero(t, deleteCount, "must not send DELETE when no Mcp-Session-Id was returned")
+			}
+		})
+	}
+}
