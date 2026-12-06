@@ -49,7 +49,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 
 - **Per-key metering and By Task aggregation.** Every attempt and completed call (chat, responses, messages, images,
   audio, web search) is recorded in the usage ledger (`usage.go`, `usage_ledger.go`, `metered_*.go`) against the calling
-  key, Dispatch, or chat. The By Task view (`usage_tasks.go`, `ListUsageByTask`) aggregates both `gateway` and `worker`
-  sources per Dispatch or Bot chat over the retained 31-day window using the `gateway_usage_created` index.
+  key, Dispatch, or chat. The By Task view (`clientapi/gateway_usage.go`, `usage_report.go`, `ListUsageByTask`)
+  aggregates both `gateway` and `worker` sources per Dispatch or Bot chat over the retained 31-day window using the
+  `gateway_usage_created` index. Keys of chats deleted before migration `00261_gateway_keys_deleted_chat_id.sql` have
+  `deleted_chat_id = NULL` and are intentionally left unbackfilled (each chat key carries its own random `chat-*` name
+  from `AddChatKeyUnder`, not the chat ID), aging out with the 31-day retention window.
 - **Generated price book (`modelgateway/prices`).** Model pricing, context windows, output limits, and capabilities come
   from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables.
