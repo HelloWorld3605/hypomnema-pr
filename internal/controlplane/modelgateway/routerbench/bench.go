@@ -56,6 +56,8 @@ const (
 	clearlyWorseNote = "5% bar is an inference, to be confirmed with the owner on the numbers"
 )
 
+var errResponseTruncated = errors.New("chat response truncated (finish_reason=length)")
+
 // DefaultCheapModels is the default list of cheap target models (Anthropic Sonnet and Google Neon medium),
 // each measured separately using full gateway model IDs that resolve on a seeded control plane database.
 var DefaultCheapModels = []string{
@@ -179,8 +181,10 @@ type GateSummary struct {
 type ModelReport struct {
 	Model             string      `json:"model"`
 	CheapAnswered     int         `json:"cheap_answered"`
+	CheapTruncated    int         `json:"cheap_truncated"`
 	CheapErrors       int         `json:"cheap_errors"`
 	Judged            int         `json:"judged"`
+	JudgeTruncated    int         `json:"judge_truncated"`
 	JudgeErrors       int         `json:"judge_errors"`
 	VerdictSame       int         `json:"verdict_same"`
 	VerdictSlightly   int         `json:"verdict_slightly_worse"`
@@ -219,8 +223,10 @@ type Report struct {
 	DecisionP95MS     float64 `json:"decision_p95_ms"`
 
 	CheapAnswered     int           `json:"cheap_answered"`
+	CheapTruncated    int           `json:"cheap_truncated"`
 	CheapErrors       int           `json:"cheap_errors"`
 	Judged            int           `json:"judged"`
+	JudgeTruncated    int           `json:"judge_truncated"`
 	JudgeErrors       int           `json:"judge_errors"`
 	VerdictSame       int           `json:"verdict_same"`
 	VerdictSlightly   int           `json:"verdict_slightly_worse"`
@@ -519,26 +525,21 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 
 		consecDecisionErrs = 0
 
-		if decRes.choice != "easy" {
+		choice := "hard"
+		if decRes.choice == "easy" {
+			rep.DecisionEasy++
+			choice = "easy"
+		} else {
 			rep.DecisionHard++
-			hardOut := turnOutcome{
-				choice:     "hard",
-				confidence: decRes.confidence,
-			}
-			for mIdx := range modelOutcomes {
-				modelOutcomes[mIdx] = append(modelOutcomes[mIdx], hardOut)
-			}
-
-			continue
 		}
 
-		rep.DecisionEasy++
 		cheapMsgs := buildCheapMessages(turn, historyTurns, historyMaxChars)
 
-		// 2. Re-answer easy comparable turn with EVERY cheap model separately (no fallback between models).
+		// 2. Re-answer every comparable turn (easy or hard) with EVERY cheap model separately (no fallback between
+		// models). The decision label is used only to compute the routing sweep and gate.
 		for mIdx, model := range cheapModels {
 			out := turnOutcome{
-				choice:     "easy",
+				choice:     choice,
 				confidence: decRes.confidence,
 			}
 
@@ -553,6 +554,22 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 			rep.Models[mIdx].CheapCostUSD += cheapCost
 
 			if cheapErr != nil {
+				if errors.Is(cheapErr, errResponseTruncated) {
+					rep.Models[mIdx].CheapTruncated++
+					consecCheapErrs[mIdx] = 0
+					modelOutcomes[mIdx] = append(modelOutcomes[mIdx], out)
+
+					cfg.Logger.WarnContext(ctx, "router-bench cheap target truncated",
+						slog.String("event", "routerbench.cheap_truncated"),
+						slog.Int("turn_index", i),
+						slog.String("model", model),
+						slog.String("chat_id", turn.ChatID),
+						slog.Int64("user_seq", turn.UserSeq),
+					)
+
+					continue
+				}
+
 				rep.Models[mIdx].CheapErrors++
 				consecCheapErrs[mIdx]++
 				modelOutcomes[mIdx] = append(modelOutcomes[mIdx], out)
@@ -579,6 +596,22 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 			rep.Models[mIdx].JudgeCostUSD += judgeCost
 
 			if judgeErr != nil {
+				if errors.Is(judgeErr, errResponseTruncated) {
+					rep.Models[mIdx].JudgeTruncated++
+					consecJudgeErrs = 0
+					modelOutcomes[mIdx] = append(modelOutcomes[mIdx], out)
+
+					cfg.Logger.WarnContext(ctx, "router-bench judge truncated",
+						slog.String("event", "routerbench.judge_truncated"),
+						slog.Int("turn_index", i),
+						slog.String("model", model),
+						slog.String("chat_id", turn.ChatID),
+						slog.Int64("user_seq", turn.UserSeq),
+					)
+
+					continue
+				}
+
 				rep.Models[mIdx].JudgeErrors++
 				consecJudgeErrs++
 				modelOutcomes[mIdx] = append(modelOutcomes[mIdx], out)
@@ -1042,7 +1075,8 @@ func callChatCompletion(ctx context.Context, cfg Config, model string, msgs []ch
 	var parsed struct {
 		Model   string `json:"model"`
 		Choices []struct {
-			Message struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
@@ -1056,10 +1090,6 @@ func callChatCompletion(ctx context.Context, cfg Config, model string, msgs []ch
 		return "", 0, errors.New("decoding chat response")
 	}
 
-	if len(parsed.Choices) == 0 || strings.TrimSpace(parsed.Choices[0].Message.Content) == "" {
-		return "", 0, errors.New("empty chat response")
-	}
-
 	costUSD := 0.0
 	if parsed.Usage.Cost != nil {
 		costUSD = *parsed.Usage.Cost
@@ -1071,6 +1101,18 @@ func callChatCompletion(ctx context.Context, cfg Config, model string, msgs []ch
 			})
 			costUSD = float64(micros) / 1e6
 		}
+	}
+
+	if len(parsed.Choices) == 0 {
+		return "", costUSD, errors.New("empty chat response")
+	}
+
+	if strings.EqualFold(strings.TrimSpace(parsed.Choices[0].FinishReason), "length") {
+		return "", costUSD, errResponseTruncated
+	}
+
+	if strings.TrimSpace(parsed.Choices[0].Message.Content) == "" {
+		return "", costUSD, errors.New("empty chat response")
 	}
 
 	return parsed.Choices[0].Message.Content, costUSD, nil
@@ -1096,14 +1138,8 @@ func finalizeReport(rep *Report, modelOutcomes [][]turnOutcome, latencies []floa
 		mr := &rep.Models[mIdx]
 		outcomes := modelOutcomes[mIdx]
 
-		if rep.TurnsEvaluated > 0 {
-			unjudgedEasy := rep.DecisionEasy - mr.Judged
-			if qualityDenom := rep.TurnsEvaluated - unjudgedEasy; qualityDenom > 0 {
-				mr.ClearlyWorseShare = float64(mr.VerdictClearly) / float64(qualityDenom)
-			}
-		}
-
 		if mr.Judged > 0 {
+			mr.ClearlyWorseShare = float64(mr.VerdictClearly) / float64(mr.Judged)
 			mr.AgreementRate = float64(mr.VerdictSame+mr.VerdictSlightly) / float64(mr.Judged)
 		}
 
@@ -1126,8 +1162,10 @@ func finalizeReport(rep *Report, modelOutcomes [][]turnOutcome, latencies []floa
 		mr.Gate = evaluateGate(mr.CalibrationSweep, mr.HeldOutSweep, rep.HeldOutTurns, rep.DecisionP95MS, mr.Gate)
 
 		rep.CheapAnswered += mr.CheapAnswered
+		rep.CheapTruncated += mr.CheapTruncated
 		rep.CheapErrors += mr.CheapErrors
 		rep.Judged += mr.Judged
+		rep.JudgeTruncated += mr.JudgeTruncated
 		rep.JudgeErrors += mr.JudgeErrors
 		rep.VerdictSame += mr.VerdictSame
 		rep.VerdictSlightly += mr.VerdictSlightly
@@ -1351,20 +1389,20 @@ func FormatReport(w io.Writer, rep Report) error {
 		rep.DecisionP50MS, rep.DecisionP95MS)
 
 	for _, mr := range rep.Models {
-		modelDenom := rep.TurnsEvaluated - (rep.DecisionEasy - mr.Judged)
 		status := gateStatusLabel(mr.Gate)
-		fmt.Fprintf(&b, "model %s: answered=%d, errors=%d, judged=%d, judge_errors=%d, "+
-			"same=%d, slightly_worse=%d, clearly_worse=%d (%.1f%% of %d comparable turns, excl. needed_tools); "+
-			"gate=%s\n",
-			mr.Model, mr.CheapAnswered, mr.CheapErrors, mr.Judged, mr.JudgeErrors,
-			mr.VerdictSame, mr.VerdictSlightly, mr.VerdictClearly,
-			mr.ClearlyWorseShare*100, modelDenom, status)
+		fmt.Fprintf(&b, "model %s: answered=%d, truncated=%d, errors=%d, judged=%d, judge_truncated=%d, "+
+			"judge_errors=%d, same=%d, slightly_worse=%d, clearly_worse=%d "+
+			"(%.1f%% of %d judged comparable turns, excl. needed_tools); gate=%s\n",
+			mr.Model, mr.CheapAnswered, mr.CheapTruncated, mr.CheapErrors, mr.Judged, mr.JudgeTruncated,
+			mr.JudgeErrors, mr.VerdictSame, mr.VerdictSlightly, mr.VerdictClearly,
+			mr.ClearlyWorseShare*100, mr.Judged, status)
 	}
 
-	fmt.Fprintf(&b, "cheap & judge: cheap_answered=%d, cheap_errors=%d, judged=%d, judge_errors=%d\n",
-		rep.CheapAnswered, rep.CheapErrors, rep.Judged, rep.JudgeErrors)
-	qualityDenom := rep.TurnsEvaluated - (rep.DecisionEasy - rep.Judged)
-	if len(rep.Models) > 1 {
+	fmt.Fprintf(&b, "cheap & judge: cheap_answered=%d, cheap_truncated=%d, cheap_errors=%d, "+
+		"judged=%d, judge_truncated=%d, judge_errors=%d\n",
+		rep.CheapAnswered, rep.CheapTruncated, rep.CheapErrors, rep.Judged, rep.JudgeTruncated, rep.JudgeErrors)
+	qualityDenom := rep.Judged
+	if qualityDenom == 0 {
 		qualityDenom = rep.TurnsEvaluated
 	}
 
@@ -1376,6 +1414,9 @@ func FormatReport(w io.Writer, rep Report) error {
 		"(decision=$%.6f, cheap=$%.6f, judge=$%.6f)\n",
 		rep.TotalRequests, rep.DecisionRequests, rep.CheapRequests, rep.JudgeRequests,
 		rep.TotalCostUSD, rep.DecisionCostUSD, rep.CheapCostUSD, rep.JudgeCostUSD)
+	b.WriteString("prompt note: replayed with AGENTS.md + hypomnema bots prompt " +
+		"(dated memory entries <= turn.CreatedAt); known gaps: pi built-in system-prompt.js, " +
+		"per-chat tool guide/skills, and post-turn memory edits/deletions or instruction changes\n")
 
 	if len(rep.HeldOutSweep) > 0 {
 		fmt.Fprintf(&b, "\nthreshold sweep (calibration=%d turns, held-out=%d turns, excl. needed_tools=%d):\n",
@@ -1398,17 +1439,17 @@ func FormatReport(w io.Writer, rep Report) error {
 	gateStatus := gateStatusLabel(rep.Gate)
 
 	if rep.Gate.Reason != "" && gateStatus != GateStatusPass {
-		fmt.Fprintf(&b, "\ngate: %s (%s; threshold=%.2f, held-out clearly_worse=%.1f%% <= %.1f%% [%s], "+
-			"p95=%.0f ms < %.0f ms, excl. needed_tools=%d)\n",
-			gateStatus, rep.Gate.Reason, rep.Gate.ChosenThreshold,
+		fmt.Fprintf(&b, "\ngate: %s (%s; routed=easy with confidence>=%.2f on held-out comparable turns, "+
+			"excl. needed_tools=%d; held-out clearly_worse=%.1f%% <= %.1f%% [%s], p95=%.0f ms < %.0f ms)\n",
+			gateStatus, rep.Gate.Reason, rep.Gate.ChosenThreshold, rep.NeededTools,
 			rep.Gate.HeldOutClearlyWorseShare*100, rep.Gate.MaxClearlyWorseShare*100,
-			rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS, rep.NeededTools)
+			rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS)
 	} else {
-		fmt.Fprintf(&b, "\ngate: %s (threshold=%.2f, held-out clearly_worse=%.1f%% <= %.1f%% [%s], "+
-			"p95=%.0f ms < %.0f ms, excl. needed_tools=%d)\n",
-			gateStatus, rep.Gate.ChosenThreshold,
+		fmt.Fprintf(&b, "\ngate: %s (routed=easy with confidence>=%.2f on held-out comparable turns, "+
+			"excl. needed_tools=%d; held-out clearly_worse=%.1f%% <= %.1f%% [%s], p95=%.0f ms < %.0f ms)\n",
+			gateStatus, rep.Gate.ChosenThreshold, rep.NeededTools,
 			rep.Gate.HeldOutClearlyWorseShare*100, rep.Gate.MaxClearlyWorseShare*100,
-			rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS, rep.NeededTools)
+			rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS)
 	}
 
 	_, err := io.WriteString(w, b.String())

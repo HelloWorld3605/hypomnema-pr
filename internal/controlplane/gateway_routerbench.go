@@ -17,6 +17,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/routerbench"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
 const routerBenchUsage = "gateway router-bench [--n N] [--cheap m1,m2] [--judge M] [--decision-model M] " +
@@ -152,34 +153,48 @@ func (o *owner) loadRouterBenchTurns(ctx context.Context, limit, historyTurns in
 		return nil, fmt.Errorf("reading owner memory for router-bench prompts: %w", err)
 	}
 
-	type promptKey struct {
-		botID string
-		group bool
-	}
-
-	promptCache := make(map[promptKey]string, len(botsList))
-	promptFor := func(botID string, group bool) (string, error) {
-		pk := promptKey{botID: botID, group: group}
-		if cached, ok := promptCache[pk]; ok {
+	notesCache := make(map[string][]memorystore.Note, len(botsList))
+	notesFor := func(botID string) ([]memorystore.Note, error) {
+		if cached, ok := notesCache[botID]; ok {
 			return cached, nil
 		}
 
+		notes, nerr := o.svc.Memories().Notes(ctx, memorystore.BotDir(botID))
+		if nerr != nil {
+			return nil, fmt.Errorf("listing memory notes for bot %s: %w", botID, nerr)
+		}
+
+		notesCache[botID] = notes
+
+		return notes, nil
+	}
+
+	promptFor := func(botID string, group bool, asOf time.Time) (string, error) {
 		b, ok := botsByID[botID]
 		if !ok {
-			promptCache[pk] = agentsMD
-
 			return agentsMD, nil
 		}
 
-		var memNotes []clientcli.BotMemoryNote
+		var (
+			botMemText, ownerMemText       string
+			botMemEntries, ownerMemEntries []string
+			memNotes                       []clientcli.BotMemoryNote
+		)
 		if !group {
-			notes, nerr := o.svc.Memories().Notes(ctx, memorystore.BotDir(b.ID))
+			botMemText, botMemEntries = filterDatedEntriesAt(b.MemoryEntries, asOf)
+			ownerMemText, ownerMemEntries = filterDatedEntriesAt(ownerMem.Entries, asOf)
+
+			notes, nerr := notesFor(b.ID)
 			if nerr != nil {
-				return "", fmt.Errorf("listing memory notes for bot %s: %w", b.ID, nerr)
+				return "", nerr
 			}
 
 			memNotes = make([]clientcli.BotMemoryNote, 0, len(notes))
 			for _, n := range notes {
+				if !asOf.IsZero() && !n.UpdatedAt.IsZero() && n.UpdatedAt.After(asOf) {
+					continue
+				}
+
 				memNotes = append(memNotes, clientcli.BotMemoryNote{
 					Path:      n.Path,
 					Bytes:     n.Bytes,
@@ -189,18 +204,20 @@ func (o *owner) loadRouterBenchTurns(ctx context.Context, limit, historyTurns in
 		}
 
 		botPart := clientcli.FormatBotPrompt(clientcli.BotPromptInput{
-			ID:               b.ID,
-			Name:             b.Name,
-			Main:             b.ID == orchestration.DefaultBotID,
-			Group:            group,
-			Instructions:     b.Instructions,
-			Memory:           b.Memory,
-			MemoryLimit:      orchestration.MaxMemory,
-			WorkersLimited:   b.Workers.Limited,
-			WorkersNames:     b.Workers.Names,
-			OwnerMemory:      ownerMem.Text,
-			OwnerMemoryLimit: memorystore.MaxOwnerMemory,
-			Notes:            memNotes,
+			ID:                 b.ID,
+			Name:               b.Name,
+			Main:               b.ID == orchestration.DefaultBotID,
+			Group:              group,
+			Instructions:       b.Instructions,
+			Memory:             botMemText,
+			MemoryEntries:      botMemEntries,
+			MemoryLimit:        orchestration.MaxMemory,
+			WorkersLimited:     b.Workers.Limited,
+			WorkersNames:       b.Workers.Names,
+			OwnerMemory:        ownerMemText,
+			OwnerMemoryEntries: ownerMemEntries,
+			OwnerMemoryLimit:   memorystore.MaxOwnerMemory,
+			Notes:              memNotes,
 		})
 
 		full := agentsMD
@@ -212,8 +229,6 @@ func (o *owner) loadRouterBenchTurns(ctx context.Context, limit, historyTurns in
 			full += botPart
 		}
 
-		promptCache[pk] = full
-
 		return full, nil
 	}
 
@@ -222,7 +237,7 @@ func (o *owner) loadRouterBenchTurns(ctx context.Context, limit, historyTurns in
 		var sysPrompt string
 		if !r.UsedTools {
 			var perr error
-			sysPrompt, perr = promptFor(r.BotID, r.ChannelGroup)
+			sysPrompt, perr = promptFor(r.BotID, r.ChannelGroup, r.CreatedAt)
 			if perr != nil {
 				return nil, perr
 			}
@@ -259,6 +274,23 @@ func (o *owner) loadRouterBenchTurns(ctx context.Context, limit, historyTurns in
 	}
 
 	return out, nil
+}
+
+// filterDatedEntriesAt returns the memory text and dated prompt lines for entries written at or before asOf
+// (or undated legacy entries), matching `hypomnema bots prompt`'s agenttool.MemoryEntry formatting.
+func filterDatedEntriesAt(entries []memorystore.Entry, asOf time.Time) (string, []string) {
+	keptText := make([]string, 0, len(entries))
+	keptDated := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if !asOf.IsZero() && !e.UpdatedAt.IsZero() && e.UpdatedAt.After(asOf) {
+			continue
+		}
+
+		keptText = append(keptText, e.Text)
+		keptDated = append(keptDated, agenttool.MemoryEntry(e.Text, e.UpdatedAt))
+	}
+
+	return strings.Join(keptText, "\n"), keptDated
 }
 
 func parseCSVModels(raw string) []string {

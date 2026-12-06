@@ -725,14 +725,12 @@ func botsPrompt(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return apiError("reading the tools of bot "+b.Name, tools.StatusCode(), tools.JSONDefault)
 	}
 
-	if guide := agenttool.ToolGuide(tools.JSON200.Data); guide != "" {
-		e.printf("%s\n", guide)
-	}
-
-	e.printf("%s\n\n", botFileSearchRule)
-
 	if boolean(fs, "group") {
-		e.printf("%s", groupPrompt(*b))
+		e.printf("%s", FormatBotPrompt(BotPromptInput{
+			Tools:        tools.JSON200.Data,
+			Group:        true,
+			Instructions: botInstructions(*b),
+		}))
 
 		return nil
 	}
@@ -751,7 +749,7 @@ func botsPrompt(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return apiError("listing the notes of bot "+b.Name, notes.StatusCode(), notes.JSONDefault)
 	}
 
-	e.printf("%s", botPrompt(*b, owner, notes.JSON200.Data))
+	e.printf("%s", FormatBotPrompt(botPromptInput(*b, owner, notes.JSON200.Data, tools.JSON200.Data)))
 
 	return nil
 }
@@ -793,6 +791,7 @@ type BotMemoryNote struct {
 // owner/Bot memory, notes, and worker/admin access rules), shared between `hypomnema bots prompt` and
 // `hypomnema gateway router-bench` (issue #2214).
 type BotPromptInput struct {
+	Tools              []string
 	ID                 string
 	Name               string
 	Main               bool
@@ -811,14 +810,24 @@ type BotPromptInput struct {
 
 // FormatBotPrompt renders a Bot's prompt appendix using the same logic as `hypomnema bots prompt`.
 func FormatBotPrompt(in BotPromptInput) string {
-	if in.Group {
-		return formatGroupPrompt(in)
+	var out strings.Builder
+
+	if guide := agenttool.ToolGuide(in.Tools); guide != "" {
+		out.WriteString(guide + "\n")
 	}
 
-	return formatDirectBotPrompt(in)
+	out.WriteString(botFileSearchRule + "\n\n")
+
+	if in.Group {
+		out.WriteString(formatGroupPrompt(in))
+	} else {
+		out.WriteString(formatDirectBotPrompt(in))
+	}
+
+	return out.String()
 }
 
-// groupPrompt is what pi is given in the chat of a Lark or WhatsApp group (issues #246 and #2153):
+// formatGroupPrompt is what pi is given in the chat of a Lark or WhatsApp group (issues #246 and #2153):
 // the instructions without the memories, the Bot's and the one about the owner,
 // which hold what the owner's chats taught
 // the Bot and is not for a group (OpenClaw leaves MEMORY.md out of a group
@@ -826,13 +835,6 @@ func FormatBotPrompt(in BotPromptInput) string {
 // MemoryOS's words (ChatPrompts.withChannel). What the group said since the
 // last reply comes first between OpenClaw's markers (docs/channels/whatsapp.md:
 // 407-414; channels/history.go), each line with its sender's label.
-func groupPrompt(b openapi.Bot) string {
-	return formatGroupPrompt(BotPromptInput{
-		Group:        true,
-		Instructions: botInstructions(b),
-	})
-}
-
 func formatGroupPrompt(in BotPromptInput) string {
 	var out strings.Builder
 
@@ -883,12 +885,17 @@ func modelKey(ctx context.Context, e *env, _ *flag.FlagSet) error {
 // (server/workspace.ts) and Coder its memories' index (coderd/x/chatd/chattool/memory.go); pi reads one with the
 // memory tool when its subject comes up.
 func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string {
+	return FormatBotPrompt(botPromptInput(b, owner, notes, nil))
+}
+
+func botPromptInput(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo, tools []string) BotPromptInput {
 	memNotes := make([]BotMemoryNote, 0, len(notes))
 	for _, n := range notes {
 		memNotes = append(memNotes, BotMemoryNote{Path: n.Path, Bytes: n.Bytes, UpdatedAt: n.UpdatedAt})
 	}
 
-	return formatDirectBotPrompt(BotPromptInput{
+	return BotPromptInput{
+		Tools:              tools,
 		ID:                 b.Id,
 		Name:               b.Name,
 		Main:               b.Main,
@@ -902,7 +909,7 @@ func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string
 		OwnerMemoryEntries: owner.datedEntries(),
 		OwnerMemoryLimit:   owner.limit,
 		Notes:              memNotes,
-	})
+	}
 }
 
 func splitMemoryLines(text string) []string {

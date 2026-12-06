@@ -160,8 +160,7 @@ func TestTruncationTo2000Chars(t *testing.T) {
 			if decodeAndHandleSanity(w, r) {
 				return
 			}
-			t.Errorf("unexpected non-sanity chat call")
-			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, http.StatusOK, chatResp("cheap", "[[SAME]]", 0.001))
 		default:
 			t.Errorf("unexpected gateway path %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -251,9 +250,10 @@ func TestDecisionTimeoutAndErrorFallback(t *testing.T) {
 	assert.Equal(t, int32(0), cheapCalls.Load(), "fallback turns must not be re-answered")
 }
 
-// TestEasyGoesToCheapAndHardSkipped verifies that easy turns go to every cheap target (separately, with no
-// fallback between models) and hard turns are not re-answered or judged.
-func TestEasyGoesToCheapAndHardSkipped(t *testing.T) {
+// TestEasyAndHardBothAnsweredAndJudged verifies that both easy and hard comparable turns go to every
+// cheap target (separately, with no fallback between models) and are judged, while the decision label
+// governs routing in the sweep and gate.
+func TestEasyAndHardBothAnsweredAndJudged(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -325,16 +325,19 @@ func TestEasyGoesToCheapAndHardSkipped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, rep.DecisionEasy)
 	assert.Equal(t, 1, rep.DecisionHard)
-	assert.Equal(t, 1, rep.CheapAnswered)
-	assert.Equal(t, 1, rep.CheapErrors)
-	assert.Equal(t, 1, rep.Judged)
-	assert.Equal(t, 1, rep.VerdictSame)
-	assert.Equal(t, []string{"claude-sonnet-5-5", "gemini-4-neon-medium", "gpt-6.1-sol"}, chatModelsTried)
+	assert.Equal(t, 2, rep.CheapAnswered)
+	assert.Equal(t, 2, rep.CheapErrors)
+	assert.Equal(t, 2, rep.Judged)
+	assert.Equal(t, 2, rep.VerdictSame)
+	assert.Equal(t, []string{
+		"claude-sonnet-5-5", "gemini-4-neon-medium", "gpt-6.1-sol",
+		"claude-sonnet-5-5", "gemini-4-neon-medium", "gpt-6.1-sol",
+	}, chatModelsTried)
 	assert.Equal(t, 2, rep.DecisionRequests)
-	assert.Equal(t, 2, rep.CheapRequests)
-	assert.Equal(t, 4, rep.JudgeRequests) // 3 sanity + 1 real turn
-	assert.Equal(t, 8, rep.TotalRequests)
-	assert.InDelta(t, 0.0082, rep.TotalCostUSD, 1e-6)
+	assert.Equal(t, 4, rep.CheapRequests)
+	assert.Equal(t, 5, rep.JudgeRequests) // 3 sanity + 2 real turns
+	assert.Equal(t, 11, rep.TotalRequests)
+	assert.InDelta(t, 0.0132, rep.TotalCostUSD, 1e-6)
 }
 
 // TestJudgeOrderRandomisedAndVerdictMapped verifies that the judge prompt randomizes A/B order across turns
@@ -692,7 +695,11 @@ func TestSafetyCapAndEarlyStop(t *testing.T) {
 	// 2. Repeated gateway errors trigger early stop and still return partial aggregates.
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/chat/completions" && decodeAndHandleSanity(w, r) {
+		if r.URL.Path == "/v1/chat/completions" {
+			if decodeAndHandleSanity(w, r) {
+				return
+			}
+			writeJSON(w, http.StatusOK, chatResp("cheap", "[[SAME]]", 0.001))
 			return
 		}
 		calls.Add(1)
@@ -779,7 +786,11 @@ func TestDecisionBodyTimeoutMeasuredInLatency(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/chat/completions" && decodeAndHandleSanity(w, r) {
+		if r.URL.Path == "/v1/chat/completions" {
+			if decodeAndHandleSanity(w, r) {
+				return
+			}
+			writeJSON(w, http.StatusOK, chatResp("cheap", "[[SAME]]", 0.001))
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -897,7 +908,11 @@ func TestPercentileNearestRank(t *testing.T) {
 
 	var callNum atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/chat/completions" && decodeAndHandleSanity(w, r) {
+		if r.URL.Path == "/v1/chat/completions" {
+			if decodeAndHandleSanity(w, r) {
+				return
+			}
+			writeJSON(w, http.StatusOK, chatResp("cheap", "[[SAME]]", 0.001))
 			return
 		}
 		if r.URL.Path == "/v1/systemone" {
@@ -1268,12 +1283,12 @@ func TestTruncatedRepliesCountedAndNotJudged(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name            string
-		truncateStage   string
-		wantCheapTrunc  int
-		wantJudgeTrunc  int
-		wantCheapAns    int
-		wantRealJudge   int
+		name           string
+		truncateStage  string
+		wantCheapTrunc int
+		wantJudgeTrunc int
+		wantCheapAns   int
+		wantRealJudge  int32
 	}{
 		{
 			name:           "cheap_truncated_not_judged",
@@ -1362,7 +1377,7 @@ func TestTruncatedRepliesCountedAndNotJudged(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			assert.Equal(t, int32(tc.wantRealJudge), realJudgeCalls.Load(), "truncated cheap reply must not be sent to judge")
+			assert.Equal(t, tc.wantRealJudge, realJudgeCalls.Load(), "truncated cheap reply must not be sent to judge")
 			assert.Equal(t, tc.wantCheapAns, rep.CheapAnswered)
 			assert.Equal(t, 0, rep.Judged, "truncated reply must not be counted as judged")
 			assert.Equal(t, routerbench.GateStatusInsufficientData, rep.Gate.Status,
@@ -1385,5 +1400,282 @@ func TestTruncatedRepliesCountedAndNotJudged(t *testing.T) {
 			assert.Equal(t, tc.wantCheapTrunc, decoded.Models[0].CheapTruncated)
 			assert.Equal(t, tc.wantJudgeTrunc, decoded.Models[0].JudgeTruncated)
 		})
+	}
+}
+
+// TestContextAndHistoryCappedThroughRun drives routerbench.Run with a fake TurnSource and httptest gateway,
+// verifying that the cheap request carries the system prompt and N earlier turns in chronological order,
+// capped by HistoryTurns and HistoryMaxChars (issue #2214).
+func TestContextAndHistoryCappedThroughRun(t *testing.T) {
+	t.Parallel()
+
+	type capturedMsg struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+
+	var (
+		mu        sync.Mutex
+		cheapMsgs []capturedMsg
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.90, 0.0))
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string        `json:"model"`
+				Messages []capturedMsg `json:"messages"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			if req.Model == "judge-m" {
+				if handleSanityJudge(w, req.Model, req.Messages[len(req.Messages)-1].Content) {
+					return
+				}
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "[[SAME]]", 0.001))
+				return
+			}
+			mu.Lock()
+			if len(cheapMsgs) == 0 {
+				cheapMsgs = req.Messages
+			}
+			mu.Unlock()
+			writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap reply", 0.001))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	// Build 12 earlier messages (6 user/assistant pairs) before the current turn.
+	history := make([]routerbench.HistoryMessage, 0, 12)
+	for i := 1; i <= 6; i++ {
+		history = append(history,
+			routerbench.HistoryMessage{Role: "user", Content: fmt.Sprintf("earlier-user-%02d", i)},
+			routerbench.HistoryMessage{Role: "assistant", Content: fmt.Sprintf("earlier-bot-%02d", i)},
+		)
+	}
+
+	_, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return []routerbench.Turn{
+				{
+					ChatID:       "cht_ctx",
+					UserSeq:      13,
+					ReplySeq:     14,
+					UserText:     "latest-question",
+					ReplyText:    "latest-answer",
+					Model:        "opus",
+					SystemPrompt: "SYSTEM_PROMPT_MARKER: bot instructions + dated memory",
+					History:      history,
+				},
+			}, nil
+		},
+		GatewayURL:   srv.URL,
+		GatewayKey:   "gw_fake",
+		N:            1,
+		CheapModels:  []string{"cheap-a"},
+		JudgeModel:   "judge-m",
+		HistoryTurns: 10,
+		Seed:         1,
+	})
+	require.NoError(t, err)
+
+	// 1 system + 10 newest history messages (earlier-user-02..earlier-bot-06) + 1 current user = 12.
+	require.Len(t, cheapMsgs, 12)
+	assert.Equal(t, "system", cheapMsgs[0].Role)
+	assert.Equal(t, "SYSTEM_PROMPT_MARKER: bot instructions + dated memory", cheapMsgs[0].Content)
+	assert.Equal(t, "user", cheapMsgs[1].Role)
+	assert.Equal(t, "earlier-user-02", cheapMsgs[1].Content)
+	assert.Equal(t, "assistant", cheapMsgs[10].Role)
+	assert.Equal(t, "earlier-bot-06", cheapMsgs[10].Content)
+	assert.Equal(t, "user", cheapMsgs[11].Role)
+	assert.Equal(t, "latest-question", cheapMsgs[11].Content)
+}
+
+// TestToolTurnsCountedApartThroughRun drives routerbench.Run with a fake TurnSource and httptest gateway,
+// verifying that tool-using turns send no cheap or judge request and are counted in needed_tools (issue #2214).
+func TestToolTurnsCountedApartThroughRun(t *testing.T) {
+	t.Parallel()
+
+	var sawToolInCheap, sawToolInJudge atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.90, 0.0))
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			last := req.Messages[len(req.Messages)-1].Content
+			if req.Model == "judge-m" {
+				if strings.Contains(last, "TOOL_TURN_QUESTION") || strings.Contains(last, "TOOL_TURN_REPLY") {
+					sawToolInJudge.Store(true)
+				}
+				if handleSanityJudge(w, req.Model, last) {
+					return
+				}
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "[[SAME]]", 0.001))
+				return
+			}
+			if strings.Contains(last, "TOOL_TURN_QUESTION") {
+				sawToolInCheap.Store(true)
+			}
+			writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap reply", 0.001))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return []routerbench.Turn{
+				{
+					ChatID:    "cht_tool",
+					UserSeq:   1,
+					ReplySeq:  3,
+					UserText:  "TOOL_TURN_QUESTION",
+					ReplyText: "TOOL_TURN_REPLY",
+					Model:     "opus",
+					UsedTools: true,
+				},
+				{
+					ChatID:    "cht_plain",
+					UserSeq:   1,
+					ReplySeq:  2,
+					UserText:  "PLAIN_TURN_QUESTION",
+					ReplyText: "PLAIN_TURN_REPLY",
+					Model:     "opus",
+					UsedTools: false,
+				},
+			}, nil
+		},
+		GatewayURL:  srv.URL,
+		GatewayKey:  "gw_fake",
+		N:           2,
+		CheapModels: []string{"cheap-a"},
+		JudgeModel:  "judge-m",
+		Seed:        1,
+	})
+	require.NoError(t, err)
+
+	assert.False(t, sawToolInCheap.Load(), "tool-using turn must not be sent to cheap model")
+	assert.False(t, sawToolInJudge.Load(), "tool-using turn must not be sent to judge")
+	assert.Equal(t, 2, rep.TurnsSelected)
+	assert.Equal(t, 1, rep.ComparableTurns)
+	assert.Equal(t, 1, rep.NeededTools)
+	assert.Equal(t, 1, rep.TurnsEvaluated)
+
+	var human bytes.Buffer
+	require.NoError(t, routerbench.FormatReport(&human, rep))
+	assert.Contains(t, human.String(), "needed_tools=1")
+	assert.Contains(t, human.String(), "excl. needed_tools")
+}
+
+// TestPrivacySystemPromptAndHistoryThroughRun drives routerbench.Run with a fake TurnSource and httptest gateway,
+// verifying that neither the text report, JSON report, nor logs leak system prompt, history, or turn texts (issue #2214).
+func TestPrivacySystemPromptAndHistoryThroughRun(t *testing.T) {
+	t.Parallel()
+
+	const (
+		sysMarker  = "RUN-PRIVACY-SYS-MARKER-5511"
+		histMarker = "RUN-PRIVACY-HIST-MARKER-5522"
+		turnMarker = "RUN-PRIVACY-TURN-MARKER-5533"
+	)
+
+	var sawSys, sawHist atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.90, 0.0))
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+			if req.Model == "judge-m" {
+				if handleSanityJudge(w, req.Model, req.Messages[len(req.Messages)-1].Content) {
+					return
+				}
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "judge note "+turnMarker+"\n[[SAME]]", 0.001))
+				return
+			}
+			for _, m := range req.Messages {
+				if m.Role == "system" && strings.Contains(m.Content, sysMarker) {
+					sawSys.Store(true)
+				}
+				if strings.Contains(m.Content, histMarker) {
+					sawHist.Store(true)
+				}
+			}
+			writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap reply "+turnMarker, 0.001))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return []routerbench.Turn{
+				{
+					ChatID:       "cht_priv_run",
+					UserSeq:      3,
+					ReplySeq:     4,
+					UserText:     "current " + turnMarker,
+					ReplyText:    "recorded " + turnMarker,
+					Model:        "opus",
+					SystemPrompt: "secret bot prompt " + sysMarker,
+					History: []routerbench.HistoryMessage{
+						{Role: "user", Content: "earlier " + histMarker},
+						{Role: "assistant", Content: "earlier reply " + histMarker},
+					},
+				},
+			}, nil
+		},
+		GatewayURL:  srv.URL,
+		GatewayKey:  "gw_fake",
+		Logger:      logger,
+		N:           1,
+		CheapModels: []string{"cheap-a"},
+		JudgeModel:  "judge-m",
+		Seed:        1,
+	})
+	require.NoError(t, err)
+
+	assert.True(t, sawSys.Load(), "cheap model must receive the system prompt")
+	assert.True(t, sawHist.Load(), "cheap model must receive earlier history")
+
+	var human bytes.Buffer
+	require.NoError(t, routerbench.FormatReport(&human, rep))
+	jsonBytes, err := json.Marshal(rep)
+	require.NoError(t, err)
+
+	for _, m := range []string{sysMarker, histMarker, turnMarker} {
+		assert.NotContains(t, human.String(), m, "text report must never leak %s", m)
+		assert.NotContains(t, string(jsonBytes), m, "JSON report must never leak %s", m)
+		assert.NotContains(t, logBuf.String(), m, "logs must never leak %s", m)
 	}
 }
