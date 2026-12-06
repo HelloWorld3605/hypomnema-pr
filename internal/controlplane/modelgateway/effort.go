@@ -63,8 +63,17 @@ func modelBaseEffort(kind, model, recorded string) (base, effort string) {
 	return model, recorded
 }
 
+const (
+	// defaultAntigravityProvider is the seeded Antigravity subscription provider name (migration 00027,
+	// internal/controlplane/workerusage.go). When the provider is no longer in the store, historical usage rows under
+	// this name still resolve as antigravity_subscription so variants keep their base and effort.
+	defaultAntigravityProvider = "antigravity-subscription"
+	antigravityKind            = "antigravity_subscription"
+)
+
 // providerKindFor returns the provider's kind for a usage row, falling back to the provider/ prefix of model when
-// provider is empty (e.g. a request that failed before selecting a target).
+// provider is empty (e.g. a request that failed before selecting a target), and to antigravity_subscription when the
+// seeded antigravity-subscription provider has been deleted from the store.
 func (s *Service) providerKindFor(ctx context.Context, cache map[string]string, provider, model string) string {
 	if provider == "" {
 		if p, _, ok := strings.Cut(model, "/"); ok {
@@ -87,6 +96,10 @@ func (s *Service) providerKindFor(ctx context.Context, cache map[string]string, 
 		if p, err := s.providers(ctx, provider); err == nil {
 			kind = p.Kind
 		}
+	}
+
+	if kind == "" && provider == defaultAntigravityProvider {
+		kind = antigravityKind
 	}
 
 	if cache != nil {
