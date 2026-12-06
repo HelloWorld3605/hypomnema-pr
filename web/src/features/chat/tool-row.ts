@@ -1,5 +1,7 @@
 import type { ChatPart } from "@/api/generated/types.gen"
 
+import { bareToolName, humanizeToolName } from "./tool-format"
+
 // What a tool row says (issue #441). The phrase is a verb and its target, as Codex names a finished call
 // (codex-rs/tui/src/exec_cell/render.rs, tool_call_labels: "Read", "Searched for", "Listed files in", "Ran"; Apache
 // License 2.0) and Orca's tool line shows a verb, a target and the time on the right
@@ -32,19 +34,21 @@ const verbs: Record<string, { verb: string; keys: string[] }> = {
   muse_messages: { verb: "Muse thread ·", keys: ["thread", "query"] },
 }
 
-// toolPhrase is the row's words: the verb and its target from the arguments, or the tool's name alone.
+// toolPhrase is the row's words: the verb and its target from the arguments, or the humanized tool name alone.
 export function toolPhrase(name: string, args?: Record<string, unknown>): ToolPhrase {
-  const known = verbs[name]
+  const bare = bareToolName(name)
+  const known = verbs[bare]
+  const label = humanizeToolName(name)
   for (const k of known?.keys ?? ["command", "path", "file_path", "pattern", "query", "url"]) {
     const v = args?.[k]
     if (typeof v === "string" && v.trim() !== "") {
-      return { verb: known?.verb ?? name, target: (v.split("\n")[0] ?? "").trim() }
+      return { verb: known?.verb ?? label, target: (v.split("\n")[0] ?? "").trim() }
     }
   }
 
-  if (name === "ls" && args) return { verb: "Listed files in", target: "." }
+  if (bare === "ls" && args) return { verb: "Listed files in", target: "." }
 
-  return { verb: null, target: name }
+  return { verb: null, target: label }
 }
 
 // toolDuration is a call's time as Orca's formatToolDuration writes it (under a second in ms, then s, m and h),
