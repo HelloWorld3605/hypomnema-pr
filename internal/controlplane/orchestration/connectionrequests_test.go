@@ -28,6 +28,8 @@ func newRequestWorld(t *testing.T) requestWorld {
 		{Integration: "google", Label: "team", Secret: "s-team"},
 		{Integration: "google", Label: "off", Secret: "s-off"},
 		{Integration: "whatsapp", Label: "me", Secret: "s-me"},
+		{Integration: "telegram", Label: "me", Secret: "s-tg"},
+		{Integration: "zalo", Label: "me", Secret: "s-zl"},
 		{Integration: "lark", Label: "me", Secret: "s-lark-me", AppLabel: "app"},
 	} {
 		_, err := w.s.SaveServiceConnection(ctx, c, nil)
@@ -87,8 +89,9 @@ func (w requestWorld) wakes(t *testing.T) []string {
 	return out
 }
 
-// Scenario: what a Bot may ask for is each Connection that exists, is on for chats, is not the owner's own account
-// and is outside its limited list; a Bot whose list is not limited asks for none.
+// Scenario: what a Bot may ask for is each Connection that exists, is on for chats, is not an app sign-in
+// (issue #2230 unlocks personal messaging accounts telegram, whatsapp, zalo) and is outside its limited list;
+// a Bot whose list is not limited asks for none.
 func TestABotMayAskOnlyForGrantableConnections(t *testing.T) {
 	t.Parallel()
 
@@ -97,10 +100,15 @@ func TestABotMayAskOnlyForGrantableConnections(t *testing.T) {
 
 	got, err := w.s.GrantableConnections(ctx, w.bot)
 	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, "google:team", Use(got[0].Integration, got[0].Label))
 
-	for _, use := range []string{"google:work", "google:off", "whatsapp:me", "lark:me", "google:none"} {
+	uses := make([]string, 0, len(got))
+	for _, c := range got {
+		uses = append(uses, Use(c.Integration, c.Label))
+	}
+
+	assert.ElementsMatch(t, []string{"google:team", "whatsapp:me", "telegram:me", "zalo:me"}, uses)
+
+	for _, use := range []string{"google:work", "google:off", "lark:me", "google:none"} {
 		_, err := w.s.RequestConnection(ctx, w.bot.ID, w.main.ID, use, "")
 		require.Error(t, err, use)
 	}
@@ -113,6 +121,43 @@ func TestABotMayAskOnlyForGrantableConnections(t *testing.T) {
 	got, err = w.s.GrantableConnections(ctx, every)
 	require.NoError(t, err)
 	assert.Empty(t, got)
+}
+
+// Scenario (issue #2230): granting a personal messaging account wakes pi on the owner's turn (wake_by = 'owner')
+// so own-account messaging tools work immediately, while declining keeps wake_by NULL so declined turns cannot
+// re-ask or pass OwnerTurn.
+func TestPersonalAccountGrantWakesOnOwnersTurnAndDeclineDoesNot(t *testing.T) {
+	t.Parallel()
+
+	w := newRequestWorld(t)
+	ctx := t.Context()
+
+	asked := w.request(t, "telegram:me")
+	decided, err := w.s.DecideConnectionRequest(ctx, asked.ID, true)
+	require.NoError(t, err)
+	assert.Equal(t, RequestGranted, decided.State)
+
+	wakes := w.wakes(t)
+	require.Len(t, wakes, 1)
+	assert.Contains(t, wakes[0], "telegram:me")
+
+	own, err := w.s.OwnerTurn(ctx, w.main.ID)
+	require.NoError(t, err)
+	assert.True(t, own, "a granted Connection wakes pi on the owner's turn")
+
+	// Declining leaves wake_by NULL so OwnerTurn is false on the wake-up turn.
+	declinedReq := w.request(t, "whatsapp:me")
+	declined, err := w.s.DecideConnectionRequest(ctx, declinedReq.ID, false)
+	require.NoError(t, err)
+	assert.Equal(t, RequestDeclined, declined.State)
+
+	wakes = w.wakes(t)
+	require.Len(t, wakes, 1)
+	assert.Contains(t, wakes[0], "Connection declined:")
+
+	own, err = w.s.OwnerTurn(ctx, w.main.ID)
+	require.NoError(t, err)
+	assert.False(t, own, "a declined Connection does not wake pi on the owner's turn")
 }
 
 // Scenario: a Connection is asked for only from the Bot's main chat: another chat of the Bot, a Routine's chat, a

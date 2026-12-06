@@ -45,6 +45,7 @@ func TestOnlyTheMainChatsPiAsksForAConnection(t *testing.T) {
 		{Integration: "notion", Label: "team", Secret: "s-team"},
 		{Integration: "notion", Label: "off", Secret: "s-off"},
 		{Integration: "whatsapp", Label: "me", Secret: "s-me"},
+		{Integration: "lark", Label: "me", Secret: "s-lark-me", AppLabel: "app"},
 	} {
 		_, err := w.svc.SaveServiceConnection(ctx, c, nil)
 		require.NoError(t, err)
@@ -96,9 +97,10 @@ func TestOnlyTheMainChatsPiAsksForAConnection(t *testing.T) {
 		} `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal(tools[at].InputSchema, &schema))
-	assert.Equal(t, []string{"notion:team"}, schema.Properties.Use.Enum)
+	assert.ElementsMatch(t, []string{"notion:team", "whatsapp:me"}, schema.Properties.Use.Enum)
 	assert.Contains(t, tools[at].Description, "notion:team")
-	assert.NotContains(t, tools[at].Description, "whatsapp:me", "a user Connection is never named")
+	assert.Contains(t, tools[at].Description, "whatsapp:me")
+	assert.NotContains(t, tools[at].Description, "lark:me", "an app sign-in is never named")
 
 	for name, key := range map[string]string{"another chat": elsewhere, "a worker": worker} {
 		assert.NotContains(t, toolNames(w.tools(key)), agenttool.ToolRequestConnection, name)
@@ -112,7 +114,7 @@ func TestOnlyTheMainChatsPiAsksForAConnection(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, status, name)
 	}
 
-	for _, use := range []string{"notion:off", "whatsapp:me", "notion:none"} {
+	for _, use := range []string{"notion:off", "lark:me", "notion:none"} {
 		_, text, isError := w.use(pi, agenttool.ToolRequestConnection, requestArgs(t, use))
 		assert.True(t, isError, use)
 		assert.Contains(t, text, "none of the accounts", use)
@@ -142,6 +144,18 @@ func TestOnlyTheMainChatsPiAsksForAConnection(t *testing.T) {
 
 	_, labels = w.get(pi, "notion")
 	assert.ElementsMatch(t, []string{"work", "team"}, labels, "granted at the next call")
+	assert.Contains(t, toolNames(w.tools(pi)), agenttool.ToolRequestConnection, "whatsapp:me is still grantable")
+
+	// Granting whatsapp:me leaves nothing left to ask for.
+	_, text, isError = w.use(pi, agenttool.ToolRequestConnection, requestArgs(t, "whatsapp:me"))
+	require.False(t, isError, text)
+	waPending, err := w.svc.ListConnectionRequests(ctx, orchestration.ConnectionRequestFilter{
+		State: orchestration.RequestPending,
+	})
+	require.NoError(t, err)
+	require.Len(t, waPending, 1)
+	_, err = w.svc.DecideConnectionRequest(ctx, waPending[0].ID, true)
+	require.NoError(t, err)
 	assert.NotContains(t, toolNames(w.tools(pi)), agenttool.ToolRequestConnection, "nothing left to ask for")
 
 	bot, err = w.svc.GetBot(ctx, bot.ID)
@@ -156,6 +170,66 @@ func TestOnlyTheMainChatsPiAsksForAConnection(t *testing.T) {
 
 	status, _ := w.token(pi, "team")
 	assert.Equal(t, http.StatusForbidden, status)
+}
+
+// Scenario (issue #2230): a Bot asks for the owner's personal Telegram account from its main chat. Once the owner
+// grants it, the wake-up notice is marked with wake_by = 'owner', so on the wake-up turn pi sees telegram_chats and
+// can read Telegram immediately without hitting the off-turn guard.
+func TestGrantedTelegramAccountWorksImmediatelyOnWakeUpTurn(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
+		Integration: "telegram", Label: "me", Account: "+999 66 1 2345", Secret: "conn-telegram-me",
+	}, nil)
+	require.NoError(t, err)
+	_, err = w.svc.SetConnectionChats(ctx, "telegram", "me", true)
+	require.NoError(t, err)
+
+	bot, err := w.svc.PutBot(ctx, orchestration.Bot{
+		Name:        "assistant",
+		Connections: orchestration.AllowList{Limited: true, Names: []string{"notion:work"}},
+	})
+	require.NoError(t, err)
+
+	main, _, err := w.svc.OpenMainChat(ctx, bot.ID, "", "", orchestration.ChatModel{})
+	require.NoError(t, err)
+	_, _, err = w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+	pi, err := w.svc.AddBotToken(ctx, "pi", main.ID, bot.ID)
+	require.NoError(t, err)
+
+	_, err = w.svc.AddChatMessage(ctx, main.ID, orchestration.ChatOwner, "check my Telegram chats")
+	require.NoError(t, err)
+	givenToPi(ctx, t, w.svc, main.ID)
+
+	assert.NotContains(t, toolNames(w.tools(pi)), agenttool.ToolTelegramChats, "not granted yet")
+
+	_, text, isError := w.use(pi, agenttool.ToolRequestConnection, requestArgs(t, "telegram:me"))
+	require.False(t, isError, text)
+	assert.True(t, strings.HasPrefix(text, "pending: "), text)
+
+	pending, err := w.svc.ListConnectionRequests(ctx, orchestration.ConnectionRequestFilter{
+		State: orchestration.RequestPending,
+		Chat:  main.ID,
+	})
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+
+	decided, err := w.svc.DecideConnectionRequest(ctx, pending[0].ID, true)
+	require.NoError(t, err)
+	assert.Equal(t, orchestration.RequestGranted, decided.State)
+
+	// Deliver the grant wake-up notice so the chat is now on the wake-up turn.
+	givenToPi(ctx, t, w.svc, main.ID)
+
+	assert.Contains(t, toolNames(w.tools(pi)), agenttool.ToolTelegramChats, "granted telegram tools appear")
+
+	_, text, isError = w.use(pi, agenttool.ToolTelegramChats, `{}`)
+	require.False(t, isError, text)
+	assert.Contains(t, text, "PMO", "telegram_chats runs immediately on the grant wake-up turn")
 }
 
 // Scenario: the "Tools" block `hypomnema bots prompt` writes names request_connection for a Bot that has a

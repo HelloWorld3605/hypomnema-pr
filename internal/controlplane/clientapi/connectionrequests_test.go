@@ -131,4 +131,11 @@ func TestOnlyTheOwnerAnswersAConnectionRequest(t *testing.T) {
 	}
 
 	assert.Equal(t, 1, lines, "the history keeps the line")
+
+	// Granting a pending request recycled pi once so the wake-up turn starts with fresh tools/list;
+	// the idempotent repeat Grant did not stop it again (issue #2230).
+	w.pi.stopsMu.Lock()
+	stops := append([]string(nil), w.pi.stops...)
+	w.pi.stopsMu.Unlock()
+	assert.Equal(t, []string{main.ID}, stops, "Grant stops the chat's pi once")
 }

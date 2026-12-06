@@ -9,6 +9,10 @@ import { useBotName } from "@/features/bots/use-bots"
 
 import { useDecideConnectionRequest, usePendingConnectionRequests } from "./use-connection-requests"
 
+// Personal messaging integrations act as the owner (internal/controlplane/orchestration/connections.go,
+// ownAccountIntegrations), so their grant card reminds the owner of the runtime owner-turn and send-approval guards.
+const PERSONAL_MESSAGING_INTEGRATIONS = new Set(["telegram", "whatsapp", "zalo"])
+
 // ConnectionRequestCard is a Bot's request for a Connection it was not given (issue #471, part D, the grant card),
 // in the shape of the Approval card (approval-card.tsx, after Onyx's ApprovalCard and t3code's
 // ComposerPendingApprovalActions.tsx): what is asked, as labelled lines, and the answers in its footer. It has exactly
@@ -19,6 +23,7 @@ function ConnectionRequestCard({ request }: { request: ConnectionRequest }) {
   const decide = useDecideConnectionRequest(request)
   const bot = useBotName(request.bot)
   const use = `${request.integration}:${request.label}`
+  const isPersonalAccount = PERSONAL_MESSAGING_INTEGRATIONS.has(request.integration)
 
   const answer = (decision: ConnectionRequestDecision["decision"]) =>
     decide.mutate(decision, {
@@ -54,6 +59,12 @@ function ConnectionRequestCard({ request }: { request: ConnectionRequest }) {
         <dt className="truncate pt-px text-xs text-muted-foreground">Reason</dt>
         <dd className="min-w-0 break-words whitespace-pre-wrap">{request.reason}</dd>
       </dl>
+
+      {isPersonalAccount && (
+        <p className="border-t bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          Personal account: reads run only on your turn; sending messages still asks your approval.
+        </p>
+      )}
 
       <footer className="flex flex-wrap items-center gap-2 border-t px-3 py-2.5">
         <p className="me-auto text-xs text-muted-foreground">

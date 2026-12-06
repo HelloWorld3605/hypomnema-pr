@@ -705,6 +705,31 @@ func (q *Queries) InsertChatRestartLine(ctx context.Context, arg InsertChatResta
 	return seq, err
 }
 
+const insertOwnerWakeNotice = `-- name: InsertOwnerWakeNotice :exec
+INSERT INTO chat_messages (chat_id, role, kind, text, to_coordinator, wake_by, created_at)
+VALUES (?1, 'system', 'wake', ?2, 1, ?3, ?4)
+`
+
+type InsertOwnerWakeNoticeParams struct {
+	ChatID string
+	Text   string
+	WakeBy sql.NullString
+	Now    int64
+}
+
+// A system wake-up from the owner's decision (issue #2230): wake_by = 'owner' lets the woken turn pass OwnerTurn
+// so personal messaging tools (telegram_*, whatsapp_*, zalo_*) run immediately; NULL on decline/stale keeps
+// non-owner-turn guards intact.
+func (q *Queries) InsertOwnerWakeNotice(ctx context.Context, arg InsertOwnerWakeNoticeParams) error {
+	_, err := q.db.ExecContext(ctx, insertOwnerWakeNotice,
+		arg.ChatID,
+		arg.Text,
+		arg.WakeBy,
+		arg.Now,
+	)
+	return err
+}
+
 const insertRestartBoot = `-- name: InsertRestartBoot :exec
 INSERT INTO restart_boots (at) VALUES (?1)
 `

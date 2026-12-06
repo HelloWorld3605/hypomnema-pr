@@ -58,6 +58,17 @@ func (s *Server) DecideConnectionRequest(ctx context.Context, req openapi.Decide
 		return nil, fmt.Errorf("%w: answer grant or decline", orchestration.ErrInvalid)
 	}
 
+	// Recycle any running/idle pi for this chat before committing a grant and its wake-up notice (issue #2230):
+	// toolsmcp only emits notifications/tools/list_changed after a tools/call, so an idle pi woken by the grant
+	// notice would keep its stale tools/list and miss the newly granted tools (e.g. telegram_*). Stopping it first
+	// ensures the wake-up turn starts a fresh pi with the updated tools/list and BotTools guide.
+	if grant && s.coordinator != nil {
+		if pending, err := s.svc.GetConnectionRequest(ctx, req.RequestId); err == nil &&
+			pending.State == orchestration.RequestPending {
+			s.coordinator.Stop(pending.Chat)
+		}
+	}
+
 	decided, err := s.svc.DecideConnectionRequest(ctx, req.RequestId, grant)
 	if err != nil {
 		return nil, err

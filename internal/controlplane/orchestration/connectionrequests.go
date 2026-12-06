@@ -62,9 +62,9 @@ type ConnectionRequestFilter struct {
 }
 
 // GrantableConnections are the Connections a Bot may ask for (review P1-1, the owner's choice of 2026-11-21 that a
-// Bot sees their names): those that exist, are switched on for chats and are not a user Connection
-// (Connection.User), outside the Bot's limited list. A Bot whose list is not limited may use every one already and
-// is offered none.
+// Bot sees their names; issue #2230 unlocking personal messaging accounts): those that exist, are switched on for
+// chats and are not an app sign-in (Connection.AppSignIn), outside the Bot's limited list. A Bot whose list is not
+// limited may use every one already and is offered none.
 func (s *Service) GrantableConnections(ctx context.Context, bot Bot) ([]Connection, error) {
 	if !bot.Connections.Limited {
 		return nil, nil
@@ -79,7 +79,7 @@ func (s *Service) GrantableConnections(ctx context.Context, bot Bot) ([]Connecti
 }
 
 func grantable(bot Bot, c Connection) bool {
-	return bot.Connections.Limited && c.Chats && !c.User() && !bot.Connections.Allows(Use(c.Integration, c.Label))
+	return bot.Connections.Limited && c.Chats && !c.AppSignIn() && !bot.Connections.Allows(Use(c.Integration, c.Label))
 }
 
 // IsMainChat says whether a chat is its Bot's main chat (issue #471): the only chat whose pi may ask for a Connection
@@ -337,8 +337,17 @@ func (s *Service) DecideConnectionRequest(ctx context.Context, id string, grant 
 		out = connectionRequestFromRow(row)
 		out.Why = why
 
-		if err := q.InsertRunAdoptionNotice(ctx, store.InsertRunAdoptionNoticeParams{
-			ChatID: out.Chat, Text: connectionRequestNotice(out), Now: now,
+		var wakeBy sql.NullString
+		if out.State == RequestGranted {
+			// On Grant only, mark the wake-up as the owner's turn (issue #2230; Rakazo
+			// apps/api/src/integrations/connection-follow-up.ts:4-23, trigger: "user") so personal messaging
+			// tools (telegram_*, whatsapp_*, zalo_*) run immediately on the wake-up turn. Decline and stale
+			// keep wake_by NULL so declined turns cannot re-ask (RequestConnection).
+			wakeBy = sql.NullString{String: wakeByOwner, Valid: true}
+		}
+
+		if err := q.InsertOwnerWakeNotice(ctx, store.InsertOwnerWakeNoticeParams{
+			ChatID: out.Chat, Text: connectionRequestNotice(out), WakeBy: wakeBy, Now: now,
 		}); err != nil {
 			return fmt.Errorf("telling chat %s of connection request %s: %w", out.Chat, id, err)
 		}
@@ -389,8 +398,8 @@ func (s *Service) grantConnection(
 		return "the connection was removed", nil
 	case !c.Chats:
 		return "the connection is switched off for chats", nil
-	case c.User():
-		return "the connection is the owner's own account", nil
+	case c.AppSignIn():
+		return "the connection is an app sign-in", nil
 	case bot.Connections.Allows(use):
 		// Given by hand meanwhile: the list already has it, once.
 		return "", nil

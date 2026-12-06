@@ -124,6 +124,13 @@ UPDATE chats SET updated_at = @now WHERE id = @id;
 INSERT INTO chat_messages (chat_id, role, kind, text, display_text, to_coordinator, created_at)
 VALUES (@chat_id, 'system', 'wake', @text, @display_text, 1, @now);
 
+-- name: InsertOwnerWakeNotice :exec
+-- A system wake-up from the owner's decision (issue #2230): wake_by = 'owner' lets the woken turn pass OwnerTurn
+-- so personal messaging tools (telegram_*, whatsapp_*, zalo_*) run immediately; NULL on decline/stale keeps
+-- non-owner-turn guards intact.
+INSERT INTO chat_messages (chat_id, role, kind, text, to_coordinator, wake_by, created_at)
+VALUES (@chat_id, 'system', 'wake', @text, 1, @wake_by, @now);
+
 -- name: InsertChatMessage :one
 INSERT INTO chat_messages (chat_id, role, kind, text, display_text, parts, attachments, event_seq, sender_id, sender_name, created_at, via)
 VALUES (@chat_id, @role, @kind, @text, @display_text, @parts, @attachments, @event_seq, @sender_id, @sender_name, @now, @via)
