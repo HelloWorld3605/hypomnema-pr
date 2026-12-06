@@ -55,6 +55,9 @@ type Options struct {
 	// SystemReplacements are the owner's find→replace rules for the system instruction, in order (issue #591):
 	// Google's filter answers a false 429 to a flagged phrase, and the owner rewrites it. Empty: nothing changes.
 	SystemReplacements []Replacement
+	// Signatures gives the thought signature Gemini returned with a tool call, by the call's id, "" for none; nil
+	// keeps none (issue #2223).
+	Signatures func(callID string) string
 }
 
 // Replacement is one literal find→replace rule for the system instruction; an empty With deletes the text.
@@ -139,7 +142,7 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 	}
 
 	names := sendNames(in)
-	contents, system := convertMessages(in, names)
+	contents, system := convertMessages(in, names, opt.Signatures)
 	rewriteSystem(system, opt.SystemReplacements)
 
 	request := object{"contents": contents, "sessionId": sessionID(in)}
@@ -196,7 +199,9 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 // developer messages become the instruction; an assistant's tool call becomes
 // a functionCall part and a tool's result a functionResponse part of a user
 // turn, tied by the call's id and name.
-func convertMessages(in chatBody, names sentNames) (contents []content, system []object) {
+func convertMessages(
+	in chatBody, names sentNames, signatures func(callID string) string,
+) (contents []content, system []object) {
 	// open are the calls no result has answered yet, oldest first.
 	var open []openCall
 
@@ -228,9 +233,12 @@ func convertMessages(in chatBody, names sentNames) (contents []content, system [
 				part := object{"functionCall": object{
 					"id": id, "name": names.sent(name), "args": arguments(call.Function.Arguments),
 				}}
-				if j == 0 {
-					// The first call of a turn must carry a signature; the
-					// backend takes this word for one it cannot check.
+				// A call carries the signature Gemini gave it, as 9router-go replays a kept one
+				// (internal/translator/gemini_request.go:165-172). The first call of a turn must carry one; without a
+				// kept signature the backend takes this word for one it cannot check.
+				if signature := signatureOf(signatures, call.ID); signature != "" {
+					part["thoughtSignature"] = signature
+				} else if j == 0 {
 					part["thoughtSignature"] = SkipSignature
 				}
 
@@ -267,6 +275,14 @@ func convertMessages(in chatBody, names sentNames) (contents []content, system [
 	}
 
 	return contents, system
+}
+
+func signatureOf(signatures func(callID string) string, callID string) string {
+	if signatures == nil || callID == "" {
+		return ""
+	}
+
+	return signatures(callID)
 }
 
 // openCall is a tool call waiting for its result.
