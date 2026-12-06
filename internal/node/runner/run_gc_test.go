@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
+	"github.com/kl3inIT/hypomnema/internal/node/transcript"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
@@ -126,4 +128,83 @@ func TestSupervisorCheckStoppedMissingRunDir(t *testing.T) {
 	// Unaccepted dispatch (missingOK=true) with missing run dir -> proven stopped.
 	require.NoError(t, s.CheckStopped(id, true))
 	assert.True(t, s.Stopped(id, true))
+}
+
+// Scenario: issue #2112. A hand-placed regular file named "trimmed" (empty, mismatched dispatch ID, missing sent.done,
+// or symlink) in a node-managed run dir without other stop proof must not be trusted by CheckStopped or CleanRunDir.
+func TestHandPlacedTrimmedMarkerIsNotTrusted(t *testing.T) {
+	t.Parallel()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	s := newTestSupervisor(t, &Supervisor{
+		Home:   home,
+		Logger: slog.New(slog.DiscardHandler),
+		Tagged: func(map[string]bool) map[string][]int { return nil },
+	})
+
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, dir, id string)
+	}{
+		{
+			name: "empty regular file",
+			setup: func(t *testing.T, dir, _ string) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(filepath.Join(dir, transcript.SentFile), nil, 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, shim.TrimmedFile), nil, 0o600))
+			},
+		},
+		{
+			name: "mismatched dispatch id",
+			setup: func(t *testing.T, dir, _ string) {
+				t.Helper()
+				raw, err := json.Marshal(shim.Trimmed{DispatchID: platform.NewID("dsp")})
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, transcript.SentFile), nil, 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, shim.TrimmedFile), raw, 0o600))
+			},
+		},
+		{
+			name: "missing sent.done",
+			setup: func(t *testing.T, dir, id string) {
+				t.Helper()
+				raw, err := json.Marshal(shim.Trimmed{DispatchID: id})
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, shim.TrimmedFile), raw, 0o600))
+			},
+		},
+		{
+			name: "symlink to valid record",
+			setup: func(t *testing.T, dir, id string) {
+				t.Helper()
+				if runtime.GOOS == "windows" {
+					t.Skip("symlinks require elevated privilege on Windows")
+				}
+				raw, err := json.Marshal(shim.Trimmed{DispatchID: id})
+				require.NoError(t, err)
+				target := filepath.Join(dir, "other")
+				require.NoError(t, os.WriteFile(target, raw, 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, transcript.SentFile), nil, 0o600))
+				require.NoError(t, os.Symlink(target, filepath.Join(dir, shim.TrimmedFile)))
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			id := platform.NewID("dsp")
+			dir := filepath.Join(home, "run", id)
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			journal := filepath.Join(dir, shim.JournalFile)
+			require.NoError(t, os.WriteFile(journal, []byte("{\"ok\":true}\n"), 0o600))
+			tc.setup(t, dir, id)
+
+			require.ErrorIs(t, s.CheckStopped(id, false), diskguard.ErrInUse)
+			if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+				require.ErrorIs(t, s.CleanRunDir(t.Context(), id), diskguard.ErrInUse)
+				assert.FileExists(t, journal, "journal must not be deleted without valid stop proof")
+			}
+		})
+	}
 }

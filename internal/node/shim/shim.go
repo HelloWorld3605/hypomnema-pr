@@ -47,7 +47,39 @@ const (
 	// TrimmedFile marks a run directory the node's GC freed after proving its worker stopped (issue #2099): it
 	// stands for the proof the removed files held.
 	TrimmedFile = "trimmed"
+	// WorktreeFile records the worker's directory beside SpecFile and survives shim.Main, which removes SpecFile
+	// because it holds credentials (issue #2112).
+	WorktreeFile = "worktree"
 )
+
+// Trimmed is the record CleanRunDir writes to TrimmedFile after proving a Dispatch's worker stopped
+// (issues #2099, #2112).
+type Trimmed struct {
+	DispatchID string `json:"dispatch_id"`
+	BootID     string `json:"boot_id,omitempty"`
+}
+
+// ReadTrimmed reads and validates a regular TrimmedFile in dir for dispatchID. Symlinks, empty files, malformed JSON,
+// and records naming another Dispatch are rejected (issue #2112).
+func ReadTrimmed(dir, dispatchID string) (Trimmed, bool) {
+	if dispatchID == "" {
+		return Trimmed{}, false
+	}
+	path := filepath.Join(dir, TrimmedFile)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return Trimmed{}, false
+	}
+	raw, err := os.ReadFile(path) //nolint:gosec // the node's own run directory
+	if err != nil {
+		return Trimmed{}, false
+	}
+	var record Trimmed
+	if err := json.Unmarshal(raw, &record); err != nil || record.DispatchID != dispatchID {
+		return Trimmed{}, false
+	}
+	return record, true
+}
 
 // CloseLine is the line that closes the worker's stdin.
 const CloseLine = `{"type":"shim_close"}`
@@ -102,7 +134,16 @@ func WriteSpec(dir string, s Spec) error {
 		return fmt.Errorf("encoding the spec: %w", err)
 	}
 
-	return os.WriteFile(filepath.Join(dir, SpecFile), raw, 0o600)
+	if err := os.WriteFile(filepath.Join(dir, SpecFile), raw, 0o600); err != nil {
+		return err
+	}
+	if s.Dir != "" {
+		if err := os.WriteFile(filepath.Join(dir, WorktreeFile), []byte(s.Dir), 0o600); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // Main runs the shim over dir until its worker exits.
