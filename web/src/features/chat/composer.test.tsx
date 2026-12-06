@@ -311,6 +311,56 @@ test("slash picker selects skill chip with keyboard, sends prefixed message, and
   expect(screen.queryByTestId("skill-chip")).not.toBeInTheDocument()
 })
 
+test("Enter on exact built-in slash commands (/new, /stop) sends the command even when skills match, while /ne and Tab still pick a skill", async () => {
+  const user = userEvent.setup()
+  const onSend = vi.fn<(text: string, files: unknown[]) => Promise<void>>(async () => {})
+  const skills = [
+    { name: "daily-brief", description: "Summarize daily news" },
+    { name: "release-checklist", description: "One-stop release checklist" },
+  ]
+  render(
+    <Composer
+      onSend={onSend}
+      onStop={() => {}}
+      working={false}
+      botName="coordinator"
+      skills={skills}
+    />,
+  )
+
+  const box = screen.getByRole("textbox", { name: "Message" })
+
+  // Exact /new wins over a skill whose description contains "new" ("news").
+  await user.type(box, "/new")
+  expect(screen.getByTestId("slash-picker")).toBeInTheDocument()
+  await user.keyboard("{Enter}")
+  expect(onSend).toHaveBeenCalledWith("/new", [])
+  expect(screen.queryByTestId("skill-chip")).not.toBeInTheDocument()
+  expect(box).toHaveValue("")
+
+  // Exact /stop wins over a skill whose description contains "stop".
+  await user.type(box, "/stop")
+  expect(screen.getByTestId("slash-picker")).toBeInTheDocument()
+  await user.keyboard("{Enter}")
+  expect(onSend).toHaveBeenCalledWith("/stop", [])
+  expect(screen.queryByTestId("skill-chip")).not.toBeInTheDocument()
+
+  // Tab on /new still explicitly picks the highlighted skill.
+  await user.type(box, "/new")
+  expect(screen.getByTestId("slash-picker")).toBeInTheDocument()
+  await user.keyboard("{Tab}")
+  expect(screen.getByTestId("skill-chip")).toHaveTextContent("/daily-brief")
+  expect(onSend).toHaveBeenCalledTimes(2)
+  await user.click(screen.getByRole("button", { name: "Remove skill daily-brief" }))
+
+  // Reverse case: partial /ne + Enter still picks the matching skill.
+  await user.type(box, "/ne")
+  expect(screen.getByTestId("slash-picker")).toBeInTheDocument()
+  await user.keyboard("{Enter}")
+  expect(screen.getByTestId("skill-chip")).toHaveTextContent("/daily-brief")
+  expect(onSend).toHaveBeenCalledTimes(2)
+})
+
 test("mid-path `/foo/bar` never opens slash picker and Enter sends normally", async () => {
   const user = userEvent.setup()
   const onSend = vi.fn<(text: string, files: unknown[]) => Promise<void>>(async () => {})
