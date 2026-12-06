@@ -17,8 +17,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # What changed (issue #129, as Coder's `changes` job): a change of documentation alone runs none of the jobs
-  # below. Documentation is pushed straight to main, and ran every check until 2026-11-10.
+  # What changed (issue #129, #2209; Coder ci.yaml, t3code ci.yml): a change of documentation alone runs none of the
+  # jobs below. On pull requests, Go and web surfaces are filtered separately while non-docs pushes to main and manual
+  # dispatches run every surface. Documentation is pushed straight to main, and ran every check until 2026-11-10.
   changes:
     name: Changes
     runs-on: ubuntu-24.04
@@ -28,6 +29,9 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ (github.event_name == 'workflow_dispatch' || steps.filter.outputs.docs_count != steps.filter.outputs.all_count) && 'true' || 'false' }}
+      go: ${{ (github.event_name == 'workflow_dispatch' || (steps.filter.outputs.docs_count != steps.filter.outputs.all_count && (github.event_name != 'pull_request' || steps.filter.outputs.go == 'true'))) && 'true' || 'false' }}
+      web: ${{ (github.event_name == 'workflow_dispatch' || (steps.filter.outputs.docs_count != steps.filter.outputs.all_count && (github.event_name != 'pull_request' || steps.filter.outputs.web == 'true'))) && 'true' || 'false' }}
+      web_server: ${{ (github.event_name == 'workflow_dispatch' || (steps.filter.outputs.docs_count != steps.filter.outputs.all_count && (github.event_name != 'pull_request' || steps.filter.outputs.web_server == 'true'))) && 'true' || 'false' }}
       go-generated: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.go-generated }}
       web-generated: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.web-generated }}
     steps:
@@ -40,13 +44,40 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         with:
           # Count docs and all changes separately, as Coder does, so each
-          # generated-code filter also matches any one of its input paths.
+          # surface and generated-code filter also matches any one of its input paths.
           filters: |
             all:
               - '**'
             docs:
               - 'docs/**'
               - '**/*.md'
+            go:
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'sqlc.yaml'
+              - 'cmd/**'
+              - 'internal/**'
+              - 'tools/**'
+              - 'api/**'
+              - 'Makefile'
+              - '.golangci.yml'
+              - '.github/**'
+              - 'deploy/**'
+            web:
+              - 'web/**'
+              - 'api/openapi.yaml'
+              - 'Makefile'
+              - '.github/**'
+            web_server:
+              - 'web/**'
+              - 'api/**'
+              - 'internal/controlplane/**'
+              - 'internal/shared/**'
+              - 'go.mod'
+              - 'go.sum'
+              - 'Makefile'
+              - '.github/**'
             go-generated:
               - 'api/**'
               - 'sqlc.yaml'
@@ -73,7 +104,7 @@ jobs:
   static:
     name: Static
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-24.04
     # Three times a warm run, and above a cold one (no Go cache: lint and the cross-builds take about 7.5
     # minutes, run 47366903349). Below a cold run the job is cut before it saves the cache, so main never warms
@@ -154,7 +185,7 @@ jobs:
   unit:
     name: Unit (${{ matrix.group }})
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     strategy:
@@ -214,7 +245,7 @@ jobs:
   race:
     name: Race (${{ matrix.group }})
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -252,7 +283,7 @@ jobs:
   web:
     name: Web checks
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
@@ -280,7 +311,7 @@ jobs:
   web-build:
     name: Web build
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.web_server == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
@@ -315,7 +346,8 @@ jobs:
 
   web-e2e:
     name: Web e2e (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: web-build
+    needs: [changes, web-build]
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -369,7 +401,8 @@ jobs:
 
   web-e2e-server:
     name: Web e2e (server)
-    needs: web-build
+    needs: [changes, web-build]
+    if: needs.changes.outputs.web_server == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -429,12 +462,38 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
-          RESULTS: ${{ needs.static.result }} ${{ needs.unit.result }} ${{ needs.race.result }} ${{ needs.web.result }} ${{ needs.web-build.result }} ${{ needs.web-e2e.result }} ${{ needs.web-e2e-server.result }}
+          GO: ${{ needs.changes.outputs.go }}
+          WEB: ${{ needs.changes.outputs.web }}
+          WEB_SERVER: ${{ needs.changes.outputs.web_server }}
+          STATIC: ${{ needs.static.result }}
+          UNIT: ${{ needs.unit.result }}
+          RACE: ${{ needs.race.result }}
+          WEB_CHECKS: ${{ needs.web.result }}
+          WEB_BUILD: ${{ needs.web-build.result }}
+          WEB_E2E: ${{ needs.web-e2e.result }}
+          WEB_E2E_SERVER: ${{ needs.web-e2e-server.result }}
         run: |
-          echo "Changes: $CHANGES, code: $CODE, results: $RESULTS"
+          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER"
+          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER"
           test "$CHANGES" = success
-          case "$CODE:$RESULTS" in
-            'true:success success success success success success success') ;;
-            'false:skipped skipped skipped skipped skipped skipped skipped') ;;
-            *) exit 1 ;;
-          esac
+          check() {
+            name="$1"
+            expected="$2"
+            actual="$3"
+            if [ "$expected" = true ]; then
+              test "$actual" = success || { echo "$name: expected success, got $actual"; exit 1; }
+            else
+              test "$actual" = skipped || { echo "$name: expected skipped, got $actual"; exit 1; }
+            fi
+          }
+          web_build_expected=false
+          if [ "$WEB" = true ] || [ "$WEB_SERVER" = true ]; then
+            web_build_expected=true
+          fi
+          check static "$GO" "$STATIC"
+          check unit "$GO" "$UNIT"
+          check race "$GO" "$RACE"
+          check web "$WEB" "$WEB_CHECKS"
+          check web-build "$web_build_expected" "$WEB_BUILD"
+          check web-e2e "$WEB" "$WEB_E2E"
+          check web-e2e-server "$WEB_SERVER" "$WEB_E2E_SERVER"
