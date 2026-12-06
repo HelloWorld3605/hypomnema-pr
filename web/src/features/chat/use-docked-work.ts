@@ -11,6 +11,7 @@ import {
   listRunsQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import type { Question, RunDetail } from "@/api/generated/types.gen"
+import { useLiveConnection } from "@/lib/live-connection"
 import { everyCall } from "@/lib/query-keys"
 
 import type { Dock } from "./dock-context"
@@ -19,10 +20,12 @@ import { docked, startOpen, toRead } from "./dock-state"
 // The chat's own work docked above its composer (issue #314), read for docked-work.tsx: its open Runs with their
 // Tasks, the Runs a wake-up's chip asked to see, and the open questions to the owner from those Runs.
 
-// The Runs are read every 10 s, while a worker runs; the questions every 3 s, as the Approvals
-// (use-approvals.ts).
+// The Runs are read every 10 s while disconnected and 30 s while /events/stream is live;
+// the questions every 3 s while disconnected and 60 s while /events/stream is live (issue #2210).
 const runsEvery = 10_000
+const runsEveryLive = 30_000
 const questionsEvery = 3_000
+const questionsEveryLive = 60_000
 
 // dockId is the id of a Run's strip, which a wake-up's chip scrolls into view.
 export const dockId = (chatId: string, runId: string) => `dock-${chatId}-${runId}`
@@ -43,10 +46,13 @@ export type DockedWork = {
 // is how many Approval cards wait above the composer, to decide which strips start open.
 export function useDockedWork(chatId: string, wakes: number, waiting: number): DockedWork {
   const queryClient = useQueryClient()
+  const { live } = useLiveConnection()
+  const runInterval = live ? runsEveryLive : runsEvery
+  const questionInterval = live ? questionsEveryLive : questionsEvery
   const list = useQuery({
     ...listRunsOptions({ query: { chat_id: chatId, status: "open" } }),
     select: (page) => page.data,
-    refetchInterval: runsEvery,
+    refetchInterval: runInterval,
   })
   // The Runs a wake-up's chip asked to see stay docked, ended or not, until the chat is left.
   const [pinned, setPinned] = useState<string[]>([])
@@ -57,13 +63,13 @@ export function useDockedWork(chatId: string, wakes: number, waiting: number): D
   const details = useQueries({
     queries: read.map((id) => ({
       ...getRunOptions({ path: { run_id: id } }),
-      refetchInterval: runsEvery,
+      refetchInterval: runInterval,
     })),
   })
   const questions = useQuery({
     ...listQuestionsOptions({ query: { chat_id: chatId, status: "open", addressed_to: "owner" } }),
     select: (page) => page.data,
-    refetchInterval: questionsEvery,
+    refetchInterval: questionInterval,
   })
 
   // A wake-up says a Run moved on: read the Runs and the questions now rather than at the next poll.
