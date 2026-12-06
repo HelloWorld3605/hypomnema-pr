@@ -1,6 +1,7 @@
 package modelgateway_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 // Scenario (issue #2174): a request's effort is recorded from its body, whichever route it came by, lower case; a
@@ -185,4 +190,80 @@ func TestNativeWorkerVariantsGroupByBaseAndKeepFullFilterID(t *testing.T) {
 	assert.Equal(t, "antigravity-subscription/gemini-4-neon-high", rows[0].Model)
 	assert.Equal(t, "gemini-4-neon", rows[0].ModelBase)
 	assert.Equal(t, "high", rows[0].Effort)
+}
+
+// Scenario (issue #2174): when the owner deletes the antigravity-subscription provider from config, historical and
+// worker-reported Antigravity variant rows still keep their base model and effort in Requests and By model (24h,
+// 90d, 12m), while a deleted non-Antigravity provider whose model ends in -high is not grouped as a variant.
+func TestDeletedAntigravityProviderStillGroupsVariantsByBaseAndEffort(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	require.NoError(t, orch.Profiles().DeleteProvider(ctx, "antigravity-subscription"))
+
+	providers := func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
+		p, err := orch.Profiles().GetProvider(ctx, name)
+		if err != nil {
+			return modelgateway.ProviderInfo{}, err
+		}
+
+		return modelgateway.ProviderInfo{
+			Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+		}, nil
+	}
+	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID, providers,
+		func(context.Context, string) (string, error) { return "", nil })
+
+	require.NoError(t, svc.RecordWorkerTurn(ctx, "dsp_deleted_agy", modelgateway.WorkerTurn{
+		Turn: 1, Duration: time.Second, Provider: "antigravity-subscription",
+		ProviderKind: "antigravity_subscription", UpstreamModel: "gemini-4-neon-high", AccountID: "acc_1",
+		Usage: nodeproto.Usage{Input: 100, Output: 50},
+	}))
+	require.NoError(t, svc.RecordWorkerTurn(ctx, "dsp_deleted_other", modelgateway.WorkerTurn{
+		Turn: 1, Duration: time.Second, Provider: "removed-custom",
+		UpstreamModel: "my-high-model", AccountID: "acc_2",
+		Usage: nodeproto.Usage{Input: 80, Output: 40},
+	}))
+
+	const (
+		agyID   = "antigravity-subscription/gemini-4-neon-high"
+		otherID = "removed-custom/my-high-model"
+	)
+
+	for _, period := range []string{"24h", "90d", "12m"} {
+		report, err := svc.Usage(ctx, period, 0)
+		require.NoError(t, err, period)
+
+		byID := map[string]modelgateway.UsageGroup{}
+		for _, m := range report.ByModel {
+			byID[m.ID] = m
+		}
+
+		agy, ok := byID[agyID]
+		require.True(t, ok, "%s in %s", agyID, period)
+		assert.Equal(t, "gemini-4-neon", agy.Base, "base in %s", period)
+		assert.Equal(t, "high", agy.Effort, "effort in %s", period)
+
+		other, ok := byID[otherID]
+		require.True(t, ok, "%s in %s", otherID, period)
+		assert.Equal(t, otherID, other.Base, "non-variant stays ungrouped in %s", period)
+		assert.Empty(t, other.Effort, "non-variant has no effort in %s", period)
+	}
+
+	rows, _, err := svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{Model: agyID}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "gemini-4-neon", rows[0].ModelBase)
+	assert.Equal(t, "high", rows[0].Effort)
+
+	otherRows, _, err := svc.UsageRequests(ctx, "24h", modelgateway.UsageRequestsFilter{Model: otherID}, 50, 0)
+	require.NoError(t, err)
+	require.Len(t, otherRows, 1)
+	assert.Empty(t, otherRows[0].ModelBase)
+	assert.Empty(t, otherRows[0].Effort)
 }
