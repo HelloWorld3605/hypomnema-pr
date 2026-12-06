@@ -60,6 +60,21 @@ var quietEnv = []string{
 	"NO_COLOR=1", "TERM=dumb", "PAGER=cat", "GIT_PAGER=cat",
 }
 
+// execEnv returns the environment for a nodeexec child process with service-manager
+// identity variables stripped so a hand-run node started by an exec command does not
+// inherit the daemon's service-manager markers (issue #2166).
+func execEnv(base []string) []string {
+	out := make([]string, 0, len(base)+len(quietEnv))
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "INVOCATION_ID=") || strings.HasPrefix(kv, "XPC_SERVICE_NAME=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+
+	return append(out, quietEnv...)
+}
+
 // errClosed is a command asked for after the node began to stop.
 var errClosed = errors.New("the node is stopping")
 
@@ -433,7 +448,7 @@ func (m *Manager) spawn(req Request, key procKey) (*process, error) {
 
 	// The command lives as long as it runs, not as long as a request: it takes no context.
 	cmd := exec.Command("sh", "-c", command) //nolint:gosec,noctx // G204: the agent's command is the point
-	cmd.Env = append(os.Environ(), quietEnv...)
+	cmd.Env = execEnv(os.Environ())
 
 	if helper != nil {
 		cmd.Env = append(cmd.Env, "SUDO_ASKPASS="+helper.path())

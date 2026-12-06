@@ -3,6 +3,7 @@ import {
   Check,
   ChevronRight,
   CircleAlert,
+  Code,
   Copy,
   FilePen,
   FileText,
@@ -36,6 +37,13 @@ import { mediaOf } from "./media"
 import { humanizeSystemNotice } from "./notice"
 import { MessageFiles } from "./message-files"
 import { ReplyFiles } from "./reply-files"
+import {
+  bareToolName,
+  groupActivitySteps,
+  humanizeToolName,
+  sumToolDuration,
+  type ToolStep,
+} from "./tool-format"
 import { hasDetail, outputPreview, toolDuration, toolInput, toolPhrase } from "./tool-row"
 import { WakeCard } from "./wake-card"
 import { WorkLogBlock, WorkLogButton, WorkLogDetails, WorkLogList, WorkLogRow } from "./work-log"
@@ -318,6 +326,7 @@ function Activity({ steps: all, live }: { steps: Step[]; live: boolean }) {
 
   const tools = steps.filter((s) => s.kind === "tool")
   const erred = tools.some((s) => s.result?.error)
+  const grouped = groupActivitySteps(steps, toolPhrase)
 
   return (
     <>
@@ -345,9 +354,13 @@ function Activity({ steps: all, live }: { steps: Step[]; live: boolean }) {
         <WorkLogBlock layout="group-content">
           <div className="ms-3 border-s ps-2">
             <WorkLogList>
-              {steps.map((s) => (
-                <StepRow key={s.key} step={s} />
-              ))}
+              {grouped.map((entry) =>
+                entry.kind === "tool-group" ? (
+                  <ToolGroupRow key={entry.key} steps={entry.steps} />
+                ) : (
+                  <StepRow key={entry.key} step={entry.step} />
+                ),
+              )}
             </WorkLogList>
           </div>
         </WorkLogBlock>
@@ -409,6 +422,7 @@ function ThoughtRow({ text }: { text: string }) {
 
 const toolIcons: Record<string, typeof Wrench> = {
   bash: SquareTerminal,
+  codemode: Code,
   read: FileText,
   write: FilePen,
   edit: FilePen,
@@ -417,14 +431,92 @@ const toolIcons: Record<string, typeof Wrench> = {
   ls: FolderOpen,
 }
 
+// ToolGroupRow collapses 2+ consecutive identical tool calls into one row (`<Name> × N` + total duration),
+// expandable on click to inspect each individual call (after Rakazo ToolActivityDisclosure.tsx).
+function ToolGroupRow({ steps }: { steps: ToolStep[] }) {
+  const [open, setOpen] = useState(false)
+  const first = steps[0]!
+  const { verb, target } = toolPhrase(first.name, first.args)
+  const Icon = toolIcons[bareToolName(first.name)] ?? Wrench
+  const failedCall = steps.some((s) => s.result?.error === true)
+  const running = steps.some((s) => !s.result)
+  const icon = (
+    <Icon
+      className={cn("size-4 stroke-2", failedCall ? "text-destructive/80" : "text-icon-muted")}
+    />
+  )
+  const time = toolDuration(sumToolDuration(steps))
+  const expandable = steps.some((s) => s.result && hasDetail(s.args, s.result))
+
+  const label = (
+    <span
+      className={cn(
+        "block truncate",
+        running && "live-tool-shine",
+        failedCall && "chat-plain-surface text-destructive",
+      )}
+    >
+      {verb && (
+        <span className={cn("font-medium", !failedCall && "text-foreground/80")}>{verb}</span>
+      )}
+      {verb && " "}
+      <span
+        className={cn(
+          verb ? "ms-0.5 font-mono text-xs" : "font-medium",
+          !verb && !failedCall && "text-foreground/80",
+        )}
+      >
+        {target}
+      </span>{" "}
+      <span className="ms-1 text-xs font-normal text-muted-foreground tabular-nums">
+        × {steps.length}
+      </span>
+    </span>
+  )
+
+  const trailing = (
+    <span className="flex shrink-0 items-center gap-1.5">
+      {failedCall && <X className="size-3 shrink-0 text-tool-error-icon/60" aria-label="failed" />}
+      {time && (
+        <span className="text-2xs text-faint-foreground tabular-nums" aria-label={`took ${time}`}>
+          {time}
+        </span>
+      )}
+      {expandable && <Chevron open={open} />}
+    </span>
+  )
+
+  if (!expandable) return <WorkLogRow icon={icon} label={label} trailing={trailing} />
+
+  return (
+    <WorkLogRow
+      onToggle={() => setOpen((o) => !o)}
+      expanded={open}
+      icon={icon}
+      label={label}
+      trailing={trailing}
+    >
+      {open && (
+        <div className="ms-3 border-s ps-2">
+          <WorkLogList>
+            {steps.map((s) => (
+              <ToolRow key={s.key} step={s} />
+            ))}
+          </WorkLogList>
+        </div>
+      )}
+    </WorkLogRow>
+  )
+}
+
 // ToolRow is one tool call (issue #441), as Orca's NativeChatToolLine: an icon by kind of tool, the phrase, the time
 // on the right and red when it failed; it opens, when the Bot shows calls in full, to the command or arguments and
 // the output, as Orca's ToolLineDetail. A call the Bot shows without detail does not open.
-function ToolRow({ step }: { step: Extract<Step, { kind: "tool" }> }) {
+function ToolRow({ step }: { step: ToolStep }) {
   const [open, setOpen] = useState(false)
   const r = step.result
   const { verb, target } = toolPhrase(step.name, step.args)
-  const Icon = toolIcons[step.name] ?? Wrench
+  const Icon = toolIcons[bareToolName(step.name)] ?? Wrench
   const failedCall = r?.error === true
   const icon = (
     <Icon
@@ -432,6 +524,7 @@ function ToolRow({ step }: { step: Extract<Step, { kind: "tool" }> }) {
     />
   )
   const time = toolDuration(r?.duration_ms)
+  const rawName = humanizeToolName(step.name) !== step.name ? step.name : undefined
 
   const label = (
     <span
@@ -484,6 +577,7 @@ function ToolRow({ step }: { step: Extract<Step, { kind: "tool" }> }) {
       {open && (
         <WorkLogDetails kind="panel">
           <ToolDetail
+            rawName={rawName}
             input={toolInput(step.name, step.args)}
             output={r.output}
             error={failedCall}
@@ -495,14 +589,16 @@ function ToolRow({ step }: { step: Extract<Step, { kind: "tool" }> }) {
   )
 }
 
-// ToolDetail is an open call: what it was given, then its output, the first 1,000 characters with "Show all" for
-// the rest, as OpenMausBot's ToolActivity shows a preview and the rest on request.
+// ToolDetail is an open call: the raw tool name when humanized (as OpenMausBot's ToolActivity shows it), what it was
+// given, then its output, the first 1,000 characters with "Show all" for the rest.
 function ToolDetail({
+  rawName,
   input,
   output,
   error,
   truncated,
 }: {
+  rawName?: string
   input: string
   output?: string
   error?: boolean
@@ -513,6 +609,14 @@ function ToolDetail({
 
   return (
     <div className="ms-7 flex flex-col gap-1.5 py-1">
+      {rawName && (
+        <div
+          aria-label="Tool name"
+          className="font-mono text-2xs text-faint-foreground select-text"
+        >
+          {rawName}
+        </div>
+      )}
       {input && (
         <pre
           aria-label="Input"

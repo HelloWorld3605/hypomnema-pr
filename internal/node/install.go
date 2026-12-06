@@ -156,7 +156,7 @@ func startServiceWithEnv(ctx context.Context, env serviceEnv, exe, home string, 
 
 	systemctl, lookErr := env.lookPath("systemctl")
 	if env.goos != "linux" || lookErr != nil {
-		_, _ = fmt.Fprintf(stdout, "no systemd here: run the node with `%s run --home %s`\n", exe, home)
+		_, _ = fmt.Fprintf(stdout, "no systemd here: run the node with `%s`\n", manualRunCommand(exe, home))
 
 		return nil //nolint:nilerr // no systemctl is not a failure: the owner runs the node by hand
 	}
