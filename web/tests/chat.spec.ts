@@ -1812,7 +1812,7 @@ test("a long chat opens at its end and brings older messages on scroll", async (
   await log.hover()
   await page.mouse.wheel(0, -1_000_000)
 
-  await expect(log.getByText("message 1", { exact: true })).toHaveCount(1)
+  await expect(log.getByText("message 200", { exact: true })).toHaveCount(1)
   await expect(log.getByRole("button", { name: "Load earlier messages" })).toHaveCount(0)
   // The row read before the page came is still on the screen.
   await expect(log.getByText("message 201", { exact: true })).toBeInViewport()

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
 
 import { ScrollToBottomButton } from "@/components/scroll-to-bottom-button"
@@ -7,10 +8,21 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 
 import { ChatItemView } from "./chat-items"
-import { chatItems, type ChatView, type Local, type Setup } from "./chat-state"
+import { chatItems, type ChatItem, type ChatView, type Local, type Setup } from "./chat-state"
 import { QuoteSelectionButton } from "./quote-selection-button"
 import { formatQuotedSelection } from "./use-composer-triggers"
 import { useQuoteSelection } from "./use-quote-selection"
+
+// Virtualize long conversations above 60 items so short chats render directly with zero overhead while long persistent
+// chats keep a bounded DOM (issue #2229; OpenCode's virtualizer.tsx:1-8,84-95, Orca's
+// activity-thread-list-pane.tsx:35-38,200-243).
+const conversationVirtualizeThreshold = 60
+const conversationFallbackViewport = { width: 736, height: 600 }
+
+const observeConversationRect: typeof observeElementRect = (instance, cb) =>
+  observeElementRect(instance, (rect) => {
+    cb(rect.height > 0 ? rect : conversationFallbackViewport)
+  })
 
 // The scrolling conversation in t3code's lane (MIT, Copyright (c) 2026 T3 Tools Inc.,
 // https://github.com/pingdotgg/t3code; MessagesTimeline.tsx): 46rem centred, rows spaced by their own bottom
@@ -48,7 +60,11 @@ export function Conversation({
   empty: React.ReactNode
 }) {
   const items = chatItems(view, local, setups)
+  const virtualized = items.length > conversationVirtualizeThreshold
+  const anchorKey = view.messages[0] ? String(view.messages[0].seq) : undefined
   const containerRef = useRef<HTMLDivElement>(null)
+  const scrollToItemKeyRef = useRef<((key: string) => boolean) | null>(null)
+  const pendingAnchorKeyRef = useRef<string | null>(null)
   const quote = useQuoteSelection(containerRef, Boolean(onQuote) && !readOnly)
 
   if (!view.loaded) return <HistorySkeleton />
@@ -75,19 +91,34 @@ export function Conversation({
             more={view.earlier && !!onLoadEarlier}
             loading={loadingEarlier}
             oldest={view.messages[0]?.seq}
+            anchorKey={anchorKey}
+            virtualized={virtualized}
+            scrollToItemKeyRef={scrollToItemKeyRef}
+            pendingAnchorKeyRef={pendingAnchorKeyRef}
             onLoad={onLoadEarlier}
           />
-          {items.length === 0
-            ? empty
-            : items.map((item) => (
-                <ChatItemView
-                  key={item.key}
-                  item={item}
-                  working={view.working}
-                  botName={botName}
-                  readOnly={readOnly}
-                />
-              ))}
+          {items.length === 0 ? (
+            empty
+          ) : virtualized ? (
+            <VirtualizedMessages
+              items={items}
+              working={view.working}
+              botName={botName}
+              readOnly={readOnly}
+              scrollToItemKeyRef={scrollToItemKeyRef}
+              pendingAnchorKeyRef={pendingAnchorKeyRef}
+            />
+          ) : (
+            items.map((item) => (
+              <ChatItemView
+                key={item.key}
+                item={item}
+                working={view.working}
+                botName={botName}
+                readOnly={readOnly}
+              />
+            ))
+          )}
           {view.working && <WorkingFor />}
         </StickToBottom.Content>
         <ScrollDown />
@@ -102,6 +133,92 @@ export function Conversation({
           }}
         />
       )}
+    </div>
+  )
+}
+
+// VirtualizedMessages renders long conversations with dynamic row measurement inside StickToBottom's scroll container
+// (issue #2229; OpenCode virtualizer.tsx:1-8,84-95, Orca activity-thread-list-pane.tsx:200-243).
+function VirtualizedMessages({
+  items,
+  working,
+  botName,
+  readOnly,
+  scrollToItemKeyRef,
+  pendingAnchorKeyRef,
+}: {
+  items: ChatItem[]
+  working: boolean
+  botName: string
+  readOnly?: boolean
+  scrollToItemKeyRef: RefObject<((key: string) => boolean) | null>
+  pendingAnchorKeyRef: RefObject<string | null>
+}) {
+  const { scrollRef } = useStickToBottomContext()
+  const getItemKey = useCallback(
+    (index: number) => items[index]?.key ?? `__stale_${index}`,
+    [items],
+  )
+  const estimateSize = useCallback(() => 96, [])
+  // TanStack Virtual hands back functions the React Compiler cannot memoize.
+  // oxlint-disable-next-line react/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize,
+    getItemKey,
+    initialRect: conversationFallbackViewport,
+    measureElement: (element) => {
+      const height = element.getBoundingClientRect().height
+
+      return height > 0 ? height : estimateSize()
+    },
+    overscan: 6,
+    observeElementRect: observeConversationRect,
+  })
+
+  useLayoutEffect(() => {
+    const scrollToKey = (key: string) => {
+      const idx = items.findIndex((item) => item.key === key)
+      if (idx < 0) return false
+      virtualizer.scrollToIndex(idx, { align: "start" })
+
+      return true
+    }
+    scrollToItemKeyRef.current = scrollToKey
+    const pending = pendingAnchorKeyRef.current
+    if (pending) {
+      pendingAnchorKeyRef.current = null
+      scrollToKey(pending)
+    }
+
+    return () => {
+      scrollToItemKeyRef.current = null
+    }
+  }, [items, pendingAnchorKeyRef, scrollToItemKeyRef, virtualizer])
+
+  return (
+    <div
+      data-virtualized="true"
+      className="relative w-full"
+      style={{ height: virtualizer.getTotalSize() }}
+    >
+      {virtualizer.getVirtualItems().map((vi) => {
+        const item = items[vi.index]
+        if (!item) return null
+
+        return (
+          <div
+            key={item.key}
+            data-index={vi.index}
+            ref={virtualizer.measureElement}
+            className="absolute inset-x-0 top-0"
+            style={{ transform: `translateY(${vi.start}px)` }}
+          >
+            <ChatItemView item={item} working={working} botName={botName} readOnly={readOnly} />
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -158,34 +275,57 @@ function History({
   more,
   loading,
   oldest,
+  anchorKey,
+  virtualized,
+  scrollToItemKeyRef,
+  pendingAnchorKeyRef,
   onLoad,
 }: {
   more: boolean
   loading: boolean
   oldest?: number
+  anchorKey?: string
+  virtualized: boolean
+  scrollToItemKeyRef: RefObject<((key: string) => boolean) | null>
+  pendingAnchorKeyRef: RefObject<string | null>
   onLoad?: () => void
 }) {
   const { scrollRef, isAtBottom } = useStickToBottomContext()
   const sentinel = useRef<HTMLDivElement>(null)
-  const hold = useRef<{ row: Element | null; top: number; height: number } | null>(null)
+  const hold = useRef<{
+    row: Element | null
+    anchorKey?: string
+    top: number
+    height: number
+  } | null>(null)
 
   const load = useCallback(() => {
     const el = scrollRef.current
     if (loading || !onLoad || !el) return
-    const row = sentinel.current?.nextElementSibling ?? null
+    const next = sentinel.current?.nextElementSibling ?? null
+    // A virtualized container stays at the top while its height grows, so anchor by key via the virtualizer.
+    const row = next?.hasAttribute("data-virtualized") ? null : next
     hold.current = {
       row,
+      anchorKey,
       top: row ? row.getBoundingClientRect().top - el.getBoundingClientRect().top : 0,
       height: el.scrollHeight,
     }
     onLoad()
-  }, [loading, onLoad, scrollRef])
+  }, [anchorKey, loading, onLoad, scrollRef])
 
   useLayoutEffect(() => {
     const el = scrollRef.current
     const h = hold.current
     if (!el || !h) return
     hold.current = null
+
+    if (virtualized && h.anchorKey) {
+      if (!scrollToItemKeyRef.current?.(h.anchorKey)) {
+        pendingAnchorKeyRef.current = h.anchorKey
+      }
+      return
+    }
 
     const row = h.row?.isConnected ? h.row : null
     if (!row) {
@@ -219,7 +359,7 @@ function History({
       requestAnimationFrame(settle)
     }
     requestAnimationFrame(settle)
-  }, [oldest, scrollRef])
+  }, [oldest, pendingAnchorKeyRef, scrollRef, scrollToItemKeyRef, virtualized])
 
   useEffect(() => {
     const el = sentinel.current

@@ -1,6 +1,21 @@
 import { Link } from "@tanstack/react-router"
+import {
+  defaultRangeExtractor,
+  observeElementRect,
+  useVirtualizer,
+  type Range,
+} from "@tanstack/react-virtual"
 import { CircleCheck, ChevronRight, Inbox, Search, Settings } from "lucide-react"
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react"
 
 import { ErrorAlert } from "@/components/error-alert"
 import { PageHeader, PageHeading } from "@/components/page-header"
@@ -55,6 +70,31 @@ import { useRowActions } from "./use-row-actions"
 
 // tick is how often the page's own clock moves, for due dates, snoozes coming back and "5m ago".
 const tick = 30_000
+
+// Virtualize the inbox list when more than 40 rows are visible across open groups, keeping small lists zero-overhead
+// while bounding DOM size for large inboxes (issue #2229; Orca's activity-thread-list-pane.tsx:35-38,200-243).
+const inboxVirtualizeThreshold = 40
+const inboxFallbackViewport = { width: 520, height: 600 }
+
+const observeInboxListRect: typeof observeElementRect = (instance, cb) =>
+  observeElementRect(instance, (rect) => {
+    cb(rect.height > 0 ? rect : inboxFallbackViewport)
+  })
+
+type VirtualInboxEntry =
+  | { kind: "header"; key: string; group: GroupId }
+  | { kind: "row"; key: string; group: GroupId; row: Row }
+  | { kind: "more"; key: string; group: GroupId; hidden: number; open: boolean }
+
+function findRowTrigger(container: HTMLElement, key: string): HTMLButtonElement | null {
+  for (const el of container.querySelectorAll<HTMLElement>("[data-key]")) {
+    if (el.dataset.key === key) {
+      return el.querySelector<HTMLButtonElement>("[data-inbox-row-trigger]")
+    }
+  }
+
+  return null
+}
 
 function useClock() {
   const [now, setNow] = useState(() => Date.now())
@@ -126,6 +166,8 @@ export function InboxScreen({
   const [more, setMore] = useState<Partial<Record<GroupId, boolean>>>({})
   const [focusedKey, setFocusedKey] = useState<string | undefined>(undefined)
   const listRef = useRef<HTMLDivElement>(null)
+  const scrollToKeyRef = useRef<((key: string) => void) | null>(null)
+  const pendingFocusKeyRef = useRef<string | null>(null)
 
   const shown = useMemo(
     () => rows.filter((r) => matches(r, filter, fromText(r, { chat: chatOf(r, chats) }, botName))),
@@ -155,6 +197,7 @@ export function InboxScreen({
   )
   // order is every row on screen, top to bottom: what j and k step through and where the selection moves on to.
   const order = groupIds.flatMap((g) => (open[g] ? folds[g].visible.map((r) => r.key) : []))
+  const virtualize = order.length > inboxVirtualizeThreshold
   // Roving tabindex: a single Tab stop for the inbox list (rakazo sidebar-roster.tsx, t3code ComposerModelEffort.tsx).
   const activeKey =
     focusedKey && order.includes(focusedKey)
@@ -163,27 +206,46 @@ export function InboxScreen({
         ? selected
         : order[0]
 
+  useLayoutEffect(() => {
+    const pending = pendingFocusKeyRef.current
+    const container = listRef.current
+    if (!pending || !container) return
+    const next = findRowTrigger(container, pending)
+    if (!next) return
+    pendingFocusKeyRef.current = null
+    next.focus()
+  }, [activeKey, virtualize])
+
   const handleRowKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return
     const container = listRef.current
-    if (!container) return
-    const triggers = Array.from(
-      container.querySelectorAll<HTMLButtonElement>("[data-inbox-row-trigger]"),
-    )
-    if (triggers.length === 0) return
-    const idx = triggers.indexOf(e.currentTarget)
+    if (!container || order.length === 0) return
+    const currentKey = e.currentTarget.closest<HTMLElement>("[data-key]")?.dataset.key
+    const idx = currentKey ? order.indexOf(currentKey) : -1
     if (idx < 0) return
     let nextIdx = idx
-    if (e.key === "ArrowDown") nextIdx = Math.min(triggers.length - 1, idx + 1)
+    if (e.key === "ArrowDown") nextIdx = Math.min(order.length - 1, idx + 1)
     else if (e.key === "ArrowUp") nextIdx = Math.max(0, idx - 1)
     else if (e.key === "Home") nextIdx = 0
-    else if (e.key === "End") nextIdx = triggers.length - 1
-    const next = triggers[nextIdx]
-    if (!next) return
+    else if (e.key === "End") nextIdx = order.length - 1
+    const nextKey = order[nextIdx]
+    if (!nextKey) return
     e.preventDefault()
-    const nextKey = next.closest<HTMLElement>("[data-key]")?.dataset.key
-    if (nextKey) setFocusedKey(nextKey)
+    setFocusedKey(nextKey)
+    if (virtualize) {
+      scrollToKeyRef.current?.(nextKey)
+      const next = findRowTrigger(container, nextKey)
+      if (next) {
+        pendingFocusKeyRef.current = null
+        next.focus()
+      } else {
+        pendingFocusKeyRef.current = nextKey
+      }
+      return
+    }
+    const next = findRowTrigger(container, nextKey)
+    if (!next) return
     next.focus()
     next.scrollIntoView({ block: "nearest" })
   }
@@ -356,6 +418,29 @@ export function InboxScreen({
               </EmptyContent>
             </Empty>
           </div>
+        ) : virtualize ? (
+          <VirtualizedInboxList
+            scrollRef={listRef}
+            scrollToKeyRef={scrollToKeyRef}
+            groups={groups}
+            open={open}
+            folds={folds}
+            more={more}
+            chats={chats}
+            botName={botName}
+            now={now}
+            selected={selected}
+            activeKey={activeKey}
+            unread={unread}
+            projects={projects}
+            onToggleGroup={(g) => setOpen({ ...open, [g]: !open[g] })}
+            onToggleMore={(g) => setMore({ ...more, [g]: !more[g] })}
+            onSelect={select}
+            onAction={(row, action, until) => actions.run(row, action, until)}
+            onPriority={(row, priority) => actions.setPriority(row, priority)}
+            onFocusKey={setFocusedKey}
+            onRowKeyDown={handleRowKeyDown}
+          />
         ) : (
           groupIds.map((g) =>
             groups[g].length ? (
@@ -466,6 +551,220 @@ export function InboxScreen({
         }}
       />
     </main>
+  )
+}
+
+// VirtualizedInboxList flattens group headers, visible rows, and "Show more" buttons into one TanStack Virtual list
+// when the visible row count exceeds inboxVirtualizeThreshold, keeping the focused and selected rows mounted in
+// rangeExtractor so keyboard navigation never loses focus (issue #2229; Orca activity-thread-list-pane.tsx:200-243).
+function VirtualizedInboxList({
+  scrollRef,
+  scrollToKeyRef,
+  groups,
+  open,
+  folds,
+  more,
+  chats,
+  botName,
+  now,
+  selected,
+  activeKey,
+  unread,
+  projects,
+  onToggleGroup,
+  onToggleMore,
+  onSelect,
+  onAction,
+  onPriority,
+  onFocusKey,
+  onRowKeyDown,
+}: {
+  scrollRef: RefObject<HTMLDivElement | null>
+  scrollToKeyRef: RefObject<((key: string) => void) | null>
+  groups: Record<GroupId, Row[]>
+  open: Record<GroupId, boolean>
+  folds: Record<GroupId, ReturnType<typeof fold>>
+  more: Partial<Record<GroupId, boolean>>
+  chats: KeptChats
+  botName: (id: string) => string
+  now: number
+  selected: string | undefined
+  activeKey: string | undefined
+  unread: (row: Row) => boolean
+  projects: { id: string; name: string }[]
+  onToggleGroup: (g: GroupId) => void
+  onToggleMore: (g: GroupId) => void
+  onSelect: (key: string) => void
+  onAction: (
+    row: Row,
+    action: Parameters<typeof InboxRow>[0]["onAction"] extends (a: infer A, u?: number) => void
+      ? A
+      : never,
+    until?: number,
+  ) => void
+  onPriority: (row: Row, priority: number) => void
+  onFocusKey: (key: string) => void
+  onRowKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => void
+}) {
+  const entries = useMemo<VirtualInboxEntry[]>(() => {
+    const list: VirtualInboxEntry[] = []
+    for (const g of groupIds) {
+      if (!groups[g].length) continue
+      list.push({ kind: "header", key: `header:${g}`, group: g })
+      if (!open[g]) continue
+      for (const row of folds[g].visible) {
+        list.push({ kind: "row", key: row.key, group: g, row })
+      }
+      if (folds[g].folds) {
+        list.push({
+          kind: "more",
+          key: `more:${g}`,
+          group: g,
+          hidden: folds[g].hidden,
+          open: !!more[g],
+        })
+      }
+    }
+
+    return list
+  }, [groups, open, folds, more])
+
+  const activeItemIndex = useMemo(
+    () => (activeKey ? entries.findIndex((e) => e.kind === "row" && e.row.key === activeKey) : -1),
+    [entries, activeKey],
+  )
+  const selectedItemIndex = useMemo(
+    () => (selected ? entries.findIndex((e) => e.kind === "row" && e.row.key === selected) : -1),
+    [entries, selected],
+  )
+
+  const getItemKey = useCallback(
+    (index: number) => entries[index]?.key ?? `__stale_${index}`,
+    [entries],
+  )
+  const estimateSize = useCallback(
+    (index: number) => (entries[index]?.kind === "row" ? 64 : 32),
+    [entries],
+  )
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indexes = new Set(defaultRangeExtractor(range))
+      if (activeItemIndex >= 0) indexes.add(activeItemIndex)
+      if (selectedItemIndex >= 0) indexes.add(selectedItemIndex)
+
+      return Array.from(indexes).sort((a, b) => a - b)
+    },
+    [activeItemIndex, selectedItemIndex],
+  )
+
+  // TanStack Virtual hands back functions the React Compiler cannot memoize.
+  // oxlint-disable-next-line react/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: entries.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize,
+    getItemKey,
+    initialRect: inboxFallbackViewport,
+    measureElement: (element) => {
+      const height = element.getBoundingClientRect().height
+      if (height > 0) return height
+      const index = Number.parseInt(element.getAttribute("data-index") ?? "", 10)
+
+      return estimateSize(Number.isNaN(index) ? -1 : index)
+    },
+    rangeExtractor,
+    overscan: 8,
+    observeElementRect: observeInboxListRect,
+  })
+
+  useLayoutEffect(() => {
+    scrollToKeyRef.current = (key: string) => {
+      const index = entries.findIndex((entry) => entry.kind === "row" && entry.row.key === key)
+      if (index >= 0) virtualizer.scrollToIndex(index, { align: "auto" })
+    }
+
+    return () => {
+      scrollToKeyRef.current = null
+    }
+  }, [entries, scrollToKeyRef, virtualizer])
+
+  const lastScrolledSelected = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!selected || selected === lastScrolledSelected.current) return
+    lastScrolledSelected.current = selected
+    if (selectedItemIndex >= 0) {
+      virtualizer.scrollToIndex(selectedItemIndex, { align: "auto" })
+    }
+  }, [selected, selectedItemIndex, virtualizer])
+
+  return (
+    <div
+      data-virtualized="true"
+      className="relative w-full"
+      style={{ height: virtualizer.getTotalSize() }}
+    >
+      {virtualizer.getVirtualItems().map((vi) => {
+        const entry = entries[vi.index]
+        if (!entry) return null
+
+        return (
+          <div
+            key={entry.key}
+            data-index={vi.index}
+            ref={virtualizer.measureElement}
+            className="absolute inset-x-0 top-0"
+            style={{ transform: `translateY(${vi.start}px)` }}
+          >
+            {entry.kind === "header" ? (
+              <button
+                type="button"
+                aria-expanded={open[entry.group]}
+                onClick={() => onToggleGroup(entry.group)}
+                className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+              >
+                <ChevronRight
+                  className={cn(
+                    "size-3.5 transition-transform motion-reduce:transition-none",
+                    open[entry.group] && "rotate-90",
+                  )}
+                  aria-hidden
+                />
+                <span className={cn(entry.group === "needs_you" && "text-needs-you")}>
+                  {groupNames[entry.group]}
+                </span>
+                <span className="tabular-nums">{groups[entry.group].length}</span>
+              </button>
+            ) : entry.kind === "more" ? (
+              <button
+                type="button"
+                onClick={() => onToggleMore(entry.group)}
+                className="px-2 py-1.5 text-xs text-link hover:underline"
+              >
+                {entry.open ? "Show less" : `Show ${entry.hidden} more`}
+              </button>
+            ) : (
+              <ul className="flex flex-col pb-px">
+                <InboxRow
+                  row={entry.row}
+                  chats={chats}
+                  botName={botName}
+                  now={now}
+                  selected={entry.row.key === selected}
+                  unread={unread(entry.row)}
+                  projects={projects}
+                  onOpen={() => onSelect(entry.row.key)}
+                  onAction={(action, until) => onAction(entry.row, action, until)}
+                  onPriority={(priority) => onPriority(entry.row, priority)}
+                  tabIndex={entry.row.key === activeKey ? 0 : -1}
+                  onFocus={() => onFocusKey(entry.row.key)}
+                  onKeyDown={onRowKeyDown}
+                />
+              </ul>
+            )}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 

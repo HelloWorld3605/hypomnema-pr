@@ -151,3 +151,45 @@ test("InboxScreen no-match empty state offers an actionable Clear filters button
 
   expect(screen.getByRole("button", { name: "Reply to Sam" })).toBeInTheDocument()
 })
+
+test("InboxScreen virtualizes large lists (>40 rows) and scrolls on keyboard navigation", async () => {
+  const user = userEvent.setup()
+  const onSelect = vi.fn<(key: string | undefined) => void>()
+  const total = 120
+  const rows = Array.from({ length: total }, (_, i) =>
+    makeTodoRow(`t${i + 1}`, `Inbox task ${i + 1}`),
+  )
+  rowsMock.mockReturnValue({ rows, loading: false, error: null })
+
+  const { container } = render(<InboxScreen onSelect={onSelect} />)
+
+  // While folded to the initial group cap (5 rows), virtualization stays off.
+  expect(container.querySelector('[data-virtualized="true"]')).not.toBeInTheDocument()
+
+  // Expanding all 120 rows engages the virtualizer and mounts strictly fewer rows than total.
+  await user.click(screen.getByRole("button", { name: `Show ${total - 5} more` }))
+  expect(container.querySelector('[data-virtualized="true"]')).toBeInTheDocument()
+  const mountedRows = container.querySelectorAll('[data-testid="inbox-row"]')
+  expect(mountedRows.length).toBeGreaterThan(0)
+  expect(mountedRows.length).toBeLessThan(total)
+
+  // Roving tabindex starts on the first row; pressing End jumps to the last row and focuses it.
+  const first = screen.getByRole("button", { name: "Inbox task 1" })
+  expect(first).toHaveAttribute("tabindex", "0")
+  first.focus()
+
+  await user.keyboard("{End}")
+  const last = screen.getByRole("button", { name: `Inbox task ${total}` })
+  expect(document.activeElement).toBe(last)
+  expect(last).toHaveAttribute("tabindex", "0")
+
+  // Pressing Home jumps back to the first row and restores focus.
+  await user.keyboard("{Home}")
+  const firstAgain = screen.getByRole("button", { name: "Inbox task 1" })
+  expect(document.activeElement).toBe(firstAgain)
+  expect(firstAgain).toHaveAttribute("tabindex", "0")
+
+  // j steps selection forward across the virtualized list.
+  await user.keyboard("j")
+  expect(onSelect).toHaveBeenCalledWith("todo:t1")
+})
