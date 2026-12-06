@@ -132,12 +132,17 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, err
 	}
 
-	if reviewing, err := reviewOfRequestUnderway(ctx, q, f.URL); err != nil || reviewing {
-		return plan, err
+	reviewers, err := q.ReviewerTasksOfOpenRuns(ctx)
+	if err != nil {
+		return plan, fmt.Errorf("reading the reviewer tasks of the open runs: %w", err)
+	}
+
+	if reviewOfRequestUnderway(ctx, q, f.URL, reviewers) {
+		return plan, nil
 	}
 
 	if action == reviewRoundFix {
-		if held, err := reviewLimitReached(ctx, q, f.URL, verdicts); err != nil || held {
+		if held, err := reviewLimitReached(ctx, q, author.RunID, f.URL, verdicts, reviewers); err != nil || held {
 			return plan, err
 		}
 	}
@@ -175,21 +180,16 @@ func staleRead(ctx context.Context, q *store.Queries, f FollowedRequest, author 
 
 // reviewOfRequestUnderway says whether a reviewer Task of an open Run reviews pr and has not ended, such as a review
 // Task sent a follow-up to review the same head again (the review reference's step 6): its verdict is to come.
-func reviewOfRequestUnderway(ctx context.Context, q *store.Queries, pr string) (bool, error) {
-	reviewers, err := q.ReviewerTasksOfOpenRuns(ctx)
-	if err != nil {
-		return false, fmt.Errorf("reading the reviewer tasks of the open runs: %w", err)
-	}
-
+func reviewOfRequestUnderway(ctx context.Context, q *store.Queries, pr string, reviewers []store.Task) bool {
 	kindOf := registeredKind(ctx, q)
 
 	for _, t := range reviewers {
 		if !TaskStatus(t.Status).terminal() && strings.EqualFold(specReviewTarget(t.Spec, kindOf), pr) {
-			return true, nil
+			return true
 		}
 	}
 
-	return false, nil
+	return false
 }
 
 // applyReviewRound records the step, takes it and wakes the coordinator with what was done. A fix round or a

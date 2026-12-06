@@ -36,9 +36,10 @@ import (
 //     evaluatePRCheckOccurrence); here a head is reviewed once, so the key is the head, kept as the reviewer Task's
 //     own `Head:` line. A review the control plane canceled because a newer head existed does not count, and one the
 //     owner or the coordinator canceled does: that head is never started again automatically;
-//   - fewer than maxReviewRounds reviews ended incorrect, or the last did not, and the owner's Inbox holds no review
-//     limit item for the pull request (issue #871): after three incorrect rounds only the owner's "one more round",
-//     carried out by the coordinator, starts another.
+//   - fewer than maxReviewRounds review rounds have completed, or the newest verdict was not incorrect, the Run is
+//     not waiting on the owner for it, and the owner's Inbox holds no review limit item for the pull request (issues
+//     #871, #1891): after three rounds ending incorrect only the owner's "one more round", carried out by the
+//     coordinator, starts another.
 //
 // Whenever an open head is read, green or not, and the read is the newest, a reviewer Task of an open Run for an
 // older head that has not ended and has recorded no verdict is canceled, and its id kept with the newer head in
@@ -281,11 +282,15 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 			return plan, err
 		}
 
-		held, err := reviewLimitReached(ctx, q, f.URL, plan.verdicts)
-		if err != nil || held {
+		held, err := reviewLimitReached(ctx, q, plan.author.RunID, f.URL, plan.verdicts, reviewers)
+		if err != nil {
+			return plan, err
+		}
+
+		if held {
 			plan.outcome = reviewHeld
 
-			return plan, err
+			return plan, nil
 		}
 
 		plan.create, plan.outcome = true, reviewStarted
@@ -346,10 +351,13 @@ func anotherTaskPushes(ctx context.Context, q *store.Queries, author store.Task)
 	return false, nil
 }
 
-// reviewLimitReached says whether the automatic review of a pull request is held for the owner (issue #871): the
-// owner's Inbox holds an open review limit item for it, or maxReviewRounds reviews ended incorrect and the last did
-// too (reviewAfterTask opens the item then).
-func reviewLimitReached(ctx context.Context, q *store.Queries, pr string, verdicts []store.ReviewVerdict,
+// reviewLimitReached says whether the automatic review or fix round of a pull request is held for the owner (issues
+// #871, #1891): the owner's Inbox holds an open review limit item for it, the Run is waiting for the owner on it, or
+// at least maxReviewRounds review rounds have completed on it and the newest verdict is incorrect. Completed rounds
+// combine recorded verdicts (review_verdicts, across any Run) with succeeded reviewer Tasks of open Runs whose summary
+// had no Head: or predate review_verdicts, matching reviewAfterTask's count.
+func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string, verdicts []store.ReviewVerdict,
+	reviewers []store.Task,
 ) (bool, error) {
 	items, err := q.OpenReviewStallTodosOfRequest(ctx, pr)
 	if err != nil {
@@ -360,20 +368,87 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, pr string, verdic
 		return true, nil
 	}
 
-	last := lastVerdict(verdicts)
-	if last == nil || last.Verdict != "incorrect" {
-		return false, nil
+	stall, err := activeReviewStall(ctx, q, runID)
+	if err != nil {
+		return false, err
 	}
 
-	incorrect := map[string]bool{}
+	if stall != nil && stall.WaitingForOwner && strings.EqualFold(stall.PullRequest, pr) {
+		return true, nil
+	}
 
+	type reviewRound struct {
+		verdict string
+		at      int64
+	}
+
+	rounds := make(map[string]reviewRound, len(verdicts))
+
+	// ListReviewVerdicts is newest first (created_at DESC, task_id DESC), so the first non-blocked entry for a Task
+	// is its newest verdict.
 	for _, v := range verdicts {
-		if v.Verdict == "incorrect" {
-			incorrect[v.TaskID] = true
+		if v.Verdict == "blocked" {
+			continue
+		}
+
+		if _, seen := rounds[v.TaskID]; !seen {
+			rounds[v.TaskID] = reviewRound{verdict: v.Verdict, at: v.CreatedAt}
 		}
 	}
 
-	return len(incorrect) >= maxReviewRounds, nil
+	for _, t := range reviewers {
+		if t.Status != string(TaskSucceeded) {
+			continue
+		}
+
+		if _, seen := rounds[t.ID]; seen {
+			continue
+		}
+
+		rep, err := reviewReport(ctx, q, t, t.Result.String)
+		if err != nil {
+			return false, err
+		}
+
+		if !strings.EqualFold(rep.PullRequest, pr) {
+			continue
+		}
+
+		verdict := rep.Verdict
+		if verdict == "unknown" {
+			if word := reviewWord(t.Result.String, "Verdict"); word == "correct" || word == "incorrect" {
+				verdict = word
+			}
+		}
+
+		if verdict == "unknown" {
+			continue
+		}
+
+		at := t.FinishedAt.Int64
+		if !t.FinishedAt.Valid {
+			at = t.UpdatedAt
+		}
+
+		rounds[t.ID] = reviewRound{verdict: verdict, at: at}
+	}
+
+	if len(rounds) < maxReviewRounds {
+		return false, nil
+	}
+
+	var (
+		newestID string
+		newest   reviewRound
+	)
+
+	for id, r := range rounds {
+		if newestID == "" || r.at > newest.at || (r.at == newest.at && id > newestID) {
+			newestID, newest = id, r
+		}
+	}
+
+	return newest.verdict == "incorrect", nil
 }
 
 // applyReviewPlan records the head the read saw, cancels the reviews plan supersedes and creates the one it plans; a

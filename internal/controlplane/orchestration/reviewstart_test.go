@@ -1082,3 +1082,116 @@ func TestAQuickTaskAloneGetsNoReviewer(t *testing.T) {
 	w.follow()
 	assert.Empty(t, w.reviews())
 }
+
+// Scenario (issue #1891; PR #990, run_ok7emcr4): a Run already has four succeeded reviewer Tasks whose summaries had
+// no Head: (or predated review_verdicts and review_stall_todos), ending incorrect. When the follower reads a green
+// head, it creates no automatic reviewer Task — whether the Run is still waiting on the owner or its active stall
+// event was cleared by another Task.
+func TestPRPastCapWithoutVerdictRowsGetsNoAutomaticReview(t *testing.T) {
+	t.Parallel()
+
+	for _, clearStall := range []bool{false, true} {
+		name := "waiting_for_owner"
+		if clearStall {
+			name = "stall_cleared_by_other_task"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newReviewWorld(t)
+			w.author("narrow", "Fix it.")
+
+			for range 4 {
+				w.advance(time.Minute)
+				review := w.tasks(NewTask{
+					Ref: "review", Profile: "reviewer", Kind: "narrow",
+					Spec: "Review pull request: " + startedPR + "\n",
+				})[0]
+				finishReview(w.world, review.ID, "Verdict: incorrect\n[P1] still broken.", nil)
+			}
+
+			// Simulate pre-#1331 history: no open review_stall_todos row exists, and headless reviews recorded no
+			// review_verdicts rows.
+			_, err := w.db.ExecContext(t.Context(), `DELETE FROM review_stall_todos`)
+			require.NoError(t, err)
+
+			verdicts, err := w.s.read().ListReviewVerdicts(t.Context(), startedPR)
+			require.NoError(t, err)
+			require.Empty(t, verdicts, "headless / pre-#953 reviews have no review_verdicts rows")
+
+			if clearStall {
+				// Another Task in the Run clears LatestRunTaskEvent's ReviewStall; the round count alone must still
+				// hold the automatic review.
+				note := w.tasks(NewTask{Ref: "note", Profile: "explorer", Kind: "quick", Spec: "Inspect logs."})[0]
+				w.succeed(note.ID, "Checked.")
+			}
+
+			w.advance(time.Minute)
+			w.pr = green(fourthHead, "")
+			w.follow()
+
+			assert.Len(t, w.reviews(), 4, "no fifth automatic review past the round limit")
+			assert.Equal(t, 1, w.reviewEscalations(), "the coordinator is told the head is held")
+		})
+	}
+}
+
+// Scenario (issue #1891): reviewAfterTask counts every succeeded review round with a verdict, not only incorrect ones.
+// After round 1 correct, round 2 incorrect, round 3 incorrect, the PR is at its cap: no automatic review or fix round
+// starts even without an open Inbox item. Conversely, when round 3 ends correct, a later green head (such as a clean
+// base merge) still gets its automatic review.
+func TestMixedVerdictRoundsMatchTheReviewCap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("at_cap_ending_incorrect", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		author := w.author("narrow", "Fix it.")
+
+		for i, verdict := range []string{"correct", "incorrect", "incorrect"} {
+			w.advance(time.Minute)
+			head := []string{firstHead, secondHead, thirdHead}[i]
+			review := w.coordinatorReview(head)
+			finishReview(w.world, review.ID, "Verdict: "+verdict+"\nHead: "+head+"\nFindings.", nil)
+		}
+
+		// Drop the Inbox item and clear the active stall to exercise the verdict-count check directly.
+		_, err := w.db.ExecContext(t.Context(), `DELETE FROM review_stall_todos`)
+		require.NoError(t, err)
+		note := w.tasks(NewTask{Ref: "note", Profile: "explorer", Kind: "quick", Spec: "Check."})[0]
+		w.succeed(note.ID, "Done.")
+
+		// No fix round for the third (incorrect) head.
+		w.advance(time.Minute)
+		w.pr = green(thirdHead, "")
+		w.follow()
+		assert.Empty(t, w.continuations(author.ID), "no automatic fix round at the 3-round cap")
+
+		// No automatic review for a new green head either.
+		w.advance(time.Minute)
+		w.pr = green(fourthHead, "")
+		w.follow()
+		assert.Len(t, w.reviews(), 3, "no fourth automatic review at the 3-round cap")
+	})
+
+	t.Run("at_cap_ending_correct_allows_later_head", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		w.author("narrow", "Fix it.")
+
+		for i, verdict := range []string{"incorrect", "incorrect", "correct"} {
+			w.advance(time.Minute)
+			head := []string{firstHead, secondHead, thirdHead}[i]
+			review := w.coordinatorReview(head)
+			finishReview(w.world, review.ID, "Verdict: "+verdict+"\nHead: "+head+"\nDone.", nil)
+		}
+
+		w.advance(time.Minute)
+		w.pr = green(fourthHead, "")
+		w.follow()
+		assert.Len(t, w.reviews(), 4, "a clean head after a correct verdict still gets its review")
+	})
+}
