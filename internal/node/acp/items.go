@@ -82,9 +82,10 @@ type sessionUpdate struct {
 }
 
 // looseText is a raw output's text field: a JSON string, or empty when the agent sent another type. Orca reads the
-// update's content first and these fields only as an optional string (acp-tool-timeline.ts:28-48,
-// antigravity-dialect.ts:117-133), so a field of another type never costs the update; Orca does not decode Grok's
-// byte array either, whose text the update's content carries.
+// update's content first (acp-tool-timeline.ts:28-48) and does not decode Grok's byte array either, whose text the
+// update's content carries; Orca's antigravity schema declares only the two combined_* fields and drops the whole
+// normalized result on a wrong type (antigravity-dialect.ts:117-158). Reading each of the three rawOutput text fields
+// on its own so one non-string field does not discard the rest of rawOutput is this package's own choice (#2134).
 type looseText string
 
 func (t *looseText) UnmarshalJSON(raw []byte) error {
