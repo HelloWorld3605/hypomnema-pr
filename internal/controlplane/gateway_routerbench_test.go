@@ -102,12 +102,24 @@ func TestGatewayRouterBenchCLI(t *testing.T) {
 			})
 		case "/v1/chat/completions":
 			var req struct {
-				Model string `json:"model"`
+				Model    string `json:"model"`
+				Messages []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			reply := "cheap answer " + marker
 			if req.Model == routerbench.DefaultJudgeModel {
 				reply = "[[SAME]]"
+				if len(req.Messages) > 0 {
+					ansA, ansB, ok := extractBenchJudgeAnswers(req.Messages[len(req.Messages)-1].Content)
+					switch {
+					case ok && isBenchSanityBadAnswer(ansA):
+						reply = "[[B_CLEARLY_BETTER]]"
+					case ok && isBenchSanityBadAnswer(ansB):
+						reply = "[[A_CLEARLY_BETTER]]"
+					}
+				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"model": req.Model,
@@ -150,7 +162,9 @@ func TestRouterBenchDefaultsResolveOnSeededDB(t *testing.T) {
 
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
-	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, secretReferrers(svc))
+	keyring, err := vault.ParseKeyring(keygen(t, "test"), "test")
+	require.NoError(t, err)
+	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, keyring, secretReferrers(svc))
 	logger := platform.NewLogger(io.Discard, platform.LogConfig{}, "test")
 	subs := newSubscriptions(cfg, svc, secrets, logger)
 	gw := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
@@ -214,7 +228,9 @@ func TestGatewayRouterBenchPrivacyThroughRealGatewayAndKeyScope(t *testing.T) {
 
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
-	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, secretReferrers(svc))
+	keyring, err := vault.ParseKeyring(keygen(t, "test"), "test")
+	require.NoError(t, err)
+	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, keyring, secretReferrers(svc))
 
 	chat, err := svc.CreateChat(ctx, "", "privacy probe")
 	require.NoError(t, err)
@@ -237,9 +253,64 @@ func TestGatewayRouterBenchPrivacyThroughRealGatewayAndKeyScope(t *testing.T) {
 	}))
 	defer fakeDecisionUpstream.Close()
 
+	// Register a fake Codex account + backend so the pre-run judge sanity check passes and execution
+	// reaches the real /v1/systemone decision upstream that echoes the privacy marker on HTTP 400.
+	_, err = svc.SaveAccountLogin(ctx,
+		orchestration.AccountLogin{Runtime: "codex", ExternalID: "priv-codex", Label: "priv-codex"},
+		func(string) string { return vault.Ref("priv-codex") })
+	require.NoError(t, err)
+	_, err = secrets.Create(ctx, vault.NewSecret{
+		Name: "priv-codex",
+		Kind: vault.KindOAuthTokenSet,
+		Payload: vault.Payload{
+			vault.KeyAccessToken:  "codex-access-token",
+			vault.KeyRefreshToken: "codex-refresh-token",
+		},
+	})
+	require.NoError(t, err)
+
+	fakeCodex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawBody, _ := io.ReadAll(r.Body)
+		bodyStr := string(rawBody)
+		verdict := "[[SAME]]"
+		// Handle sanity check prompt (JSON-escaped inside Responses API input).
+		var parsed struct {
+			Input []struct {
+				Content any `json:"content"`
+			} `json:"input"`
+		}
+		if json.Unmarshal(rawBody, &parsed) == nil {
+			for _, item := range parsed.Input {
+				if parts, ok := item.Content.([]any); ok {
+					for _, p := range parts {
+						if m, ok := p.(map[string]any); ok {
+							if txt, ok := m["text"].(string); ok {
+								ansA, ansB, found := extractBenchJudgeAnswers(txt)
+								switch {
+								case found && isBenchSanityBadAnswer(ansA):
+									verdict = "[[B_CLEARLY_BETTER]]"
+								case found && isBenchSanityBadAnswer(ansB):
+									verdict = "[[A_CLEARLY_BETTER]]"
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		_ = bodyStr
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\n", verdict)
+		_, _ = io.WriteString(w, "data: {\"type\":\"response.completed\","+
+			"\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n\n")
+	}))
+	defer fakeCodex.Close()
+
 	var gwLogs bytes.Buffer
 	logger := platform.NewLogger(&gwLogs, platform.LogConfig{}, "test")
-	subs := newSubscriptions(cfg, svc, secrets, logger)
+	subs := subscription.New(svc, secrets, platform.SystemClock{}, logger, &benchCodexVendor{})
 	gw := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
 		gatewaySecrets(secrets)).WithProviderList(gatewayProviderList(svc))
 
@@ -247,6 +318,7 @@ func TestGatewayRouterBenchPrivacyThroughRealGatewayAndKeyScope(t *testing.T) {
 	modelgateway.NewServer(gw, logger, modelgateway.Config{
 		Subscriptions:           gatewayAccounts{subs: subs},
 		OpenCodeFreeDecisionURL: fakeDecisionUpstream.URL,
+		CodexBaseURL:            fakeCodex.URL,
 	}).Register(mux)
 	gwSrv := httptest.NewServer(mux)
 	defer gwSrv.Close()
@@ -296,11 +368,12 @@ func TestGatewayRouterBenchPrivacyThroughRealGatewayAndKeyScope(t *testing.T) {
 		var status int
 		require.NoError(t, rows.Scan(&keyID, &status, &outcome, &errText, &movedOn))
 		if benchKeyIDs[keyID] {
-			benchUsageRows++
-			assert.Equal(t, http.StatusBadRequest, status)
-			assert.Equal(t, string(modelgateway.OutcomeUpstreamError), outcome)
 			assert.NotContains(t, errText, marker, "benchmark usage row must not persist upstream error text")
 			assert.NotContains(t, movedOn, marker, "benchmark usage row must not persist moved-on text")
+			if status == http.StatusBadRequest {
+				benchUsageRows++
+				assert.Equal(t, string(modelgateway.OutcomeUpstreamError), outcome)
+			}
 		}
 	}
 	require.NoError(t, rows.Err())

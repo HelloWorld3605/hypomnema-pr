@@ -52,6 +52,42 @@ func writeJSON(w http.ResponseWriter, status int, v map[string]any) {
 	_, _ = w.Write(b)
 }
 
+// handleSanityJudge responds to judge sanity-check requests (empty or off-topic bad answer) with the
+// expected clearly-better verdict and returns true. For non-sanity requests it returns false.
+func handleSanityJudge(w http.ResponseWriter, model, prompt string) bool {
+	ansA, ansB, ok := extractJudgeAnswers(prompt)
+	if !ok {
+		return false
+	}
+
+	switch {
+	case isSanityBadAnswer(ansA):
+		writeJSON(w, http.StatusOK, chatResp(model, "[[B_CLEARLY_BETTER]]", 0.001))
+		return true
+	case isSanityBadAnswer(ansB):
+		writeJSON(w, http.StatusOK, chatResp(model, "[[A_CLEARLY_BETTER]]", 0.001))
+		return true
+	default:
+		return false
+	}
+}
+
+// decodeAndHandleSanity decodes a /v1/chat/completions request and answers it if it is a judge sanity call.
+func decodeAndHandleSanity(w http.ResponseWriter, r *http.Request) bool {
+	var req struct {
+		Model    string `json:"model"`
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 {
+		return false
+	}
+
+	return handleSanityJudge(w, req.Model, req.Messages[len(req.Messages)-1].Content)
+}
+
 func systemOneResp(choice string, prob, cost float64) map[string]any {
 	other := "hard"
 	if choice == "hard" {
@@ -120,6 +156,12 @@ func TestTruncationTo2000Chars(t *testing.T) {
 			}
 			seenMessage = req.State.Message
 			writeJSON(w, http.StatusOK, systemOneResp("hard", 0.9, 0.0))
+		case "/v1/chat/completions":
+			if decodeAndHandleSanity(w, r) {
+				return
+			}
+			t.Errorf("unexpected non-sanity chat call")
+			w.WriteHeader(http.StatusBadRequest)
 		default:
 			t.Errorf("unexpected gateway path %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -179,6 +221,9 @@ func TestDecisionTimeoutAndErrorFallback(t *testing.T) {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte(`{"error":{"message":"upstream down"}}`))
 		case "/v1/chat/completions":
+			if decodeAndHandleSanity(w, r) {
+				return
+			}
 			cheapCalls.Add(1)
 			writeJSON(w, http.StatusOK, chatResp("claude-sonnet-5-5", "unexpected", 0.001))
 		default:
@@ -206,8 +251,8 @@ func TestDecisionTimeoutAndErrorFallback(t *testing.T) {
 	assert.Equal(t, int32(0), cheapCalls.Load(), "fallback turns must not be re-answered")
 }
 
-// TestEasyGoesToCheapAndHardSkipped verifies that easy turns go to the cheap target (with fallback to the second
-// cheap target on error) and hard turns are not re-answered or judged.
+// TestEasyGoesToCheapAndHardSkipped verifies that easy turns go to every cheap target (separately, with no
+// fallback between models) and hard turns are not re-answered or judged.
 func TestEasyGoesToCheapAndHardSkipped(t *testing.T) {
 	t.Parallel()
 
@@ -231,18 +276,26 @@ func TestEasyGoesToCheapAndHardSkipped(t *testing.T) {
 			}
 		case "/v1/chat/completions":
 			var req struct {
-				Model string `json:"model"`
+				Model    string `json:"model"`
+				Messages []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
 			}
 			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
 				return
 			}
+			if req.Model == "gpt-6.1-sol" && len(req.Messages) > 0 &&
+				handleSanityJudge(w, req.Model, req.Messages[len(req.Messages)-1].Content) {
+				return
+			}
+
 			mu.Lock()
 			chatModelsTried = append(chatModelsTried, req.Model)
 			mu.Unlock()
 
 			switch req.Model {
 			case "claude-sonnet-5-5":
-				// First cheap target fails -> should fall back to second cheap target.
+				// First cheap target fails -> recorded as an error on model 0; second model still measured independently.
 				w.WriteHeader(http.StatusServiceUnavailable)
 			case "gemini-4-neon-medium":
 				writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap answer", 0.002))
@@ -273,14 +326,15 @@ func TestEasyGoesToCheapAndHardSkipped(t *testing.T) {
 	assert.Equal(t, 1, rep.DecisionEasy)
 	assert.Equal(t, 1, rep.DecisionHard)
 	assert.Equal(t, 1, rep.CheapAnswered)
+	assert.Equal(t, 1, rep.CheapErrors)
 	assert.Equal(t, 1, rep.Judged)
 	assert.Equal(t, 1, rep.VerdictSame)
 	assert.Equal(t, []string{"claude-sonnet-5-5", "gemini-4-neon-medium", "gpt-6.1-sol"}, chatModelsTried)
 	assert.Equal(t, 2, rep.DecisionRequests)
 	assert.Equal(t, 2, rep.CheapRequests)
-	assert.Equal(t, 1, rep.JudgeRequests)
-	assert.Equal(t, 5, rep.TotalRequests)
-	assert.InDelta(t, 0.0052, rep.TotalCostUSD, 1e-6)
+	assert.Equal(t, 4, rep.JudgeRequests) // 3 sanity + 1 real turn
+	assert.Equal(t, 8, rep.TotalRequests)
+	assert.InDelta(t, 0.0082, rep.TotalCostUSD, 1e-6)
 }
 
 // TestJudgeOrderRandomisedAndVerdictMapped verifies that the judge prompt randomizes A/B order across turns
@@ -323,6 +377,9 @@ func TestJudgeOrderRandomisedAndVerdictMapped(t *testing.T) {
 
 			// Judge call: inspect where CHEAP_REPLY appears (Assistant A vs Assistant B).
 			prompt := req.Messages[len(req.Messages)-1].Content
+			if handleSanityJudge(w, req.Model, prompt) {
+				return
+			}
 			idxA := strings.Index(prompt, "[The Start of Assistant A's Answer]")
 			idxB := strings.Index(prompt, "[The Start of Assistant B's Answer]")
 			idxCheap := strings.Index(prompt, "CHEAP_REPLY")
@@ -438,6 +495,9 @@ func TestSweepAndSplitDeterministicWithSeed(t *testing.T) {
 				}
 
 				prompt := req.Messages[len(req.Messages)-1].Content
+				if handleSanityJudge(w, req.Model, prompt) {
+					return
+				}
 				idxB := strings.Index(prompt, "[The Start of Assistant B's Answer]")
 				cheapIsA := strings.Index(prompt, "CHEAP ") < idxB
 
@@ -516,13 +576,19 @@ func TestPrivacyNoChatTextLeaks(t *testing.T) {
 			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.9, 0.0))
 		case "/v1/chat/completions":
 			var req struct {
-				Model string `json:"model"`
+				Model    string `json:"model"`
+				Messages []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
 			}
 			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
 				return
 			}
-			if req.Model != "gpt-6.1-sol" {
+			if req.Model != routerbench.DefaultJudgeModel {
 				writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap reply with "+marker, 0.001))
+				return
+			}
+			if len(req.Messages) > 0 && handleSanityJudge(w, req.Model, req.Messages[len(req.Messages)-1].Content) {
 				return
 			}
 			writeJSON(w, http.StatusOK, chatResp(req.Model, "judge reasoning echoing "+marker+"\n[[SAME]]", 0.001))
@@ -537,20 +603,26 @@ func TestPrivacyNoChatTextLeaks(t *testing.T) {
 		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
 			return []routerbench.Turn{
 				{
-					ChatID:    "cht_priv_1",
-					UserSeq:   1,
-					ReplySeq:  2,
-					UserText:  "secret user prompt " + marker,
-					ReplyText: "secret recorded reply " + marker,
-					Model:     "claude-opus-5-5",
+					ChatID:       "cht_priv_1",
+					UserSeq:      1,
+					ReplySeq:     2,
+					UserText:     "secret user prompt " + marker,
+					ReplyText:    "secret recorded reply " + marker,
+					Model:        "claude-opus-5-5",
+					SystemPrompt: "secret bot instructions and memory " + marker,
+					History: []routerbench.HistoryMessage{
+						{Role: "user", Content: "earlier user history " + marker},
+						{Role: "assistant", Content: "earlier assistant history " + marker},
+					},
 				},
 				{
-					ChatID:    "cht_priv_2",
-					UserSeq:   3,
-					ReplySeq:  4,
-					UserText:  "second secret " + marker,
-					ReplyText: "second reply " + marker,
-					Model:     "claude-opus-5-5",
+					ChatID:       "cht_priv_2",
+					UserSeq:      3,
+					ReplySeq:     4,
+					UserText:     "second secret " + marker,
+					ReplyText:    "second reply " + marker,
+					Model:        "claude-opus-5-5",
+					SystemPrompt: "secret bot instructions " + marker,
 				},
 			}, nil
 		},
@@ -600,7 +672,7 @@ func TestDryRunMakesZeroModelCalls(t *testing.T) {
 	assert.Equal(t, 5, rep.TurnsSelected)
 	assert.Equal(t, 0, rep.TurnsEvaluated)
 	assert.Equal(t, 5, rep.EstimatedDecisionCalls)
-	assert.Equal(t, 5*(1+len(routerbench.DefaultCheapModels)+1), rep.EstimatedMaxGatewayCalls)
+	assert.Equal(t, 3+5*(1+2*len(routerbench.DefaultCheapModels)), rep.EstimatedMaxGatewayCalls)
 	assert.Equal(t, int32(0), httpCalls.Load(), "dry-run must make zero gateway calls")
 }
 
@@ -619,7 +691,10 @@ func TestSafetyCapAndEarlyStop(t *testing.T) {
 
 	// 2. Repeated gateway errors trigger early stop and still return partial aggregates.
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/chat/completions" && decodeAndHandleSanity(w, r) {
+			return
+		}
 		calls.Add(1)
 		w.WriteHeader(http.StatusBadGateway)
 	}))
@@ -667,6 +742,9 @@ func TestGateFailsWhenClearlyWorseExceedsBar(t *testing.T) {
 				return
 			}
 			prompt := req.Messages[len(req.Messages)-1].Content
+			if handleSanityJudge(w, req.Model, prompt) {
+				return
+			}
 			idxB := strings.Index(prompt, "[The Start of Assistant B's Answer]")
 			cheapIsA := strings.Index(prompt, "CHEAP_BAD") < idxB
 			if cheapIsA {
@@ -701,6 +779,9 @@ func TestDecisionBodyTimeoutMeasuredInLatency(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/chat/completions" && decodeAndHandleSanity(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		if flusher, ok := w.(http.Flusher); ok {
@@ -751,11 +832,18 @@ func TestRepeatedCheapOrJudgeErrorsStopAndNeverPassGate(t *testing.T) {
 					writeJSON(w, http.StatusOK, systemOneResp("easy", 0.95, 0.0))
 				case "/v1/chat/completions":
 					var req struct {
-						Model string `json:"model"`
+						Model    string `json:"model"`
+						Messages []struct {
+							Content string `json:"content"`
+						} `json:"messages"`
 					}
 					_ = json.NewDecoder(r.Body).Decode(&req)
 
 					if req.Model == "judge-m" {
+						if len(req.Messages) > 0 &&
+							handleSanityJudge(w, req.Model, req.Messages[len(req.Messages)-1].Content) {
+							return
+						}
 						if tc.failStage == "judge" {
 							w.WriteHeader(http.StatusBadGateway)
 							return
@@ -809,6 +897,9 @@ func TestPercentileNearestRank(t *testing.T) {
 
 	var callNum atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/chat/completions" && decodeAndHandleSanity(w, r) {
+			return
+		}
 		if r.URL.Path == "/v1/systemone" {
 			if callNum.Add(1) == 2 {
 				time.Sleep(100 * time.Millisecond)

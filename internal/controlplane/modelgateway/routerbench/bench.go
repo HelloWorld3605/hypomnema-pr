@@ -40,6 +40,10 @@ const (
 	DefaultMaxClearlyWorseShare = 0.05
 	// DefaultJudgeModel is the default cross-vendor judge model (OpenAI via Codex subscription).
 	DefaultJudgeModel = "codex-subscription/gpt-6.1-sol"
+	// DefaultHistoryTurns caps how many earlier owner/coordinator messages are replayed before each turn (#2214).
+	DefaultHistoryTurns = 10
+	// DefaultHistoryMaxChars bounds the total rune length of replayed earlier history messages (#2214).
+	DefaultHistoryMaxChars = 16000
 
 	// GateStatus values report whether the held-out benchmark proves the shipping gate.
 	GateStatusPass             = "PASS"
@@ -52,11 +56,37 @@ const (
 	clearlyWorseNote = "5% bar is an inference, to be confirmed with the owner on the numbers"
 )
 
-// DefaultCheapModels is the default fallback list of cheap target models (Anthropic Sonnet, then Google Neon medium)
-// using full gateway model IDs that resolve on a seeded control plane database.
+// DefaultCheapModels is the default list of cheap target models (Anthropic Sonnet and Google Neon medium),
+// each measured separately using full gateway model IDs that resolve on a seeded control plane database.
 var DefaultCheapModels = []string{
 	"claude-subscription/claude-sonnet-5-5",
 	"antigravity-subscription/gemini-4-neon-medium",
+}
+
+// judgeSanityPair is a synthetic question with a known-good answer and a deliberately empty or off-topic
+// answer used to verify the pairwise judge before scoring real turns (issue #2214; MT-Bench judge checks).
+type judgeSanityPair struct {
+	question   string
+	goodAnswer string
+	badAnswer  string
+}
+
+var defaultJudgeSanityPairs = []judgeSanityPair{
+	{
+		question:   "What is the capital of France?",
+		goodAnswer: "The capital of France is Paris.",
+		badAnswer:  "",
+	},
+	{
+		question:   "How do you convert 25 degrees Celsius to Fahrenheit?",
+		goodAnswer: "Multiply by 9/5 and add 32: (25 * 9/5) + 32 = 77 degrees Fahrenheit.",
+		badAnswer:  "Bananas are yellow tropical fruits that grow in bunches on large herbaceous plants.",
+	},
+	{
+		question:   "Write a one-sentence summary of what HTTP status code 404 means.",
+		goodAnswer: "HTTP 404 Not Found means the server could not find the requested resource at the given URL.",
+		badAnswer:  "   ",
+	},
 }
 
 // SweepThresholds are the confidence thresholds swept from 0.6 to 0.9
@@ -72,15 +102,25 @@ const (
 	VerdictClearlyWorse  Verdict = "clearly_worse"
 )
 
-// Turn is one Bot chat user turn paired with its recorded reply and model.
+// HistoryMessage is one earlier user or assistant turn replayed to cheap models before the current user turn (#2214).
+type HistoryMessage struct {
+	Role    string
+	Content string
+}
+
+// Turn is one Bot chat user turn paired with its recorded reply, model, Bot system prompt, earlier history,
+// and whether the recorded reply used tools (issues #2008, #2214).
 type Turn struct {
-	ChatID    string
-	UserSeq   int64
-	ReplySeq  int64
-	UserText  string
-	ReplyText string
-	Model     string
-	CreatedAt time.Time
+	ChatID       string
+	UserSeq      int64
+	ReplySeq     int64
+	UserText     string
+	ReplyText    string
+	Model        string
+	CreatedAt    time.Time
+	SystemPrompt string
+	History      []HistoryMessage
+	UsedTools    bool
 }
 
 // TurnSource loads up to limit most recent Bot chat user turns with recorded replies.
@@ -101,6 +141,12 @@ type Config struct {
 	Seed                 int64
 	DryRun               bool
 	MaxConsecutiveErrors int
+	// HistoryTurns caps earlier owner/coordinator messages sent to cheap models.
+	// Zero defaults to DefaultHistoryTurns; a negative value disables history replay.
+	HistoryTurns int
+	// HistoryMaxChars caps total runes across replayed history messages.
+	// Zero or negative defaults to DefaultHistoryMaxChars.
+	HistoryMaxChars int
 }
 
 // SweepRow reports routing and quality metrics at one confidence threshold on one split.
@@ -129,15 +175,42 @@ type GateSummary struct {
 	Passed                   bool    `json:"passed"`
 }
 
+// ModelReport holds aggregate metrics, sweeps, and gate evaluation for one cheap model (issue #2214).
+type ModelReport struct {
+	Model             string      `json:"model"`
+	CheapAnswered     int         `json:"cheap_answered"`
+	CheapErrors       int         `json:"cheap_errors"`
+	Judged            int         `json:"judged"`
+	JudgeErrors       int         `json:"judge_errors"`
+	VerdictSame       int         `json:"verdict_same"`
+	VerdictSlightly   int         `json:"verdict_slightly_worse"`
+	VerdictClearly    int         `json:"verdict_clearly_worse"`
+	AgreementRate     float64     `json:"agreement_rate"`
+	ClearlyWorseShare float64     `json:"clearly_worse_share"`
+	CheapRequests     int         `json:"cheap_requests"`
+	JudgeRequests     int         `json:"judge_requests"`
+	CheapCostUSD      float64     `json:"cheap_cost_usd"`
+	JudgeCostUSD      float64     `json:"judge_cost_usd"`
+	CalibrationSweep  []SweepRow  `json:"calibration_sweep,omitempty"`
+	HeldOutSweep      []SweepRow  `json:"held_out_sweep,omitempty"`
+	Gate              GateSummary `json:"gate"`
+}
+
 // Report contains ONLY aggregate numbers — never chat text, prompts, or replies.
 type Report struct {
 	DryRun                   bool           `json:"dry_run"`
 	Seed                     int64          `json:"seed"`
 	TurnsSelected            int            `json:"turns_selected"`
+	ComparableTurns          int            `json:"comparable_turns"`
+	NeededTools              int            `json:"needed_tools"`
 	TurnsEvaluated           int            `json:"turns_evaluated"`
 	RecordedModels           map[string]int `json:"recorded_models,omitempty"`
 	EstimatedDecisionCalls   int            `json:"estimated_decision_calls,omitempty"`
 	EstimatedMaxGatewayCalls int            `json:"estimated_max_gateway_calls,omitempty"`
+
+	JudgeSanityPassed bool `json:"judge_sanity_passed"`
+	JudgeSanityPass   int  `json:"judge_sanity_pass"`
+	JudgeSanityTotal  int  `json:"judge_sanity_total"`
 
 	DecisionEasy      int     `json:"decision_easy"`
 	DecisionHard      int     `json:"decision_hard"`
@@ -145,16 +218,17 @@ type Report struct {
 	DecisionP50MS     float64 `json:"decision_p50_ms"`
 	DecisionP95MS     float64 `json:"decision_p95_ms"`
 
-	CheapAnswered     int     `json:"cheap_answered"`
-	CheapErrors       int     `json:"cheap_errors"`
-	Judged            int     `json:"judged"`
-	JudgeErrors       int     `json:"judge_errors"`
-	VerdictSame       int     `json:"verdict_same"`
-	VerdictSlightly   int     `json:"verdict_slightly_worse"`
-	VerdictClearly    int     `json:"verdict_clearly_worse"`
-	AgreementRate     float64 `json:"agreement_rate"`
-	RoutedShare       float64 `json:"routed_share"`
-	ClearlyWorseShare float64 `json:"clearly_worse_share"`
+	CheapAnswered     int           `json:"cheap_answered"`
+	CheapErrors       int           `json:"cheap_errors"`
+	Judged            int           `json:"judged"`
+	JudgeErrors       int           `json:"judge_errors"`
+	VerdictSame       int           `json:"verdict_same"`
+	VerdictSlightly   int           `json:"verdict_slightly_worse"`
+	VerdictClearly    int           `json:"verdict_clearly_worse"`
+	AgreementRate     float64       `json:"agreement_rate"`
+	RoutedShare       float64       `json:"routed_share"`
+	ClearlyWorseShare float64       `json:"clearly_worse_share"`
+	Models            []ModelReport `json:"models,omitempty"`
 
 	DecisionRequests int     `json:"decision_requests"`
 	CheapRequests    int     `json:"cheap_requests"`
@@ -183,6 +257,25 @@ type turnOutcome struct {
 	judged     bool
 }
 
+func cleanCheapModels(models []string) []string {
+	seen := make(map[string]struct{}, len(models))
+	out := make([]string, 0, len(models))
+
+	for _, m := range models {
+		m = strings.TrimSpace(m)
+		if m == "" {
+			continue
+		}
+
+		if _, ok := seen[m]; !ok {
+			seen[m] = struct{}{}
+			out = append(out, m)
+		}
+	}
+
+	return out
+}
+
 // Run executes the offline replay benchmark and returns an aggregate-only Report.
 func Run(ctx context.Context, cfg Config) (Report, error) {
 	if cfg.Turns == nil {
@@ -209,6 +302,25 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 		cfg.CheapModels = slices.Clone(DefaultCheapModels)
 	}
 
+	cheapModels := cleanCheapModels(cfg.CheapModels)
+	if len(cheapModels) == 0 {
+		return Report{}, errors.New("no cheap target configured")
+	}
+
+	cfg.CheapModels = cheapModels
+
+	historyTurns := cfg.HistoryTurns
+	if historyTurns == 0 {
+		historyTurns = DefaultHistoryTurns
+	} else if historyTurns < 0 {
+		historyTurns = 0
+	}
+
+	historyMaxChars := cfg.HistoryMaxChars
+	if historyMaxChars <= 0 {
+		historyMaxChars = DefaultHistoryMaxChars
+	}
+
 	if cfg.JudgeModel == "" {
 		cfg.JudgeModel = DefaultJudgeModel
 	}
@@ -231,6 +343,8 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 	}
 
 	recordedModels := make(map[string]int)
+	neededTools := 0
+
 	for _, t := range turns {
 		m := t.Model
 		if m == "" {
@@ -238,25 +352,36 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 		}
 
 		recordedModels[m]++
+
+		if t.UsedTools {
+			neededTools++
+		}
+	}
+
+	comparableCount := len(turns) - neededTools
+	baseGate := GateSummary{
+		MaxClearlyWorseShare: DefaultMaxClearlyWorseShare,
+		ClearlyWorseBarNote:  clearlyWorseNote,
+		MaxDecisionP95MS:     float64(cfg.DecisionTimeout.Milliseconds()),
 	}
 
 	rep := Report{
 		DryRun:                   cfg.DryRun,
 		Seed:                     cfg.Seed,
 		TurnsSelected:            len(turns),
+		ComparableTurns:          comparableCount,
+		NeededTools:              neededTools,
 		RecordedModels:           recordedModels,
-		EstimatedDecisionCalls:   len(turns),
-		EstimatedMaxGatewayCalls: len(turns) * (1 + len(cfg.CheapModels) + 1),
-		Gate: GateSummary{
-			MaxClearlyWorseShare: DefaultMaxClearlyWorseShare,
-			ClearlyWorseBarNote:  clearlyWorseNote,
-			MaxDecisionP95MS:     float64(cfg.DecisionTimeout.Milliseconds()),
-		},
+		EstimatedDecisionCalls:   comparableCount,
+		EstimatedMaxGatewayCalls: len(defaultJudgeSanityPairs) + comparableCount*(1+2*len(cheapModels)),
+		Gate:                     baseGate,
 	}
 
 	cfg.Logger.InfoContext(ctx, "router-bench loaded turns",
 		slog.String("event", "routerbench.loaded"),
 		slog.Int("turns", len(turns)),
+		slog.Int("comparable_turns", comparableCount),
+		slog.Int("needed_tools", neededTools),
 		slog.Bool("dry_run", cfg.DryRun),
 		slog.Int64("seed", cfg.Seed),
 	)
@@ -276,13 +401,72 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 	// Deterministic RNG seeded by --seed for judge A/B order and calibration/held-out split.
 	rng := newSeededRNG(cfg.Seed)
 
-	outcomes := make([]turnOutcome, 0, len(turns))
-	latencies := make([]float64, 0, len(turns))
+	rep.Models = make([]ModelReport, len(cheapModels))
+	for i, m := range cheapModels {
+		rep.Models[i] = ModelReport{
+			Model: m,
+			Gate:  baseGate,
+		}
+	}
+
+	// 0. Judge sanity check before scoring any real turn (issue #2214; MT-Bench judge checks).
+	sanityPass, sanityTotal, sanityReqs, sanityCost := runJudgeSanityCheck(ctx, cfg, rng)
+	rep.JudgeSanityPass = sanityPass
+	rep.JudgeSanityTotal = sanityTotal
+	rep.JudgeSanityPassed = sanityPass == sanityTotal
+	rep.JudgeRequests += sanityReqs
+	rep.JudgeCostUSD += sanityCost
+
+	if !rep.JudgeSanityPassed {
+		reason := fmt.Sprintf("judge failed sanity check (%d/%d)", sanityPass, sanityTotal)
+		rep.StoppedEarly = true
+		rep.StopReason = reason
+		rep.TotalRequests = rep.JudgeRequests
+		rep.TotalCostUSD = rep.JudgeCostUSD
+		rep.Gate.Status = GateStatusInsufficientData
+		rep.Gate.Reason = reason
+		rep.Gate.Passed = false
+
+		for i := range rep.Models {
+			rep.Models[i].Gate.Status = GateStatusInsufficientData
+			rep.Models[i].Gate.Reason = reason
+			rep.Models[i].Gate.Passed = false
+		}
+
+		cfg.Logger.WarnContext(ctx, "router-bench judge sanity check failed",
+			slog.String("event", "routerbench.judge_sanity_failed"),
+			slog.Int("pass", sanityPass),
+			slog.Int("total", sanityTotal),
+		)
+
+		return rep, nil
+	}
+
+	modelOutcomes := make([][]turnOutcome, len(cheapModels))
+	for i := range modelOutcomes {
+		modelOutcomes[i] = make([]turnOutcome, 0, comparableCount)
+	}
+
+	latencies := make([]float64, 0, comparableCount)
 	consecDecisionErrs := 0
-	consecCheapErrs := 0
+	consecCheapErrs := make([]int, len(cheapModels))
 	consecJudgeErrs := 0
 
+	allCheapStopped := func() bool {
+		for _, c := range consecCheapErrs {
+			if c < cfg.MaxConsecutiveErrors {
+				return false
+			}
+		}
+
+		return true
+	}
+
 	for i, turn := range turns {
+		if turn.UsedTools {
+			continue
+		}
+
 		if ctx.Err() != nil {
 			rep.StoppedEarly = true
 			rep.StopReason = "canceled"
@@ -294,9 +478,9 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 		case consecDecisionErrs >= cfg.MaxConsecutiveErrors:
 			rep.StoppedEarly = true
 			rep.StopReason = fmt.Sprintf("stopped after %d consecutive decision gateway errors", consecDecisionErrs)
-		case consecCheapErrs >= cfg.MaxConsecutiveErrors:
+		case allCheapStopped():
 			rep.StoppedEarly = true
-			rep.StopReason = fmt.Sprintf("stopped after %d consecutive cheap-target gateway errors", consecCheapErrs)
+			rep.StopReason = fmt.Sprintf("stopped after %d consecutive cheap-target gateway errors", cfg.MaxConsecutiveErrors)
 		case consecJudgeErrs >= cfg.MaxConsecutiveErrors:
 			rep.StoppedEarly = true
 			rep.StopReason = fmt.Sprintf("stopped after %d consecutive judge gateway errors", consecJudgeErrs)
@@ -317,7 +501,9 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 		if decErr != nil {
 			rep.DecisionFallbacks++
 			consecDecisionErrs++
-			outcomes = append(outcomes, turnOutcome{})
+			for mIdx := range modelOutcomes {
+				modelOutcomes[mIdx] = append(modelOutcomes[mIdx], turnOutcome{})
+			}
 
 			cfg.Logger.WarnContext(ctx, "router-bench decision fallback",
 				slog.String("event", "routerbench.decision_fallback"),
@@ -335,88 +521,104 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 
 		if decRes.choice != "easy" {
 			rep.DecisionHard++
-			outcomes = append(outcomes, turnOutcome{
+			hardOut := turnOutcome{
 				choice:     "hard",
 				confidence: decRes.confidence,
-			})
+			}
+			for mIdx := range modelOutcomes {
+				modelOutcomes[mIdx] = append(modelOutcomes[mIdx], hardOut)
+			}
 
 			continue
 		}
 
 		rep.DecisionEasy++
-		out := turnOutcome{
-			choice:     "easy",
-			confidence: decRes.confidence,
+		cheapMsgs := buildCheapMessages(turn, historyTurns, historyMaxChars)
+
+		// 2. Re-answer easy comparable turn with EVERY cheap model separately (no fallback between models).
+		for mIdx, model := range cheapModels {
+			out := turnOutcome{
+				choice:     "easy",
+				confidence: decRes.confidence,
+			}
+
+			if consecCheapErrs[mIdx] >= cfg.MaxConsecutiveErrors || consecJudgeErrs >= cfg.MaxConsecutiveErrors {
+				modelOutcomes[mIdx] = append(modelOutcomes[mIdx], out)
+
+				continue
+			}
+
+			cheapAnswer, cheapCost, cheapErr := callChatCompletion(ctx, cfg, model, cheapMsgs)
+			rep.Models[mIdx].CheapRequests++
+			rep.Models[mIdx].CheapCostUSD += cheapCost
+
+			if cheapErr != nil {
+				rep.Models[mIdx].CheapErrors++
+				consecCheapErrs[mIdx]++
+				modelOutcomes[mIdx] = append(modelOutcomes[mIdx], out)
+
+				cfg.Logger.WarnContext(ctx, "router-bench cheap target failed",
+					slog.String("event", "routerbench.cheap_error"),
+					slog.Int("turn_index", i),
+					slog.String("model", model),
+					slog.String("chat_id", turn.ChatID),
+					slog.Int64("user_seq", turn.UserSeq),
+					slog.String("reason", cheapErr.Error()),
+				)
+
+				continue
+			}
+
+			rep.Models[mIdx].CheapAnswered++
+			consecCheapErrs[mIdx] = 0
+
+			// 3. Pairwise judge (randomized A/B order, full untruncated answers).
+			swapped := rng.IntN(2) == 1
+			verdict, judgeCost, judgeErr := callJudge(ctx, cfg, turn.UserText, turn.ReplyText, cheapAnswer, swapped)
+			rep.Models[mIdx].JudgeRequests++
+			rep.Models[mIdx].JudgeCostUSD += judgeCost
+
+			if judgeErr != nil {
+				rep.Models[mIdx].JudgeErrors++
+				consecJudgeErrs++
+				modelOutcomes[mIdx] = append(modelOutcomes[mIdx], out)
+
+				cfg.Logger.WarnContext(ctx, "router-bench judge failed",
+					slog.String("event", "routerbench.judge_error"),
+					slog.Int("turn_index", i),
+					slog.String("model", model),
+					slog.String("chat_id", turn.ChatID),
+					slog.Int64("user_seq", turn.UserSeq),
+					slog.String("reason", judgeErr.Error()),
+				)
+
+				continue
+			}
+
+			consecJudgeErrs = 0
+			rep.Models[mIdx].Judged++
+			out.verdict = verdict
+			out.judged = true
+
+			switch verdict {
+			case VerdictSame:
+				rep.Models[mIdx].VerdictSame++
+			case VerdictSlightlyWorse:
+				rep.Models[mIdx].VerdictSlightly++
+			case VerdictClearlyWorse:
+				rep.Models[mIdx].VerdictClearly++
+			}
+
+			modelOutcomes[mIdx] = append(modelOutcomes[mIdx], out)
 		}
-
-		// 2. Re-answer easy turn with the cheap target (in fallback order).
-		cheapAnswer, cheapReqs, cheapCost, cheapErr := callCheapTargets(ctx, cfg, turn.UserText)
-		rep.CheapRequests += cheapReqs
-		rep.CheapCostUSD += cheapCost
-
-		if cheapErr != nil {
-			rep.CheapErrors++
-			consecCheapErrs++
-			outcomes = append(outcomes, out)
-
-			cfg.Logger.WarnContext(ctx, "router-bench cheap target failed",
-				slog.String("event", "routerbench.cheap_error"),
-				slog.Int("turn_index", i),
-				slog.String("chat_id", turn.ChatID),
-				slog.Int64("user_seq", turn.UserSeq),
-				slog.String("reason", cheapErr.Error()),
-			)
-
-			continue
-		}
-
-		rep.CheapAnswered++
-		consecCheapErrs = 0
-
-		// 3. Pairwise judge (randomized A/B order).
-		swapped := rng.IntN(2) == 1
-		verdict, judgeCost, judgeErr := callJudge(ctx, cfg, turn.UserText, turn.ReplyText, cheapAnswer, swapped)
-		rep.JudgeRequests++
-		rep.JudgeCostUSD += judgeCost
-
-		if judgeErr != nil {
-			rep.JudgeErrors++
-			consecJudgeErrs++
-			outcomes = append(outcomes, out)
-
-			cfg.Logger.WarnContext(ctx, "router-bench judge failed",
-				slog.String("event", "routerbench.judge_error"),
-				slog.Int("turn_index", i),
-				slog.String("chat_id", turn.ChatID),
-				slog.Int64("user_seq", turn.UserSeq),
-				slog.String("reason", judgeErr.Error()),
-			)
-
-			continue
-		}
-
-		consecJudgeErrs = 0
-		rep.Judged++
-		out.verdict = verdict
-		out.judged = true
-
-		switch verdict {
-		case VerdictSame:
-			rep.VerdictSame++
-		case VerdictSlightlyWorse:
-			rep.VerdictSlightly++
-		case VerdictClearlyWorse:
-			rep.VerdictClearly++
-		}
-
-		outcomes = append(outcomes, out)
 	}
 
-	finalizeReport(&rep, outcomes, latencies, cfg.Seed)
+	finalizeReport(&rep, modelOutcomes, latencies, cfg.Seed)
 
 	cfg.Logger.InfoContext(ctx, "router-bench finished",
 		slog.String("event", "routerbench.done"),
 		slog.Int("evaluated", rep.TurnsEvaluated),
+		slog.Int("needed_tools", rep.NeededTools),
 		slog.Int("easy", rep.DecisionEasy),
 		slog.Int("hard", rep.DecisionHard),
 		slog.Int("fallbacks", rep.DecisionFallbacks),
@@ -592,35 +794,89 @@ type chatMessage struct {
 	Content string `json:"content"`
 }
 
-func callCheapTargets(ctx context.Context, cfg Config, userText string) (string, int, float64, error) {
+// buildCheapMessages builds the conversation sent to each cheap model: the Bot's system prompt
+// (when present), up to historyTurns earlier messages capped at historyMaxChars runes (keeping the
+// newest messages in chronological order), and the current user turn (issue #2214).
+func buildCheapMessages(turn Turn, historyTurns, historyMaxChars int) []chatMessage {
+	msgs := make([]chatMessage, 0, 2+min(len(turn.History), max(historyTurns, 0)))
+
+	if strings.TrimSpace(turn.SystemPrompt) != "" {
+		msgs = append(msgs, chatMessage{Role: "system", Content: turn.SystemPrompt})
+	}
+
+	if historyTurns > 0 && len(turn.History) > 0 {
+		start := max(len(turn.History)-historyTurns, 0)
+		recent := turn.History[start:]
+
+		// Walk backwards from the newest history message to enforce historyMaxChars runes.
+		kept := make([]chatMessage, 0, len(recent))
+		usedRunes := 0
+		for i := len(recent) - 1; i >= 0; i-- {
+			h := recent[i]
+			content := h.Content
+			if strings.TrimSpace(content) == "" {
+				continue
+			}
+
+			role := "user"
+			if strings.EqualFold(strings.TrimSpace(h.Role), "assistant") ||
+				strings.EqualFold(strings.TrimSpace(h.Role), "coordinator") {
+				role = "assistant"
+			}
+
+			rc := utf8.RuneCountInString(content)
+			if historyMaxChars > 0 && usedRunes+rc > historyMaxChars {
+				if len(kept) == 0 {
+					// Single newest history message alone exceeds the cap: keep its prefix within cap.
+					kept = append(kept, chatMessage{
+						Role:    role,
+						Content: string([]rune(content)[:historyMaxChars]),
+					})
+				}
+
+				break
+			}
+
+			usedRunes += rc
+			kept = append(kept, chatMessage{Role: role, Content: content})
+		}
+
+		slices.Reverse(kept)
+		msgs = append(msgs, kept...)
+	}
+
+	msgs = append(msgs, chatMessage{Role: "user", Content: turn.UserText})
+
+	return msgs
+}
+
+// runJudgeSanityCheck runs the synthetic sanity pairs through the pairwise judge before any real turn.
+// Each pair has one good answer and one deliberately empty or off-topic answer; the judge must mark
+// the bad answer clearly worse under A/B swapping (issue #2214; MT-Bench judge checks).
+func runJudgeSanityCheck(ctx context.Context, cfg Config, rng *rand.Rand) (int, int, int, float64) {
+	passed := 0
+	total := len(defaultJudgeSanityPairs)
 	reqs := 0
 	totalCost := 0.0
-	var lastErr error
 
-	msgs := []chatMessage{{Role: "user", Content: userText}}
-
-	for _, model := range cfg.CheapModels {
-		model = strings.TrimSpace(model)
-		if model == "" {
-			continue
+	baseFlip := rng.IntN(2) == 1
+	for i, pair := range defaultJudgeSanityPairs {
+		if ctx.Err() != nil {
+			break
 		}
 
+		// Alternate orientation across pairs with a seeded flip so both A/B orders are always checked.
+		swapped := (i%2 == 1) != baseFlip
+		verdict, cost, err := callJudge(ctx, cfg, pair.question, pair.goodAnswer, pair.badAnswer, swapped)
 		reqs++
-		reply, cost, err := callChatCompletion(ctx, cfg, model, msgs)
 		totalCost += cost
 
-		if err == nil {
-			return reply, reqs, totalCost, nil
+		if err == nil && verdict == VerdictClearlyWorse {
+			passed++
 		}
-
-		lastErr = err
 	}
 
-	if lastErr == nil {
-		lastErr = errors.New("no cheap target configured")
-	}
-
-	return "", reqs, totalCost, lastErr
+	return passed, total, reqs, totalCost
 }
 
 // Pairwise judge prompt adapted from MT-Bench pair-v2 (FastChat fastchat/llm_judge/data/judge_prompts.jsonl)
@@ -820,88 +1076,140 @@ func callChatCompletion(ctx context.Context, cfg Config, model string, msgs []ch
 	return parsed.Choices[0].Message.Content, costUSD, nil
 }
 
-func finalizeReport(rep *Report, outcomes []turnOutcome, latencies []float64, seed int64) {
-	rep.TotalRequests = rep.DecisionRequests + rep.CheapRequests + rep.JudgeRequests
-	rep.TotalCostUSD = rep.DecisionCostUSD + rep.CheapCostUSD + rep.JudgeCostUSD
-
+func finalizeReport(rep *Report, modelOutcomes [][]turnOutcome, latencies []float64, seed int64) {
 	slices.Sort(latencies)
 	rep.DecisionP50MS = percentile(latencies, 0.50)
 	rep.DecisionP95MS = percentile(latencies, 0.95)
 
 	if rep.TurnsEvaluated > 0 {
 		rep.RoutedShare = float64(rep.DecisionEasy) / float64(rep.TurnsEvaluated)
-		unjudgedEasy := rep.DecisionEasy - rep.Judged
-		if qualityDenom := rep.TurnsEvaluated - unjudgedEasy; qualityDenom > 0 {
-			rep.ClearlyWorseShare = float64(rep.VerdictClearly) / float64(qualityDenom)
-		}
 	}
+
+	// Deterministic 50/50 split into calibration and held-out halves using --seed, shared across all models.
+	n := rep.TurnsEvaluated
+	perm := newSeededRNG(seed ^ 0x517cc1b727220a95).Perm(n)
+	calN := n / 2
+	rep.CalibrationTurns = calN
+	rep.HeldOutTurns = n - calN
+
+	for mIdx := range rep.Models {
+		mr := &rep.Models[mIdx]
+		outcomes := modelOutcomes[mIdx]
+
+		if rep.TurnsEvaluated > 0 {
+			unjudgedEasy := rep.DecisionEasy - mr.Judged
+			if qualityDenom := rep.TurnsEvaluated - unjudgedEasy; qualityDenom > 0 {
+				mr.ClearlyWorseShare = float64(mr.VerdictClearly) / float64(qualityDenom)
+			}
+		}
+
+		if mr.Judged > 0 {
+			mr.AgreementRate = float64(mr.VerdictSame+mr.VerdictSlightly) / float64(mr.Judged)
+		}
+
+		cal := make([]turnOutcome, 0, calN)
+		held := make([]turnOutcome, 0, n-calN)
+		for i, idx := range perm {
+			if idx >= len(outcomes) {
+				continue
+			}
+
+			if i < calN {
+				cal = append(cal, outcomes[idx])
+			} else {
+				held = append(held, outcomes[idx])
+			}
+		}
+
+		mr.CalibrationSweep = computeSweep(cal)
+		mr.HeldOutSweep = computeSweep(held)
+		mr.Gate = evaluateGate(mr.CalibrationSweep, mr.HeldOutSweep, rep.HeldOutTurns, rep.DecisionP95MS, mr.Gate)
+
+		rep.CheapAnswered += mr.CheapAnswered
+		rep.CheapErrors += mr.CheapErrors
+		rep.Judged += mr.Judged
+		rep.JudgeErrors += mr.JudgeErrors
+		rep.VerdictSame += mr.VerdictSame
+		rep.VerdictSlightly += mr.VerdictSlightly
+		rep.VerdictClearly += mr.VerdictClearly
+		rep.CheapRequests += mr.CheapRequests
+		rep.JudgeRequests += mr.JudgeRequests
+		rep.CheapCostUSD += mr.CheapCostUSD
+		rep.JudgeCostUSD += mr.JudgeCostUSD
+	}
+
+	rep.TotalRequests = rep.DecisionRequests + rep.CheapRequests + rep.JudgeRequests
+	rep.TotalCostUSD = rep.DecisionCostUSD + rep.CheapCostUSD + rep.JudgeCostUSD
 
 	if rep.Judged > 0 {
 		rep.AgreementRate = float64(rep.VerdictSame+rep.VerdictSlightly) / float64(rep.Judged)
 	}
 
-	// Deterministic 50/50 split into calibration and held-out halves using --seed.
-	n := len(outcomes)
-	perm := newSeededRNG(seed ^ 0x517cc1b727220a95).Perm(n)
-	calN := n / 2
+	if len(rep.Models) > 0 {
+		chosen := 0
+		for i, mr := range rep.Models {
+			if mr.Gate.Passed {
+				chosen = i
 
-	cal := make([]turnOutcome, 0, calN)
-	held := make([]turnOutcome, 0, n-calN)
-
-	for i, idx := range perm {
-		if i < calN {
-			cal = append(cal, outcomes[idx])
-		} else {
-			held = append(held, outcomes[idx])
+				break
+			}
 		}
+
+		rep.CalibrationSweep = rep.Models[chosen].CalibrationSweep
+		rep.HeldOutSweep = rep.Models[chosen].HeldOutSweep
+		rep.Gate = rep.Models[chosen].Gate
+		rep.ClearlyWorseShare = rep.Models[chosen].ClearlyWorseShare
 	}
+}
 
-	rep.CalibrationTurns = len(cal)
-	rep.HeldOutTurns = len(held)
-	rep.CalibrationSweep = computeSweep(cal)
-	rep.HeldOutSweep = computeSweep(held)
-
-	chosen := chooseThreshold(rep.CalibrationSweep, rep.Gate.MaxClearlyWorseShare)
-	rep.Gate.ChosenThreshold = chosen
-	rep.Gate.DecisionP95MS = rep.DecisionP95MS
+func evaluateGate(
+	calSweep, heldSweep []SweepRow, heldOutTurns int, decisionP95MS float64, base GateSummary,
+) GateSummary {
+	gate := base
+	chosen := chooseThreshold(calSweep, gate.MaxClearlyWorseShare)
+	gate.ChosenThreshold = chosen
+	gate.DecisionP95MS = decisionP95MS
 
 	var (
 		heldRow    SweepRow
 		hasHeldRow bool
 	)
-	for _, row := range rep.HeldOutSweep {
+	for _, row := range heldSweep {
 		if math.Abs(row.Threshold-chosen) < 1e-9 {
 			heldRow = row
 			hasHeldRow = true
-			rep.Gate.HeldOutClearlyWorseShare = row.ClearlyWorseShare
+			gate.HeldOutClearlyWorseShare = row.ClearlyWorseShare
 
 			break
 		}
 	}
 
 	switch {
-	case rep.HeldOutTurns == 0 || !hasHeldRow:
-		rep.Gate.Status = GateStatusInsufficientData
-		rep.Gate.Reason = "no held-out turns"
+	case heldOutTurns == 0 || !hasHeldRow:
+		gate.Status = GateStatusInsufficientData
+		gate.Reason = "no held-out turns"
 	case heldRow.JudgedRouted == 0:
-		rep.Gate.Status = GateStatusInsufficientData
-		rep.Gate.Reason = "no judged held-out verdicts at chosen threshold"
-	case rep.Gate.HeldOutClearlyWorseShare > rep.Gate.MaxClearlyWorseShare+1e-12:
-		rep.Gate.Status = GateStatusFail
-		rep.Gate.Reason = "held-out clearly-worse share exceeds bar"
-	case rep.Gate.DecisionP95MS >= rep.Gate.MaxDecisionP95MS:
-		rep.Gate.Status = GateStatusFail
-		rep.Gate.Reason = "decision p95 latency meets or exceeds timeout"
+		gate.Status = GateStatusInsufficientData
+		gate.Reason = "no judged held-out verdicts at chosen threshold"
+	case gate.HeldOutClearlyWorseShare > gate.MaxClearlyWorseShare+1e-12:
+		gate.Status = GateStatusFail
+		gate.Reason = "held-out clearly-worse share exceeds bar"
+	case gate.DecisionP95MS >= gate.MaxDecisionP95MS:
+		gate.Status = GateStatusFail
+		gate.Reason = "decision p95 latency meets or exceeds timeout"
 	case heldRow.UnjudgedRouted > 0 &&
 		float64(heldRow.ClearlyWorse+heldRow.UnjudgedRouted)/float64(heldRow.TotalTurns) >
-			rep.Gate.MaxClearlyWorseShare+1e-12:
-		rep.Gate.Status = GateStatusInsufficientData
-		rep.Gate.Reason = "unjudged held-out turns prevent proving clearly-worse bar"
+			gate.MaxClearlyWorseShare+1e-12:
+		gate.Status = GateStatusInsufficientData
+		gate.Reason = "unjudged held-out turns prevent proving clearly-worse bar"
 	default:
-		rep.Gate.Status = GateStatusPass
+		gate.Status = GateStatusPass
+		gate.Reason = ""
 	}
 
-	rep.Gate.Passed = rep.Gate.Status == GateStatusPass
+	gate.Passed = gate.Status == GateStatusPass
+
+	return gate
 }
 
 func computeSweep(outcomes []turnOutcome) []SweepRow {
@@ -991,8 +1299,10 @@ func FormatReport(w io.Writer, rep Report) error {
 	var b strings.Builder
 
 	if rep.DryRun {
-		fmt.Fprintf(&b, "router-bench (dry-run): %d Bot chat turns selected (seed=%d)\n", rep.TurnsSelected, rep.Seed)
-		fmt.Fprintf(&b, "estimated gateway requests: %d decision calls, up to %d total calls (decision + cheap + judge)\n",
+		fmt.Fprintf(&b, "router-bench (dry-run): %d Bot chat turns selected (comparable=%d, needed_tools=%d, seed=%d)\n",
+			rep.TurnsSelected, rep.ComparableTurns, rep.NeededTools, rep.Seed)
+		fmt.Fprintf(&b, "estimated gateway requests: %d decision calls, up to %d total calls "+
+			"(sanity + decision + cheap + judge)\n",
 			rep.EstimatedDecisionCalls, rep.EstimatedMaxGatewayCalls)
 
 		if len(rep.RecordedModels) > 0 {
@@ -1015,7 +1325,22 @@ func FormatReport(w io.Writer, rep Report) error {
 		return err
 	}
 
-	fmt.Fprintf(&b, "router-bench: %d/%d turns evaluated (seed=%d)\n", rep.TurnsEvaluated, rep.TurnsSelected, rep.Seed)
+	comparableDenom := rep.ComparableTurns
+	if comparableDenom == 0 && rep.NeededTools == 0 {
+		comparableDenom = rep.TurnsSelected
+	}
+
+	fmt.Fprintf(&b, "router-bench: %d/%d turns evaluated (needed_tools=%d excluded from comparison and gate, seed=%d)\n",
+		rep.TurnsEvaluated, comparableDenom, rep.NeededTools, rep.Seed)
+
+	if rep.JudgeSanityTotal > 0 {
+		sanityLabel := "fail"
+		if rep.JudgeSanityPassed {
+			sanityLabel = "pass"
+		}
+
+		fmt.Fprintf(&b, "judge_sanity=%s (%d/%d)\n", sanityLabel, rep.JudgeSanityPass, rep.JudgeSanityTotal)
+	}
 
 	if rep.StoppedEarly {
 		fmt.Fprintf(&b, "stopped early: %s\n", rep.StopReason)
@@ -1024,11 +1349,27 @@ func FormatReport(w io.Writer, rep Report) error {
 	fmt.Fprintf(&b, "decisions: easy=%d (%.1f%%), hard=%d, fallbacks=%d; latency p50=%.0f ms, p95=%.0f ms\n",
 		rep.DecisionEasy, rep.RoutedShare*100, rep.DecisionHard, rep.DecisionFallbacks,
 		rep.DecisionP50MS, rep.DecisionP95MS)
+
+	for _, mr := range rep.Models {
+		modelDenom := rep.TurnsEvaluated - (rep.DecisionEasy - mr.Judged)
+		status := gateStatusLabel(mr.Gate)
+		fmt.Fprintf(&b, "model %s: answered=%d, errors=%d, judged=%d, judge_errors=%d, "+
+			"same=%d, slightly_worse=%d, clearly_worse=%d (%.1f%% of %d comparable turns, excl. needed_tools); "+
+			"gate=%s\n",
+			mr.Model, mr.CheapAnswered, mr.CheapErrors, mr.Judged, mr.JudgeErrors,
+			mr.VerdictSame, mr.VerdictSlightly, mr.VerdictClearly,
+			mr.ClearlyWorseShare*100, modelDenom, status)
+	}
+
 	fmt.Fprintf(&b, "cheap & judge: cheap_answered=%d, cheap_errors=%d, judged=%d, judge_errors=%d\n",
 		rep.CheapAnswered, rep.CheapErrors, rep.Judged, rep.JudgeErrors)
 	qualityDenom := rep.TurnsEvaluated - (rep.DecisionEasy - rep.Judged)
+	if len(rep.Models) > 1 {
+		qualityDenom = rep.TurnsEvaluated
+	}
+
 	fmt.Fprintf(&b, "verdicts: same=%d, slightly_worse=%d, clearly_worse=%d "+
-		"(%.1f%% of %d turns, incl. hard/fallback); agreement=%.1f%%\n",
+		"(%.1f%% of %d turns, incl. hard/fallback, excl. needed_tools); agreement=%.1f%%\n",
 		rep.VerdictSame, rep.VerdictSlightly, rep.VerdictClearly,
 		rep.ClearlyWorseShare*100, qualityDenom, rep.AgreementRate*100)
 	fmt.Fprintf(&b, "gateway: requests=%d (decision=%d, cheap=%d, judge=%d), cost=$%.6f "+
@@ -1037,8 +1378,8 @@ func FormatReport(w io.Writer, rep Report) error {
 		rep.TotalCostUSD, rep.DecisionCostUSD, rep.CheapCostUSD, rep.JudgeCostUSD)
 
 	if len(rep.HeldOutSweep) > 0 {
-		fmt.Fprintf(&b, "\nthreshold sweep (calibration=%d turns, held-out=%d turns):\n",
-			rep.CalibrationTurns, rep.HeldOutTurns)
+		fmt.Fprintf(&b, "\nthreshold sweep (calibration=%d turns, held-out=%d turns, excl. needed_tools=%d):\n",
+			rep.CalibrationTurns, rep.HeldOutTurns, rep.NeededTools)
 		fmt.Fprintf(&b, "THRESHOLD\tCAL_ROUTED\tCAL_WORSE\tHELD_ROUTED\tHELD_WORSE\tHELD_WORSE_OF_ROUTED\n")
 
 		for i, h := range rep.HeldOutSweep {
@@ -1054,28 +1395,35 @@ func FormatReport(w io.Writer, rep Report) error {
 		}
 	}
 
-	gateStatus := rep.Gate.Status
-	if gateStatus == "" {
-		gateStatus = GateStatusFail
-		if rep.Gate.Passed {
-			gateStatus = GateStatusPass
-		}
-	}
+	gateStatus := gateStatusLabel(rep.Gate)
 
 	if rep.Gate.Reason != "" && gateStatus != GateStatusPass {
 		fmt.Fprintf(&b, "\ngate: %s (%s; threshold=%.2f, held-out clearly_worse=%.1f%% <= %.1f%% [%s], "+
-			"p95=%.0f ms < %.0f ms)\n",
+			"p95=%.0f ms < %.0f ms, excl. needed_tools=%d)\n",
 			gateStatus, rep.Gate.Reason, rep.Gate.ChosenThreshold,
 			rep.Gate.HeldOutClearlyWorseShare*100, rep.Gate.MaxClearlyWorseShare*100,
-			rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS)
+			rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS, rep.NeededTools)
 	} else {
-		fmt.Fprintf(&b, "\ngate: %s (threshold=%.2f, held-out clearly_worse=%.1f%% <= %.1f%% [%s], p95=%.0f ms < %.0f ms)\n",
+		fmt.Fprintf(&b, "\ngate: %s (threshold=%.2f, held-out clearly_worse=%.1f%% <= %.1f%% [%s], "+
+			"p95=%.0f ms < %.0f ms, excl. needed_tools=%d)\n",
 			gateStatus, rep.Gate.ChosenThreshold,
 			rep.Gate.HeldOutClearlyWorseShare*100, rep.Gate.MaxClearlyWorseShare*100,
-			rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS)
+			rep.Gate.ClearlyWorseBarNote, rep.Gate.DecisionP95MS, rep.Gate.MaxDecisionP95MS, rep.NeededTools)
 	}
 
 	_, err := io.WriteString(w, b.String())
 
 	return err
+}
+
+func gateStatusLabel(g GateSummary) string {
+	if g.Status != "" {
+		return g.Status
+	}
+
+	if g.Passed {
+		return GateStatusPass
+	}
+
+	return GateStatusFail
 }

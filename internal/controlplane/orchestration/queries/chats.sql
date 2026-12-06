@@ -451,13 +451,32 @@ SELECT chat_id, id, started_at FROM chat_background_commands ORDER BY started_at
 
 -- name: ListRecentBotChatTurns :many
 -- Most recent Bot chat user turns that have a recorded non-empty coordinator reply before the next owner message,
--- paired with the model the chat (or its Bot) runs with (issue #2008).
+-- paired with the model the chat (or its Bot) runs with, its Bot/group metadata, and whether tools ran during the
+-- turn (issues #2008, #2214).
 SELECT u.chat_id,
        u.seq AS user_seq,
        r.seq AS reply_seq,
        u.text AS user_text,
        r.text AS reply_text,
        CAST(coalesce(nullif(c.model, ''), nullif(b.model, ''), '') AS TEXT) AS model,
+       c.bot_id,
+       CAST(c.channel_group <> 0 AS INTEGER) AS channel_group,
+       CAST(EXISTS (
+           SELECT 1
+           FROM chat_messages t
+           WHERE t.chat_id = u.chat_id
+             AND t.seq > u.seq
+             AND t.seq <= r.seq
+             AND (
+                 t.role = 'tool'
+                 OR t.kind IN ('artifact', 'approval', 'mcp_app')
+                 OR (t.parts IS NOT NULL AND json_valid(t.parts) AND EXISTS (
+                     SELECT 1
+                     FROM json_each(t.parts) je
+                     WHERE json_extract(je.value, '$.type') IN ('tool_call', 'tool_result')
+                 ))
+             )
+       ) AS INTEGER) AS used_tools,
        u.created_at
 FROM chat_messages u
 JOIN chats c ON c.id = u.chat_id
@@ -484,3 +503,29 @@ WHERE u.role = 'owner'
   AND trim(u.text) <> ''
 ORDER BY u.created_at DESC, u.seq DESC
 LIMIT @lim;
+
+-- name: ListChatTurnHistory :many
+-- Bounded batch load of earlier owner/coordinator messages before each sampled turn (issue #2214).
+-- @turns_json is a JSON array of {"chat_id":"...","user_seq":N} objects.
+SELECT CAST(json_extract(t.value, '$.chat_id') AS TEXT) AS chat_id,
+       CAST(json_extract(t.value, '$.user_seq') AS INTEGER) AS user_seq,
+       m.seq,
+       m.role,
+       m.text
+FROM json_each(CAST(@turns_json AS TEXT)) t
+JOIN chat_messages m
+  ON m.chat_id = CAST(json_extract(t.value, '$.chat_id') AS TEXT)
+ AND m.seq < CAST(json_extract(t.value, '$.user_seq') AS INTEGER)
+ AND m.role IN ('owner', 'coordinator')
+ AND trim(m.text) <> ''
+ AND m.seq > coalesce((
+     SELECT prev.seq
+     FROM chat_messages prev
+     WHERE prev.chat_id = CAST(json_extract(t.value, '$.chat_id') AS TEXT)
+       AND prev.seq < CAST(json_extract(t.value, '$.user_seq') AS INTEGER)
+       AND prev.role IN ('owner', 'coordinator')
+       AND trim(prev.text) <> ''
+     ORDER BY prev.seq DESC
+     LIMIT 1 OFFSET @max_history
+ ), 0)
+ORDER BY chat_id, user_seq, m.seq ASC;

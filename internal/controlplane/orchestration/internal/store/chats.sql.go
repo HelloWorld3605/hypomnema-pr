@@ -1159,6 +1159,75 @@ func (q *Queries) ListChatQueue(ctx context.Context, chatID string) ([]ChatQueue
 	return items, nil
 }
 
+const listChatTurnHistory = `-- name: ListChatTurnHistory :many
+SELECT CAST(json_extract(t.value, '$.chat_id') AS TEXT) AS chat_id,
+       CAST(json_extract(t.value, '$.user_seq') AS INTEGER) AS user_seq,
+       m.seq,
+       m.role,
+       m.text
+FROM json_each(CAST(?1 AS TEXT)) t
+JOIN chat_messages m
+  ON m.chat_id = CAST(json_extract(t.value, '$.chat_id') AS TEXT)
+ AND m.seq < CAST(json_extract(t.value, '$.user_seq') AS INTEGER)
+ AND m.role IN ('owner', 'coordinator')
+ AND trim(m.text) <> ''
+ AND m.seq > coalesce((
+     SELECT prev.seq
+     FROM chat_messages prev
+     WHERE prev.chat_id = CAST(json_extract(t.value, '$.chat_id') AS TEXT)
+       AND prev.seq < CAST(json_extract(t.value, '$.user_seq') AS INTEGER)
+       AND prev.role IN ('owner', 'coordinator')
+       AND trim(prev.text) <> ''
+     ORDER BY prev.seq DESC
+     LIMIT 1 OFFSET ?2
+ ), 0)
+ORDER BY chat_id, user_seq, m.seq ASC
+`
+
+type ListChatTurnHistoryParams struct {
+	TurnsJson  string
+	MaxHistory int64
+}
+
+type ListChatTurnHistoryRow struct {
+	ChatID  string
+	UserSeq int64
+	Seq     int64
+	Role    string
+	Text    string
+}
+
+// Bounded batch load of earlier owner/coordinator messages before each sampled turn (issue #2214).
+// @turns_json is a JSON array of {"chat_id":"...","user_seq":N} objects.
+func (q *Queries) ListChatTurnHistory(ctx context.Context, arg ListChatTurnHistoryParams) ([]ListChatTurnHistoryRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatTurnHistory, arg.TurnsJson, arg.MaxHistory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatTurnHistoryRow{}
+	for rows.Next() {
+		var i ListChatTurnHistoryRow
+		if err := rows.Scan(
+			&i.ChatID,
+			&i.UserSeq,
+			&i.Seq,
+			&i.Role,
+			&i.Text,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChats = `-- name: ListChats :many
 SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, chats.channel_group, chats.provider, chats.model, chats.effort, chats.context_tokens, chats.context_window, chats.context_percent, chats.turn_started_at, chats.turn_token, chats.turn_attempts, chats.turn_cut_at, chats.last_turn_at,
        CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = chats.id)
@@ -1285,6 +1354,24 @@ SELECT u.chat_id,
        u.text AS user_text,
        r.text AS reply_text,
        CAST(coalesce(nullif(c.model, ''), nullif(b.model, ''), '') AS TEXT) AS model,
+       c.bot_id,
+       CAST(c.channel_group <> 0 AS INTEGER) AS channel_group,
+       CAST(EXISTS (
+           SELECT 1
+           FROM chat_messages t
+           WHERE t.chat_id = u.chat_id
+             AND t.seq > u.seq
+             AND t.seq <= r.seq
+             AND (
+                 t.role = 'tool'
+                 OR t.kind IN ('artifact', 'approval', 'mcp_app')
+                 OR (t.parts IS NOT NULL AND json_valid(t.parts) AND EXISTS (
+                     SELECT 1
+                     FROM json_each(t.parts) je
+                     WHERE json_extract(je.value, '$.type') IN ('tool_call', 'tool_result')
+                 ))
+             )
+       ) AS INTEGER) AS used_tools,
        u.created_at
 FROM chat_messages u
 JOIN chats c ON c.id = u.chat_id
@@ -1314,17 +1401,21 @@ LIMIT ?1
 `
 
 type ListRecentBotChatTurnsRow struct {
-	ChatID    string
-	UserSeq   int64
-	ReplySeq  int64
-	UserText  string
-	ReplyText string
-	Model     string
-	CreatedAt int64
+	ChatID       string
+	UserSeq      int64
+	ReplySeq     int64
+	UserText     string
+	ReplyText    string
+	Model        string
+	BotID        string
+	ChannelGroup int64
+	UsedTools    int64
+	CreatedAt    int64
 }
 
 // Most recent Bot chat user turns that have a recorded non-empty coordinator reply before the next owner message,
-// paired with the model the chat (or its Bot) runs with (issue #2008).
+// paired with the model the chat (or its Bot) runs with, its Bot/group metadata, and whether tools ran during the
+// turn (issues #2008, #2214).
 func (q *Queries) ListRecentBotChatTurns(ctx context.Context, lim int64) ([]ListRecentBotChatTurnsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRecentBotChatTurns, lim)
 	if err != nil {
@@ -1341,6 +1432,9 @@ func (q *Queries) ListRecentBotChatTurns(ctx context.Context, lim int64) ([]List
 			&i.UserText,
 			&i.ReplyText,
 			&i.Model,
+			&i.BotID,
+			&i.ChannelGroup,
+			&i.UsedTools,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

@@ -781,6 +781,39 @@ const whoSpeaks = "## Who is speaking\n\n" +
 	"Refuse what falls outside that job, say it is for the owner to decide, and do not look for another way to do " +
 	"it.\n"
 
+// BotMemoryNote is one topic note of a Bot's memory directory, listed in its prompt by path and size.
+type BotMemoryNote struct {
+	Path  string
+	Bytes int64
+}
+
+// BotPromptInput holds the fields needed to render a Bot's prompt appendix (instructions, provenance rules,
+// owner/Bot memory, notes, and worker/admin access rules), shared between `hypomnema bots prompt` and
+// `hypomnema gateway router-bench` (issue #2214).
+type BotPromptInput struct {
+	ID               string
+	Name             string
+	Main             bool
+	Group            bool
+	Instructions     string
+	Memory           string
+	MemoryLimit      int
+	WorkersLimited   bool
+	WorkersNames     []string
+	OwnerMemory      string
+	OwnerMemoryLimit int
+	Notes            []BotMemoryNote
+}
+
+// FormatBotPrompt renders a Bot's prompt appendix using the same logic as `hypomnema bots prompt`.
+func FormatBotPrompt(in BotPromptInput) string {
+	if in.Group {
+		return formatGroupPrompt(in)
+	}
+
+	return formatDirectBotPrompt(in)
+}
+
 // groupPrompt is what pi is given in the chat of a Lark or WhatsApp group (issues #246 and #2153):
 // the instructions without the memories, the Bot's and the one about the owner,
 // which hold what the owner's chats taught
@@ -790,10 +823,17 @@ const whoSpeaks = "## Who is speaking\n\n" +
 // last reply comes first between OpenClaw's markers (docs/channels/whatsapp.md:
 // 407-414; channels/history.go), each line with its sender's label.
 func groupPrompt(b openapi.Bot) string {
+	return formatGroupPrompt(BotPromptInput{
+		Group:        true,
+		Instructions: botInstructions(b),
+	})
+}
+
+func formatGroupPrompt(in BotPromptInput) string {
 	var out strings.Builder
 
-	if instructions := botInstructions(b); instructions != "" {
-		out.WriteString(instructions + "\n\n")
+	if in.Instructions != "" {
+		out.WriteString(in.Instructions + "\n\n")
 	}
 
 	out.WriteString("## Conversation\n\n" +
@@ -839,10 +879,39 @@ func modelKey(ctx context.Context, e *env, _ *flag.FlagSet) error {
 // (server/workspace.ts) and Coder its memories' index (coderd/x/chatd/chattool/memory.go); pi reads one with the
 // memory tool when its subject comes up.
 func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string {
+	memNotes := make([]BotMemoryNote, 0, len(notes))
+	for _, n := range notes {
+		memNotes = append(memNotes, BotMemoryNote{Path: n.Path, Bytes: int64(n.Bytes)})
+	}
+
+	return formatDirectBotPrompt(BotPromptInput{
+		ID:               b.Id,
+		Name:             b.Name,
+		Main:             b.Main,
+		Instructions:     botInstructions(b),
+		Memory:           b.Memory,
+		MemoryLimit:      b.MemoryLimit,
+		WorkersLimited:   b.Workers.Limited,
+		WorkersNames:     b.Workers.Names,
+		OwnerMemory:      owner.text,
+		OwnerMemoryLimit: owner.limit,
+		Notes:            memNotes,
+	})
+}
+
+func splitMemoryLines(text string) []string {
+	if text == "" {
+		return nil
+	}
+
+	return strings.Split(text, "\n")
+}
+
+func formatDirectBotPrompt(in BotPromptInput) string {
 	var out strings.Builder
 
-	if instructions := botInstructions(b); instructions != "" {
-		out.WriteString(instructions + "\n\n")
+	if in.Instructions != "" {
+		out.WriteString(in.Instructions + "\n\n")
 	}
 
 	out.WriteString(whoSpeaks + "\n")
@@ -850,16 +919,17 @@ func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string
 	// The memory about the owner (issue #21), which every agent and Bot gets, as OpenMausBot's About me. How to
 	// change a memory is the memory tool's description (issue #536), as Hermes gives its prompt the memory and its
 	// tool the rest; the prompt names each memory's file.
+	ownerEntries := splitMemoryLines(in.OwnerMemory)
 	fmt.Fprintf(&out, "## About the owner\n\n"+
 		"Every agent and Bot knows this about the owner: how he works, his language, his standing rules. Keep "+
 		"there only lasting facts about him (/memories/USER.md). %d of its %d characters are used.\n\n",
-		utf8.RuneCountInString(owner.text), owner.limit)
+		utf8.RuneCountInString(in.OwnerMemory), in.OwnerMemoryLimit)
 
-	for _, m := range owner.entries() {
+	for _, m := range ownerEntries {
 		out.WriteString("- " + m + "\n")
 	}
 
-	if len(owner.entries()) > 0 {
+	if len(ownerEntries) > 0 {
 		out.WriteString("\n")
 	}
 
@@ -869,9 +939,9 @@ func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string
 		"things are, and a line for each note saying what it holds. %d of its %d characters are used. A longer "+
 		"subject goes in a note of its own, which you read with the memory tool when it comes up. A change is in "+
 		"your prompt from your next chat on.\n\n",
-		b.Name, b.Id, utf8.RuneCountInString(b.Memory), b.MemoryLimit)
+		in.Name, in.ID, utf8.RuneCountInString(in.Memory), in.MemoryLimit)
 
-	entries := memoryEntries(b)
+	entries := splitMemoryLines(in.Memory)
 	if len(entries) == 0 {
 		out.WriteString("Your MEMORY.md is empty.\n")
 	} else {
@@ -882,40 +952,40 @@ func botPrompt(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo) string
 		}
 	}
 
-	if len(notes) > 0 {
+	if len(in.Notes) > 0 {
 		out.WriteString("\nYour notes, read when their subject comes up:\n\n")
 
-		for _, n := range notes {
-			out.WriteString("- " + agenttool.MemoryNote(n.Path, n.Bytes) + "\n")
+		for _, n := range in.Notes {
+			out.WriteString("- " + agenttool.MemoryNote(n.Path, int(n.Bytes)) + "\n")
 		}
 	}
 
-	out.WriteString(accessPrompt(b))
+	out.WriteString(formatAccessPrompt(in))
 
 	return out.String()
 }
 
-// accessPrompt is what pi is told of what its Bot may use (issue #169): the
+// formatAccessPrompt is what pi is told of what its Bot may use (issue #169): the
 // worker profiles it may give work to when it has a list, as Hermes shows a
 // profile's model only the profiles its routes name, and for the main Bot,
 // that it manages Bots and profiles, adding one without asking and saying so,
 // as OpenMausBot's Chief does (server/chief-of-staff.ts L21).
-func accessPrompt(b openapi.Bot) string {
+func formatAccessPrompt(in BotPromptInput) string {
 	var out strings.Builder
 
-	if b.Workers.Limited {
+	if in.WorkersLimited {
 		out.WriteString("\n## Workers\n\n")
 
-		if len(b.Workers.Names) == 0 {
+		if len(in.WorkersNames) == 0 {
 			out.WriteString("You give work to no worker profile: a Task you create is refused. Do the work " +
 				"yourself, or tell the owner it needs a worker.\n")
 		} else {
 			fmt.Fprintf(&out, "You give work only to these worker profiles: %s. A Task for another profile is "+
-				"refused.\n", strings.Join(b.Workers.Names, ", "))
+				"refused.\n", strings.Join(in.WorkersNames, ", "))
 		}
 	}
 
-	if b.Main {
+	if in.Main {
 		out.WriteString("\n## Bots and profiles\n\n" +
 			"You alone, besides the owner, make, change, rename and remove Bots and worker profiles: `hypomnema " +
 			"bots set|rename|rm` and `hypomnema profiles apply` (`hypomnema bots` and `hypomnema profiles` list " +
