@@ -1088,8 +1088,10 @@ test("the owner opens Settings and gives a host its token", async ({ page, isMob
   await page.getByRole("link", { name: "Settings" }).click()
   if (isMobile) {
     await expect(page).toHaveURL(/\/settings$/)
-    await page.getByRole("link", { name: "Integrations" }).click()
+  } else {
+    await expect(page).toHaveURL(/\/settings\/general$/)
   }
+  await page.getByRole("link", { name: "Integrations" }).click()
 
   await expect(page).toHaveURL(/\/settings\/integrations$/)
   await expect(page.getByRole("heading", { name: "Integrations", level: 1 })).toBeVisible()
@@ -1207,10 +1209,15 @@ test("the owner opens Repositories from the Settings menu and reads the SSH key"
   await expect(menu.getByText("Preferences", { exact: true })).toHaveCount(0)
   await expect(menu.getByRole("link", { name: "About you" })).toHaveCount(0)
   await expect(menu.getByRole("link", { name: "Notifications" })).toHaveCount(0)
-  const agents = group("Agents")
-  await expect(agents.getByRole("link")).toHaveText(["Skills", "Repositories"])
+  const workers = group("Workers")
+  await expect(workers.getByRole("link")).toHaveText([
+    "Skills",
+    "Repositories",
+    "Worker profiles",
+    "Machines",
+  ])
   if (isMobile) await shot(page, "settings-list")
-  await agents.getByRole("link", { name: "Repositories" }).click()
+  await workers.getByRole("link", { name: "Repositories" }).click()
 
   await expect(page).toHaveURL(/\/settings\/repositories$/)
   await expect(page.getByRole("heading", { name: "Repositories", level: 1 })).toBeVisible()

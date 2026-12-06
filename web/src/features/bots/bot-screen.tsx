@@ -266,7 +266,7 @@ export function BotForm({
             models={models}
             onChange={set}
             defaultLabel={defaultModelLabel}
-            description="The model the Bot thinks with. Saving says so when pi cannot use the one chosen."
+            description="The model the Bot thinks with. Saving says so when the bot cannot use the one chosen."
             gone="No provider offers this model any more. Pick another, or the default."
           />
 

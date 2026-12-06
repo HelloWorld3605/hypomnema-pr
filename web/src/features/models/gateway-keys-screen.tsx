@@ -75,6 +75,7 @@ import { said } from "@/lib/said"
 import { modelName } from "@/lib/model-name"
 import { since } from "@/lib/time"
 
+import { ConnectToolDialog } from "./connect-screen"
 import { CopyButton, KeySheet } from "./gateway-key-sheet"
 import {
   REVEAL_MS,
@@ -196,6 +197,7 @@ export function GatewayKeysScreen() {
       description="Keys for tools outside, such as opencode or omp, to use your models through the gateway."
       actions={
         <>
+          <ConnectToolDialog />
           <Link
             to="/settings/connect"
             search={{}}

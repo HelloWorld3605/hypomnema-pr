@@ -21,7 +21,8 @@ import {
 import { setListeningOrder, setListeningSource, testListeningSource } from "@/api/generated/sdk.gen"
 import type { Listening, ListeningGroup, ListeningSource } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
-import { SettingsPage } from "@/components/settings-page"
+import { SettingsPage, SettingsTabs } from "@/components/settings-page"
+import { INTEGRATIONS_TABS } from "@/components/settings-search"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -89,6 +90,13 @@ export function ListeningScreen() {
       title="Social listening"
       description="Where agents read what people say: each source, how it last read, and its backends in the order a search tries them."
       wide
+      tabs={
+        <SettingsTabs
+          items={INTEGRATIONS_TABS}
+          active="/settings/social-listening"
+          label="Integrations sections"
+        />
+      }
       actions={
         <fieldset className="m-0 inline-flex gap-0.5 rounded-lg border border-solid bg-muted p-0.5">
           <legend className="sr-only">Layout</legend>

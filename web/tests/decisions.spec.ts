@@ -156,6 +156,7 @@ async function light(page: Page) {
 test("the owner sees the decision models in their order", async ({ page }) => {
   const { calls } = await fakeServer(page)
   await page.goto("/settings")
+  await page.getByRole("link", { name: "Models" }).first().click()
   await page.getByRole("link", { name: "Decisions" }).first().click()
 
   await expect(page.getByRole("heading", { name: "Decisions", level: 1 })).toBeVisible()

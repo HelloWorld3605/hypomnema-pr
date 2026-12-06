@@ -32,7 +32,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { ModelMark, ProviderMark } from "@/components/icons/model-mark"
 import { ErrorAlert } from "@/components/error-alert"
-import { SettingsSection, SettingsPage } from "@/components/settings-page"
+import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
+import { MODELS_TABS } from "@/components/settings-search"
 import { said } from "@/lib/said"
 
 import {
@@ -62,7 +63,10 @@ export function DecisionsScreen() {
   return (
     <SettingsPage
       title="Decisions"
-      description="How agents ask a decision model a bounded question on /v1/systemone: the models in the order a request asks them, whether each can answer now, and what each answered."
+      description="How agents ask a decision model a bounded question: the models in the order a request asks them, whether each can answer now, and what each answered."
+      tabs={
+        <SettingsTabs items={MODELS_TABS} active="/settings/decisions" label="Models sections" />
+      }
     >
       <ErrorAlert error={decisions.error} />
       {decisions.isPending ? (

@@ -27,7 +27,8 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/co
 import { Switch } from "@/components/ui/switch"
 import { ProviderMark } from "@/components/icons/model-mark"
 import { ErrorAlert } from "@/components/error-alert"
-import { SettingsSection, SettingsPage } from "@/components/settings-page"
+import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
+import { MODELS_TABS } from "@/components/settings-search"
 import { said } from "@/lib/said"
 
 import { accountsText, imageProviderName, imageState, madeText } from "./images-state"
@@ -48,6 +49,7 @@ export function ImagesScreen() {
     <SettingsPage
       title="Images"
       description="How agents make and edit images: your subscriptions in the order a request asks them, the model each makes them with, and what each made."
+      tabs={<SettingsTabs items={MODELS_TABS} active="/settings/images" label="Models sections" />}
     >
       <ErrorAlert error={images.error} />
       {images.isPending ? (

@@ -24,7 +24,8 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { ProviderMark } from "@/components/icons/model-mark"
 import { ErrorAlert } from "@/components/error-alert"
-import { SettingsPage, SettingsSection } from "@/components/settings-page"
+import { SettingsPage, SettingsSection, SettingsTabs } from "@/components/settings-page"
+import { MODELS_TABS } from "@/components/settings-search"
 import { usePrivacyMask } from "@/hooks/use-privacy"
 import { formatAccountLabel } from "@/lib/privacy"
 import { said } from "@/lib/said"
@@ -77,6 +78,7 @@ export function ModelsScreen() {
       wide
       description="Where models come from: the subscriptions and providers the gateway serves agents from."
       actions={<PrivacyToggle />}
+      tabs={<SettingsTabs items={MODELS_TABS} active="/settings/models" label="Models sections" />}
     >
       <ErrorAlert error={accounts.error ?? providers.error ?? gatewayModels.error} />
       {loading ? (
