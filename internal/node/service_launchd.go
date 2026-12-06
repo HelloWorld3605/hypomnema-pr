@@ -296,12 +296,44 @@ func shouldAutoUpdate(cfg Config, u Updater, getenv func(string) string) bool {
 	return !cfg.DisableAutoUpdate && u.CanUpdate() && managedByService(getenv)
 }
 
+// manualRunCommand formats the by-hand `run --home` command for POSIX sh,
+// quoting paths that contain spaces or shell metacharacters (issue #2166).
+func manualRunCommand(exe, home string) string {
+	return shellQuote(exe) + " run --home " + shellQuote(home)
+}
+
+// shellQuote quotes s for POSIX sh when empty or containing characters outside
+// the unquoted safe set (matching Python's shlex.quote).
+func shellQuote(s string) string {
+	if s == "" {
+		return "''"
+	}
+
+	safe := true
+	for i := range len(s) {
+		c := s[i]
+		isSafe := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '_' || c == '@' || c == '%' || c == '+' || c == '=' || c == ':' || c == ',' ||
+			c == '.' || c == '/' || c == '-'
+		if !isSafe {
+			safe = false
+
+			break
+		}
+	}
+	if safe {
+		return s
+	}
+
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // startLaunchdService installs or reconciles the per-user LaunchAgent plist on
 // macOS (Omnara internal/omnarad/service_launchd.go:97-217,361-438).
 func startLaunchdService(ctx context.Context, env serviceEnv, exe, home string, stdout io.Writer) error {
 	launchctl, err := env.lookPath("launchctl")
 	if errors.Is(err, exec.ErrNotFound) {
-		_, _ = fmt.Fprintf(stdout, "no launchd here: run the node with `%s run --home %s`\n", exe, home)
+		_, _ = fmt.Fprintf(stdout, "no launchd here: run the node with `%s`\n", manualRunCommand(exe, home))
 
 		return nil
 	}
@@ -313,8 +345,8 @@ func startLaunchdService(ctx context.Context, env serviceEnv, exe, home string, 
 	probe := env.runCmd(ctx, serviceTimeout, launchctl, "print", domain)
 	if probe.err != nil {
 		if launchdUnavailable(probe) {
-			_, _ = fmt.Fprintf(stdout, "no launchd GUI domain (%s): run the node with `%s run --home %s`\n",
-				domain, exe, home)
+			_, _ = fmt.Fprintf(stdout, "no launchd GUI domain (%s): run the node with `%s`\n",
+				domain, manualRunCommand(exe, home))
 
 			return nil
 		}

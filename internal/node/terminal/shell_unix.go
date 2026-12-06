@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/creack/pty"
 )
@@ -33,7 +34,7 @@ func StartShell(rows, cols uint16) (Shell, error) {
 
 	// The shell lives as long as its session, not a request, so it takes no context.
 	cmd := exec.Command(path, "-l") //nolint:gosec,noctx // G204: the user's own shell
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
+	cmd.Env = shellEnv(os.Environ())
 
 	if home, err := os.UserHomeDir(); err == nil {
 		cmd.Dir = home
@@ -81,4 +82,20 @@ func (s *ptyShell) Close() error {
 	}
 
 	return err
+}
+
+// shellEnv returns the environment for an interactive web terminal shell.
+// Service-manager identity variables (INVOCATION_ID from systemd, XPC_SERVICE_NAME from launchd)
+// are stripped so a node started by hand inside the web terminal does not inherit the daemon's
+// service-manager markers and switch on self-update (issue #2166).
+func shellEnv(base []string) []string {
+	out := make([]string, 0, len(base)+2)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "INVOCATION_ID=") || strings.HasPrefix(kv, "XPC_SERVICE_NAME=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+
+	return append(out, "TERM=xterm-256color", "COLORTERM=truecolor")
 }
