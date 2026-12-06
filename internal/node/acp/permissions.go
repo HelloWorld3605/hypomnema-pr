@@ -456,12 +456,17 @@ func (t *turn) cancelPermissionRequest(ctx context.Context, w *runner.Worker, pa
 		return
 	}
 
-	_ = bridge.Withdraw(bridge.Dir(w.Dir()), p.Seq)
+	if w != nil {
+		_ = bridge.Withdraw(bridge.Dir(w.Dir()), p.Seq)
+	}
 	reason := fmt.Sprintf("agy canceled permission request for %s before an answer arrived", p.Title)
 	t.recordPermissionFailure(reason)
-	w.Logger().WarnContext(ctx, "permission canceled",
-		slog.String("event", "node.permission_canceled"), slog.String("dispatch_id", w.ID()),
-		slog.String("tool", p.Title), slog.String("reason", reason))
+	if w != nil {
+		w.Logger().WarnContext(ctx, "permission canceled",
+			slog.String("event", "node.permission_canceled"), slog.String("dispatch_id", w.ID()),
+			slog.String("tool", p.Title), slog.String("reason", reason))
+	}
+	t.cancelTurn(ctx, w)
 }
 
 func (t *turn) withdrawPendingPermissions(w *runner.Worker) {
@@ -531,7 +536,7 @@ func (t *turn) cancelTurn(ctx context.Context, w *runner.Worker) {
 	}
 	t.mu.Unlock()
 
-	if session == "" {
+	if session == "" || w == nil {
 		return
 	}
 
@@ -550,10 +555,11 @@ func (t *turn) expireCancelLocked(now time.Time, caughtUp bool) string {
 	t.cancelBy = time.Time{}
 	t.failure = fmt.Sprintf("%s; agy did not end the turn within %s of session/cancel",
 		cmp.Or(t.failure, "agy permission request was canceled"), agyCancelDeadline)
+	t.cancelFailure = t.failure
 	t.executeCalls = nil
 	t.failSteerWaitersLocked("acp turn ended")
 
-	return t.failure
+	return t.cancelFailure
 }
 
 func (t *turn) permDeadline() time.Duration {
