@@ -1,4 +1,4 @@
-import { useForm } from "@tanstack/react-form"
+import { useForm, useStore } from "@tanstack/react-form"
 import { z } from "zod"
 
 import type { Routine, RoutineSettings } from "@/api/generated/types.gen"
@@ -29,6 +29,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useBotNames, useBots } from "@/features/bots/use-bots"
 import { ErrorAlert } from "@/components/error-alert"
 import { TextField } from "@/components/text-field"
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog"
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard"
 
 import { ScheduleFields } from "./schedule-fields"
 import { draftOf, newDraft, scheduleOf, type Draft } from "./schedule-draft"
@@ -209,10 +211,13 @@ function Body({
         name: value.name,
         settings: settingsOf(value, routine),
       })
+      guard.bypass()
       toast.add({ title: routine ? "Routine saved" : "Routine made", type: "success" })
       onSaved(saved)
     },
   })
+  const isDirty = useStore(form.store, (s) => s.isDirty)
+  const guard = useUnsavedGuard(isDirty)
 
   return (
     <>
@@ -419,6 +424,7 @@ function Body({
           )}
         </form.Subscribe>
       </DialogFooter>
+      <UnsavedChangesDialog guard={guard} />
     </>
   )
 }

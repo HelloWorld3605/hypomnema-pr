@@ -21,6 +21,8 @@ import { useModels } from "@/features/agents/use-profiles"
 import { LarkIcon } from "@/components/icons/brand-icons"
 import { appNameOf, channelsOf, channelState } from "@/features/settings/channels-state"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog"
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard"
 import { useLarkChannels } from "@/features/settings/use-channels"
 import { useServices } from "@/features/settings/use-integrations"
 import { BotRoutines } from "@/features/routines/bot-routines"
@@ -211,6 +213,7 @@ export function BotForm({
   const showCapabilities = sections === "all" || sections === "capabilities"
   const dirty = !sameDraft(draft, start)
   const wrong = stored ? null : problem(draft, taken)
+  const guard = useUnsavedGuard(dirty)
   const set = (change: Partial<Draft>) => {
     put.reset()
     setDraft((d) => ({ ...d, ...change }))
@@ -223,6 +226,7 @@ export function BotForm({
       { id: stored?.id, name: draft.name.trim(), settings },
       {
         onSuccess: (bot) => {
+          guard.bypass()
           setStart(draftOf(bot))
           setDraft(draftOf(bot))
           onSaved?.(bot)
@@ -349,6 +353,7 @@ export function BotForm({
           {stored ? "Save" : "Create Bot"}
         </Button>
       </div>
+      <UnsavedChangesDialog guard={guard} />
     </form>
   )
 }

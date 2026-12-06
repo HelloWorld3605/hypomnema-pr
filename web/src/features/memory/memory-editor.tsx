@@ -6,6 +6,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog"
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard"
 import { errorText } from "@/lib/server-error"
 import { since } from "@/lib/time"
 import { memoryEntries, memoryUsed } from "@/features/bots/bots-state"
@@ -55,6 +57,7 @@ export function MemoryEditor({
     setBase(memory)
     setDraft(memory)
   }
+  const guard = useUnsavedGuard(dirty)
 
   const used = memoryUsed(dirty ? memoryEntries(draft).join("\n") : memory)
   const over = used > limit
@@ -67,6 +70,7 @@ export function MemoryEditor({
         event.preventDefault()
         save.mutate(draft, {
           onSuccess: (stored) => {
+            guard.bypass()
             setBase(stored)
             setDraft(stored)
           },
@@ -128,6 +132,7 @@ export function MemoryEditor({
           </Button>
         </div>
       )}
+      <UnsavedChangesDialog guard={guard} />
     </form>
   )
 }
