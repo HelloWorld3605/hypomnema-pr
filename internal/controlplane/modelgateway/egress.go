@@ -169,7 +169,9 @@ func (s *Server) parkEgress(
 		return
 	}
 
-	if err := s.egress.Park(context.WithoutCancel(ctx), provider, nodeID, until, code, reason); err != nil {
+	if err := s.egress.Park(
+		context.WithoutCancel(ctx), provider, nodeID, until, code, persistedUpstreamText(ctx, reason),
+	); err != nil {
 		s.logger.ErrorContext(ctx, "parking an egress node", slog.String("provider", provider),
 			slog.String("node_id", nodeID), slog.String("error", err.Error()))
 	}

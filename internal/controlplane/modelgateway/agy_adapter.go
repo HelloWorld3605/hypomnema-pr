@@ -270,7 +270,7 @@ func (s *Server) agyServe(
 			}
 
 			s.logger.WarnContext(ctx, "a node could not take an agy turn", slog.String("node_id", node),
-				slog.String("error", err.Error()))
+				slog.String("error", persistedUpstreamText(ctx, err.Error())))
 
 			continue
 		}
@@ -283,7 +283,7 @@ func (s *Server) agyServe(
 				stream.Close()
 				s.agy.lacks(node, s.svc.clock.Now().Add(agyMissingFor))
 				s.logger.WarnContext(ctx, "a node has no agy it can run", slog.String("node_id", node),
-					slog.String("reason", first.Error.Message))
+					slog.String("reason", persistedUpstreamText(ctx, first.Error.Message)))
 
 				continue
 			case nodeproto.AgyErrBusy:

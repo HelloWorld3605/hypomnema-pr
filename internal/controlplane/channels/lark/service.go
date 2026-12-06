@@ -48,9 +48,9 @@ type Service struct {
 }
 
 // NewService returns the settings of the Lark Channels over the settings
-// every kind shares.
+// every kind shares: a Channel of another kind is not found through it.
 func NewService(shared *channels.Service) *Service {
-	return &Service{Service: shared}
+	return &Service{Service: shared.Of(channelstore.KindLark)}
 }
 
 // Set sets a Channel up or changes it. The first time it needs the app, its

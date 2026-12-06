@@ -191,6 +191,10 @@ type conn struct {
 	// goroutine at a time: the one it came to, or the one that drains those a
 	// restart left.
 	handling map[string]bool
+	// history is what each group said that the bot did not answer, kept as
+	// context for its next answer there (history.go); lastLine numbers them.
+	history  map[string][]contextLine
+	lastLine int64
 }
 
 // WithWebURL sets the web client's address; a reply then ends with a link to
@@ -277,6 +281,12 @@ func (c *Channels) Connect(ctx context.Context, channel channelstore.Channel, se
 func (c *Channels) Open(ctx context.Context, channel channelstore.Channel) (Conn, error) {
 	if _, err := c.registry.Lookup(channel.Kind); err != nil {
 		return nil, err
+	}
+
+	// A kind whose account keeps its keys elsewhere (WhatsApp's sessions file, issue #2153) has no secret in the
+	// vault.
+	if channel.Secret == "" {
+		return c.Connect(ctx, channel, "")
 	}
 
 	opened, err := c.vault.Open(ctx, channel.Secret)
@@ -383,7 +393,7 @@ func (c *Channels) connect(ctx context.Context) {
 func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	cn := &conn{
 		all: c, name: ch.Name, appID: ch.AppID, relays: map[string]*relay{}, turns: map[string]*sync.Mutex{},
-		handling: map[string]bool{},
+		handling: map[string]bool{}, history: map[string][]contextLine{},
 	}
 
 	caps, err := c.Capabilities(ch.Kind)

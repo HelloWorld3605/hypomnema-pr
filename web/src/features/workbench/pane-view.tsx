@@ -150,7 +150,7 @@ export function PaneView({
 
   return (
     <>
-      <div className="flex h-10 shrink-0 items-stretch border-b bg-sidebar">
+      <div className="flex h-10 shrink-0 items-stretch border-b bg-sidebar/85 backdrop-blur-md">
         {start && <div className="flex shrink-0 items-center ps-1.5">{start}</div>}
         <div
           role="tablist"

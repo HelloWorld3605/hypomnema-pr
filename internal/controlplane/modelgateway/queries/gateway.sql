@@ -29,19 +29,22 @@ DELETE FROM gateway_models WHERE name = @name;
 -- name: InsertGatewayKey :exec
 INSERT INTO gateway_keys (id, name, key_hash, key_prefix, models, endpoints, dispatch_id, chat_id, bot_id, created_at,
                           secret_version_id, masked_value, coordinator_token_id,
-                          expires_at, rpm_limit, tpm_limit, token_quota)
+                          expires_at, rpm_limit, tpm_limit, token_quota, omit_error_text)
 VALUES (@id, @name, @key_hash, @key_prefix, @models, @endpoints, @dispatch_id, @chat_id, @bot_id, @now,
         @secret_version_id, @masked_value, @coordinator_token_id,
-        @expires_at, @rpm_limit, @tpm_limit, @token_quota);
+        @expires_at, @rpm_limit, @tpm_limit, @token_quota, @omit_error_text);
 
 -- name: RevokeGatewayKeysOfChat :execrows
 UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason WHERE chat_id = @chat_id AND revoked_at IS NULL;
 
 -- name: RevokeGatewayKeysOfDeletedChat :exec
 -- A deleted chat's keys (issue #405): revoked and kept, so the usage records stay whole, and they lose the chat, as
--- its Runs do (issue #484).
+-- its Runs do (issue #484). Recording the old chat id in deleted_chat_id keeps all keys of the same deleted chat
+-- (e.g. across model changes) grouped together in Usage By Task (issue #2168).
 UPDATE gateway_keys SET revoke_reason = CASE WHEN revoked_at IS NULL THEN @reason ELSE revoke_reason END,
-                        revoked_at = coalesce(revoked_at, @now), chat_id = NULL
+                        revoked_at = coalesce(revoked_at, @now),
+                        deleted_chat_id = chat_id,
+                        chat_id = NULL
 WHERE chat_id = CAST(@chat_id AS TEXT);
 
 -- name: RevokeGatewayChatKeys :execrows
@@ -367,6 +370,149 @@ WHERE u.created_at >= @since
     OR INSTR(LOWER(u.id), LOWER(CAST(@search AS TEXT))) > 0
   )
 ORDER BY u.created_at DESC, u.rowid DESC LIMIT @row_limit OFFSET @row_offset;
+
+-- name: ListUsageByTask :many
+-- One row per Dispatch or Bot chat over the retained gateway_usage rows (issue #2168), including both gateway
+-- requests and worker-reported turns (#2125), reusing UsageByKey's legacy-name fallback for keys whose dispatch_id
+-- or chat_id was not stored or whose chat was deleted. Sorted by last active, newest first.
+WITH filtered AS (
+    SELECT
+        CASE
+            WHEN k.dispatch_id IS NOT NULL OR (k.name LIKE 'dispatch-%' AND length(k.name) = 35) THEN 'dispatch'
+            ELSE 'chat'
+        END AS kind,
+        CASE
+            WHEN k.dispatch_id IS NOT NULL THEN k.dispatch_id
+            WHEN k.name LIKE 'dispatch-%' AND length(k.name) = 35 THEN k.name
+            WHEN k.chat_id IS NOT NULL THEN k.chat_id
+            WHEN k.deleted_chat_id IS NOT NULL THEN k.deleted_chat_id
+            ELSE k.name
+        END AS group_id,
+        k.dispatch_id,
+        k.chat_id,
+        k.bot_id,
+        u.model,
+        u.provider,
+        u.account_id,
+        u.source,
+        u.outcome,
+        u.prompt_tokens,
+        u.cached_tokens,
+        u.cache_write_tokens,
+        u.completion_tokens,
+        u.reasoning_tokens,
+        u.estimated,
+        u.cost_micros,
+        u.web_searches,
+        u.audio_ms,
+        u.characters,
+        u.duration_ms,
+        u.created_at
+    FROM gateway_usage u
+    JOIN gateway_keys k ON k.id = u.key_id
+    WHERE u.created_at >= @since
+      AND (
+          k.dispatch_id IS NOT NULL
+          OR k.chat_id IS NOT NULL
+          OR k.deleted_chat_id IS NOT NULL
+          OR k.bot_id IS NOT NULL
+          OR (k.name LIKE 'dispatch-%' AND length(k.name) = 35)
+          OR (k.name LIKE 'chat-%' AND length(k.name) = 31)
+      )
+      AND (CAST(@model AS TEXT) = '' OR u.model = CAST(@model AS TEXT))
+      AND (CAST(@account_id AS TEXT) = '' OR u.account_id = CAST(@account_id AS TEXT))
+),
+grouped AS (
+    SELECT
+        kind,
+        group_id,
+        MAX(dispatch_id) AS dispatch_id,
+        MAX(chat_id) AS chat_id,
+        MAX(bot_id) AS bot_id,
+        CAST(MIN(CASE WHEN created_at > duration_ms AND duration_ms > 0 THEN created_at - duration_ms ELSE created_at END) AS INTEGER) AS started_at,
+        CAST(MAX(created_at) AS INTEGER) AS last_active_at,
+        CAST(COUNT(*) AS INTEGER) AS requests,
+        CAST(SUM(source = 'gateway') AS INTEGER) AS gateway_requests,
+        CAST(SUM(source = 'worker') AS INTEGER) AS worker_turns,
+        CAST(SUM(outcome IN ('upstream_error', 'transport_error', 'truncated')) AS INTEGER) AS failed,
+        CAST(SUM(prompt_tokens) AS INTEGER) AS prompt_tokens,
+        CAST(SUM(CASE WHEN estimated = 0 THEN cached_tokens ELSE 0 END) AS INTEGER) AS cached_tokens,
+        CAST(SUM(cache_write_tokens) AS INTEGER) AS cache_write_tokens,
+        CAST(SUM(completion_tokens) AS INTEGER) AS completion_tokens,
+        CAST(SUM(reasoning_tokens) AS INTEGER) AS reasoning_tokens,
+        CAST(COALESCE(SUM(cost_micros), 0) AS INTEGER) AS cost_micros,
+        CAST(COALESCE(SUM(cost_micros IS NULL AND prompt_tokens + completion_tokens + web_searches + audio_ms + characters > 0), 0) AS INTEGER) AS unpriced,
+        CAST(COUNT(DISTINCT model) AS INTEGER) AS model_count,
+        CAST(COUNT(DISTINCT NULLIF(account_id, '')) AS INTEGER) AS account_count
+    FROM filtered
+    GROUP BY kind, group_id
+    ORDER BY last_active_at DESC, group_id DESC
+    LIMIT @row_limit OFFSET @row_offset
+),
+top_model AS (
+    SELECT kind, group_id, model,
+           ROW_NUMBER() OVER (PARTITION BY kind, group_id ORDER BY COUNT(*) DESC, MAX(created_at) DESC, model ASC) AS rn
+    FROM filtered
+    WHERE EXISTS (SELECT 1 FROM grouped g WHERE g.kind = filtered.kind AND g.group_id = filtered.group_id)
+    GROUP BY kind, group_id, model
+),
+top_provider AS (
+    SELECT kind, group_id, provider,
+           ROW_NUMBER() OVER (PARTITION BY kind, group_id ORDER BY COUNT(*) DESC, MAX(created_at) DESC, provider ASC) AS rn
+    FROM filtered
+    WHERE EXISTS (SELECT 1 FROM grouped g WHERE g.kind = filtered.kind AND g.group_id = filtered.group_id)
+    GROUP BY kind, group_id, provider
+),
+top_account AS (
+    SELECT kind, group_id, account_id,
+           ROW_NUMBER() OVER (PARTITION BY kind, group_id ORDER BY COUNT(*) DESC, MAX(created_at) DESC, account_id ASC) AS rn
+    FROM filtered
+    WHERE account_id != ''
+      AND EXISTS (SELECT 1 FROM grouped g WHERE g.kind = filtered.kind AND g.group_id = filtered.group_id)
+    GROUP BY kind, group_id, account_id
+)
+SELECT
+    CAST(g.kind AS TEXT) AS kind,
+    CAST(g.group_id AS TEXT) AS group_id,
+    CAST(COALESCE(g.dispatch_id, '') AS TEXT) AS dispatch_id,
+    CAST(COALESCE(d.task_id, '') AS TEXT) AS task_id,
+    CAST(COALESCE(t.spec, '') AS TEXT) AS task_spec,
+    CAST(COALESCE(r.repo, '') AS TEXT) AS repo,
+    CAST(COALESCE(conv.runtime, '') AS TEXT) AS runtime,
+    CAST(COALESCE(d.status, '') AS TEXT) AS dispatch_status,
+    CAST(COALESCE(g.chat_id, '') AS TEXT) AS chat_id,
+    CAST(COALESCE(c.title, '') AS TEXT) AS chat_title,
+    CAST(COALESCE(c.bot_id, g.bot_id, '') AS TEXT) AS bot_id,
+    CAST(COALESCE(b.name, '') AS TEXT) AS bot_name,
+    CAST(COALESCE(tm.model, '') AS TEXT) AS model,
+    g.model_count,
+    CAST(COALESCE(tp.provider, '') AS TEXT) AS provider,
+    CAST(COALESCE(ta.account_id, '') AS TEXT) AS account_id,
+    g.account_count,
+    g.started_at,
+    g.last_active_at,
+    g.requests,
+    g.gateway_requests,
+    g.worker_turns,
+    g.failed,
+    g.prompt_tokens,
+    g.cached_tokens,
+    g.cache_write_tokens,
+    g.completion_tokens,
+    g.reasoning_tokens,
+    g.cost_micros,
+    g.unpriced
+FROM grouped g
+LEFT JOIN top_model tm ON tm.kind = g.kind AND tm.group_id = g.group_id AND tm.rn = 1
+LEFT JOIN top_provider tp ON tp.kind = g.kind AND tp.group_id = g.group_id AND tp.rn = 1
+LEFT JOIN top_account ta ON ta.kind = g.kind AND ta.group_id = g.group_id AND ta.rn = 1
+LEFT JOIN dispatches d ON d.id = g.dispatch_id
+LEFT JOIN tasks t ON t.id = d.task_id
+LEFT JOIN runs r ON r.id = t.run_id
+LEFT JOIN conversations conv ON conv.id = d.conversation_id
+LEFT JOIN chats c ON c.id = g.chat_id
+LEFT JOIN bots b ON b.id = COALESCE(c.bot_id, g.bot_id)
+ORDER BY g.last_active_at DESC, g.group_id DESC;
 
 -- What the owner set for the web search providers (issues #354, #393).
 -- name: ListGatewaySearchProviders :many

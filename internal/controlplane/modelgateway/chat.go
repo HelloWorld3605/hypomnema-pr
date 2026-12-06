@@ -452,8 +452,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record := Usage{KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started, trackTPM: key.hasTPMLimit(),
-		Effort: requestEffort(raw)}
+	record := Usage{
+		KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started,
+		trackTPM: key.hasTPMLimit(), omitErrorText: key.OmitErrorText, Effort: requestEffort(raw),
+	}
 	serving, served := withServed(withKey(r, key))
 	s.serveChat(w, serving, req, model, key, &record, served)
 	served.fill(&record)
@@ -737,7 +739,7 @@ func (s *Server) tryChat(
 
 			s.logger.WarnContext(ctx, "a gateway target gave no answer",
 				slog.String("event", "modelgateway.target_failed"), slog.String("provider", target.Provider),
-				slog.String("model", model.Name), slog.String("error", err.Error()))
+				slog.String("model", model.Name), slog.String("error", persistedUpstreamText(ctx, err.Error())))
 
 			continue
 		}

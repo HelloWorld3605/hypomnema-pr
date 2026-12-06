@@ -744,3 +744,50 @@ func TestAnAnswerLongerThanTheServersWriteTimeoutArrivesWhole(t *testing.T) {
 	assert.Contains(t, string(body), `"finish_reason":"stop"`)
 	assert.Contains(t, string(body), "[DONE]")
 }
+
+// Scenario: an offline benchmark key calling /v1/chat/completions suppresses upstream error text in gateway_usage
+// (keeping only status and outcome), while regular keys continue to record upstream error messages (issue #2008).
+func TestBenchmarkKeyOmitsChatErrorText(t *testing.T) {
+	t.Parallel()
+
+	const marker = "BENCH-CHAT-ERROR-MARKER-44221"
+
+	p, _ := provider(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"echoed prompt: `+marker+`"}}`)
+	})
+	g := newChatGateway(t, modelgateway.Config{}, p)
+
+	_, _, err := g.svc.AddBenchmarkKey(t.Context(), "bad-wildcard", []string{modelgateway.AllModels}, nil)
+	require.ErrorIs(t, err, modelgateway.ErrInvalid)
+
+	benchKey, benchSecret, err := g.svc.AddBenchmarkKey(t.Context(), "router-bench-chat", []string{"gpt"}, nil)
+	require.NoError(t, err)
+	assert.True(t, benchKey.OmitErrorText)
+	assert.False(t, benchKey.OwnerMade())
+
+	status, _, _ := g.call(t, benchSecret, `{"model":"gpt","messages":[{"role":"user","content":"`+marker+`"}]}`)
+	assert.Equal(t, http.StatusBadRequest, status)
+
+	var benchStatus int
+	var benchOutcome, benchErr, benchMovedOn string
+	err = g.db.QueryRowContext(t.Context(),
+		`SELECT status, outcome, error, moved_on_reason FROM gateway_usage WHERE key_id = ? LIMIT 1`, benchKey.ID).
+		Scan(&benchStatus, &benchOutcome, &benchErr, &benchMovedOn)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, benchStatus)
+	assert.Equal(t, string(modelgateway.OutcomeUpstreamError), benchOutcome)
+	assert.Empty(t, benchErr)
+	assert.Empty(t, benchMovedOn)
+
+	// Control: normal owner key still records upstream error text.
+	status, _, _ = g.call(t, g.key, `{"model":"gpt","messages":[{"role":"user","content":"`+marker+`"}]}`)
+	assert.Equal(t, http.StatusBadRequest, status)
+
+	var ownerErr string
+	err = g.db.QueryRowContext(t.Context(),
+		`SELECT error FROM gateway_usage WHERE key_id != ? LIMIT 1`, benchKey.ID).Scan(&ownerErr)
+	require.NoError(t, err)
+	assert.Contains(t, ownerErr, marker)
+}

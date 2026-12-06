@@ -13,7 +13,7 @@ Hypomnema ships two Go binaries ([ADR](docs/decisions/2026-11-07-two-deployables
 ```mermaid
 flowchart TB
     OW["Owner: web client, hypomnema CLI, Orca plugin"]
-    LK["Channels (Lark) & Linked Messaging (WhatsApp, Zalo, Telegram)"]
+    LK["Channels (Lark, the bot's own WhatsApp numbers) & Linked Messaging (WhatsApp, Zalo, Telegram)"]
     subgraph CP["cmd/hypomnema serve — control plane"]
         CAPI["client API & embedded SPA<br/>clientapi, webui"]
         CH["Channels & Messaging<br/>channels, messaging, inbox"]
@@ -81,7 +81,7 @@ Read the matching doc before changing code in that area:
 | Control plane wiring, auth, vault, service proxy, browser egress, doctor | [docs/internals/controlplane.md](docs/internals/controlplane.md) |
 | Model gateway, virtual keys, subscription adapters, cooling, pricing | [docs/internals/model-gateway.md](docs/internals/model-gateway.md) |
 | Node daemon, shim survival, cgroup v2 memory ceiling, disk & worktree policy | [docs/internals/node-and-disk.md](docs/internals/node-and-disk.md) |
-| Coordinator (`pi`), Channels (Lark), linked messaging, Inbox, Routines, media | [docs/internals/messaging-and-bots.md](docs/internals/messaging-and-bots.md) |
+| Coordinator (`pi`), Channels (Lark, WhatsApp), linked messaging, Inbox, Routines, media | [docs/internals/messaging-and-bots.md](docs/internals/messaging-and-bots.md) |
 | Web SPA, OpenAPI codegen, shadcn/lint boundaries, Orca plugin | [docs/internals/web-client.md](docs/internals/web-client.md) |
 
 ## Codebase layout

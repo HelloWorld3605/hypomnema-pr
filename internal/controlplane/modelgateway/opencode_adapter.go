@@ -463,7 +463,7 @@ func (s *Server) restFreeModel(
 		return reset
 	}
 
-	s.accountState.rest(token.AccountID, model, until, code, reason)
+	s.accountState.rest(token.AccountID, model, until, code, persistedUpstreamText(ctx, reason))
 	s.logger.WarnContext(ctx, "a model of an account rests",
 		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
 		slog.String("model", model), slog.Time("until", until), slog.String("code", string(code)))

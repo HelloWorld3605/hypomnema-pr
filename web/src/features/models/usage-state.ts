@@ -1,6 +1,7 @@
 import type {
   GatewayPerformance,
   GatewayRequest,
+  GatewayTaskUsage,
   GatewayUsage,
   GatewayUsageCounts,
   GatewayUsageGroup,
@@ -346,4 +347,46 @@ function addCounts(a: GatewayUsageCounts, b: GatewayUsageCounts): GatewayUsageCo
     out[key] = (out[key] ?? 0) + b[key]
   }
   return out
+}
+
+// taskCost formats a By Task row's aggregated cost, matching cost() for GatewayUsageCounts.
+export function taskCost(row: Pick<GatewayTaskUsage, "cost_micros" | "unpriced">): string {
+  if (row.cost_micros === 0 && row.unpriced > 0) return "No price"
+  return row.unpriced > 0 ? `${money(row.cost_micros)}+` : money(row.cost_micros)
+}
+
+// taskActivityLabel formats requests and/or worker turns for a By Task row (issue #2168).
+export function taskActivityLabel(
+  row: Pick<GatewayTaskUsage, "gateway_requests" | "worker_turns" | "requests">,
+): string {
+  if (row.worker_turns > 0 && row.gateway_requests === 0) {
+    return counted(row.worker_turns, "turn", "turns")
+  }
+  if (row.gateway_requests > 0 && row.worker_turns === 0) {
+    return `${row.gateway_requests.toLocaleString("en-US")} req`
+  }
+  if (row.gateway_requests > 0 && row.worker_turns > 0) {
+    return `${row.gateway_requests.toLocaleString("en-US")} req · ${counted(row.worker_turns, "turn", "turns")}`
+  }
+  return `${row.requests.toLocaleString("en-US")} req`
+}
+
+// runtimeLabel formats a worker or Bot runtime id for display in the By Task view.
+export function runtimeLabel(runtime: string | undefined): string {
+  switch (runtime) {
+    case "claude":
+      return "Claude"
+    case "codex":
+      return "Codex"
+    case "agy":
+      return "Antigravity"
+    case "omp":
+      return "omp"
+    case "opencode":
+      return "OpenCode"
+    case "pi":
+      return "pi"
+    default:
+      return runtime ?? ""
+  }
 }

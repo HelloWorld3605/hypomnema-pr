@@ -12,6 +12,7 @@ import { followUpTask, forwardQuestion, reopenTask } from "@/api/generated/sdk.g
 import type { Dispatch } from "@/api/generated/types.gen"
 import { PanelErrorBoundary } from "@/components/panel-error-boundary"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
@@ -58,16 +59,45 @@ export function TaskPanel({ taskId, onClose }: { taskId?: string; onClose: () =>
     taskId,
     tab: "transcript",
   })
+  const openerRef = useRef<HTMLElement | null>(null)
+  const popupRef = useRef<HTMLDivElement | null>(null)
   const activeTab: PanelTab = tabState.taskId === taskId ? tabState.tab : "transcript"
   const setActiveTab = (tab: PanelTab) => setTabState({ taskId, tab })
+
+  // Capture the opener element while the panel is closed so Escape / Close returns focus to it
+  // instead of dropping to document.body (t3code AssistantCitationChip.tsx:325, OpenMausBot PanelShell.tsx:59-63).
+  useEffect(() => {
+    if (taskId) return
+    const capture = (el: EventTarget | null) => {
+      if (el instanceof HTMLElement && el !== document.body && !popupRef.current?.contains(el)) {
+        openerRef.current = el
+      }
+    }
+    capture(document.activeElement)
+    const onFocusIn = (event: FocusEvent) => capture(event.target)
+    document.addEventListener("focusin", onFocusIn, true)
+
+    return () => document.removeEventListener("focusin", onFocusIn, true)
+  }, [taskId])
 
   return (
     <Dialog.Root open={!!taskId} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/60 transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/60 transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none" />
         <Dialog.Popup
+          ref={popupRef}
+          finalFocus={() => {
+            const opener = openerRef.current
+            if (opener && opener.isConnected) {
+              opener.focus()
+
+              return false
+            }
+
+            return undefined
+          }}
           className={cn(
-            "fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l bg-background transition-transform outline-none data-ending-style:translate-x-8 data-starting-style:translate-x-8 max-sm:border-l-0",
+            "fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l bg-background transition-transform outline-none data-ending-style:translate-x-8 data-starting-style:translate-x-8 motion-reduce:transition-none max-sm:border-l-0",
             activeTab === "changes" ? "max-w-[68rem]" : "max-w-[46rem]",
           )}
         >
@@ -120,7 +150,7 @@ function PanelBody({
     return (
       <>
         <Dialog.Title className="sr-only">Task</Dialog.Title>
-        <p className="p-6 text-sm text-muted-foreground">Loading…</p>
+        <TaskPanelSkeleton />
       </>
     )
   }
@@ -146,7 +176,7 @@ function PanelBody({
         </Dialog.Title>
         <Dialog.Close
           aria-label="Close"
-          className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground pointer-coarse:size-10"
         >
           <X className="size-4" />
         </Dialog.Close>
@@ -165,7 +195,9 @@ function PanelBody({
             <TabsList variant="line">
               <TabsTrigger value="transcript">Transcript</TabsTrigger>
               <TabsTrigger value="changes">
-                {changedFileCount !== undefined ? `Changes (${changedFileCount})` : "Changes"}
+                <span className="tabular-nums">
+                  {changedFileCount !== undefined ? `Changes (${changedFileCount})` : "Changes"}
+                </span>
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -376,6 +408,63 @@ function Used({ taskId }: { taskId: string }) {
     <Section title="Used">
       <p className="text-sm text-foreground/88 tabular-nums">{line}</p>
     </Section>
+  )
+}
+
+function TaskPanelSkeleton() {
+  return (
+    <output className="flex min-h-0 flex-1 flex-col">
+      <span className="sr-only">Loading task</span>
+      <div className="flex h-(--workspace-topbar-height) shrink-0 items-center gap-2.5 border-b px-4">
+        <div className="flex size-5 shrink-0">
+          <Skeleton style={{ flex: 1 }} />
+        </div>
+        <div className="flex h-4 w-2/3">
+          <Skeleton style={{ flex: 1 }} />
+        </div>
+        <div className="ms-auto flex size-8 shrink-0">
+          <Skeleton style={{ flex: 1 }} />
+        </div>
+      </div>
+      <div className="flex flex-col gap-5 px-5 pt-4 pb-8">
+        <div className="flex flex-wrap gap-1.5">
+          <div className="flex h-6 w-20">
+            <Skeleton style={{ flex: 1 }} />
+          </div>
+          <div className="flex h-6 w-36">
+            <Skeleton style={{ flex: 1 }} />
+          </div>
+          <div className="flex h-6 w-24">
+            <Skeleton style={{ flex: 1 }} />
+          </div>
+        </div>
+        <div className="flex flex-col gap-2">
+          <div className="flex h-3.5 w-16">
+            <Skeleton style={{ flex: 1 }} />
+          </div>
+          <div className="flex h-4 w-full">
+            <Skeleton style={{ flex: 1 }} />
+          </div>
+          <div className="flex h-4 w-5/6">
+            <Skeleton style={{ flex: 1 }} />
+          </div>
+          <div className="flex h-4 w-3/5">
+            <Skeleton style={{ flex: 1 }} />
+          </div>
+        </div>
+        <div className="flex flex-col gap-2">
+          <div className="flex h-3.5 w-20">
+            <Skeleton style={{ flex: 1 }} />
+          </div>
+          <div className="flex h-7 w-full">
+            <Skeleton style={{ flex: 1 }} />
+          </div>
+          <div className="flex h-7 w-11/12">
+            <Skeleton style={{ flex: 1 }} />
+          </div>
+        </div>
+      </div>
+    </output>
   )
 }
 
