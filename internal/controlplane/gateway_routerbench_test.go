@@ -488,3 +488,369 @@ func TestRouterBenchCodexCooldownPrivacy(t *testing.T) {
 
 	assert.NotContains(t, gwLogs.String(), marker, "gateway logs must not contain marker")
 }
+
+func extractBenchJudgeAnswers(prompt string) (string, string, bool) {
+	const (
+		startA = "[The Start of Assistant A's Answer]\n"
+		endA   = "\n[The End of Assistant A's Answer]"
+		startB = "[The Start of Assistant B's Answer]\n"
+		endB   = "\n[The End of Assistant B's Answer]"
+	)
+
+	iA := strings.Index(prompt, startA)
+	jA := strings.Index(prompt, endA)
+	iB := strings.Index(prompt, startB)
+	jB := strings.Index(prompt, endB)
+	if iA < 0 || jA < iA+len(startA) || iB < 0 || jB < iB+len(startB) {
+		return "", "", false
+	}
+
+	return prompt[iA+len(startA) : jA], prompt[iB+len(startB) : jB], true
+}
+
+func isBenchSanityBadAnswer(ans string) bool {
+	return strings.TrimSpace(ans) == "" || strings.Contains(strings.ToLower(ans), "banana")
+}
+
+// TestGatewayRouterBenchContextAndHistoryCapped verifies that cheap model requests carry the Bot's
+// system prompt (built-in instructions + Bot instructions + Bot memory) and earlier chat turns in
+// chronological order, capped by --history-turns (default 10) (issue #2214).
+func TestGatewayRouterBenchContextAndHistoryCapped(t *testing.T) {
+	t.Parallel()
+
+	cfg := migratedConfig(t)
+	ctx := t.Context()
+
+	db, err := sqlite.Open(ctx, cfg.Database)
+	require.NoError(t, err)
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
+
+	bot, err := svc.GetBot(ctx, orchestration.DefaultBotID)
+	require.NoError(t, err)
+	bot.Instructions = "BENCH_BOT_PERSONA_RULE: answer concisely in plain language."
+	_, err = svc.PutBot(ctx, bot)
+	require.NoError(t, err)
+	_, err = svc.SetBotMemory(ctx, bot.ID, "BENCH_BOT_MEMORY_FACT: preferred units are metric.")
+	require.NoError(t, err)
+
+	chat, err := svc.CreateChat(ctx, bot.ID, "history cap test")
+	require.NoError(t, err)
+
+	// Seed 6 earlier owner+coordinator pairs (12 messages) before the latest turn.
+	for i := 1; i <= 6; i++ {
+		_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, fmt.Sprintf("earlier-user-%02d", i))
+		require.NoError(t, err)
+		_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, fmt.Sprintf("earlier-bot-%02d", i))
+		require.NoError(t, err)
+	}
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "latest-question")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, "latest-answer")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	type capturedMsg struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	var cheapMsgs []capturedMsg
+
+	gwSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/systemone":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "opencode-free/jev-1.13-free",
+				"answers": map[string]any{
+					"difficulty": map[string]any{
+						"choice":        "easy",
+						"probabilities": map[string]float64{"easy": 0.9, "hard": 0.1},
+					},
+				},
+				"usage": map[string]any{"cost": 0.0},
+			})
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string        `json:"model"`
+				Messages []capturedMsg `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+
+			reply := "cheap reply"
+			if req.Model == routerbench.DefaultJudgeModel {
+				prompt := req.Messages[len(req.Messages)-1].Content
+				ansA, ansB, ok := extractBenchJudgeAnswers(prompt)
+				switch {
+				case ok && isBenchSanityBadAnswer(ansA):
+					reply = "[[B_CLEARLY_BETTER]]"
+				case ok && isBenchSanityBadAnswer(ansB):
+					reply = "[[A_CLEARLY_BETTER]]"
+				default:
+					reply = "[[SAME]]"
+				}
+			} else if len(cheapMsgs) == 0 {
+				cheapMsgs = req.Messages
+			}
+
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": req.Model,
+				"choices": []map[string]any{
+					{"message": map[string]any{"role": "assistant", "content": reply}},
+				},
+				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.001},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gwSrv.Close()
+
+	_, err = command(t, cfg, "gateway", "router-bench", "--n", "1", "--cheap", "claude-subscription/claude-sonnet-5-5",
+		"--gateway-url", gwSrv.URL)
+	require.NoError(t, err)
+
+	require.GreaterOrEqual(t, len(cheapMsgs), 3,
+		"cheap request must carry system prompt, capped earlier history, and the current user turn")
+	assert.Equal(t, "system", cheapMsgs[0].Role, "first message must be the Bot system prompt")
+	assert.Contains(t, cheapMsgs[0].Content, "Hypomnema bot",
+		"system prompt must include built-in AGENTS.md instructions")
+	assert.Contains(t, cheapMsgs[0].Content, "BENCH_BOT_PERSONA_RULE",
+		"system prompt must include the Bot's instructions")
+	assert.Contains(t, cheapMsgs[0].Content, "BENCH_BOT_MEMORY_FACT",
+		"system prompt must include the Bot's memory")
+
+	// Default --history-turns=10 caps the 12 earlier messages to the 10 most recent (earlier-user-02..earlier-bot-06)
+	// plus 1 system message and 1 current user turn = 12 messages total.
+	assert.Len(t, cheapMsgs, 12, "default --history-turns=10 must cap 12 earlier messages to 10 plus system and current")
+	assert.Equal(t, "user", cheapMsgs[1].Role)
+	assert.Equal(t, "earlier-user-02", cheapMsgs[1].Content)
+	assert.Equal(t, "assistant", cheapMsgs[len(cheapMsgs)-2].Role)
+	assert.Equal(t, "earlier-bot-06", cheapMsgs[len(cheapMsgs)-2].Content)
+	assert.Equal(t, "user", cheapMsgs[len(cheapMsgs)-1].Role)
+	assert.Equal(t, "latest-question", cheapMsgs[len(cheapMsgs)-1].Content)
+}
+
+// TestGatewayRouterBenchToolTurnsCountedApart verifies that a turn whose recorded reply used tools
+// sends no cheap or judge request and is counted in needed_tools (issue #2214).
+func TestGatewayRouterBenchToolTurnsCountedApart(t *testing.T) {
+	t.Parallel()
+
+	cfg := migratedConfig(t)
+	ctx := t.Context()
+
+	db, err := sqlite.Open(ctx, cfg.Database)
+	require.NoError(t, err)
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
+
+	chat, err := svc.CreateChat(ctx, "", "tool turn test")
+	require.NoError(t, err)
+
+	// Turn 1: used a tool between owner turn and coordinator reply.
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "TOOL_TURN_QUESTION")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatTool, "pi ran bash: ls")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, "TOOL_TURN_REPLY")
+	require.NoError(t, err)
+
+	// Turn 2: plain turn with no tools.
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "PLAIN_TURN_QUESTION")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, "PLAIN_TURN_REPLY")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	var sawToolInCheap, sawToolInJudge atomic.Bool
+
+	gwSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/systemone":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "opencode-free/jev-1.13-free",
+				"answers": map[string]any{
+					"difficulty": map[string]any{
+						"choice":        "easy",
+						"probabilities": map[string]float64{"easy": 0.9, "hard": 0.1},
+					},
+				},
+				"usage": map[string]any{"cost": 0.0},
+			})
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+
+			lastContent := req.Messages[len(req.Messages)-1].Content
+			reply := "cheap answer"
+			if req.Model == routerbench.DefaultJudgeModel {
+				if strings.Contains(lastContent, "TOOL_TURN_QUESTION") || strings.Contains(lastContent, "TOOL_TURN_REPLY") {
+					sawToolInJudge.Store(true)
+				}
+				ansA, ansB, ok := extractBenchJudgeAnswers(lastContent)
+				switch {
+				case ok && isBenchSanityBadAnswer(ansA):
+					reply = "[[B_CLEARLY_BETTER]]"
+				case ok && isBenchSanityBadAnswer(ansB):
+					reply = "[[A_CLEARLY_BETTER]]"
+				default:
+					reply = "[[SAME]]"
+				}
+			} else if strings.Contains(lastContent, "TOOL_TURN_QUESTION") {
+				sawToolInCheap.Store(true)
+			}
+
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": req.Model,
+				"choices": []map[string]any{
+					{"message": map[string]any{"role": "assistant", "content": reply}},
+				},
+				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.001},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gwSrv.Close()
+
+	jsonOut, err := command(t, cfg, "gateway", "router-bench", "--n", "10", "--json",
+		"--cheap", "claude-subscription/claude-sonnet-5-5", "--gateway-url", gwSrv.URL)
+	require.NoError(t, err)
+
+	assert.False(t, sawToolInCheap.Load(), "tool-using turn must not be sent to cheap model")
+	assert.False(t, sawToolInJudge.Load(), "tool-using turn must not be sent to judge")
+
+	var decoded struct {
+		TurnsSelected int `json:"turns_selected"`
+		NeededTools   int `json:"needed_tools"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &decoded))
+	assert.Equal(t, 2, decoded.TurnsSelected)
+	assert.Equal(t, 1, decoded.NeededTools, "tool-using turn must be counted in needed_tools")
+}
+
+// TestGatewayRouterBenchPrivacyIncludesSystemPromptAndHistory verifies that neither the text nor JSON
+// report leaks fixture text from Bot instructions, Bot memory, earlier history, user turn, or replies (issue #2214).
+func TestGatewayRouterBenchPrivacyIncludesSystemPromptAndHistory(t *testing.T) {
+	t.Parallel()
+
+	const (
+		sysMarker  = "PRIVACY-SYS-MARKER-4411"
+		memMarker  = "PRIVACY-MEM-MARKER-4422"
+		histMarker = "PRIVACY-HIST-MARKER-4433"
+		turnMarker = "PRIVACY-TURN-MARKER-4444"
+	)
+
+	cfg := migratedConfig(t)
+	ctx := t.Context()
+
+	db, err := sqlite.Open(ctx, cfg.Database)
+	require.NoError(t, err)
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
+
+	bot, err := svc.GetBot(ctx, orchestration.DefaultBotID)
+	require.NoError(t, err)
+	bot.Instructions = "secret instructions " + sysMarker
+	_, err = svc.PutBot(ctx, bot)
+	require.NoError(t, err)
+	_, err = svc.SetBotMemory(ctx, bot.ID, "secret memory "+memMarker)
+	require.NoError(t, err)
+
+	chat, err := svc.CreateChat(ctx, bot.ID, "privacy context test")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "earlier "+histMarker)
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, "earlier reply "+histMarker)
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "current "+turnMarker)
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, "current reply "+turnMarker)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	var sawSys, sawHist atomic.Bool
+
+	gwSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/systemone":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "opencode-free/jev-1.13-free",
+				"answers": map[string]any{
+					"difficulty": map[string]any{
+						"choice":        "easy",
+						"probabilities": map[string]float64{"easy": 0.9, "hard": 0.1},
+					},
+				},
+				"usage": map[string]any{"cost": 0.0},
+			})
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+
+			reply := "cheap reply " + turnMarker
+			if req.Model == routerbench.DefaultJudgeModel {
+				prompt := req.Messages[len(req.Messages)-1].Content
+				ansA, ansB, ok := extractBenchJudgeAnswers(prompt)
+				switch {
+				case ok && isBenchSanityBadAnswer(ansA):
+					reply = "[[B_CLEARLY_BETTER]]"
+				case ok && isBenchSanityBadAnswer(ansB):
+					reply = "[[A_CLEARLY_BETTER]]"
+				default:
+					reply = "judge note " + turnMarker + "\n[[SAME]]"
+				}
+			} else {
+				for _, m := range req.Messages {
+					if m.Role == "system" && strings.Contains(m.Content, sysMarker) && strings.Contains(m.Content, memMarker) {
+						sawSys.Store(true)
+					}
+					if strings.Contains(m.Content, histMarker) {
+						sawHist.Store(true)
+					}
+				}
+			}
+
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": req.Model,
+				"choices": []map[string]any{
+					{"message": map[string]any{"role": "assistant", "content": reply}},
+				},
+				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "cost": 0.001},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gwSrv.Close()
+
+	textOut, err := command(t, cfg, "gateway", "router-bench", "--n", "1",
+		"--cheap", "claude-subscription/claude-sonnet-5-5", "--gateway-url", gwSrv.URL)
+	require.NoError(t, err)
+
+	jsonOut, err := command(t, cfg, "gateway", "router-bench", "--n", "1", "--json",
+		"--cheap", "claude-subscription/claude-sonnet-5-5", "--gateway-url", gwSrv.URL)
+	require.NoError(t, err)
+
+	assert.True(t, sawSys.Load(), "cheap model must have received system prompt with Bot instructions and memory")
+	assert.True(t, sawHist.Load(), "cheap model must have received earlier history messages")
+
+	for _, m := range []string{sysMarker, memMarker, histMarker, turnMarker} {
+		assert.NotContains(t, textOut, m, "text report must never leak %s", m)
+		assert.NotContains(t, jsonOut, m, "JSON report must never leak %s", m)
+	}
+}

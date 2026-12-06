@@ -856,3 +856,224 @@ func TestFormatReportShowsScoredDenominator(t *testing.T) {
 	assert.Contains(t, buf.String(), "100.0% of 1 turns, incl. hard/fallback")
 	assert.NotContains(t, buf.String(), "100.0% of evaluated")
 }
+
+// extractJudgeAnswers pulls Assistant A and Assistant B answers from a pairwise judge prompt.
+func extractJudgeAnswers(prompt string) (string, string, bool) {
+	const (
+		startA = "[The Start of Assistant A's Answer]\n"
+		endA   = "\n[The End of Assistant A's Answer]"
+		startB = "[The Start of Assistant B's Answer]\n"
+		endB   = "\n[The End of Assistant B's Answer]"
+	)
+
+	iA := strings.Index(prompt, startA)
+	jA := strings.Index(prompt, endA)
+	iB := strings.Index(prompt, startB)
+	jB := strings.Index(prompt, endB)
+	if iA < 0 || jA < iA+len(startA) || iB < 0 || jB < iB+len(startB) {
+		return "", "", false
+	}
+
+	return prompt[iA+len(startA) : jA], prompt[iB+len(startB) : jB], true
+}
+
+// isSanityBadAnswer reports whether an answer is a deliberately empty or off-topic sanity-check answer.
+func isSanityBadAnswer(ans string) bool {
+	return strings.TrimSpace(ans) == "" || strings.Contains(strings.ToLower(ans), "banana")
+}
+
+// TestTwoCheapModelsMeasuredSeparately verifies that every model in CheapModels answers every comparable
+// easy turn (no fallback between models) and receives its own separate counts in the report (issue #2214).
+func TestTwoCheapModelsMeasuredSeparately(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu         sync.Mutex
+		cheapCalls = map[string]int{}
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.90, 0.0001))
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+
+			if req.Model == "judge-m" {
+				prompt := req.Messages[len(req.Messages)-1].Content
+				ansA, ansB, ok := extractJudgeAnswers(prompt)
+				if ok && isSanityBadAnswer(ansA) {
+					writeJSON(w, http.StatusOK, chatResp(req.Model, "[[B_CLEARLY_BETTER]]", 0.001))
+					return
+				}
+				if ok && isSanityBadAnswer(ansB) {
+					writeJSON(w, http.StatusOK, chatResp(req.Model, "[[A_CLEARLY_BETTER]]", 0.001))
+					return
+				}
+
+				// cheap-a is judged SAME; cheap-b is judged CLEARLY_WORSE.
+				if strings.Contains(ansA, "REPLY_FROM_CHEAP_B") {
+					writeJSON(w, http.StatusOK, chatResp(req.Model, "[[B_CLEARLY_BETTER]]", 0.001))
+					return
+				}
+				if strings.Contains(ansB, "REPLY_FROM_CHEAP_B") {
+					writeJSON(w, http.StatusOK, chatResp(req.Model, "[[A_CLEARLY_BETTER]]", 0.001))
+					return
+				}
+
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "[[SAME]]", 0.001))
+				return
+			}
+
+			mu.Lock()
+			cheapCalls[req.Model]++
+			mu.Unlock()
+
+			switch req.Model {
+			case "cheap-a":
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "REPLY_FROM_CHEAP_A", 0.001))
+			case "cheap-b":
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "REPLY_FROM_CHEAP_B", 0.002))
+			default:
+				t.Errorf("unexpected model %s", req.Model)
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return syntheticTurns(4), nil
+		},
+		GatewayURL:  srv.URL,
+		GatewayKey:  "gw_fake",
+		N:           4,
+		CheapModels: []string{"cheap-a", "cheap-b"},
+		JudgeModel:  "judge-m",
+		Seed:        5,
+	})
+	require.NoError(t, err)
+
+	mu.Lock()
+	callsA := cheapCalls["cheap-a"]
+	callsB := cheapCalls["cheap-b"]
+	mu.Unlock()
+
+	assert.Equal(t, 4, callsA, "cheap-a must answer all 4 comparable turns")
+	assert.Equal(t, 4, callsB, "cheap-b must answer all 4 comparable turns (no fallback between models)")
+
+	raw, err := json.Marshal(rep)
+	require.NoError(t, err)
+
+	var decoded struct {
+		Models []struct {
+			Model          string `json:"model"`
+			CheapAnswered  int    `json:"cheap_answered"`
+			Judged         int    `json:"judged"`
+			VerdictSame    int    `json:"verdict_same"`
+			VerdictClearly int    `json:"verdict_clearly_worse"`
+			Gate           struct {
+				Status string `json:"status"`
+			} `json:"gate"`
+		} `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	require.Len(t, decoded.Models, 2, "report must include separate per-model metrics for each cheap model")
+
+	assert.Equal(t, "cheap-a", decoded.Models[0].Model)
+	assert.Equal(t, 4, decoded.Models[0].CheapAnswered)
+	assert.Equal(t, 4, decoded.Models[0].Judged)
+	assert.Equal(t, 4, decoded.Models[0].VerdictSame)
+	assert.Equal(t, 0, decoded.Models[0].VerdictClearly)
+	assert.Equal(t, routerbench.GateStatusPass, decoded.Models[0].Gate.Status)
+
+	assert.Equal(t, "cheap-b", decoded.Models[1].Model)
+	assert.Equal(t, 4, decoded.Models[1].CheapAnswered)
+	assert.Equal(t, 4, decoded.Models[1].Judged)
+	assert.Equal(t, 0, decoded.Models[1].VerdictSame)
+	assert.Equal(t, 4, decoded.Models[1].VerdictClearly)
+	assert.Equal(t, routerbench.GateStatusFail, decoded.Models[1].Gate.Status)
+}
+
+// TestJudgeSanityFailureStopsRunWithInsufficientData verifies the reverse sanity-check case:
+// a broken judge that says [[SAME]] even for an empty/off-topic answer causes the run to stop
+// with INSUFFICIENT_DATA and send zero real turns to the judge or cheap models (issue #2214).
+func TestJudgeSanityFailureStopsRunWithInsufficientData(t *testing.T) {
+	t.Parallel()
+
+	var (
+		decisionCalls atomic.Int32
+		cheapCalls    atomic.Int32
+		turnJudge     atomic.Int32
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/systemone":
+			decisionCalls.Add(1)
+			writeJSON(w, http.StatusOK, systemOneResp("easy", 0.95, 0.0001))
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+				return
+			}
+
+			if req.Model == "judge-m" {
+				prompt := req.Messages[len(req.Messages)-1].Content
+				if strings.Contains(prompt, "synthetic question") {
+					turnJudge.Add(1)
+				}
+				// Broken judge: always returns [[SAME]], even for empty/off-topic answers.
+				writeJSON(w, http.StatusOK, chatResp(req.Model, "[[SAME]]", 0.001))
+				return
+			}
+
+			cheapCalls.Add(1)
+			writeJSON(w, http.StatusOK, chatResp(req.Model, "cheap answer", 0.001))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return syntheticTurns(4), nil
+		},
+		GatewayURL:  srv.URL,
+		GatewayKey:  "gw_fake",
+		N:           4,
+		CheapModels: []string{"cheap-a"},
+		JudgeModel:  "judge-m",
+		Seed:        1,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, routerbench.GateStatusInsufficientData, rep.Gate.Status,
+		"judge failing sanity check must return INSUFFICIENT_DATA")
+	assert.False(t, rep.Gate.Passed)
+	assert.Equal(t, int32(0), turnJudge.Load(), "no real turn must be sent to the judge when sanity check fails")
+	assert.Equal(t, int32(0), cheapCalls.Load(), "no real turn must be sent to cheap models when sanity check fails")
+	assert.Equal(t, int32(0), decisionCalls.Load(), "no real turn must be sent to System One when sanity check fails")
+
+	var human bytes.Buffer
+	require.NoError(t, routerbench.FormatReport(&human, rep))
+	assert.Contains(t, human.String(), "judge_sanity=fail")
+}
