@@ -117,7 +117,7 @@ func (p *Proxy) Relay(ctx context.Context, c Call) (Answer, Action, error) {
 		return Answer{}, Action{}, err
 	}
 
-	action, message := p.judge(ctx, req, c.Body, s)
+	action, message := p.judge(ctx, req, c.Body, &s)
 	if message != "" {
 		return Answer{}, action, &RefusedError{Message: message}
 	}

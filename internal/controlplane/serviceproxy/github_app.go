@@ -20,6 +20,30 @@ import (
 // Integration, and false when the App does not cover it (issue #1262): the control plane's own wiring.
 type RepoToken func(ctx context.Context, integration, repository string) (string, bool)
 
+// ReposToken gives a token of the owner's GitHub App's installation limited to repositories (owner/name) of a git
+// host's Integration, or an error that says why there is none (issue #2237): the control plane's own wiring.
+type ReposToken func(ctx context.Context, integration string, repositories []string) (string, error)
+
+// reposToken is the token every request of a Bot limited to repositories goes with, whatever it names: one of the
+// App limited to them. With none, the request is refused with why, and never sent with the Connection's token.
+func (p *Proxy) reposToken(ctx context.Context, s session, repos []string) (token, refused string) {
+	if p.cfg.ReposToken == nil {
+		return "", "Refused: this bot reaches only some GitHub repositories, and this control plane has no GitHub " +
+			"App to make their token. The request was not run"
+	}
+
+	token, err := p.cfg.ReposToken(ctx, s.integration, repos)
+	if err != nil {
+		p.cfg.Logger.WarnContext(ctx, "no token of the GitHub App for a bot's repositories",
+			slog.String("event", "serviceproxy.repos_token"), slog.String("connection", s.connection()),
+			slog.String("error", err.Error()))
+
+		return "", "Refused: " + err.Error() + ". The request was not run"
+	}
+
+	return token, ""
+}
+
 // githubRepositoryOf is the repository a request to GitHub's API names, as owner/name, when it names one: REST's
 // /repos/{owner}/{repo}/…, or a GraphQL body whose variables are owner with repo or name, as gh sends them (its
 // queries take $owner and $repo; issue #1262). A request by a repository's id, or one that names none, names none.

@@ -372,6 +372,8 @@ func initServiceProxyAndInbox(
 
 			return token.Value, err == nil && ok
 		},
+		// A Bot limited to some repositories reads GitHub with a token of the App limited to them (issue #2237).
+		ReposToken: botReposToken(app),
 		// A review the App makes through it is its Bot's attempt's work (issue #1232).
 		AppReviews: appReviews{svc: svc, logger: logger},
 		// A request to AWS is signed again with the session of the role it was made for (issue #331).
@@ -849,4 +851,18 @@ func startBackgroundLoops(
 	})
 
 	return stopShareViews
+}
+
+// botReposToken gives a Bot limited to some github.com repositories a token of the owner's GitHub App limited to
+// them (issue #2237), or why there is none.
+func botReposToken(app *githubapp.App) serviceproxy.ReposToken {
+	return func(ctx context.Context, id string, repos []string) (string, error) {
+		if id != serviceproxy.GitHubID {
+			return "", fmt.Errorf("%w: only a github.com connection is limited to repositories", orchestration.ErrInvalid)
+		}
+
+		token, err := app.TokenOfRepos(ctx, repos)
+
+		return token.Value, err
+	}
 }

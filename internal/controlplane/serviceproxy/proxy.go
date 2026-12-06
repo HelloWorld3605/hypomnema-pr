@@ -76,6 +76,10 @@ type Caller struct {
 	// issue #1023): through his Lark sign-in, his Google, his Zalo and his WhatsApp, only reads run, whatever the
 	// owner's answers or grants say.
 	OwnerReadOnly bool
+	// GitHubRepos are, by github.com Connection (integration:label), the repositories the caller's Bot reaches
+	// there (orchestration.Bot.GitHubRepos, issue #2237): its requests go with ReposToken's token, never the
+	// Connection's.
+	GitHubRepos map[string][]string
 }
 
 // Agents says who a request's credential belongs to and what it may use: the
@@ -120,6 +124,9 @@ type Config struct {
 	// RepoToken gives the owner's GitHub App's token for a request to GitHub that names a repository the App is
 	// installed on, in place of the Connection's (issue #1262); nil: never.
 	RepoToken RepoToken
+	// ReposToken gives a token of the owner's GitHub App limited to a Bot's repositories (Caller.GitHubRepos, issue
+	// #2237); nil refuses that Bot's requests.
+	ReposToken ReposToken
 	// AppReviews ties each review the App's token makes on a pull request to its Inbox attempt (issue #1232); nil:
 	// nobody.
 	AppReviews AppReviews
@@ -251,6 +258,7 @@ func (p *Proxy) again(ctx context.Context, s *session) (refusal string, err erro
 	}
 
 	s.caller.ReadRun, s.caller.OwnerReadOnly = caller.ReadRun, caller.OwnerReadOnly
+	s.caller.GitHubRepos = caller.GitHubRepos
 	s.ownerReadOnly = false
 
 	return "", p.readsOnly(ctx, s)
@@ -461,7 +469,7 @@ func (p *Proxy) answer(ctx context.Context, out io.Writer, req *http.Request, s 
 		return false
 	}
 
-	action, message := p.judge(ctx, req, body, s)
+	action, message := p.judge(ctx, req, body, &s)
 	if message != "" {
 		return p.reply(out, http.StatusForbidden, message) == nil
 	}
@@ -474,7 +482,7 @@ func (p *Proxy) answer(ctx context.Context, out io.Writer, req *http.Request, s 
 // request that could be read two ways, matches the request to its action,
 // applies the action's Policy and writes the log line. An empty message
 // means the request runs; otherwise it is what the caller is told.
-func (p *Proxy) judge(ctx context.Context, req *http.Request, body []byte, s session) (Action, string) {
+func (p *Proxy) judge(ctx context.Context, req *http.Request, body []byte, s *session) (Action, string) {
 	// A request is what it says it is in one way only. One written so that the proxy and the service could
 	// read it differently is refused: another host in its address, a path that does not stay where it
 	// starts, a header or a parameter that asks the service to treat it as another method.
@@ -489,7 +497,7 @@ func (p *Proxy) judge(ctx context.Context, req *http.Request, body []byte, s ses
 	// On an open connection, who the agent is and what its Bot may do with the owner's accounts are read again at
 	// each request, never kept from when the connection opened (review of #1037): a token that ended refuses, and
 	// a Bot the owner made read his accounts only reads them from the next request on.
-	if refusal, err := p.again(ctx, &s); err != nil {
+	if refusal, err := p.again(ctx, s); err != nil {
 		return Action{}, "the control plane could not decide this request; it was not run. Try again"
 	} else if refusal != "" {
 		return Action{}, refusal
@@ -519,10 +527,10 @@ func (p *Proxy) judge(ctx context.Context, req *http.Request, body []byte, s ses
 // or set to never refuses the request, and when the strictest is ask, each
 // action that asks needs its own answer, so that a grant of one never lets
 // another run (review of #746). The action returned is the one that decided.
-func (p *Proxy) decide(ctx context.Context, action Action, s session, preapproved bool, describe func(Action) asking,
+func (p *Proxy) decide(ctx context.Context, action Action, s *session, preapproved bool, describe func(Action) asking,
 ) (governing Action, verdict, message string, err error) {
 	all := append([]Action{action}, action.With...)
-	if named, ok := writesOwners(s, all); ok {
+	if named, ok := writesOwners(*s, all); ok {
 		return named, "owner-read-only", agenttool.OwnerReadOnlyRefusal, nil
 	}
 	if s.caller.ReadRun {
@@ -547,7 +555,7 @@ func (p *Proxy) decide(ctx context.Context, action Action, s session, preapprove
 	strictest := 0
 
 	for i, a := range all {
-		if answers[i], err = p.answerOf(ctx, a, s); err != nil {
+		if answers[i], err = p.answerOf(ctx, a, *s); err != nil {
 			return action, "", "", err
 		}
 
@@ -732,7 +740,7 @@ func httpAsking(req *http.Request, body []byte, action Action, s session) asking
 //
 // standing is true when the action was allowed by a grant for the session or the Routine, not by an answer to this
 // request. all are the actions the request names, which the agent's Bot is asked about again once the owner answers.
-func (p *Proxy) ask(ctx context.Context, action Action, all []Action, s session, q asking,
+func (p *Proxy) ask(ctx context.Context, action Action, all []Action, s *session, q asking,
 ) (verdict, message string, standing bool, err error) {
 
 	askedBy := "worker"
@@ -805,7 +813,7 @@ func (p *Proxy) ask(ctx context.Context, action Action, all []Action, s session,
 		// The wait may have been long: what the agent's Bot may do is read again, as at each request, and not kept
 		// from before it (issue #1071). A Bot the owner made read his accounts meanwhile does not write with them,
 		// whatever he approved.
-		refusal, err := p.again(ctx, &s)
+		refusal, err := p.again(ctx, s)
 		if err != nil {
 			return "", "", false, err
 		}
@@ -814,14 +822,14 @@ func (p *Proxy) ask(ctx context.Context, action Action, all []Action, s session,
 			return "no longer given", refusal, false, nil
 		}
 
-		if _, ok := writesOwners(s, all); ok {
+		if _, ok := writesOwners(*s, all); ok {
 			return "owner-read-only", agenttool.OwnerReadOnlyRefusal, false, nil
 		}
 	}
 
 	switch {
 	case !answered:
-		return "waiting", p.waitingMessage(approval, s), false, nil
+		return "waiting", p.waitingMessage(approval, *s), false, nil
 	case decided.Status == orchestration.ApprovalRejected:
 		return "rejected", fmt.Sprintf("Rejected by the owner: %q was not run. Do not try another way; say so in "+
 			"your answer.", approval.Title), false, nil
@@ -1038,6 +1046,15 @@ func (p *Proxy) upstream(ctx context.Context, req *http.Request, body []byte, ac
 		if refused := p.signAgain(ctx, req, upstream, body, s); refused != "" {
 			return nil, http.StatusForbidden, refused
 		}
+	} else if repos, limited := s.caller.GitHubRepos[s.connection()]; limited && !action.Plumbing {
+		token, refused := p.reposToken(ctx, s, repos)
+		if refused != "" {
+			return nil, http.StatusForbidden, refused
+		}
+
+		upstream.Header.Set("Authorization", "Bearer "+token)
+
+		asApp = true
 	} else if token, ok := p.appToken(ctx, req, body, s); !action.Plumbing && ok {
 		upstream.Header.Set("Authorization", "Bearer "+token)
 

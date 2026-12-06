@@ -5479,10 +5479,14 @@ export type OwnerAccounts = 'use' | 'read';
 export type ToolDisplay = 'off' | 'on' | 'full';
 
 /**
- * The part of a Connection a Bot may reach. For Superset, the dashboards it may read, by number, and none when the list is empty; such a Bot reads only through the dashboards, dashboard and chart reads, and is refused the API relay for that Connection.
+ * The part of a Connection a Bot may reach. For Superset, the dashboards it may read, by number, and none when the list is empty; such a Bot reads only through the dashboards, dashboard and chart reads, and is refused the API relay for that Connection. For github.com, the repositories its gh reaches, with a token of the owner's GitHub App limited to them (issue #2237); dashboards is then empty. Only the owner changes a github.com scope.
  */
 export type ConnectionScope = {
   dashboards: Array<number>;
+  /**
+   * Of a github.com Connection, owner/name of each repository its gh reaches.
+   */
+  repositories?: Array<string>;
 };
 
 /**

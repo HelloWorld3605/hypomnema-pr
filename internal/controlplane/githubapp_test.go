@@ -516,6 +516,8 @@ func TestAnInstallationTokenIsScopedToItsRepository(t *testing.T) {
 	assert.Equal(t, [][]int64{
 		{w.gh.RepositoryID("kl3inIT/hypomnema")}, {w.gh.RepositoryID("kl3inIT/MemoryOS")},
 	}, w.gh.Scopes()[before:])
+	assert.Equal(t, []string{`{"repository_ids":[1000]}`, `{"repository_ids":[1001]}`},
+		w.gh.TokenBodies()[before:before+2], "a worker's token is asked for its repository alone, and nothing else")
 
 	// The checks a wait reads are read with the pull request's repository's token too.
 	_, err = w.app.WaitCI(t.Context(), "https://github.com/kl3inIT/hypomnema/pull/1262", 0)

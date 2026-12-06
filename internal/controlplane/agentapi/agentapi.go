@@ -278,6 +278,9 @@ type agent struct {
 	// scope is the dashboards a Bot's agent may read of a Superset
 	// Connection (issue #562); nil for every other agent, which reads all.
 	scope func(label string) superset.Scope
+	// githubRepos are the repositories a Bot's agent reaches of each github.com Connection it is limited on (issue
+	// #2237); nil for every other agent.
+	githubRepos map[string][]string
 	// key names the agent's own tab in the shared browser: a worker's is its
 	// Dispatch's, so a new Dispatch starts on a new tab.
 	key string
@@ -298,8 +301,25 @@ func (a agent) hasAgentTools() bool { return a.owner || a.dispatchID != "" || a.
 func (a agent) proxyCaller() serviceproxy.Caller {
 	return serviceproxy.Caller{
 		Name: a.name, DispatchID: a.dispatchID, Coordinator: a.coordinator, ChatID: a.chatID, ReadRun: a.readRun,
-		Bot: a.bot, OwnerReadOnly: a.ownerReadOnly,
+		Bot: a.bot, OwnerReadOnly: a.ownerReadOnly, GitHubRepos: a.githubRepos,
 	}
+}
+
+// githubReposOf are a Bot's repositories of each github.com Connection its scope limits (issue #2237).
+func githubReposOf(bot orchestration.Bot) map[string][]string {
+	var out map[string][]string
+
+	for use := range bot.Scopes {
+		if repos, limited := bot.GitHubRepos(use); limited {
+			if out == nil {
+				out = map[string][]string{}
+			}
+
+			out[use] = repos
+		}
+	}
+
+	return out
 }
 
 var errNoCredential = errors.New("the agent's credential is missing or no longer works")
@@ -381,15 +401,17 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 					bot: token.Bot, routine: token.Routine, key: "r-" + token.Routine, readRun: true, readLive: true,
 					ownerReadOnly: bot.ReadsOwnerAccountsOnly(),
 					may:           bot.MayUse, offered: bot.MayUse, botSwitches: bot.ToolSwitches(),
-					scope: func(label string) superset.Scope { return superset.ScopeOf(bot, label) },
+					scope:       func(label string) superset.Scope { return superset.ScopeOf(bot, label) },
+					githubRepos: githubReposOf(bot),
 				}, nil
 			}
 
 			return agent{
 				name: fmt.Sprintf("bot %s in routine %s", token.Bot, token.Routine), coordinator: true,
 				key: "r-" + token.Routine, ownerReadOnly: bot.ReadsOwnerAccountsOnly(),
-				may:   func(c orchestration.Connection) bool { return !c.User() && bot.MayUse(c) },
-				scope: func(label string) superset.Scope { return superset.ScopeOf(bot, label) },
+				may:         func(c orchestration.Connection) bool { return !c.User() && bot.MayUse(c) },
+				scope:       func(label string) superset.Scope { return superset.ScopeOf(bot, label) },
+				githubRepos: githubReposOf(bot),
 			}, nil
 		}
 
@@ -423,6 +445,7 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 			botSwitches:   bot.ToolSwitches(),
 			botRow:        bot,
 			scope:         func(label string) superset.Scope { return superset.ScopeOf(bot, label) },
+			githubRepos:   githubReposOf(bot),
 		}, nil
 	default:
 		return agent{}, errNoCredential

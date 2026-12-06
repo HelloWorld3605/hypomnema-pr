@@ -66,8 +66,9 @@ flowchart TB
    node hosts without sudo. Every local HTTP surface requires bearer authentication.
 5. **Secrets and policy.** Vault crypto stays in `controlplane/vault` (`vault_values_stay_inside`). Subscription
    credentials never leave the control plane; workers and Bots reach models via virtual keys on `modelgateway`.
-   Integration tools pass through `serviceproxy` (fail-closed `ALLOW`/`DENY`/`ASK`). Agent vault reads are audited and
-   masked (`secretmask`).
+   Integration tools pass through `serviceproxy` (fail-closed `ALLOW`/`DENY`/`ASK`). A Bot limited to some GitHub
+   repositories reaches GitHub only with a GitHub App token limited to them. Agent vault reads are audited and masked
+   (`secretmask`).
 6. **One MCP tool surface.** Agent capabilities are defined once in the control plane (`agentapi`) and served to every
    agent runtime through `internal/shared/toolsmcp` ([ADR](docs/decisions/2026-11-15-one-tool-for-every-agent.md)).
 

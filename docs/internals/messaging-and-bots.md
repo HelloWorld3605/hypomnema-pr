@@ -25,6 +25,9 @@ Routines, Inbox workflows, and media/meeting pipelines.
   (`HYPOMNEMA_CHAT_RM_COMMAND`), background commands (`HYPOMNEMA_BACKGROUND_COMMAND`), and script Routines
   (`HYPOMNEMA_ROUTINE_COMMAND`) all cross the OS-user boundary via narrow `sudo -n -u coordinator` launchers. Never
   give the `coordinator` user access to the control plane's DB, `env`, or vault keys.
+- **A Bot's GitHub reach.** A Bot's `repos` say which Runs are its own (issue #1334); its scope of a `github.com`
+  Connection says which repositories its `gh` reaches (issue #2237, [controlplane](controlplane.md)). Its prompt names
+  them, in a chat and in a group.
 - **Live masking.** `secretmask.Masker` redacts agent-read vault values in live streaming frames as well as persisted
   chat messages.
 - **Main chat and Bot-scoped new chats.** Each Bot has one `main_chat` (`bots.main_chat`) opened by a click on the Bot

@@ -136,7 +136,7 @@ func byRepositoryID(req *http.Request, s session, named Action) (id, rest string
 // Then the id is resolved, and the request is decided as its /repos form's action, so that it is never looser than
 // that form: a merge set to never is refused, one that asks asks. An id that is not resolved is github.unlisted and
 // asks.
-func (p *Proxy) decideRequest(ctx context.Context, req *http.Request, body []byte, s session,
+func (p *Proxy) decideRequest(ctx context.Context, req *http.Request, body []byte, s *session,
 ) (governing Action, verdict, message string, err error) {
 	if s.caller.ReadRun && !readRunIntegration(s.integration) && s.integration != SupersetID {
 		return Action{}, "read-only", agenttool.ReadRunRefusal, nil
@@ -151,34 +151,41 @@ func (p *Proxy) decideRequest(ctx context.Context, req *http.Request, body []byt
 
 	var repository byID
 
-	if id, rest, ok := byRepositoryID(req, s, named); ok {
+	if id, rest, ok := byRepositoryID(req, *s, named); ok {
 		lookup := githubLookup(s.catalog)
 
-		allowed, err := p.allows(ctx, lookup, s)
+		// A Bot limited to repositories looks the id up with their token too, and with none nothing is sent.
+		if repos, limited := s.caller.GitHubRepos[s.connection()]; limited {
+			if _, refused := p.reposToken(ctx, *s, repos); refused != "" {
+				return lookup, "repos-token", refused, nil
+			}
+		}
+
+		allowed, err := p.allows(ctx, lookup, *s)
 		if err != nil {
 			return lookup, "", "", err
 		}
 
 		if !allowed {
 			governing, verdict, message, err = p.decide(ctx, lookup, s, false, func(a Action) asking {
-				return lookupAsking(req, body, a, s, id)
+				return lookupAsking(req, body, a, *s, id)
 			})
 			if err != nil || message != "" {
 				return governing, verdict, message, err
 			}
 		}
 
-		named, repository = p.resolveByID(ctx, req, body, s, id, rest, named)
+		named, repository = p.resolveByID(ctx, req, body, *s, id, rest, named)
 	}
 
-	preapproved := named.ID == "github.comments.create" && codeRabbitTrigger(req, body, s)
+	preapproved := named.ID == "github.comments.create" && codeRabbitTrigger(req, body, *s)
 
 	return p.decide(ctx, named, s, preapproved, func(a Action) asking {
-		q := httpAsking(req, body, a, s)
+		q := httpAsking(req, body, a, *s)
 		if repository.ID != "" {
 			// A request by a repository's id names it only by a number: the owner is told which it is, by its name
 			// as GitHub gives it now (issue #802, review of #813).
-			q.fields = append([]orchestration.Field{{Label: "Repository", Value: p.shown(ctx, s, repository)}},
+			q.fields = append([]orchestration.Field{{Label: "Repository", Value: p.shown(ctx, *s, repository)}},
 				q.fields...)
 		}
 
@@ -245,11 +252,22 @@ func (p *Proxy) allows(ctx context.Context, action Action, s session) (bool, err
 	})
 }
 
+// repositoryKey is what a repository's id is kept by: its Connection and, for a Bot limited to repositories, them, so
+// that a Bot never learns a name another session's wider token read.
+func repositoryKey(s session, id string) string {
+	key := s.connection() + " " + id
+	if repos, limited := s.caller.GitHubRepos[s.connection()]; limited {
+		key += " " + strings.Join(repos, ",")
+	}
+
+	return key
+}
+
 // githubRepository resolves a repository's id to its owner/name: the name kept for the Connection, or GitHub's
 // GET /repositories/{id} read through it. false when GitHub does not answer it as a repository the account can
 // read.
 func (p *Proxy) githubRepository(ctx context.Context, s session, id string) (byID, bool) {
-	if fullName, ok := p.repositories.get(s.connection()+" "+id, time.Now()); ok {
+	if fullName, ok := p.repositories.get(repositoryKey(s, id), time.Now()); ok {
 		return byID{ID: id, FullName: fullName, Cached: true}, true
 	}
 
@@ -269,7 +287,7 @@ func (p *Proxy) freshGitHubRepository(ctx context.Context, s session, id string)
 		return "", false
 	}
 
-	p.repositories.put(s.connection()+" "+id, fullName, time.Now())
+	p.repositories.put(repositoryKey(s, id), fullName, time.Now())
 
 	return fullName, true
 }
@@ -295,9 +313,18 @@ func (p *Proxy) lookUpGitHubRepository(ctx context.Context, s session, id string
 	ctx, cancel := context.WithTimeout(ctx, githubLookupTimeout)
 	defer cancel()
 
-	token, err := p.cfg.Token(ctx, s.integration, s.label)
-	if err != nil {
-		return "", "the account's token could not be read"
+	var token string
+
+	if repos, limited := s.caller.GitHubRepos[s.connection()]; limited {
+		var refused string
+		if token, refused = p.reposToken(ctx, s, repos); refused != "" {
+			return "", "no token of the GitHub App for the bot's repositories"
+		}
+	} else {
+		var err error
+		if token, err = p.cfg.Token(ctx, s.integration, s.label); err != nil {
+			return "", "the account's token could not be read"
+		}
 	}
 
 	// The address is GitHub's own, with the id read as the number githubRepositoryPath let through.

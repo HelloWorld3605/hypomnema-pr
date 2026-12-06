@@ -40,8 +40,15 @@ type botGitHub struct {
 // connToken is the Connection's own token, the owner's, which the proxy uses when no App token is picked.
 const connToken = "conn-github-token" //nolint:gosec // a test's made-up token
 
-// ghIn opens a Bot's gh in chat, through a proxy over the world's store, its App and its GitHub.
+// ghIn opens the main Bot's gh in chat, through a proxy over the world's store, its App and its GitHub.
 func (w *appWorld) ghIn(chat string) *botGitHub {
+	w.t.Helper()
+
+	return w.ghOf(chat, orchestration.DefaultBotID)
+}
+
+// ghOf opens bot's gh in chat, as ghIn does.
+func (w *appWorld) ghOf(chat, bot string) *botGitHub {
 	w.t.Helper()
 
 	ctx := w.t.Context()
@@ -56,7 +63,7 @@ func (w *appWorld) ghIn(chat string) *botGitHub {
 	require.NoError(w.t, err)
 
 	// The Bot's pi's own token, bound to the chat and its Bot, as the coordinator gives each chat's pi.
-	pi, err := w.svc.AddBotToken(ctx, "pi", chat, orchestration.DefaultBotID)
+	pi, err := w.svc.AddBotToken(ctx, "pi", chat, bot)
 	require.NoError(w.t, err)
 
 	agents := agentapi.New(w.svc, func(context.Context, string, string) (agentapi.Token, error) {
@@ -71,6 +78,7 @@ func (w *appWorld) ghIn(chat string) *botGitHub {
 
 			return token.Value, err == nil && ok
 		},
+		ReposToken: botReposToken(w.app),
 		AppReviews: appReviews{svc: w.svc, logger: logger},
 	})
 	require.NoError(w.t, err)
@@ -127,11 +135,26 @@ func (g *botGitHub) post(path string, body []byte) int {
 func (g *botGitHub) postRead(path string, body []byte) (int, string) {
 	g.w.t.Helper()
 
-	req, err := http.NewRequestWithContext(g.w.t.Context(), http.MethodPost, "https://api.github.com/"+
+	return g.send(http.MethodPost, path, body)
+}
+
+// get sends what gh api path sends and returns GitHub's status and body.
+func (g *botGitHub) get(path string) (int, string) {
+	g.w.t.Helper()
+
+	return g.send(http.MethodGet, path, nil)
+}
+
+func (g *botGitHub) send(method, path string, body []byte) (int, string) {
+	g.w.t.Helper()
+
+	req, err := http.NewRequestWithContext(g.w.t.Context(), method, "https://api.github.com/"+
 		strings.TrimPrefix(path, "/"), bytes.NewReader(body))
 	require.NoError(g.w.t, err)
 	req.Header.Set("Authorization", "Bearer "+agenttool.Placeholder)
-	req.Header.Set("Content-Type", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if !g.plain {
 		req.Header.Set("Accept-Encoding", "gzip")
 	}
