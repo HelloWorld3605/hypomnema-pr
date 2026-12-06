@@ -13369,6 +13369,10 @@ components:
         memory:
           type: string
           description: What the Bot keeps across chats, one entry per line.
+        memory_entries:
+          type: array
+          items: { $ref: "#/components/schemas/MemoryEntry" }
+          description: The memory's entries, in order, each with when it was last written (issue #2176).
         memory_limit:
           type: integer
           description: The most characters the memory holds.
@@ -14106,6 +14110,10 @@ components:
         memory:
           type: string
           description: The entries, one per line.
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/MemoryEntry" }
+          description: The entries, in order, each with when it was last written (issue #2176).
         memory_limit:
           type: integer
           description: The most characters the memory holds.
@@ -14113,6 +14121,20 @@ components:
           type: string
           format: date-time
           description: When it last changed; left out for a memory never written.
+    MemoryEntry:
+      type: object
+      additionalProperties: false
+      required: [text]
+      description: >-
+        One entry of a memory (issue #2176). The store keeps when each entry was last written beside the text, not in
+        it; an entry written before dates were kept has no updated_at and is shown as undated.
+      properties:
+        text:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+          description: When the entry was last written; left out for an undated entry.
     MemoryText:
       type: object
       additionalProperties: false

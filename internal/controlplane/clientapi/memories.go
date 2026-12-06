@@ -81,11 +81,31 @@ func memoryOp(c openapi.MemoryChange) memorystore.Op {
 // toMemory is a profile's memory, or the one about the owner. It names the profile as profile and, for one release,
 // as agent, its name until 2026-11-28 (issue #1336).
 func toMemory(m memorystore.Memory) openapi.Memory {
-	out := openapi.Memory{Profile: ptr(m.Agent), Agent: ptr(m.Agent), Memory: m.Text, MemoryLimit: m.Limit}
+	out := openapi.Memory{
+		Profile: ptr(m.Agent), Agent: ptr(m.Agent), Memory: m.Text, Entries: toMemoryEntries(m.Entries),
+		MemoryLimit: m.Limit,
+	}
 
 	if !m.UpdatedAt.IsZero() {
 		out.UpdatedAt = &m.UpdatedAt
 	}
 
 	return out
+}
+
+// toMemoryEntries is a memory's entries with when each was last written; an undated one has no updated_at (issue
+// #2176).
+func toMemoryEntries(entries []memorystore.Entry) *[]openapi.MemoryEntry {
+	out := make([]openapi.MemoryEntry, 0, len(entries))
+
+	for _, e := range entries {
+		entry := openapi.MemoryEntry{Text: e.Text}
+		if !e.UpdatedAt.IsZero() {
+			entry.UpdatedAt = new(e.UpdatedAt)
+		}
+
+		out = append(out, entry)
+	}
+
+	return &out
 }

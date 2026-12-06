@@ -5107,6 +5107,9 @@ type Bot struct {
 	// Memory What the Bot keeps across chats, one entry per line.
 	Memory string `json:"memory"`
 
+	// MemoryEntries The memory's entries, in order, each with when it was last written (issue
+	MemoryEntries *[]MemoryEntry `json:"memory_entries,omitempty"`
+
 	// MemoryLimit The most characters the memory holds.
 	MemoryLimit int     `json:"memory_limit"`
 	Model       *string `json:"model,omitempty"`
@@ -5203,6 +5206,9 @@ type BotOwn struct {
 
 	// Memory What the Bot keeps across chats, one entry per line.
 	Memory string `json:"memory"`
+
+	// MemoryEntries The memory's entries, in order, each with when it was last written (issue
+	MemoryEntries *[]MemoryEntry `json:"memory_entries,omitempty"`
 
 	// MemoryLimit The most characters the memory holds.
 	MemoryLimit int `json:"memory_limit"`
@@ -8060,6 +8066,9 @@ type Memory struct {
 	// Bot The id of the Bot whose memory it is.
 	Bot *string `json:"bot,omitempty"`
 
+	// Entries The entries, in order, each with when it was last written (issue
+	Entries *[]MemoryEntry `json:"entries,omitempty"`
+
 	// Memory The entries, one per line.
 	Memory string `json:"memory"`
 
@@ -8086,6 +8095,14 @@ type MemoryChange struct {
 
 // MemoryChangeKind defines model for MemoryChange.Kind.
 type MemoryChangeKind string
+
+// MemoryEntry One entry of a memory (issue #2176). The store keeps when each entry was last written beside the text, not in it; an entry written before dates were kept has no updated_at and is shown as undated.
+type MemoryEntry struct {
+	Text string `json:"text"`
+
+	// UpdatedAt When the entry was last written; left out for an undated entry.
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
 
 // MemoryNote defines model for MemoryNote.
 type MemoryNote struct {

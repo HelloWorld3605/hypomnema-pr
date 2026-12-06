@@ -89,7 +89,7 @@ UPDATE departments SET position = position - 1 WHERE position > @position;
 UPDATE departments SET position = @position WHERE id = @id;
 
 -- name: SetBotMemory :exec
-UPDATE bots SET memory = @memory, updated_at = @now WHERE id = @id;
+UPDATE bots SET memory = @memory, memory_dates = @memory_dates, updated_at = @now WHERE id = @id;
 
 -- name: CountRepliesOfBotSince :one
 -- What a Bot answered since a moment, in chats other than one: that it was used since then.

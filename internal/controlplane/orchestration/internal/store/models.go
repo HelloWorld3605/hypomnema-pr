@@ -246,6 +246,7 @@ type Bot struct {
 	MainChat             sql.NullString
 	Department           sql.NullString
 	OwnerAccounts        string
+	MemoryDates          string
 }
 
 type BotLookAround struct {
@@ -1079,10 +1080,11 @@ type MeetingWord struct {
 }
 
 type Memory struct {
-	Kind      string
-	Name      string
-	Memory    string
-	UpdatedAt int64
+	Kind       string
+	Name       string
+	Memory     string
+	UpdatedAt  int64
+	EntryDates string
 }
 
 type MemoryNote struct {

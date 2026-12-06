@@ -686,6 +686,47 @@ test("an agent opens to its builder, its YAML and its versions", async ({ page }
   await shot(page, "agent-memory")
 })
 
+// Scenario (issue #2176): under an agent's memory each entry says when it was last written; an entry kept before dates
+// were says it is undated.
+test("an agent's memory says when each entry was last written", async ({ page }) => {
+  const memory = [
+    "Run make verify before a review.",
+    "Findings are ranked by severity, the worst first, each with the file and line it is about.",
+    "The release branch is cut on Thursdays.",
+  ]
+  await fakeServer(page)
+  await page.route("**/api/v1/profiles/reviewer/memory", (route) =>
+    route.fulfill({
+      json: {
+        profile: "reviewer",
+        memory: memory.join("\n"),
+        memory_limit: 2200,
+        entries: [
+          { text: memory[0] },
+          { text: memory[1], updated_at: hours(24 * 5) },
+          { text: memory[2], updated_at: hours(2) },
+        ],
+      },
+    }),
+  )
+  await page.goto("/settings/agents/reviewer")
+  await page.getByRole("button", { name: "memory" }).click()
+
+  const dates = page.getByRole("region", { name: "Last written" })
+  await expect(dates.getByRole("listitem")).toHaveText([
+    `undated${memory[0]}`,
+    `5d ago${memory[1]}`,
+    `2h ago${memory[2]}`,
+  ])
+  expect(
+    await page.evaluate(
+      "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
+    ),
+  ).toBe(true)
+  await dates.scrollIntoViewIfNeeded()
+  await shot(page, "agent-memory-dates")
+})
+
 // Scenario: a change the server refuses stays on the page with the server's reason; a change it takes becomes
 // the next version.
 test("a refused save says why, and a saved one becomes the next version", async ({ page }) => {

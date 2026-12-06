@@ -365,6 +365,7 @@ function Memory({ bot }: { bot: Bot }) {
         id="bot-memory"
         label="Memory"
         memory={bot.memory}
+        entries={bot.memory_entries}
         limit={bot.memory_limit}
         writer="The Bot"
         help="What the Bot keeps across its chats, one entry a line. It writes this itself; you can edit it. The Bot sees a change from its next chat on."

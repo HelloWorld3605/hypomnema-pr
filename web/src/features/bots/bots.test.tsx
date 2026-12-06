@@ -508,6 +508,31 @@ test("a Bot's instructions are saved with its model, and its memory is read only
   expect(screen.getByLabelText("Instructions")).toHaveValue("Answer briefly, with sources.")
 })
 
+// Scenario (issue #2176): under the memory's field each entry says when it was last written; one kept before dates
+// were says it is undated.
+test("a Bot's memory says when each entry was last written", async () => {
+  server([
+    bot("researcher", {
+      memory: "The owner writes in Vietnamese.\nDeploys go out on Fridays.",
+      memory_entries: [
+        { text: "The owner writes in Vietnamese." },
+        {
+          text: "Deploys go out on Fridays.",
+          updated_at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+        },
+      ],
+    }),
+  ])
+  open("/bots/researcher")
+
+  const dates = await screen.findByRole("region", { name: "Last written" })
+  const items = within(dates).getAllByRole("listitem")
+  expect(items.map((item) => item.textContent)).toEqual([
+    "undatedThe owner writes in Vietnamese.",
+    "2d agoDeploys go out on Fridays.",
+  ])
+})
+
 // Scenario: a skill for everyone, one the Bot adds and one it could add (issue #21). The owner turns the first
 // off for this Bot, takes the second away and adds the third; they are saved with the Bot.
 test("a Bot's skills are turned off, removed and added in its form", async () => {

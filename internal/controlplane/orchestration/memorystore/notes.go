@@ -276,8 +276,10 @@ func fixed(rel string) bool { return rel == IndexFile || rel == OwnerFile }
 // dirState is a directory as one command sees it, read inside its transaction.
 type dirState struct {
 	index, owner string
-	notes        []store.ListMemoryNotesRow
-	ownerOnly    bool
+	// indexDates and ownerDates are when each entry of MEMORY.md and USER.md was last written (issue #2176).
+	indexDates, ownerDates string
+	notes                  []store.ListMemoryNotesRow
+	ownerOnly              bool
 }
 
 func (d dirState) note(rel string) bool {
@@ -305,14 +307,14 @@ func (s *Store) readDir(ctx context.Context, q *store.Queries, dir Dir) (dirStat
 		return dirState{}, err
 	}
 
-	d.owner = owner.Text
+	d.owner, d.ownerDates = owner.Text, owner.dates
 	d.ownerOnly = dir.kind == ofOwner
 
 	if d.ownerOnly {
 		return d, nil
 	}
 
-	if d.index, err = readIndex(ctx, q, dir); err != nil {
+	if d.index, d.indexDates, err = readIndex(ctx, q, dir); err != nil {
 		return dirState{}, err
 	}
 
@@ -323,28 +325,30 @@ func (s *Store) readDir(ctx context.Context, q *store.Queries, dir Dir) (dirStat
 	return d, nil
 }
 
-// readIndex is the directory's MEMORY.md: an agent's memory or a Bot's.
-func readIndex(ctx context.Context, q *store.Queries, dir Dir) (string, error) {
+// readIndex is the directory's MEMORY.md, an agent's memory or a Bot's, and its entries' dates.
+func readIndex(ctx context.Context, q *store.Queries, dir Dir) (string, string, error) {
 	if dir.kind == ofBot {
 		b, err := q.GetBot(ctx, dir.name)
 		if err != nil {
-			return "", storeutil.NotFound(err, "bot", dir.name)
+			return "", "", storeutil.NotFound(err, "bot", dir.name)
 		}
 
-		return b.Memory, nil
+		return b.Memory, b.MemoryDates, nil
 	}
 
 	m, err := readMemoryIn(ctx, q, ofAgent, dir.name)
 
-	return m.Text, err
+	return m.Text, m.dates, err
 }
 
-func writeIndex(ctx context.Context, q *store.Queries, dir Dir, text string, now int64) error {
+func writeIndex(ctx context.Context, q *store.Queries, dir Dir, text, dates string, now int64) error {
 	if dir.kind == ofBot {
-		return q.SetBotMemory(ctx, store.SetBotMemoryParams{ID: dir.name, Memory: text, Now: now})
+		return q.SetBotMemory(ctx, store.SetBotMemoryParams{ID: dir.name, Memory: text, MemoryDates: dates, Now: now})
 	}
 
-	return q.SetMemory(ctx, store.SetMemoryParams{Kind: ofAgent, Name: dir.name, Memory: text, Now: now})
+	return q.SetMemory(ctx, store.SetMemoryParams{
+		Kind: ofAgent, Name: dir.name, Memory: text, EntryDates: dates, Now: now,
+	})
 }
 
 func dirNoun(dir Dir) string {
@@ -369,7 +373,7 @@ func (s *Store) DispatchDir(ctx context.Context, dispatchID string) (Dir, error)
 func (s *Store) Notes(ctx context.Context, dir Dir) ([]Note, error) {
 	q := s.read()
 
-	if _, err := readIndex(ctx, q, dir); err != nil {
+	if _, _, err := readIndex(ctx, q, dir); err != nil {
 		return nil, err
 	}
 
@@ -395,7 +399,7 @@ func AgentNotesTx(ctx context.Context, q *store.Queries, agent string) ([]string
 
 	out := make([]string, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, agenttool.MemoryNote(full(r.Path), int(r.Bytes.Int64)))
+		out = append(out, agenttool.DatedMemoryNote(full(r.Path), int(r.Bytes.Int64), time.UnixMilli(r.UpdatedAt).UTC()))
 	}
 
 	return out, nil
@@ -668,10 +672,13 @@ func (ch *change) save(ctx context.Context, rel, text string) error {
 	if rel == OwnerFile {
 		ch.owner = true
 
-		return ch.q.SetMemory(ctx, store.SetMemoryParams{Kind: ofOwner, Name: "", Memory: memory, Now: ch.now})
+		return ch.q.SetMemory(ctx, store.SetMemoryParams{
+			Kind: ofOwner, Name: "", Memory: memory, EntryDates: Stamp(ch.d.owner, ch.d.ownerDates, memory, ch.now),
+			Now: ch.now,
+		})
 	}
 
-	return writeIndex(ctx, ch.q, ch.dir, memory, ch.now)
+	return writeIndex(ctx, ch.q, ch.dir, memory, Stamp(ch.d.index, ch.d.indexDates, memory, ch.now), ch.now)
 }
 
 func (ch *change) editable(ctx context.Context, path string) (string, string, error) {
