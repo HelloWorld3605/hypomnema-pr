@@ -1317,6 +1317,24 @@ func (e GatewayRequestSource) Valid() bool {
 	}
 }
 
+// Defines values for GatewayTaskUsageKind.
+const (
+	GatewayTaskUsageKindChat     GatewayTaskUsageKind = "chat"
+	GatewayTaskUsageKindDispatch GatewayTaskUsageKind = "dispatch"
+)
+
+// Valid indicates whether the value is a known member of the GatewayTaskUsageKind enum.
+func (e GatewayTaskUsageKind) Valid() bool {
+	switch e {
+	case GatewayTaskUsageKindChat:
+		return true
+	case GatewayTaskUsageKindDispatch:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GatewayTool.
 const (
 	GatewayToolClaudeCode GatewayTool = "claude_code"
@@ -4167,6 +4185,27 @@ func (e ListGatewayRequestsParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListGatewayUsageTasksParamsPeriod.
+const (
+	ListGatewayUsageTasksParamsPeriodN24h ListGatewayUsageTasksParamsPeriod = "24h"
+	ListGatewayUsageTasksParamsPeriodN30d ListGatewayUsageTasksParamsPeriod = "30d"
+	ListGatewayUsageTasksParamsPeriodN7d  ListGatewayUsageTasksParamsPeriod = "7d"
+)
+
+// Valid indicates whether the value is a known member of the ListGatewayUsageTasksParamsPeriod enum.
+func (e ListGatewayUsageTasksParamsPeriod) Valid() bool {
+	switch e {
+	case ListGatewayUsageTasksParamsPeriodN24h:
+		return true
+	case ListGatewayUsageTasksParamsPeriodN30d:
+		return true
+	case ListGatewayUsageTasksParamsPeriodN7d:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetSupersetChartDataParamsFormat.
 const (
 	Csv  GetSupersetChartDataParamsFormat = "csv"
@@ -6495,6 +6534,83 @@ type GatewayRequestList struct {
 
 // GatewayRequestSource Who recorded the row (issue #2118): gateway for a request the model gateway served; worker for a turn of a worker that called its model from its node with no gateway between (the native agy worker), whose node reported its consumption when the turn ended. A turn's tokens are consumption summed over the worker's own model calls, not a context's size.
 type GatewayRequestSource string
+
+// GatewayTaskUsage defines model for GatewayTaskUsage.
+type GatewayTaskUsage struct {
+	// AccountCount Number of distinct subscription accounts used in the group.
+	AccountCount int64 `json:"account_count"`
+
+	// AccountId Most frequent subscription account ID in the group, when one served it.
+	AccountId *string `json:"account_id,omitempty"`
+
+	// AccountLabel Label of the most frequent subscription account.
+	AccountLabel *string `json:"account_label,omitempty"`
+
+	// AccountRuntime Runtime of the most frequent subscription account.
+	AccountRuntime *string `json:"account_runtime,omitempty"`
+
+	// BotName The Bot's name when kind is chat.
+	BotName          *string `json:"bot_name,omitempty"`
+	CacheWriteTokens int64   `json:"cache_write_tokens"`
+	CachedTokens     int64   `json:"cached_tokens"`
+
+	// ChatId The chat ID for linking when kind is chat and the chat still exists.
+	ChatId *string `json:"chat_id,omitempty"`
+
+	// ChatTitle The chat's title when kind is chat, or a fallback label if removed.
+	ChatTitle        *string `json:"chat_title,omitempty"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	CostMicros       int64   `json:"cost_micros"`
+	DurationMs       int64   `json:"duration_ms"`
+	Failed           int64   `json:"failed"`
+	GatewayRequests  int64   `json:"gateway_requests"`
+
+	// Id Opaque stable row key for this Dispatch or chat group.
+	Id           string               `json:"id"`
+	Kind         GatewayTaskUsageKind `json:"kind"`
+	LastActiveAt time.Time            `json:"last_active_at"`
+
+	// Model Most frequent requested model in the group.
+	Model string `json:"model"`
+
+	// ModelCount Number of distinct models used in the group.
+	ModelCount   int64 `json:"model_count"`
+	PromptTokens int64 `json:"prompt_tokens"`
+
+	// Provider Most frequent provider in the group.
+	Provider        string `json:"provider"`
+	ReasoningTokens int64  `json:"reasoning_tokens"`
+
+	// Repository The Run's repository when kind is dispatch and the Run names one.
+	Repository *string `json:"repository,omitempty"`
+	Requests   int64   `json:"requests"`
+
+	// Running True while a Dispatch is still active (queued, starting, running, or stopping).
+	Running bool `json:"running"`
+
+	// Runtime Worker runtime (claude, codex, omp, opencode, agy) or pi for a Bot chat.
+	Runtime   *string   `json:"runtime,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+
+	// TaskId The Task ID for linking when kind is dispatch and the Task still exists.
+	TaskId *string `json:"task_id,omitempty"`
+
+	// TaskTitle First line of the Task spec when kind is dispatch, or a fallback label if removed.
+	TaskTitle   *string `json:"task_title,omitempty"`
+	Unpriced    int64   `json:"unpriced"`
+	WorkerTurns int64   `json:"worker_turns"`
+}
+
+// GatewayTaskUsageKind defines model for GatewayTaskUsageKind.
+type GatewayTaskUsageKind string
+
+// GatewayTaskUsageList defines model for GatewayTaskUsageList.
+type GatewayTaskUsageList struct {
+	Data []GatewayTaskUsage `json:"data"`
+
+	// HasMore Older Dispatches or chats of the period follow.
+	HasMore bool `json:"has_more"`
+}
 
 // GatewayTool A tool that can be configured from the Connect a tool button on Gateway keys.
 type GatewayTool string
@@ -12189,6 +12305,22 @@ type ListGatewayRequestsParamsPeriod string
 // ListGatewayRequestsParamsStatus defines parameters for ListGatewayRequests.
 type ListGatewayRequestsParamsStatus string
 
+// ListGatewayUsageTasksParams defines parameters for ListGatewayUsageTasks.
+type ListGatewayUsageTasksParams struct {
+	Period ListGatewayUsageTasksParamsPeriod `form:"period" json:"period"`
+
+	// Model Only rows for this requested model name.
+	Model *string `form:"model,omitempty" json:"model,omitempty"`
+
+	// AccountId Only rows served by this subscription account ID.
+	AccountId *string `form:"account_id,omitempty" json:"account_id,omitempty"`
+	Offset    *int    `form:"offset,omitempty" json:"offset,omitempty"`
+	Limit     *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListGatewayUsageTasksParamsPeriod defines parameters for ListGatewayUsageTasks.
+type ListGatewayUsageTasksParamsPeriod string
+
 // ListTodosParams defines parameters for ListTodos.
 type ListTodosParams struct {
 	// State Only these states.
@@ -15152,6 +15284,11 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /gateway/usage/requests (the `ListGatewayRequests` operationId).
 	ListGatewayRequests(ctx context.Context, params *ListGatewayRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+	//
+	// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
+	ListGatewayUsageTasks(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	//
@@ -21501,6 +21638,21 @@ func (c *Client) GetGatewayUsage(ctx context.Context, params *GetGatewayUsagePar
 // Corresponds with GET /gateway/usage/requests (the `ListGatewayRequests` operationId).
 func (c *Client) ListGatewayRequests(ctx context.Context, params *ListGatewayRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListGatewayRequestsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+//
+// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
+func (c *Client) ListGatewayUsageTasks(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListGatewayUsageTasksRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -34351,6 +34503,104 @@ func NewListGatewayRequestsRequest(server string, params *ListGatewayRequestsPar
 	return req, nil
 }
 
+// NewListGatewayUsageTasksRequest constructs an http.Request for the ListGatewayUsageTasks method
+func NewListGatewayUsageTasksRequest(server string, params *ListGatewayUsageTasksParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/usage/tasks")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "period", params.Period, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.Model != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "model", *params.Model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.AccountId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "account_id", *params.AccountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Offset != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "offset", *params.Offset, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetWebSearchRequest constructs an http.Request for the GetWebSearch method
 func NewGetWebSearchRequest(server string) (*http.Request, error) {
 	var err error
@@ -46172,6 +46422,13 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/usage/requests (the `ListGatewayRequests` operationId).
 	ListGatewayRequestsWithResponse(ctx context.Context, params *ListGatewayRequestsParams, reqEditors ...RequestEditorFn) (*ListGatewayRequestsResponse, error)
 
+	// ListGatewayUsageTasksWithResponse Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
+	ListGatewayUsageTasksWithResponse(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*ListGatewayUsageTasksResponse, error)
+
 	// GetWebSearchWithResponse The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	//
 	// The keyed providers in the owner's order (by default Exa, Firecrawl, Parallel, Tavily, TinyFish), each with its keys in the vault, least recently used first; then the keyless ones (Exa, Parallel, Firecrawl, Tavily, You.com), which a search takes in turn from a moving start; then the Codex, Claude and Antigravity subscriptions, each listed whether it can be asked or not. A subscription can be asked while an account of it is logged in on the control plane and in use; its account is added on the Models page. A key's value is never in this answer.
@@ -56600,6 +56857,54 @@ func (r ListGatewayRequestsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListGatewayRequestsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListGatewayUsageTasksResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayTaskUsageList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListGatewayUsageTasksResponse) GetJSON200() *GatewayTaskUsageList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListGatewayUsageTasksResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListGatewayUsageTasksResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListGatewayUsageTasksResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListGatewayUsageTasksResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListGatewayUsageTasksResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -70060,6 +70365,19 @@ func (c *ClientWithResponses) ListGatewayRequestsWithResponse(ctx context.Contex
 	return ParseListGatewayRequestsResponse(rsp)
 }
 
+// ListGatewayUsageTasksWithResponse Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
+func (c *ClientWithResponses) ListGatewayUsageTasksWithResponse(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*ListGatewayUsageTasksResponse, error) {
+	rsp, err := c.ListGatewayUsageTasks(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListGatewayUsageTasksResponse(rsp)
+}
+
 // GetWebSearchWithResponse The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 //
 // The keyed providers in the owner's order (by default Exa, Firecrawl, Parallel, Tavily, TinyFish), each with its keys in the vault, least recently used first; then the keyless ones (Exa, Parallel, Firecrawl, Tavily, You.com), which a search takes in turn from a moving start; then the Codex, Claude and Antigravity subscriptions, each listed whether it can be asked or not. A subscription can be asked while an account of it is logged in on the control plane and in use; its account is added on the Models page. A key's value is never in this answer.
@@ -79755,6 +80073,39 @@ func ParseListGatewayRequestsResponse(rsp *http.Response) (*ListGatewayRequestsR
 	return response, nil
 }
 
+// ParseListGatewayUsageTasksResponse parses an HTTP response from a ListGatewayUsageTasksWithResponse call
+func ParseListGatewayUsageTasksResponse(rsp *http.Response) (*ListGatewayUsageTasksResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListGatewayUsageTasksResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayTaskUsageList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetWebSearchResponse parses an HTTP response from a GetWebSearchWithResponse call
 func ParseGetWebSearchResponse(rsp *http.Response) (*GetWebSearchResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -87178,6 +87529,9 @@ type ServerInterface interface {
 	// ListGatewayRequests The requests of a period, newest first, a page at a time; only the owner
 	// (GET /gateway/usage/requests)
 	ListGatewayRequests(w http.ResponseWriter, r *http.Request, params ListGatewayRequestsParams)
+	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+	// (GET /gateway/usage/tasks)
+	ListGatewayUsageTasks(w http.ResponseWriter, r *http.Request, params ListGatewayUsageTasksParams)
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	// (GET /gateway/web-search)
 	GetWebSearch(w http.ResponseWriter, r *http.Request)
@@ -92901,6 +93255,91 @@ func (siw *ServerInterfaceWrapper) ListGatewayRequests(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListGatewayRequests(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListGatewayUsageTasks operation middleware
+func (siw *ServerInterfaceWrapper) ListGatewayUsageTasks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListGatewayUsageTasksParams
+
+	// ------------- Required query parameter "period" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "period", r.URL.Query(), &params.Period, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "period"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "period", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "model" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "model", r.URL.Query(), &params.Model, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "model"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "account_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "account_id", r.URL.Query(), &params.AccountId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "account_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGatewayUsageTasks(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -99946,6 +100385,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys/{key_id}/connect/{tool}", wrapper.GetGatewayToolConfig)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage", wrapper.GetGatewayUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/requests", wrapper.ListGatewayRequests)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/tasks", wrapper.ListGatewayUsageTasks)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/breakers", wrapper.ListGatewayBreakers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/breakers/reset", wrapper.ResetGatewayBreakers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/web-search", wrapper.GetWebSearch)
@@ -106838,6 +107278,45 @@ type ListGatewayRequestsdefaultJSONResponse struct {
 }
 
 func (response ListGatewayRequestsdefaultJSONResponse) VisitListGatewayRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListGatewayUsageTasksRequestObject struct {
+	Params ListGatewayUsageTasksParams
+}
+
+type ListGatewayUsageTasksResponseObject interface {
+	VisitListGatewayUsageTasksResponse(w http.ResponseWriter) error
+}
+
+type ListGatewayUsageTasks200JSONResponse GatewayTaskUsageList
+
+func (response ListGatewayUsageTasks200JSONResponse) VisitListGatewayUsageTasksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListGatewayUsageTasksdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListGatewayUsageTasksdefaultJSONResponse) VisitListGatewayUsageTasksResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -115818,6 +116297,9 @@ type StrictServerInterface interface {
 	// ListGatewayRequests The requests of a period, newest first, a page at a time; only the owner
 	// (GET /gateway/usage/requests)
 	ListGatewayRequests(ctx context.Context, request ListGatewayRequestsRequestObject) (ListGatewayRequestsResponseObject, error)
+	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+	// (GET /gateway/usage/tasks)
+	ListGatewayUsageTasks(ctx context.Context, request ListGatewayUsageTasksRequestObject) (ListGatewayUsageTasksResponseObject, error)
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	// (GET /gateway/web-search)
 	GetWebSearch(ctx context.Context, request GetWebSearchRequestObject) (GetWebSearchResponseObject, error)
@@ -121376,6 +121858,32 @@ func (sh *strictHandler) ListGatewayRequests(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListGatewayRequestsResponseObject); ok {
 		if err := validResponse.VisitListGatewayRequestsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListGatewayUsageTasks operation middleware
+func (sh *strictHandler) ListGatewayUsageTasks(w http.ResponseWriter, r *http.Request, params ListGatewayUsageTasksParams) {
+	var request ListGatewayUsageTasksRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListGatewayUsageTasks(ctx, request.(ListGatewayUsageTasksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListGatewayUsageTasks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListGatewayUsageTasksResponseObject); ok {
+		if err := validResponse.VisitListGatewayUsageTasksResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

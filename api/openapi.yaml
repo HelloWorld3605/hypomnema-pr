@@ -3375,6 +3375,36 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayRequestList" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/usage/tasks:
+    get:
+      operationId: ListGatewayUsageTasks
+      summary: Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
+      parameters:
+        - name: period
+          in: query
+          required: true
+          schema: { type: string, enum: ["24h", "7d", "30d"] }
+        - name: model
+          in: query
+          description: Only rows for this requested model name.
+          schema: { type: string }
+        - name: account_id
+          in: query
+          description: Only rows served by this subscription account ID.
+          schema: { type: string }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        "200":
+          description: A page of per-Dispatch and per-chat usage rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayTaskUsageList" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/breakers:
     get:
       operationId: ListGatewayBreakers
@@ -12600,6 +12630,110 @@ components:
         has_more:
           type: boolean
           description: Older requests of the period follow.
+    GatewayTaskUsageKind:
+      type: string
+      enum: [dispatch, chat]
+      x-enum-varnames: [GatewayTaskUsageKindDispatch, GatewayTaskUsageKindChat]
+    GatewayTaskUsage:
+      type: object
+      required:
+        - id
+        - kind
+        - model
+        - model_count
+        - provider
+        - account_count
+        - started_at
+        - last_active_at
+        - duration_ms
+        - requests
+        - gateway_requests
+        - worker_turns
+        - failed
+        - prompt_tokens
+        - cached_tokens
+        - cache_write_tokens
+        - completion_tokens
+        - reasoning_tokens
+        - cost_micros
+        - unpriced
+        - running
+      properties:
+        id:
+          type: string
+          description: Opaque stable row key for this Dispatch or chat group.
+        kind: { $ref: "#/components/schemas/GatewayTaskUsageKind" }
+        task_id:
+          type: string
+          description: The Task ID for linking when kind is dispatch and the Task still exists.
+        task_title:
+          type: string
+          description: First line of the Task spec when kind is dispatch, or a fallback label if removed.
+        repository:
+          type: string
+          description: The Run's repository when kind is dispatch and the Run names one.
+        chat_id:
+          type: string
+          description: The chat ID for linking when kind is chat and the chat still exists.
+        chat_title:
+          type: string
+          description: The chat's title when kind is chat, or a fallback label if removed.
+        bot_name:
+          type: string
+          description: The Bot's name when kind is chat.
+        runtime:
+          type: string
+          description: Worker runtime (claude, codex, omp, opencode, agy) or pi for a Bot chat.
+        model:
+          type: string
+          description: Most frequent requested model in the group.
+        model_count:
+          type: integer
+          format: int64
+          description: Number of distinct models used in the group.
+        provider:
+          type: string
+          description: Most frequent provider in the group.
+        account_id:
+          type: string
+          description: Most frequent subscription account ID in the group, when one served it.
+        account_label:
+          type: string
+          description: Label of the most frequent subscription account.
+        account_runtime:
+          type: string
+          description: Runtime of the most frequent subscription account.
+        account_count:
+          type: integer
+          format: int64
+          description: Number of distinct subscription accounts used in the group.
+        started_at: { type: string, format: date-time }
+        last_active_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
+        requests: { type: integer, format: int64 }
+        gateway_requests: { type: integer, format: int64 }
+        worker_turns: { type: integer, format: int64 }
+        failed: { type: integer, format: int64 }
+        prompt_tokens: { type: integer, format: int64 }
+        cached_tokens: { type: integer, format: int64 }
+        cache_write_tokens: { type: integer, format: int64 }
+        completion_tokens: { type: integer, format: int64 }
+        reasoning_tokens: { type: integer, format: int64 }
+        cost_micros: { type: integer, format: int64 }
+        unpriced: { type: integer, format: int64 }
+        running:
+          type: boolean
+          description: True while a Dispatch is still active (queued, starting, running, or stopping).
+    GatewayTaskUsageList:
+      type: object
+      required: [data, has_more]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayTaskUsage" }
+        has_more:
+          type: boolean
+          description: Older Dispatches or chats of the period follow.
     GatewayBreaker:
       type: object
       required: [provider, model, state, failures, cycles, retry_after_seconds]

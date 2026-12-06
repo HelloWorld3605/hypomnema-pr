@@ -2,11 +2,18 @@
 
 [CI](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`.
 `Changes` skips downstream jobs for changes confined to Markdown or `docs/`.
-On pull requests it reads changed files from the GitHub API without checking out the repository; on pushes to `main` it diffs the checked-out repository.
+On pull requests it reads changed files from the GitHub API without checking out the repository,
+and filters jobs by surface (`go`, `web`, and `web_server`, issue #2209):
+Go jobs (`Static`, `Unit`, `Race`) run on Go/shared/migration/OpenAPI/tooling/CI changes;
+web client jobs (`Web checks`, `Web e2e`) run on `web/**`, `api/openapi.yaml`, `Makefile`, or `.github/**` changes;
+`Web e2e (server)` runs on `web/**`, `api/**`, `internal/controlplane/**`, `internal/shared/**`, `go.mod`, `go.sum`, `Makefile`, or `.github/**` changes;
+and `Web build` runs whenever either `web` or `web_server` is active.
+On non-docs pushes to `main` and manual dispatches, every surface runs.
+On pushes to `main` `Changes` diffs the checked-out repository.
 `Required` is the branch protection check. It runs after every check, including
-the Unit, Race and browser matrices. On a code change it requires every job to succeed. On a
-documentation-only change it requires the downstream jobs to be skipped.
-A failed or cancelled job makes the gate fail.
+the Unit, Race and browser matrices. It requires every job whose surface gate is active to succeed
+and every gated-off job to be skipped.
+A failed, cancelled, or unexpectedly skipped job makes the gate fail.
 
 | Job | What runs |
 | --- | --- |
@@ -26,8 +33,10 @@ to restore `main`'s shared `~/go/pkg/mod` cache read-only without writing tag-sc
 (issue #2100).
 `Static` installs the prebuilt `golangci-lint` binary at the exact version
 pinned in `tools/ci/go.mod` and caches `~/.cache/golangci-lint` on `main`, while
-local `make lint` continues to run `go tool`. Main pushes seed caches by exact
-key; PRs restore with prefix fallback without writing caches. The Playwright
+local `make lint` continues to run `go tool`. Main pushes seed the shared module
+and `golangci-lint` caches by exact key and restore-then-save per-job build caches
+with a Go-version-scoped prefix fallback so dependency bumps stay warm (#2204);
+PRs restore with prefix fallback without writing caches. The Playwright
 jobs restore the pnpm store and the headless Chromium cache; `Web e2e (server)`
 also runs `go mod download` before Playwright so it never downloads Go modules
 inside Playwright's web server (#1459). The setup-web action installs the pinned pnpm

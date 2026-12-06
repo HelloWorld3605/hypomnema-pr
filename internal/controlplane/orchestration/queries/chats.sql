@@ -448,3 +448,39 @@ RETURNING started_at;
 -- name: ListChatBackground :many
 -- The commands that run, which the coordinator finds again among the units of the machine (issue #1084).
 SELECT chat_id, id, started_at FROM chat_background_commands ORDER BY started_at, chat_id, id;
+
+-- name: ListRecentBotChatTurns :many
+-- Most recent Bot chat user turns that have a recorded non-empty coordinator reply before the next owner message,
+-- paired with the model the chat (or its Bot) runs with (issue #2008).
+SELECT u.chat_id,
+       u.seq AS user_seq,
+       r.seq AS reply_seq,
+       u.text AS user_text,
+       r.text AS reply_text,
+       CAST(coalesce(nullif(c.model, ''), nullif(b.model, ''), '') AS TEXT) AS model,
+       u.created_at
+FROM chat_messages u
+JOIN chats c ON c.id = u.chat_id
+LEFT JOIN bots b ON b.id = c.bot_id
+JOIN chat_messages r ON r.seq = (
+    SELECT r2.seq
+    FROM chat_messages r2
+    WHERE r2.chat_id = u.chat_id
+      AND r2.role = 'coordinator'
+      AND trim(r2.text) <> ''
+      AND r2.seq > u.seq
+      AND NOT EXISTS (
+          SELECT 1
+          FROM chat_messages mid
+          WHERE mid.chat_id = u.chat_id
+            AND mid.role = 'owner'
+            AND mid.seq > u.seq
+            AND mid.seq < r2.seq
+      )
+    ORDER BY r2.seq DESC
+    LIMIT 1
+)
+WHERE u.role = 'owner'
+  AND trim(u.text) <> ''
+ORDER BY u.created_at DESC, u.seq DESC
+LIMIT @lim;

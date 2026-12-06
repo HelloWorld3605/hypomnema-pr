@@ -128,7 +128,7 @@ func mutedShim(dir, scope string) int {
 
 // startTicks is a process's start time in clock ticks since boot (proc(5), /proc/<pid>/stat field 22); 0 when gone.
 func startTicks(pid int) int64 {
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat")) //nolint:gosec // the kernel's file
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
 	if err != nil {
 		return 0
 	}
@@ -158,9 +158,16 @@ func deadShim(t *testing.T, dir, mode string) (int, int) {
 	stdout, err := helper.StdoutPipe()
 	require.NoError(t, err)
 	require.NoError(t, helper.Start())
+	helperReaped := false
+	t.Cleanup(func() {
+		if !helperReaped {
+			killAndReapCmd(t, helper, 2*time.Second, "session helper")
+		}
+	})
 
-	line, err := bufio.NewReader(stdout).ReadString('\n')
-	require.NoError(t, err)
+	helperReaped = true
+	line := readLineBounded(t, bufio.NewReader(stdout), helper, 10*time.Second, "session helper pid")
+	helperReaped = false
 	left, err := strconv.Atoi(strings.TrimSpace(line))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = syscall.Kill(left, syscall.SIGKILL) })
@@ -174,10 +181,11 @@ func deadShim(t *testing.T, dir, mode string) (int, int) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "shim.identity"), identity, 0o600))
 	pidFile := []byte(strconv.Itoa(pid))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), pidFile, 0o600)) //nolint:gosec // the test's dir
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), pidFile, 0o600))
 
 	require.NoError(t, stdin.Close())
-	require.NoError(t, helper.Wait())
+	helperReaped = true
+	require.NoError(t, waitCmd(t, helper, 10*time.Second, "session helper to exit"))
 	require.True(t, lives(left), "the shim's process outlives it")
 
 	return pid, left
@@ -263,7 +271,7 @@ func (e *ended) follow(t *testing.T, adopted bool) {
 		id: "dsp_1", dir: e.dir, socketDir: e.dir, pid: pid, r: e.r, turn: &fakeTurn{}, started: true, adopted: adopted,
 	})
 	e.r.wait(t)
-	e.sup.tails.Wait()
+	waitGroup(t, &e.sup.tails, 20*time.Second, "worker reader to exit")
 }
 
 // Scenario (issue #1705, D2a and the new checks of the design's last diff): a worker's end is confirmed while a
@@ -283,13 +291,16 @@ func TestAnEndKillsWhatIsLeftInTheVerifiedScope(t *testing.T) {
 			scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
 			e := endedWorker(t, "same", adopted, scopes)
 			holding := make(chan struct{})
+			var holdOnce sync.Once
+			releaseHolding := func() { holdOnce.Do(func() { close(holding) }) }
+			t.Cleanup(releaseHolding)
 			scopes.before = func() {
 				<-holding
 				_ = syscall.Kill(e.left, syscall.SIGKILL)
 			}
 
 			e.follow(t, adopted)
-			close(holding)
+			releaseHolding()
 
 			require.Eventually(t, func() bool {
 				return proofIn(e.dir) == "scope-emptied" && reaped(e.left)
@@ -350,7 +361,7 @@ func TestAScopeStillPopulatedAfterTheKillRecordsNoProof(t *testing.T) {
 	e.follow(t, false)
 
 	require.Eventually(t, func() bool { return scopes.killed() == 1 }, 10*time.Second, 20*time.Millisecond)
-	assert.Never(t, func() bool { return recordIn(t, e.dir)["proof"] != "scope-killed" }, 4*time.Second,
+	assert.Never(t, func() bool { return proofIn(e.dir) != "scope-killed" }, 4*time.Second,
 		50*time.Millisecond)
 
 	assert.False(t, e.sup.Stopped("dsp_1", false))
@@ -417,11 +428,7 @@ func TestAKillWithoutItsProofKeepsTheTemp(t *testing.T) {
 		t.Cleanup(func() { close(stopped) })
 		e.follow(t, false)
 
-		select {
-		case <-killing:
-		case <-time.After(10 * time.Second):
-			t.Fatal("the scope was not killed")
-		}
+		waitDone(t, killing, 10*time.Second, "scope kill to start")
 		require.Eventually(t, func() bool { return reaped(e.left) }, 10*time.Second, 20*time.Millisecond)
 
 		require.ErrorIs(t, e.sup.CleanTemp(t.Context(), "dsp_1"), diskguard.ErrStopUnproven)
@@ -448,15 +455,8 @@ func TestAStartCanceledBeforeItsShimClaimedKillsNoScope(t *testing.T) {
 			g := newRig(t, "hang")
 			scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
 			g.sup.scopes = scopes
-			wrapper := filepath.Join(g.sup.Home, "delayed-shim")
-			require.NoError(t, platform.WriteExecutable(wrapper, `#!/bin/sh
-: > "$3/spawned"
-while [ ! -f "$3/proceed" ]; do /bin/sleep 0.01; done
-exec "`+g.sup.Exe+`" "$@"
-`))
-			g.sup.Exe = wrapper
 			dir := g.sup.dir("dsp_1")
-			t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "proceed"), nil, 0o600) })
+			writeDelayedShim(t, g, dir)
 
 			r := newReporter()
 			ctx, cancel := context.WithCancelCause(t.Context())
@@ -469,7 +469,7 @@ exec "`+g.sup.Exe+`" "$@"
 			}, 10*time.Second, 10*time.Millisecond)
 			cancel(tc.cause)
 
-			require.NoError(t, <-done)
+			require.NoError(t, waitErr(t, done, 30*time.Second, "Supervisor.Start to return"))
 			r.wait(t)
 			assert.Never(t, func() bool { return scopes.killed() > 0 }, time.Second, 20*time.Millisecond)
 		})
@@ -491,18 +491,14 @@ func TestAShutdownDuringTheRollbacksLookupKillsNoScope(t *testing.T) {
 		once.Do(func() { cancel(context.Canceled) })
 	}}
 	g.sup.scopes = scopes
-	wrapper := filepath.Join(g.sup.Home, "delayed-shim")
-	require.NoError(t, platform.WriteExecutable(wrapper, `#!/bin/sh
-: > "$3/spawned"
-while [ ! -f "$3/proceed" ]; do /bin/sleep 0.01; done
-exec "`+g.sup.Exe+`" "$@"
-`))
-	g.sup.Exe = wrapper
 	dir := g.sup.dir("dsp_1")
-	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "proceed"), nil, 0o600) })
+	writeDelayedShim(t, g, dir)
 
 	r := newReporter()
-	require.NoError(t, g.sup.Start(ctx, g.rt, g.dispatch(), r), "the start fails at its socket, after socketWait")
+	done := make(chan error, 1)
+	go func() { done <- g.sup.Start(ctx, g.rt, g.dispatch(), r) }()
+	require.NoError(t, waitErr(t, done, 30*time.Second, "Supervisor.Start to return"),
+		"the start fails at its socket, after socketWait")
 	r.wait(t)
 
 	assert.Never(t, func() bool { return scopes.killed() > 0 }, time.Second, 20*time.Millisecond)
@@ -550,8 +546,8 @@ func TestAReleaseOrShutdownAfterStartReturnedKillsNoScopeDuringD2aLookup(t *test
 			require.NotNil(t, w)
 			require.NoError(t, w.Send(t.Context(), []byte(`{"type":"result"}`), []byte(shim.CloseLine)))
 			r.wait(t)
-			g.sup.tails.Wait()
-			g.sup.ending.Wait()
+			waitGroup(t, &g.sup.tails, 20*time.Second, "worker reader to exit")
+			waitGroup(t, &g.sup.ending, 20*time.Second, "D2a scope kill to finish")
 
 			assert.Equal(t, tc.wantKills, scopes.killed())
 		})
@@ -625,12 +621,8 @@ func mutedStart(t *testing.T, scopes *fakeScopes, cause error) (*rig, *endWatch,
 		cancel(cause)
 	}
 
-	select {
-	case err := <-done:
-		require.NoError(t, err, "the reader reports the start's end")
-	case <-time.After(30 * time.Second):
-		t.Fatal("the start did not return")
-	}
+	require.NoError(t, waitErr(t, done, 30*time.Second, "Supervisor.Start to return"),
+		"the reader reports the start's end")
 
 	return g, r, dir
 }
@@ -739,17 +731,40 @@ func TestARealScopeLeftAfterAnEndIsKilled(t *testing.T) {
 	sup.watch(t.Context(), &Worker{id: id, dir: dir, socketDir: dir, r: r, turn: &fakeTurn{}, started: true})
 	r.wait(t)
 
-	exited := make(chan error, 1)
-	go func() { exited <- left.Wait() }()
-	select {
-	case err := <-exited:
-		var exit *exec.ExitError
-		require.ErrorAs(t, err, &exit, "the scope's process was killed")
-	case <-time.After(10 * time.Second):
-		t.Fatal("the scope's process was not killed")
-	}
+	var exit *exec.ExitError
+	require.ErrorAs(t, waitCmd(t, left, 10*time.Second, "real scope process to be killed"), &exit,
+		"the scope's process was killed")
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(filepath.Join(dir, "stopped.json"))
 		return err == nil
 	}, 10*time.Second, 50*time.Millisecond)
+}
+
+func TestReadLineBoundedReapsKilledChildOnTimeout(t *testing.T) {
+	t.Parallel()
+
+	cmd := exec.Command("sleep", "60") //nolint:noctx // deliberately stuck child, killed and reaped by readLineBounded
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	pid := cmd.Process.Pid
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			killAndReapCmd(t, cmd, 2*time.Second, "stuck child")
+		}
+	})
+
+	ft := &captureFatalTB{TB: t, name: t.Name()}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		//nolint:testifylint // ft is a fake testing.TB that exits via runtime.Goexit
+		readLineBounded(ft, bufio.NewReader(stdout), cmd, 100*time.Millisecond, "stuck child")
+	}()
+	waitDone(t, done, 5*time.Second, "readLineBounded to fail")
+
+	assert.Contains(t, ft.fatal, t.Name())
+	assert.Contains(t, ft.fatal, "timed out after 100ms waiting for stuck child")
+	assert.NotNil(t, cmd.ProcessState, "child must be reaped on timeout")
+	assert.True(t, reaped(pid), "child pid %d must not remain as a zombie", pid)
 }

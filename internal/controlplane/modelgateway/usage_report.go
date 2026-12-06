@@ -514,3 +514,157 @@ func (s *Service) UsageRequests(
 
 	return out, more, nil
 }
+
+// UsageByTaskFilter narrows a page of per-Dispatch and per-chat usage rows (issue #2168).
+type UsageByTaskFilter struct {
+	Model     string
+	AccountID string
+}
+
+// TaskUsageKind distinguishes a worker Dispatch row from a Bot chat row in the By Task view (issue #2168).
+type TaskUsageKind string
+
+// Task usage kinds.
+const (
+	TaskUsageDispatch TaskUsageKind = "dispatch"
+	TaskUsageChat     TaskUsageKind = "chat"
+)
+
+// TaskUsage is one row of the Usage page's By Task view (issue #2168): one Dispatch or one Bot chat with its
+// aggregated tokens, cost, timing, and activity across both gateway requests and worker-reported turns (#2125),
+// after Orca's ClaudeUsageSessionRow (src/shared/agent-usage/analytics/claude-usage-types.ts:53-65).
+type TaskUsage struct {
+	ID               string
+	Kind             TaskUsageKind
+	DispatchID       string
+	TaskID           string
+	TaskTitle        string
+	Repository       string
+	ChatID           string
+	ChatTitle        string
+	BotID            string
+	BotName          string
+	Runtime          string
+	Model            string
+	ModelCount       int64
+	Provider         string
+	AccountID        string
+	AccountCount     int64
+	StartedAt        time.Time
+	LastActiveAt     time.Time
+	Duration         time.Duration
+	Requests         int64
+	GatewayRequests  int64
+	WorkerTurns      int64
+	Failed           int64
+	PromptTokens     int64
+	CachedTokens     int64
+	CacheWriteTokens int64
+	CompletionTokens int64
+	ReasoningTokens  int64
+	CostMicros       int64
+	Unpriced         int64
+	Running          bool
+}
+
+// UsageByTask returns a page of a period's usage grouped by Dispatch or Bot chat, newest last-active first,
+// and whether older rows follow (LiteLLM's has_more, Orca's recent sessions order).
+func (s *Service) UsageByTask(
+	ctx context.Context, period string, filter UsageByTaskFilter, limit, offset int,
+) ([]TaskUsage, bool, error) {
+	p, ok := UsagePeriods[period]
+	if !ok {
+		return nil, false, fmt.Errorf("%w: %s", ErrInvalid, periodsText)
+	}
+
+	if p.Ledger {
+		return nil, false, fmt.Errorf("%w: the requests are kept 31 days; the period is 24h, 7d or 30d", ErrInvalid)
+	}
+
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+
+	rows, err := s.read().ListUsageByTask(ctx, store.ListUsageByTaskParams{
+		Since:     s.clock.Now().Add(-p.Span).UnixMilli(),
+		Model:     strings.TrimSpace(filter.Model),
+		AccountID: strings.TrimSpace(filter.AccountID),
+		RowLimit:  int64(limit + 1),
+		RowOffset: int64(max(offset, 0)),
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("listing usage by task: %w", err)
+	}
+
+	more := len(rows) > limit
+	if more {
+		rows = rows[:limit]
+	}
+
+	out := make([]TaskUsage, 0, len(rows))
+	for _, r := range rows {
+		kind := TaskUsageKind(r.Kind)
+		started := time.UnixMilli(r.StartedAt).UTC()
+		lastActive := time.UnixMilli(r.LastActiveAt).UTC()
+		dur := max(lastActive.Sub(started), 0)
+		runtime := r.Runtime
+		if kind == TaskUsageChat && runtime == "" {
+			runtime = "pi"
+		}
+
+		out = append(out, TaskUsage{
+			ID:               r.Kind + ":" + r.GroupID,
+			Kind:             kind,
+			DispatchID:       r.DispatchID,
+			TaskID:           r.TaskID,
+			TaskTitle:        firstLine(r.TaskSpec),
+			Repository:       r.Repo,
+			ChatID:           r.ChatID,
+			ChatTitle:        strings.TrimSpace(r.ChatTitle),
+			BotID:            r.BotID,
+			BotName:          r.BotName,
+			Runtime:          runtime,
+			Model:            r.Model,
+			ModelCount:       r.ModelCount,
+			Provider:         r.Provider,
+			AccountID:        r.AccountID,
+			AccountCount:     r.AccountCount,
+			StartedAt:        started,
+			LastActiveAt:     lastActive,
+			Duration:         dur,
+			Requests:         r.Requests,
+			GatewayRequests:  r.GatewayRequests,
+			WorkerTurns:      r.WorkerTurns,
+			Failed:           r.Failed,
+			PromptTokens:     r.PromptTokens,
+			CachedTokens:     r.CachedTokens,
+			CacheWriteTokens: r.CacheWriteTokens,
+			CompletionTokens: r.CompletionTokens,
+			ReasoningTokens:  r.ReasoningTokens,
+			CostMicros:       r.CostMicros,
+			Unpriced:         r.Unpriced,
+			Running:          kind == TaskUsageDispatch && isRunningDispatch(r.DispatchStatus),
+		})
+	}
+
+	return out, more, nil
+}
+
+func isRunningDispatch(status string) bool {
+	switch status {
+	case "queued", "starting", "running", "stopping":
+		return true
+	default:
+		return false
+	}
+}
+
+func firstLine(s string) string {
+	for line := range strings.SplitSeq(s, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			return trimmed
+		}
+	}
+
+	return ""
+}

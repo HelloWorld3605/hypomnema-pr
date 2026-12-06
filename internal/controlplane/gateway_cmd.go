@@ -31,13 +31,18 @@ const gatewayUsage = "gateway models apply FILE | gateway models list | gateway 
 	"gateway egress list | gateway egress on|off <provider> | gateway egress node on|off <node> | " +
 	"gateway egress bind <account> <node|auto> | gateway antigravity-mode list | " +
 	"gateway antigravity-mode <provider> agy|direct | " +
-	"gateway usage [--limit N] | gateway usage --by provider|account [--period 24h|7d|30d|90d|12m]"
+	"gateway usage [--limit N] | gateway usage --by provider|account [--period 24h|7d|30d|90d|12m] | " +
+	"gateway router-bench [--n N] [--cheap m1,m2] [--judge M] [--decision-model M] [--seed S] [--dry-run] [--json]"
 
 func (o *owner) gatewayCommand(ctx context.Context, args []string) error {
 	usage := fmt.Errorf("%w: %s", ErrUsage, gatewayUsage)
 
 	if len(args) >= 1 && args[0] == "usage" {
 		return o.gatewayUsageList(ctx, args[1:])
+	}
+
+	if len(args) >= 1 && args[0] == "router-bench" {
+		return o.gatewayRouterBench(ctx, args[1:])
 	}
 
 	if len(args) >= 1 && args[0] == "antigravity-rewrites" {

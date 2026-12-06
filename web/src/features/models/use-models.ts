@@ -29,6 +29,7 @@ import {
   listGatewayModelsOptions,
   listGatewayModelsQueryKey,
   listGatewayRequestsOptions,
+  listGatewayUsageTasksOptions,
   listModelsQueryKey,
   listProvidersOptions,
   listProvidersQueryKey,
@@ -377,6 +378,27 @@ export function useGatewayRequests(
     placeholderData: keepPreviousData,
     refetchInterval: autoRefreshActive ? 5_000 : false,
     refetchIntervalInBackground: false,
+  })
+}
+
+// Per-Dispatch and per-chat usage rows over the retained period (issue #2168), newest last-active first.
+export function useGatewayUsageTasks(
+  period: RequestPeriod,
+  filter: { model: string; accountId: string },
+  offset: number,
+  limit: number,
+) {
+  return useQuery({
+    ...listGatewayUsageTasksOptions({
+      query: {
+        period,
+        model: filter.model || undefined,
+        account_id: filter.accountId || undefined,
+        offset,
+        limit,
+      },
+    }),
+    placeholderData: keepPreviousData,
   })
 }
 

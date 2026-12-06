@@ -726,3 +726,58 @@ func seedApprovalRowsBeforeTheirApproval(t *testing.T, db *sql.DB) {
 		       ('cht_1', 'system', 'approval', 'The owner approved "Y" (apr_gone).', 1, 5)`)
 	require.NoError(t, err)
 }
+
+func TestRecentBotChatTurns(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	chat, err := w.s.CreateChat(ctx, "", "bench chat")
+	require.NoError(t, err)
+
+	// Set an explicit model on the chat so we verify it is reported on turns.
+	_, err = w.db.ExecContext(ctx, `UPDATE chats SET model = 'claude-opus-5-5' WHERE id = ?`, chat.ID)
+	require.NoError(t, err)
+
+	// Turn 1: answered (multiple coordinator messages -> picks latest reply before next owner turn).
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatOwner, "first question")
+	require.NoError(t, err)
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatCoordinator, "checking...")
+	require.NoError(t, err)
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatCoordinator, "first final answer")
+	require.NoError(t, err)
+
+	// Turn 2: unanswered (followed immediately by another owner message) -> must be skipped.
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatOwner, "unanswered middle question")
+	require.NoError(t, err)
+
+	// Turn 3: answered.
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatOwner, "third question")
+	require.NoError(t, err)
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatCoordinator, "third answer")
+	require.NoError(t, err)
+
+	// Turn 4: unanswered at end of chat -> must be skipped.
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatOwner, "pending question")
+	require.NoError(t, err)
+
+	turns, err := w.s.RecentBotChatTurns(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, turns, 2)
+
+	// Newest first.
+	assert.Equal(t, "third question", turns[0].UserText)
+	assert.Equal(t, "third answer", turns[0].ReplyText)
+	assert.Equal(t, "claude-opus-5-5", turns[0].Model)
+
+	assert.Equal(t, "first question", turns[1].UserText)
+	assert.Equal(t, "first final answer", turns[1].ReplyText)
+	assert.Equal(t, "claude-opus-5-5", turns[1].Model)
+
+	// Respects limit N.
+	limited, err := w.s.RecentBotChatTurns(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, limited, 1)
+	assert.Equal(t, "third question", limited[0].UserText)
+}

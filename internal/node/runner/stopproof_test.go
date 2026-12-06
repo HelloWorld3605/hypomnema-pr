@@ -250,7 +250,7 @@ func TestAnAdoptedWorkersHolderIsStoppedOnlyByTheCleanupThatProvesItsScope(t *te
 	c.fill(t, ".", strconv.Itoa(c.holder.PID))
 
 	e.follow(t, true)
-	e.sup.settle()
+	e.sup.settle(t)
 
 	assert.True(t, lives(c.holder.PID), "the end leaves the holder to the cleanup")
 	assert.FileExists(t, filepath.Join(e.dir, "scope-holder.json"))
@@ -362,21 +362,12 @@ func TestARealScopeWithOnlyItsHolderProvesTheStop(t *testing.T) {
 	assert.True(t, lives(holder.Process.Pid))
 
 	require.NoError(t, other.Process.Kill())
-	_ = other.Wait()
+	_ = waitCmd(t, other, 10*time.Second, "other scope process to exit")
 	require.NoError(t, sup.CleanTemp(t.Context(), id))
 
 	assert.NoDirExists(t, filepath.Join(dir, "tmp"))
 	assert.Equal(t, "holder-only", proofIn(dir))
-	exited := make(chan struct{})
-	go func() {
-		_ = holder.Wait()
-		close(exited)
-	}()
-	select {
-	case <-exited:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the holder was not stopped")
-	}
+	_ = waitCmd(t, holder, 10*time.Second, "holder process to be stopped")
 	assert.True(t, sup.Stopped(id, false), "a later check confirms from the record")
 }
 

@@ -175,8 +175,8 @@ func (s *Server) claudeRefused(
 	var windowReset bool
 	failure.ResetsAt, windowReset = claudeResetsAt(resp, body, failure, s.svc.clock.Now(), code)
 
-	if reason, ok := claudeRefusedForGood(resp.StatusCode, body, stood); !ok ||
-		!s.takeAccountOff(ctx, claudeAccountRuntime, token, reason) {
+	if label, message, ok := claudeRefusedForGood(resp.StatusCode, body, stood); !ok ||
+		!s.takeAccountOff(ctx, claudeAccountRuntime, token, label, message) {
 		s.claudeCool(ctx, token, failure, code, windowReset)
 
 		// A used-up window that names no reset is read now, throttled, so the

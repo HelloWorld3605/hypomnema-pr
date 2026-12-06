@@ -52,7 +52,7 @@ const (
 
 // claudeRefusedForGood reports whether an answer of Anthropic's refuses its account for good, and its code and short
 // words to keep; stood says a 401 stood after the refresh (retryRefused).
-func claudeRefusedForGood(status int, body []byte, stood bool) (string, bool) {
+func claudeRefusedForGood(status int, body []byte, stood bool) (string, string, bool) {
 	var answer struct {
 		Error struct {
 			Type      string `json:"type"`
@@ -66,7 +66,7 @@ func claudeRefusedForGood(status int, body []byte, stood bool) (string, bool) {
 	}
 
 	if json.Unmarshal(body, &answer) != nil {
-		return "", false
+		return "", "", false
 	}
 
 	e := answer.Error
@@ -80,25 +80,22 @@ func claudeRefusedForGood(status int, body []byte, stood bool) (string, bool) {
 		}
 	}
 
-	reason := strings.TrimSpace(e.Type + " " + code)
-	if message != "" {
-		reason += ": " + message
-	}
+	label := strings.TrimSpace(e.Type + " " + code)
 
 	switch status {
 	case http.StatusUnauthorized:
 		auth := e.Type == "authentication_error" || e.Type == "permission_error"
 
-		return reason, stood && auth && claudeRevokedText.MatchString(message)
+		return label, message, stood && auth && claudeRevokedText.MatchString(message)
 	case http.StatusForbidden:
 		lower := strings.ToLower(message)
 		disabled := code == claudeOrgDisabledCode || code == claudeOAuthNotAllowedCode ||
 			strings.Contains(lower, claudeOrgDisabledText) ||
 			strings.Contains(lower, claudeOAuthNotAllowedText)
 
-		return reason, e.Type == "permission_error" && disabled
+		return label, message, e.Type == "permission_error" && disabled
 	default:
-		return "", false
+		return "", "", false
 	}
 }
 
@@ -114,11 +111,13 @@ type RefusedAccounts interface {
 // takeAccountOff takes an account out of use after its vendor refused it for good (issue #1763); false when the
 // accounts cannot, so the account rests as for any refusal. Only the account is logged: the words are the store's to
 // keep short and clean of secrets.
-func (s *Server) takeAccountOff(ctx context.Context, runtime string, token AccountToken, reason string) bool {
+func (s *Server) takeAccountOff(ctx context.Context, runtime string, token AccountToken, code, message string) bool {
 	refused, ok := s.accounts.(RefusedAccounts)
 	if !ok {
 		return false
 	}
+
+	reason := joinCodeAndText(ctx, code, message)
 
 	taken, err := refused.TakeAccountOff(context.WithoutCancel(ctx), runtime, token, reason)
 	if err != nil {

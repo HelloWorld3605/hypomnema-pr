@@ -73,7 +73,7 @@ func TestAShimDoesNotOutliveItsTest(t *testing.T) {
 				}
 			case <-time.After(30 * time.Second):
 				_ = child.Process.Kill()
-				t.Fatalf("the child test did not end: %s", out.String())
+				t.Fatalf("%s: the child test did not end within 30s: %s", t.Name(), out.String())
 			}
 
 			assert.Eventually(t, func() bool {
@@ -98,7 +98,8 @@ func TestShimFixture(t *testing.T) {
 	require.NoError(t, os.Rename(report+".tmp", report))                       //nolint:gosec // the parent's file
 
 	// The parent fails it once it has seen the shim, or kills it.
-	for {
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
 		if _, err := os.Stat(report + ".fail"); err == nil { //nolint:gosec // the parent's file
 			break
 		}
