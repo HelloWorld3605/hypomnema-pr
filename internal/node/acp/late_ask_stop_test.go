@@ -166,6 +166,25 @@ func TestAnAdoptedAgyWorkerTakesTheAnswerToALatePromptItsCheckpointMissed(t *tes
 	assertLateAnswerReachedAgyOnce(t, s, s.adopt())
 }
 
+// Issue #2137: the daemon stops before writing the delivered marker. The adopting daemon marks and delivers the
+// late answer to agy exactly once.
+func TestAnAdoptedAgyWorkerDeliversALateAnswerWhenDaemonStoppedBeforeMarker(t *testing.T) {
+	t.Parallel()
+
+	s := stopWhileDeliveringLateAnswer(t, func(seen map[string]bool) bool { return seen["before_mark"] })
+	assertLateAnswerReachedAgyOnce(t, s, s.adopt())
+}
+
+// Issue #2137: the daemon stops after writing the delivered marker and before sending the late prompt to the shim.
+// The adopting daemon still delivers the late answer to agy once, rather than waiting forever for a reply to a
+// prompt that was never sent.
+func TestAnAdoptedAgyWorkerDeliversALateAnswerWhenDaemonStoppedBetweenMarkerAndSend(t *testing.T) {
+	t.Parallel()
+
+	s := stopWhileDeliveringLateAnswer(t, func(seen map[string]bool) bool { return seen["marked"] })
+	assertLateAnswerReachedAgyOnce(t, s, s.adopt())
+}
+
 // Issue #2096, finding 2: the daemon stops right after agy got the late answer. The adopting daemon does not send
 // it again: one answer reaches agy once across the restart.
 func TestAnAdoptedAgyWorkerDoesNotSendALateAnswerTwice(t *testing.T) {

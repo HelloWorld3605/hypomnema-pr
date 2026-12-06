@@ -312,6 +312,11 @@ func (w *Worker) Send(ctx context.Context, lines ...[]byte) error {
 	return shim.Send(ctx, w.socketDir, lines...)
 }
 
+// SendOnce writes line to the worker's input at most once per key for the lifetime of its shim (issue #2137).
+func (w *Worker) SendOnce(ctx context.Context, key string, line []byte) error {
+	return shim.SendOnce(ctx, w.socketDir, key, line)
+}
+
 // TurnUsage reports what a turn of a worker that calls its model from the node consumed, as the turn ends (issue
 // #2118).
 func (w *Worker) TurnUsage(ctx context.Context, u nodeproto.TurnUsage) {

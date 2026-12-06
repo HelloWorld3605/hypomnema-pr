@@ -63,6 +63,38 @@ func lateQuestionID(dir string, seq int) string {
 	return "ask_" + strconv.Itoa(seq)
 }
 
+func readyLateAsk(bridgeDir string, seq int) (lateAsk, bool) {
+	if answer, ok, err := bridge.Answered(bridgeDir, seq); err == nil && ok {
+		return lateAsk{
+			seq:  seq,
+			id:   lateQuestionID(bridgeDir, seq),
+			body: "The answer: " + answer,
+		}, true
+	}
+
+	if reason, refused := bridge.Refused(bridgeDir, seq); refused {
+		return lateAsk{
+			seq:     seq,
+			id:      lateQuestionID(bridgeDir, seq),
+			body:    workertools.Refusal(reason),
+			isError: true,
+		}, true
+	}
+
+	return lateAsk{}, false
+}
+
+func lateAskDeliveryKey(d bridge.Delivery, seq int) string {
+	return fmt.Sprintf("late-ask:%s:%s:%d", d.Turn, d.Session, seq)
+}
+
+func lateAskPromptRequest(session string, reqID int, late lateAsk) []byte {
+	return request(reqID, "session/prompt", map[string]any{
+		"sessionId": session,
+		"prompt":    []any{map[string]any{"type": "text", "text": lateAskResultPrompt(late.id, late.body, late.isError)}},
+	})
+}
+
 // parkOrDeliverLateAsk checks whether a native agy worker whose prompt just ended without finish has a detached
 // (or still-open) ask question on the bridge. If an answer or refusal is already ready, it immediately starts the
 // next session/prompt on the same session; if one is still open, it parks the session idle without closing the
@@ -182,18 +214,8 @@ func (t *turn) pollLateAsks(ctx context.Context, w *runner.Worker) bool {
 			continue
 		}
 
-		if answer, ok, err := bridge.Answered(bridgeDir, q.Seq); err == nil && ok {
-			t.sendLateAskPrompt(ctx, w, lateAsk{
-				seq: q.Seq, id: lateQuestionID(bridgeDir, q.Seq), body: "The answer: " + answer,
-			})
-
-			return true
-		}
-
-		if reason, refused := bridge.Refused(bridgeDir, q.Seq); refused {
-			t.sendLateAskPrompt(ctx, w, lateAsk{
-				seq: q.Seq, id: lateQuestionID(bridgeDir, q.Seq), body: workertools.Refusal(reason), isError: true,
-			})
+		if late, ok := readyLateAsk(bridgeDir, q.Seq); ok {
+			t.sendLateAskPrompt(ctx, w, late)
 
 			return true
 		}
@@ -239,19 +261,18 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 	t.startLatePromptLocked()
 	t.mu.Unlock()
 
-	prompt := lateAskResultPrompt(late.id, late.body, late.isError)
 	w.Logger().InfoContext(ctx, "delivering late ask result in the next session/prompt",
 		slog.String("event", "node.agy_late_ask_delivered"), slog.String("dispatch_id", w.ID()),
 		slog.String("session", session), slog.String("question_id", late.id), slog.Int("seq", late.seq),
 		slog.Bool("is_error", late.isError))
-	// Mark first, send after (issue #2096): the marker names the session and the request id of the prompt that
-	// carries the answer before agy can get it, as omp releases its parked call before it prompts agy
-	// (antigravity-cli/host.ts:331-332) and records the new turn before it sends it (host.ts:588-590), and Hermes
-	// marks reactions seen in the write that takes them (persistence/sqlite/conversation/_store/messages.py:497-528).
-	// A daemon that stops after the send never sends it again, and the one that adopts the worker reads the request
-	// id from the marker even when its checkpoint is older (catchUpLateDelivery). A send that fails takes the marker
-	// back and re-parks the session, so the next Poll tries again.
+	// Mark first, send with shim deduplication after (issues #2096, #2137): the marker names the turn, session,
+	// and prompt request id before agy can get it, and SendOnce keys the delivery in the shim, which survives a
+	// daemon restart. If the daemon stops before the marker, the adopting daemon marks and sends it; if it stops
+	// between the marker and the send, catchUpLateDelivery replays SendOnce with the same key and request id so
+	// agy receives it once; if it stops after the send, the shim drops the replayed key so agy never gets a
+	// duplicate. A send that fails takes the marker back and re-parks the session, so the next Poll tries again.
 	delivery := bridge.Delivery{Turn: turnID, Session: session, Prompt: reqID}
+	t.lateAskStep(ctx, "before_mark")
 	if err := bridge.MarkDelivered(bridgeDir, late.seq, delivery); err != nil {
 		t.reparkLateAsk(ctx, w, err)
 
@@ -259,10 +280,7 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 	}
 	t.lateAskStep(ctx, "marked")
 
-	err := w.Send(ctx, request(reqID, "session/prompt", map[string]any{
-		"sessionId": session,
-		"prompt":    []any{map[string]any{"type": "text", "text": prompt}},
-	}))
+	err := w.SendOnce(ctx, lateAskDeliveryKey(delivery, late.seq), lateAskPromptRequest(session, reqID, late))
 	if err != nil {
 		t.reparkLateAsk(ctx, w, errors.Join(err, bridge.Undeliver(bridgeDir, late.seq)))
 
@@ -292,12 +310,14 @@ func (t *turn) reparkLateAsk(ctx context.Context, w *runner.Worker, err error) {
 	w.Report(ctx, err)
 }
 
-// catchUpLateDelivery brings an adopted native agy turn up to the newest late ask result the bridge says it sent
-// (issue #2096): the daemon that sent it may have stopped before its checkpoint kept the prompt's request id, and
-// agy's answer to that prompt would then be skipped. Only a marker this turn wrote counts, on its session: one an
-// earlier turn left in a reused bridge directory never moves it. It runs once, on the adopted turn's first line or
-// poll, before any line of the journal is read, and reports whether the turn changed.
-func (t *turn) catchUpLateDelivery(w *runner.Worker) bool {
+// catchUpLateDelivery brings an adopted native agy turn up to the newest late ask result the bridge says it marked
+// (issues #2096, #2137): the daemon that marked it may have stopped before sending it to the shim or before its
+// checkpoint kept the prompt's request id. It advances the active prompt id and replays SendOnce with the same
+// delivery key so an unsent prompt reaches agy once while an already-sent one is deduplicated by the shim. Only a
+// marker this turn wrote counts, on its session: one an earlier turn left in a reused bridge directory never moves
+// it. It runs once, on the adopted turn's first line or poll, before any line of the journal is read, and reports
+// whether the turn changed.
+func (t *turn) catchUpLateDelivery(ctx context.Context, w *runner.Worker) bool {
 	t.mu.Lock()
 	if !t.adopted || !t.signsIn || t.lateDeliveryRead || w == nil {
 		t.mu.Unlock()
@@ -320,23 +340,37 @@ func (t *turn) catchUpLateDelivery(w *runner.Worker) bool {
 		return false
 	}
 
-	newest := 0
+	var (
+		newest         int
+		newestSeq      int
+		newestDelivery bridge.Delivery
+	)
 
 	for _, q := range qs {
 		if d, ok := bridge.DeliveredIn(bridgeDir, q.Seq); ok && d.Turn == turnID && d.Session == session {
-			newest = max(newest, d.Prompt)
+			if d.Prompt > newest {
+				newest = d.Prompt
+				newestSeq = q.Seq
+				newestDelivery = d
+			}
 		}
 	}
 
 	t.mu.Lock()
-	defer t.mu.Unlock()
-
 	if newest <= t.activePromptIDLocked() {
+		t.mu.Unlock()
+
 		return false
 	}
 
 	t.promptID = newest
 	t.startLatePromptLocked()
+	t.mu.Unlock()
+
+	if late, ok := readyLateAsk(bridgeDir, newestSeq); ok {
+		w.Report(ctx, w.SendOnce(ctx, lateAskDeliveryKey(newestDelivery, newestSeq),
+			lateAskPromptRequest(session, newest, late)))
+	}
 
 	return true
 }

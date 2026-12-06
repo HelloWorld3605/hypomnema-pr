@@ -446,7 +446,7 @@ var (
 )
 
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
-	t.catchUpLateDelivery(w)
+	t.catchUpLateDelivery(ctx, w)
 
 	t.mu.Lock()
 	timedOut := t.startupFailure != "" || t.cancelFailure != ""
@@ -698,7 +698,7 @@ func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool,
 		return false, ""
 	}
 
-	caughtUpLate := t.catchUpLateDelivery(w)
+	caughtUpLate := t.catchUpLateDelivery(ctx, w)
 	permChanged := t.pollPermissions(ctx, w)
 	lateChanged := t.pollLateAsks(ctx, w)
 	changed := caughtUpLate || permChanged || lateChanged

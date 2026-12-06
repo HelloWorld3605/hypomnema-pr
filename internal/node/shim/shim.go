@@ -89,6 +89,12 @@ type stopRequest struct {
 	Reason string `json:"reason"`
 }
 
+type onceRequest struct {
+	Type string `json:"type"`
+	Key  string `json:"key"`
+	Line string `json:"line"`
+}
+
 // maxLine bounds one journal line (a stream-JSON event).
 const maxLine = 16 << 20
 
@@ -416,11 +422,13 @@ func (c oomCount) since() int64 {
 	return 0
 }
 
-// input serializes writes to the worker's stdin from every client.
+// input serializes writes to the worker's stdin from every client and deduplicates keyed lines sent with SendOnce
+// across daemon restarts (issue #2137).
 type input struct {
 	mu     sync.Mutex
 	w      io.WriteCloser
 	closed bool
+	seen   map[string]struct{}
 }
 
 func (in *input) line(b []byte) {
@@ -441,6 +449,27 @@ func (in *input) line(b []byte) {
 	_, _ = in.w.Write(append(b, '\n'))
 }
 
+func (in *input) lineOnce(key string, b []byte) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+
+	if in.closed {
+		return
+	}
+
+	if key != "" {
+		if in.seen == nil {
+			in.seen = map[string]struct{}{}
+		}
+		if _, ok := in.seen[key]; ok {
+			return
+		}
+		in.seen[key] = struct{}{}
+	}
+
+	_, _ = in.w.Write(append(b, '\n'))
+}
+
 func accept(ln net.Listener, in *input, stopping chan<- string) {
 	for {
 		conn, err := ln.Accept()
@@ -455,15 +484,27 @@ func accept(ln net.Listener, in *input, stopping chan<- string) {
 			sc.Buffer(make([]byte, 64<<10), maxLine)
 
 			for sc.Scan() {
-				var request stopRequest
-				if json.Unmarshal(sc.Bytes(), &request) == nil && request.Type == "shim_stop" {
-					select {
-					case stopping <- request.Reason:
-					default:
-					}
-					return
+				raw := sc.Bytes()
+				var control struct {
+					Type   string `json:"type"`
+					Reason string `json:"reason"`
+					Key    string `json:"key"`
+					Line   string `json:"line"`
 				}
-				in.line(append([]byte(nil), sc.Bytes()...))
+				if json.Unmarshal(raw, &control) == nil {
+					switch control.Type {
+					case "shim_stop":
+						select {
+						case stopping <- control.Reason:
+						default:
+						}
+						return
+					case "shim_once":
+						in.lineOnce(control.Key, []byte(control.Line))
+						continue
+					}
+				}
+				in.line(append([]byte(nil), raw...))
 			}
 		}()
 	}
@@ -805,6 +846,19 @@ func linkExit(root *os.Root, exit Exit) error {
 // Send writes lines to a running shim's worker.
 func Send(ctx context.Context, dir string, lines ...[]byte) error {
 	return send(ctx, dir, nil, lines...)
+}
+
+// SendOnce writes line to a running shim's worker at most once per key for the lifetime of the shim (issue #2137).
+// A restarted daemon that replays the same key after adopting the shim is deduplicated by the shim itself.
+func SendOnce(ctx context.Context, dir, key string, line []byte) error {
+	if key == "" {
+		return send(ctx, dir, nil, line)
+	}
+	raw, err := json.Marshal(onceRequest{Type: "shim_once", Key: key, Line: string(line)})
+	if err != nil {
+		return fmt.Errorf("encoding shim_once request: %w", err)
+	}
+	return send(ctx, dir, nil, raw)
 }
 
 func send(ctx context.Context, dir string, identity os.FileInfo, lines ...[]byte) error {
