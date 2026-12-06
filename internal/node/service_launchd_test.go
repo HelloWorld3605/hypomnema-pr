@@ -221,7 +221,7 @@ func TestStartServiceDarwinLaunchdBranches(t *testing.T) {
 		var out bytes.Buffer
 		err := startServiceWithEnv(t.Context(), fake.env(userHome, "/usr/bin"), exe, nodeHome, &out)
 		require.NoError(t, err)
-		assert.Contains(t, out.String(), exe+" run --home "+nodeHome)
+		assert.Contains(t, out.String(), manualRunCommand(exe, nodeHome))
 		assert.Contains(t, out.String(), "launchd")
 	})
 
@@ -236,8 +236,30 @@ func TestStartServiceDarwinLaunchdBranches(t *testing.T) {
 		var out bytes.Buffer
 		err := startServiceWithEnv(t.Context(), fake.env(userHome, "/usr/bin"), exe, nodeHome, &out)
 		require.NoError(t, err)
-		assert.Contains(t, out.String(), exe+" run --home "+nodeHome)
+		assert.Contains(t, out.String(), manualRunCommand(exe, nodeHome))
 		assert.Contains(t, out.String(), "gui/501")
+	})
+
+	t.Run("fallback quotes paths with spaces for sh", func(t *testing.T) {
+		t.Parallel()
+
+		userHome := filepath.Join(t.TempDir(), "user with spaces")
+		nodeHome := filepath.Join(userHome, ".hypomnema-node")
+		exe := filepath.Join(nodeHome, "bin", "hypomnema-node")
+
+		for name, fake := range map[string]*fakeLaunchd{
+			"missing launchctl":  {noLaunchctl: true},
+			"missing gui domain": {noDomain: true},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				var out bytes.Buffer
+				err := startServiceWithEnv(t.Context(), fake.env(userHome, "/usr/bin"), exe, nodeHome, &out)
+				require.NoError(t, err)
+				assert.Contains(t, out.String(), "'"+exe+"' run --home '"+nodeHome+"'")
+			})
+		}
 	})
 
 	t.Run("plutil lint failure writes nothing", func(t *testing.T) {
@@ -368,4 +390,29 @@ func TestServiceDefinitionByOS(t *testing.T) {
 	linuxOut, err := serviceDefinition("linux", exe, home, userHome, "/Users/example/.local/bin")
 	require.NoError(t, err)
 	assert.Equal(t, Unit(exe, home), linuxOut)
+}
+
+func TestShellQuote(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "empty", in: "", want: "''"},
+		{
+			name: "safe path",
+			in:   "/Users/alice/.hypomnema-node/bin/hypomnema-node",
+			want: "/Users/alice/.hypomnema-node/bin/hypomnema-node",
+		},
+		{name: "spaces", in: "/Users/alice/My Home/.hypomnema-node", want: "'/Users/alice/My Home/.hypomnema-node'"},
+		{name: "single quote", in: "/Users/o'hara/node", want: `'/Users/o'\''hara/node'`},
+		{name: "shell metachar", in: "/tmp/$HOME/node;id", want: "'/tmp/$HOME/node;id'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, shellQuote(tc.in))
+		})
+	}
 }
