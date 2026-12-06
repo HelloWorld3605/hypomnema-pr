@@ -67,7 +67,7 @@ func (p *Proxy) Judge(ctx context.Context, a Act) error {
 		title += ": " + clipTitle(a.Subject)
 	}
 
-	_, verdict, message, err := p.decide(ctx, action, s, a.Preapproved, func(Action) asking {
+	_, verdict, message, err := p.decide(ctx, action, &s, a.Preapproved, func(Action) asking {
 		return asking{title: title, fields: a.Fields, hash: a.Hash}
 	})
 	if err != nil {
