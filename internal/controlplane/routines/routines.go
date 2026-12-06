@@ -669,6 +669,8 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 	}
 
 	execCtx := ctx
+	removeEventFile := func() {}
+
 	if s.Run.StartedBy == routinestore.StartedByEvent && s.Run.Event != nil {
 		eventFile, err := writeEventPayloadFile(s.Run.Event)
 		if err != nil {
@@ -679,7 +681,10 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 			return
 		}
 
-		defer func() { _ = os.Remove(eventFile) }()
+		// Removed as soon as the script is done, before the run's final state is recorded, so a run seen as ended
+		// has no payload file left; the defer covers a panic on the way.
+		removeEventFile = func() { _ = os.Remove(eventFile) }
+		defer removeEventFile()
 
 		execCtx = withExecEnv(ctx, []string{
 			EnvEventFile + "=" + eventFile,
@@ -691,6 +696,7 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 
 	argv := append(append([]string{}, r.cfg.Command...), s.Routine.Bot, s.Routine.ID)
 	output, code, err := r.cfg.Exec(execCtx, argv, token)
+	removeEventFile()
 	// The launcher gives the file the script left before it ends (Attach).
 	upload := r.takeAttachment(s.Run.ID)
 
