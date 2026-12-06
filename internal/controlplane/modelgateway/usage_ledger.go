@@ -53,6 +53,7 @@ func (s *Service) ledgerUsage(ctx context.Context, p UsagePeriod) (UsageReport, 
 
 	byModel, byKey, byAccount := newUsageGroups(), newUsageGroups(), newUsageGroups()
 	byProvider, speedByAccount := newPerformanceGroups(), newPerformanceGroups()
+	kinds := map[string]string{}
 
 	for _, r := range rows {
 		c := ledgerCounts(r)
@@ -63,7 +64,8 @@ func (s *Service) ledgerUsage(ctx context.Context, p UsagePeriod) (UsageReport, 
 			report.Buckets[i].add(c)
 		}
 
-		byModel.getModel(r.Model, "").add(c)
+		kind := s.providerKindFor(ctx, kinds, r.Provider, r.Model)
+		byModel.getModel(kind, r.Model, r.Effort).add(c)
 		byKey.get(r.Caller, "").add(c)
 
 		if r.AccountID != "" {
@@ -152,8 +154,8 @@ func (g *usageGroups) get(id, name string) *UsageCounts {
 }
 
 // getModel is the counts of a model's requests of one effort (issue #2174), a group of its own under the model's id.
-func (g *usageGroups) getModel(model, recordedEffort string) *UsageCounts {
-	base, effort := modelBaseEffort(model, recordedEffort)
+func (g *usageGroups) getModel(kind, model, recordedEffort string) *UsageCounts {
+	base, effort := modelBaseEffort(kind, model, recordedEffort)
 	key := model + "\x00" + effort
 
 	if u, ok := g.groups[key]; ok {

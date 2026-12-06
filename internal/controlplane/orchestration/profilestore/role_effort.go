@@ -53,19 +53,12 @@ func runtimeEfforts(runtime string) []string {
 }
 
 // AntigravityVariant is the effort an Antigravity model's name states, "" when it states none: Antigravity sells a
-// model as variants, gemini-4-neon-low|medium|high|xhigh (modelgateway/prices antigravityEfforts). The level is part
-// of the model's id, and the native agy runtime has no effort flag, so the entry's effort is the variant's (issue
-// #2155; no reference does this: an inference from the id).
+// model as variants, gemini-4-neon-low|medium|high|xhigh (prices.AntigravityVariant). The level is part of the
+// model's id, and the native agy runtime has no effort flag, so the entry's effort is the variant's (issue #2155;
+// no reference does this: an inference from the id).
 func AntigravityVariant(kind, model string) string {
-	if kind != ProviderAntigravitySubscription {
-		return ""
-	}
-	for _, level := range []string{"low", "medium", "high", "xhigh"} {
-		if strings.HasSuffix(model, "-"+level) {
-			return level
-		}
-	}
-	return ""
+	_, level, _ := prices.AntigravityVariant(kind, model)
+	return level
 }
 
 // entryEfforts are the efforts an entry's runtime passes and its model takes, in Efforts' order, and the level its

@@ -388,9 +388,11 @@ func (s *Service) usageByModel(ctx context.Context, q *store.Queries, since time
 	}
 
 	groups := newUsageGroups()
+	kinds := map[string]string{}
 
 	for _, r := range rows {
-		groups.getModel(r.Name, r.Effort).add(UsageCounts{
+		kind := s.providerKindFor(ctx, kinds, r.Provider, r.Name)
+		groups.getModel(kind, r.Name, r.Effort).add(UsageCounts{
 			Requests: r.Requests, Failed: r.Failed, Prompt: r.PromptTokens, Cached: r.CachedTokens,
 			EstimatedRequests: r.EstimatedRequests, EstimatedPrompt: r.EstimatedPromptTokens,
 			MeasuredPrompt: r.MeasuredPromptTokens,
@@ -513,8 +515,10 @@ func (s *Service) UsageRequests(
 	}
 
 	out := make([]Usage, 0, len(rows))
+	kinds := map[string]string{}
 	for _, r := range rows {
-		out = append(out, usageOf(store.ListGatewayUsageRow(r)))
+		kind := s.providerKindFor(ctx, kinds, r.Provider, r.Model)
+		out = append(out, usageOf(store.ListGatewayUsageRow(r), kind))
 	}
 
 	return out, more, nil

@@ -168,20 +168,30 @@ func antigravityEffortBase(model string) (string, bool) {
 	return "", false
 }
 
-// AntigravityVariant splits an Antigravity effort variant, such as gemini-4-neon-high, into its base model and its
-// effort level (issue #2174); effort is "" for a -tiered name that states none. ok is false for any other name, so a
-// model whose name only contains a level elsewhere is not a variant. The level names are the ones 9router-go's
-// Antigravity models carry (internal/acp/agy/models.go:24-26).
-func AntigravityVariant(model string) (base, effort string, ok bool) {
-	base, ok = antigravityEffortBase(model)
-	if !ok {
+// AntigravityVariant splits an Antigravity effort variant, such as gemini-4-neon-high or
+// antigravity-subscription/gemini-4-neon-high, into its base model and its effort level (issues #2155, #2174).
+// It matches only when kind is "antigravity_subscription" and the upstream model id (with any provider/ prefix
+// stripped) ends with -low, -medium, -high or -xhigh (9router-go internal/acp/agy/models.go:24-26), so a model
+// whose name merely contains a level elsewhere, or belongs to another provider kind, is not a variant.
+func AntigravityVariant(kind, model string) (base, effort string, ok bool) {
+	if kind != "antigravity_subscription" {
 		return "", "", false
 	}
 
-	suffix := strings.TrimPrefix(strings.TrimPrefix(model, base+"-"), "tiered")
-	suffix = strings.TrimPrefix(suffix, "-")
+	if _, after, hasPrefix := strings.Cut(model, "/"); hasPrefix {
+		model = after
+	}
 
-	return base, suffix, true
+	for _, level := range []string{"low", "medium", "high", "xhigh"} {
+		if b, found := strings.CutSuffix(model, "-"+level); found && b != "" {
+			b = strings.TrimSuffix(b, "-tiered")
+			if b != "" {
+				return b, level, true
+			}
+		}
+	}
+
+	return "", "", false
 }
 
 // Find returns the first model's metadata under the provider's vendors.

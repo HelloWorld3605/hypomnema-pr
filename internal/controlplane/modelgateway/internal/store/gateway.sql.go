@@ -67,7 +67,7 @@ func (q *Queries) AddGatewayKeySearchProvider(ctx context.Context, arg AddGatewa
 }
 
 const addGatewayUsageDaily = `-- name: AddGatewayUsageDaily :exec
-INSERT INTO gateway_usage_daily (day, caller, model, provider, upstream_model, account_id, requests, ok, failed,
+INSERT INTO gateway_usage_daily (day, caller, model, provider, upstream_model, account_id, effort, requests, ok, failed,
                                  client_gone, no_account, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens,
                                  cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced,
                                  ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens,
@@ -79,19 +79,20 @@ SELECT CAST(?1 AS INTEGER),
            WHEN k.dispatch_id IS NOT NULL OR (k.name LIKE 'dispatch-%' AND length(k.name) = 35) THEN 'workers'
            WHEN k.chat_id IS NOT NULL OR (k.name LIKE 'chat-%' AND length(k.name) = 31) THEN 'chats'
            ELSE 'owner' END AS TEXT),
-       CAST(?2 AS TEXT), CAST(?3 AS TEXT), CAST(?4 AS TEXT), CAST(?5 AS TEXT), 1,
-       CAST(?6 AS INTEGER), CAST(?7 AS INTEGER), CAST(?8 AS INTEGER), CAST(?9 AS INTEGER),
-       CAST(?10 AS INTEGER), CAST(?11 AS INTEGER), CAST(?12 AS INTEGER),
-       CAST(?13 AS INTEGER), CAST(?14 AS INTEGER), CAST(?15 AS INTEGER),
-       CAST(?16 AS INTEGER), CAST(?17 AS INTEGER), CAST(?18 AS INTEGER),
-       CAST(?19 AS INTEGER), CAST(?20 AS INTEGER), CAST(?21 AS INTEGER),
-       CAST(?22 AS INTEGER), CAST(?23 AS INTEGER), CAST(?24 AS INTEGER),
-       CAST(?25 AS INTEGER), CAST(?26 AS INTEGER),
-       CASE WHEN ?26 = 1 THEN ?10 ELSE 0 END,
-       CASE WHEN ?26 = 0 THEN ?10 ELSE 0 END,
-       CASE WHEN ?26 = 0 THEN ?12 ELSE 0 END, CAST(?27 AS INTEGER)
-FROM gateway_keys k WHERE k.id = CAST(?28 AS TEXT)
-ON CONFLICT (day, caller, model, provider, upstream_model, account_id) DO UPDATE SET
+       CAST(?2 AS TEXT), CAST(?3 AS TEXT), CAST(?4 AS TEXT), CAST(?5 AS TEXT),
+       CAST(?6 AS TEXT), 1,
+       CAST(?7 AS INTEGER), CAST(?8 AS INTEGER), CAST(?9 AS INTEGER), CAST(?10 AS INTEGER),
+       CAST(?11 AS INTEGER), CAST(?12 AS INTEGER), CAST(?13 AS INTEGER),
+       CAST(?14 AS INTEGER), CAST(?15 AS INTEGER), CAST(?16 AS INTEGER),
+       CAST(?17 AS INTEGER), CAST(?18 AS INTEGER), CAST(?19 AS INTEGER),
+       CAST(?20 AS INTEGER), CAST(?21 AS INTEGER), CAST(?22 AS INTEGER),
+       CAST(?23 AS INTEGER), CAST(?24 AS INTEGER), CAST(?25 AS INTEGER),
+       CAST(?26 AS INTEGER), CAST(?27 AS INTEGER),
+       CASE WHEN ?27 = 1 THEN ?11 ELSE 0 END,
+       CASE WHEN ?27 = 0 THEN ?11 ELSE 0 END,
+       CASE WHEN ?27 = 0 THEN ?13 ELSE 0 END, CAST(?28 AS INTEGER)
+FROM gateway_keys k WHERE k.id = CAST(?29 AS TEXT)
+ON CONFLICT (day, caller, model, provider, upstream_model, account_id, effort) DO UPDATE SET
     requests = requests + excluded.requests, ok = ok + excluded.ok, failed = failed + excluded.failed,
     client_gone = client_gone + excluded.client_gone, no_account = no_account + excluded.no_account,
     prompt_tokens = prompt_tokens + excluded.prompt_tokens,
@@ -117,6 +118,7 @@ type AddGatewayUsageDailyParams struct {
 	Provider         string
 	UpstreamModel    string
 	AccountID        string
+	Effort           string
 	Ok               int64
 	Failed           int64
 	ClientGone       int64
@@ -151,6 +153,7 @@ func (q *Queries) AddGatewayUsageDaily(ctx context.Context, arg AddGatewayUsageD
 		arg.Provider,
 		arg.UpstreamModel,
 		arg.AccountID,
+		arg.Effort,
 		arg.Ok,
 		arg.Failed,
 		arg.ClientGone,
@@ -1628,7 +1631,7 @@ func (q *Queries) ListGatewayUsage(ctx context.Context, rowLimit int64) ([]ListG
 }
 
 const listGatewayUsageDaily = `-- name: ListGatewayUsageDaily :many
-SELECT day, caller, model, provider, upstream_model, account_id, requests, ok, failed, client_gone, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced, ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens, estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens, no_account, policy_refusals FROM gateway_usage_daily WHERE day >= ?1 ORDER BY day, caller, model, provider, upstream_model, account_id
+SELECT day, caller, model, provider, upstream_model, account_id, effort, requests, ok, failed, client_gone, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced, ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens, estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens, no_account, policy_refusals FROM gateway_usage_daily WHERE day >= ?1 ORDER BY day, caller, model, provider, upstream_model, account_id, effort
 `
 
 // The ledger's rows from a UTC day on, for the periods longer than the request rows are kept.
@@ -1648,6 +1651,7 @@ func (q *Queries) ListGatewayUsageDaily(ctx context.Context, since int64) ([]Gat
 			&i.Provider,
 			&i.UpstreamModel,
 			&i.AccountID,
+			&i.Effort,
 			&i.Requests,
 			&i.Ok,
 			&i.Failed,
@@ -2704,6 +2708,7 @@ func (q *Queries) UsageByKey(ctx context.Context, since int64) ([]UsageByKeyRow,
 
 const usageByModel = `-- name: UsageByModel :many
 SELECT model AS name,
+       provider,
        CAST(COALESCE(effort, '') AS TEXT) AS effort,
        CAST(COUNT(*) AS INTEGER) AS requests,
        CAST(SUM(outcome IN ('upstream_error', 'transport_error', 'truncated')) AS INTEGER) AS failed,
@@ -2721,11 +2726,12 @@ SELECT model AS name,
        CAST(COALESCE(SUM(cost_micros), 0) AS INTEGER) AS cost_micros,
        CAST(COALESCE(SUM(cost_micros IS NULL AND prompt_tokens + completion_tokens + web_searches + audio_ms + characters > 0), 0) AS INTEGER) AS unpriced
 FROM gateway_usage WHERE created_at >= ?1
-GROUP BY model, 2 ORDER BY SUM(prompt_tokens + completion_tokens) DESC, model, 2
+GROUP BY model, provider, 3 ORDER BY SUM(prompt_tokens + completion_tokens) DESC, model, provider, 3
 `
 
 type UsageByModelRow struct {
 	Name                  string
+	Provider              string
 	Effort                string
 	Requests              int64
 	Failed                int64
@@ -2744,7 +2750,7 @@ type UsageByModelRow struct {
 	Unpriced              int64
 }
 
-// One row for each model and effort a request asked for (” when none was recorded).
+// One row for each model, provider and effort a request asked for (” when none was recorded).
 func (q *Queries) UsageByModel(ctx context.Context, since int64) ([]UsageByModelRow, error) {
 	rows, err := q.db.QueryContext(ctx, usageByModel, since)
 	if err != nil {
@@ -2756,6 +2762,7 @@ func (q *Queries) UsageByModel(ctx context.Context, since int64) ([]UsageByModel
 		var i UsageByModelRow
 		if err := rows.Scan(
 			&i.Name,
+			&i.Provider,
 			&i.Effort,
 			&i.Requests,
 			&i.Failed,

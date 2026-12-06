@@ -588,20 +588,31 @@ test("the owner sees what the gateway served today", async ({ page, isMobile }) 
   await expect(page.getByRole("table", { name: "Usage by model" })).toContainText(
     "94% of measured input",
   )
-  await expect(opus).toContainText("High")
+  await expect(opus.getByRole("cell").nth(1)).toHaveText("High")
 
   // Three Neon variants are one row with a level for each, and expand to a row for each level (issue #2174).
   const byModel = page.getByRole("table", { name: "Usage by model" })
+  await expect(byModel.getByRole("columnheader", { name: "Effort" })).toBeVisible()
   const neon = byModel.getByRole("row", { name: "gemini-4-neon", exact: true })
-  await expect(neon).toContainText("Gemini 4 Neon")
-  await expect(neon).toContainText("Low, Medium, High")
+  await expect(neon.getByRole("cell").nth(0)).toContainText("Gemini 4 Neon")
+  await expect(neon.getByRole("cell").nth(1)).toHaveText("Low, Medium, High")
   await expect(byModel.getByRole("row", { name: "gemini-4-neon Low" })).toHaveCount(0)
+  await expect(
+    byModel.getByRole("row", { name: "gpt-6.1-sol" }).getByRole("cell").nth(1),
+  ).toHaveText("—")
+  await byModel.scrollIntoViewIfNeeded()
+  await shot(page, "usage-by-model-grouped")
+
   await neon.getByRole("button", { name: /Show the efforts of gemini-4-neon/ }).click()
   await expect(byModel.getByRole("row", { name: "gemini-4-neon Low" })).toContainText(
     "gemini-4-neon-low",
   )
-  await expect(byModel.getByRole("row", { name: "gemini-4-neon High" })).toBeVisible()
-  await expect(byModel.getByRole("row", { name: "gpt-6.1-sol" })).toContainText("—")
+  await expect(
+    byModel.getByRole("row", { name: "gemini-4-neon Low" }).getByRole("cell").nth(1),
+  ).toHaveText("Low")
+  await expect(
+    byModel.getByRole("row", { name: "gemini-4-neon High" }).getByRole("cell").nth(1),
+  ).toHaveText("High")
   await shot(page, "usage-by-model-effort")
   await page.getByRole("tab", { name: "By Bot and key" }).click()
   await expect(page.getByRole("table", { name: "Usage by Bot and key" })).toContainText(
@@ -819,16 +830,34 @@ test("the owner tells a native agy worker's turns from the gateway's requests", 
   await page.goto("/settings/usage")
 
   const requests = page.getByRole("table", { name: "Requests" })
+  await expect(requests.getByRole("columnheader", { name: "Effort" })).toBeVisible()
   const turn = requests.getByRole("row", { name: /Gemini 4 Neon/ }).first()
   await expect(turn).toContainText("Worker")
   await expect(turn).toContainText("agy-main")
-  // The variant shows as its base model with its level in its own column (issue #2174).
-  await expect(turn).toContainText("High")
+  // The variant shows as its base model with its level in the Effort column (issue #2174).
+  await expect(turn.getByRole("cell").nth(1)).toHaveText("Gemini 4 Neon")
+  await expect(turn.getByRole("cell").nth(2)).toHaveText("High")
   await expect(turn).not.toContainText("gemini-4-neon-high")
   await expect(turn).toContainText("dispatch-7f3k2q9x1m4n8p6r5t0v2w4y6z8")
-  await expect(requests.getByRole("row", { name: /Claude Opus 5.5/ }).first()).toContainText(
-    "Gateway",
-  )
+  const opusReq = requests.getByRole("row", { name: /Claude Opus 5.5/ }).first()
+  await expect(opusReq).toContainText("Gateway")
+  await expect(opusReq.getByRole("cell").nth(2)).toHaveText("—")
+
+  // Show the Effort column on both desktop and phone before scrolling over to Source.
+  await turn.getByRole("cell").nth(2).scrollIntoViewIfNeeded()
+  await shot(page, "usage-requests-effort")
+
+  // Open the worker turn's sheet to verify its base title, full asked-for id and effort.
+  await turn.click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toContainText("Gemini 4 Neon")
+  await expect(sheet).toContainText("EffortHigh")
+  await expect(sheet).toContainText("Asked forantigravity-subscription/gemini-4-neon-high")
+  await page.waitForTimeout(300)
+  await shot(page, "usage-request-effort")
+  await page.keyboard.press("Escape")
+  await expect(sheet).toHaveCount(0)
+
   // The Source column, scrolled to where the table overflows a narrow screen.
   await turn.getByText("Worker").scrollIntoViewIfNeeded()
   await shot(page, "usage-worker-rows")

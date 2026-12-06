@@ -230,28 +230,35 @@ func TestThePricesByUnitMatchTheProvidersRates(t *testing.T) {
 	assert.Equal(t, int64(2_500), prices.UnitCost(prices.UnitPrice{Nanos: 27_778}, 90_000), "90 s, to the micro-dollar")
 }
 
-// Issue #2174: an Antigravity effort variant splits into its base model and its level; a name that merely holds a
-// level elsewhere, or is no Antigravity model, is not a variant.
+// Issues #2155 and #2174: an Antigravity effort variant splits into its base model and its level (with any
+// provider/ prefix stripped); a name that merely holds a level elsewhere, or belongs to another provider kind, is
+// not a variant.
 func TestAntigravityVariantSplitsABaseAndALevel(t *testing.T) {
 	t.Parallel()
 
+	const agy = "antigravity_subscription"
+
 	for _, tc := range []struct {
-		model, base, effort string
-		ok                  bool
+		kind, model, base, effort string
+		ok                        bool
 	}{
-		{"gemini-4-neon-low", "gemini-4-neon", "low", true},
-		{"gemini-4-neon-xhigh", "gemini-4-neon", "xhigh", true},
-		{"gemini-4-neon-tiered-high", "gemini-4-neon", "high", true},
-		{"gemini-4-neon-tiered", "gemini-4-neon", "", true},
-		{"claude-opus-5-5-high", "claude-opus-5-5", "high", true},
-		{"gemini-4-neon", "", "", false},
-		{"gemini-4-neon-high-speed", "", "", false},
-		{"my-high-model", "", "", false},
-		{"some-model-high", "", "", false},
+		{agy, "gemini-4-neon-low", "gemini-4-neon", "low", true},
+		{agy, "gemini-4-neon-xhigh", "gemini-4-neon", "xhigh", true},
+		{agy, "antigravity-subscription/gemini-4-neon-high", "gemini-4-neon", "high", true},
+		{agy, "gemini-4-neon-tiered-high", "gemini-4-neon", "high", true},
+		{agy, "gemini-3.1-pro-high", "gemini-3.1-pro", "high", true},
+		{agy, "gpt-oss-120b-medium", "gpt-oss-120b", "medium", true},
+		{agy, "claude-opus-5-5-high", "claude-opus-5-5", "high", true},
+		{agy, "gemini-4-neon", "", "", false},
+		{agy, "gemini-4-neon-tiered", "", "", false},
+		{agy, "gemini-4-neon-high-speed", "", "", false},
+		{agy, "my-high-model", "", "", false},
+		{"openai_compatible", "some-model-high", "", "", false},
+		{"opencode_go", "gemini-4-neon-medium", "", "", false},
 	} {
-		base, effort, ok := prices.AntigravityVariant(tc.model)
-		assert.Equal(t, tc.ok, ok, tc.model)
-		assert.Equal(t, tc.base, base, tc.model)
-		assert.Equal(t, tc.effort, effort, tc.model)
+		base, effort, ok := prices.AntigravityVariant(tc.kind, tc.model)
+		assert.Equal(t, tc.ok, ok, "%s/%s", tc.kind, tc.model)
+		assert.Equal(t, tc.base, base, "%s/%s", tc.kind, tc.model)
+		assert.Equal(t, tc.effort, effort, "%s/%s", tc.kind, tc.model)
 	}
 }

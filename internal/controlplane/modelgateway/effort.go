@@ -1,6 +1,7 @@
 package modelgateway
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"strings"
@@ -39,31 +40,58 @@ func requestEffort(raw []byte) string {
 
 func nullableText(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }
 
-// usageEffort is the effort a usage row stores: the request's, else the level an Antigravity variant's name states.
-func usageEffort(requested string, models ...string) string {
-	if requested != "" {
-		return requested
-	}
-
+// usageEffort is the effort a usage row stores (issue #2174): for a known Antigravity variant, the level its name
+// states wins over any request body field; otherwise the request's effort.
+func usageEffort(kind, requested string, models ...string) string {
 	for _, m := range models {
-		if _, effort, ok := prices.AntigravityVariant(m); ok && effort != "" {
+		if _, effort, ok := prices.AntigravityVariant(kind, m); ok && effort != "" {
 			return effort
 		}
 	}
 
-	return ""
+	return requested
 }
 
-// modelBaseEffort is a model's base name and effort for the usage by model (issue #2174): the recorded effort, else
-// the level a variant's name states; the base is the variant's base, else the model itself.
-func modelBaseEffort(model, recorded string) (base, effort string) {
-	base = model
-	if b, level, ok := prices.AntigravityVariant(model); ok {
-		base = b
-		if recorded == "" {
-			recorded = level
+// modelBaseEffort is a model's base name and effort for the usage by model (issue #2174): an Antigravity variant
+// takes its base and level from its name (with any provider/ prefix stripped); any other model keeps itself and its
+// recorded effort.
+func modelBaseEffort(kind, model, recorded string) (base, effort string) {
+	if b, level, ok := prices.AntigravityVariant(kind, model); ok {
+		return b, level
+	}
+
+	return model, recorded
+}
+
+// providerKindFor returns the provider's kind for a usage row, falling back to the provider/ prefix of model when
+// provider is empty (e.g. a request that failed before selecting a target).
+func (s *Service) providerKindFor(ctx context.Context, cache map[string]string, provider, model string) string {
+	if provider == "" {
+		if p, _, ok := strings.Cut(model, "/"); ok {
+			provider = p
 		}
 	}
 
-	return base, recorded
+	if provider == "" {
+		return ""
+	}
+
+	if cache != nil {
+		if kind, ok := cache[provider]; ok {
+			return kind
+		}
+	}
+
+	kind := ""
+	if s.providers != nil {
+		if p, err := s.providers(ctx, provider); err == nil {
+			kind = p.Kind
+		}
+	}
+
+	if cache != nil {
+		cache[provider] = kind
+	}
+
+	return kind
 }
