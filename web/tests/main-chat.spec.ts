@@ -68,6 +68,8 @@ type Network = {
   postAfter?: number
   // writerChat is the id of writer's main chat, if it already has one.
   writerChat?: string
+  // builtinSkills are returned by GET /built-in-skills so the composer's `/` picker populates.
+  builtinSkills?: { name: string; description: string }[]
 }
 
 // fakeServer answers as the control plane: coordinator's main chat is cht_1, beside an older chat of it (cht_old) and
@@ -174,6 +176,8 @@ async function fakeServer(page: Page, net: Network = {}) {
         return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
       case "/tasks":
         return json({ data: [], runs: [], after: 0 })
+      case "/built-in-skills":
+        return json({ data: net.builtinSkills ?? [] })
       default:
         return json({ data: [] })
     }
@@ -338,6 +342,39 @@ test("/new in a chat starts a separate chat without changing the Bot's main chat
     .getByRole("link", { name: /writer/ })
     .click()
   await expect(page).toHaveURL(/\/chats\/cht_writer$/)
+})
+
+// Scenario (issue #2231): once the skill catalog is loaded, a skill whose description contains "new"
+// (such as "news") matches `/new` in the slash picker. Typing `/ne` and choosing the skill still
+// picks the skill chip, while typing the exact built-in command `/new` and pressing Enter starts a
+// new chat instead of inserting that skill.
+test("Enter after /new starts a new chat even when a skill description matches, while /ne picks the skill", async ({
+  page,
+}) => {
+  const calls = await fakeServer(page, {
+    writerChat: "cht_writer",
+    builtinSkills: [{ name: "daily-brief", description: "Summarize daily news" }],
+  })
+  await page.goto("/chats/cht_writer")
+
+  const box = page.getByRole("textbox", { name: "Message" })
+  await box.fill("/ne")
+  await expect(page.getByRole("option", { name: "Skill daily-brief" })).toBeVisible()
+  await box.press("Enter")
+
+  await expect(page.getByTestId("skill-chip")).toHaveText("/daily-brief")
+  await expect(box).toHaveValue("")
+  expect(calls).toEqual([])
+
+  await page.getByRole("button", { name: "Remove skill daily-brief" }).click()
+  await expect(page.getByTestId("skill-chip")).toBeHidden()
+
+  await box.fill("/new")
+  await expect(page.getByRole("option", { name: "Skill daily-brief" })).toBeVisible()
+  await box.press("Enter")
+
+  await expect(page).toHaveURL(/\/chats\/cht_new$/)
+  expect(calls).toEqual([{ call: "POST /chats", body: { bot: "writer" } }])
 })
 
 // Scenario: the owner reads an older chat of coordinator, opened from a link (issue #923). The page leads back to the

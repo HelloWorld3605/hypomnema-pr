@@ -12,8 +12,17 @@ const routedOwnerRe =
 const assignedRunRe = /^The owner assigned run run_[A-Za-z0-9_]+ to this chat\./u
 
 const connGrantedRe = /^Connection granted: the owner gave you ([^,]+), always for this Bot\./u
-const connDeclinedRe = /^Connection declined: the owner did not give you ([^.]+)\./u
-const connNotGrantedRe = /^Connection not granted: (\S+) was not given, since ([^.]+)\./u
+const connDeclinedRe = /^Connection declined: the owner did not give you (.+?)\.(?:\s|$)/u
+const connNotGrantedRe = /^Connection not granted: (\S+) was not given, since (.+?)\.(?:\s|$)/u
+
+const skillGrantedRe = /^Skill granted: the owner enabled skill ([^,]+), always for this Bot\./u
+const skillDeclinedRe = /^Skill declined: the owner did not enable skill (.+?)\.(?:\s|$)/u
+const skillNotGrantedRe = /^Skill not granted: (.+?) was not enabled, since (.+?)\.(?:\s|$)/u
+
+const repoGrantedRe =
+  /^Repository granted: the owner assigned repository ([^,]+), always for this Bot\./u
+const repoDeclinedRe = /^Repository declined: the owner did not assign repository (.+?)\.(?:\s|$)/u
+const repoNotGrantedRe = /^Repository not granted: (.+?) was not assigned, since (.+?)\.(?:\s|$)/u
 
 // isHiddenSystemNotice identifies LLM-only system wake rows that should not appear in the human chat timeline.
 export function isHiddenSystemNotice(m: ChatMessage): boolean {
@@ -75,6 +84,36 @@ export function humanizeSystemNotice(text: string): string {
   match = connNotGrantedRe.exec(text)
   if (match?.[1] && match[2]) {
     return `Connection not granted: ${match[1].trim()} (${match[2].trim()})`
+  }
+
+  match = skillGrantedRe.exec(text)
+  if (match?.[1]) {
+    return `Skill granted: ${match[1].trim()}`
+  }
+
+  match = skillDeclinedRe.exec(text)
+  if (match?.[1]) {
+    return `Skill declined: ${match[1].trim()}`
+  }
+
+  match = skillNotGrantedRe.exec(text)
+  if (match?.[1] && match[2]) {
+    return `Skill not granted: ${match[1].trim()} (${match[2].trim()})`
+  }
+
+  match = repoGrantedRe.exec(text)
+  if (match?.[1]) {
+    return `Repository granted: ${match[1].trim()}`
+  }
+
+  match = repoDeclinedRe.exec(text)
+  if (match?.[1]) {
+    return `Repository declined: ${match[1].trim()}`
+  }
+
+  match = repoNotGrantedRe.exec(text)
+  if (match?.[1] && match[2]) {
+    return `Repository not granted: ${match[1].trim()} (${match[2].trim()})`
   }
 
   return text

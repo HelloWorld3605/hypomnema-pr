@@ -14,8 +14,19 @@ import (
 // Approval (approvals.go).
 
 func toConnectionRequest(r orchestration.ConnectionRequest) openapi.ConnectionRequest {
+	kind := r.Kind
+	if kind == "" {
+		kind = orchestration.GrantConnection
+	}
+
+	target := r.Target
+	if target == "" {
+		target = r.Use()
+	}
+
 	out := openapi.ConnectionRequest{
-		Id: r.ID, Bot: r.Bot, ChatId: r.Chat, Integration: r.Integration, Label: r.Label, Reason: r.Reason,
+		Id: r.ID, Bot: r.Bot, ChatId: r.Chat, Kind: openapi.ConnectionRequestKind(kind), Target: target,
+		DisplayLabel: opt(r.DisplayLabel), Integration: r.Integration, Label: r.Label, Reason: r.Reason,
 		State: openapi.ConnectionRequestState(r.State), Why: opt(r.Why), CreatedAt: r.CreatedAt,
 	}
 
@@ -58,13 +69,14 @@ func (s *Server) DecideConnectionRequest(ctx context.Context, req openapi.Decide
 		return nil, fmt.Errorf("%w: answer grant or decline", orchestration.ErrInvalid)
 	}
 
-	// Recycle any running/idle pi for this chat before committing a grant and its wake-up notice (issue #2230):
-	// toolsmcp only emits notifications/tools/list_changed after a tools/call, so an idle pi woken by the grant
-	// notice would keep its stale tools/list and miss the newly granted tools (e.g. telegram_*). Stopping it first
-	// ensures the wake-up turn starts a fresh pi with the updated tools/list and BotTools guide.
+	// Recycle any running/idle pi for this chat before committing a connection or skill grant and its wake-up notice
+	// (issue #2230): toolsmcp only emits notifications/tools/list_changed after a tools/call, and hypomnema-pi runs
+	// `skills sync` once at startup, so an idle pi woken by the grant notice would keep stale tools/skills. Stopping
+	// it first ensures the wake-up turn starts a fresh pi with the updated tools/list, BotTools guide, and skills.
 	if grant && s.coordinator != nil {
 		if pending, err := s.svc.GetConnectionRequest(ctx, req.RequestId); err == nil &&
-			pending.State == orchestration.RequestPending {
+			pending.State == orchestration.RequestPending &&
+			(pending.Kind == orchestration.GrantConnection || pending.Kind == orchestration.GrantSkill) {
 			s.coordinator.Stop(pending.Chat)
 		}
 	}

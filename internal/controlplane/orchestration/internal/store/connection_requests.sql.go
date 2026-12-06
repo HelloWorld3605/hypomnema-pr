@@ -40,7 +40,7 @@ func (q *Queries) DeleteConnectionRequestsOfChat(ctx context.Context, chatID str
 }
 
 const getConnectionRequest = `-- name: GetConnectionRequest :one
-SELECT id, bot_id, chat_id, integration, label, reason, turn, state, created_at, decided_at FROM connection_requests WHERE id = ?1
+SELECT id, bot_id, chat_id, kind, target, display_label, integration, label, reason, turn, state, created_at, decided_at FROM connection_requests WHERE id = ?1
 `
 
 func (q *Queries) GetConnectionRequest(ctx context.Context, id string) (ConnectionRequest, error) {
@@ -50,6 +50,9 @@ func (q *Queries) GetConnectionRequest(ctx context.Context, id string) (Connecti
 		&i.ID,
 		&i.BotID,
 		&i.ChatID,
+		&i.Kind,
+		&i.Target,
+		&i.DisplayLabel,
 		&i.Integration,
 		&i.Label,
 		&i.Reason,
@@ -63,27 +66,38 @@ func (q *Queries) GetConnectionRequest(ctx context.Context, id string) (Connecti
 
 const insertConnectionRequest = `-- name: InsertConnectionRequest :exec
 
-INSERT INTO connection_requests (id, bot_id, chat_id, integration, label, reason, turn, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+INSERT INTO connection_requests (
+    id, bot_id, chat_id, kind, target, display_label, integration, label, reason, turn, created_at
+)
+VALUES (
+    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+)
 `
 
 type InsertConnectionRequestParams struct {
-	ID          string
-	BotID       string
-	ChatID      string
-	Integration string
-	Label       string
-	Reason      string
-	Turn        string
-	Now         int64
+	ID           string
+	BotID        string
+	ChatID       string
+	Kind         string
+	Target       string
+	DisplayLabel string
+	Integration  string
+	Label        string
+	Reason       string
+	Turn         string
+	Now          int64
 }
 
-// A Bot's requests for a Connection it was not given (issue #471, part D; migration connection_requests).
+// A Bot's requests for a Connection, skill or repository it was not given (issues #471, #2230; migrations
+// connection_requests and grant_requests_kind).
 func (q *Queries) InsertConnectionRequest(ctx context.Context, arg InsertConnectionRequestParams) error {
 	_, err := q.db.ExecContext(ctx, insertConnectionRequest,
 		arg.ID,
 		arg.BotID,
 		arg.ChatID,
+		arg.Kind,
+		arg.Target,
+		arg.DisplayLabel,
 		arg.Integration,
 		arg.Label,
 		arg.Reason,
@@ -94,32 +108,35 @@ func (q *Queries) InsertConnectionRequest(ctx context.Context, arg InsertConnect
 }
 
 const latestConnectionRequest = `-- name: LatestConnectionRequest :one
-SELECT id, bot_id, chat_id, integration, label, reason, turn, state, created_at, decided_at FROM connection_requests
-WHERE bot_id = ?1 AND chat_id = ?2 AND integration = ?3 AND label = ?4
+SELECT id, bot_id, chat_id, kind, target, display_label, integration, label, reason, turn, state, created_at, decided_at FROM connection_requests
+WHERE bot_id = ?1 AND chat_id = ?2 AND kind = ?3 AND target = ?4
 ORDER BY created_at DESC, id DESC
 LIMIT 1
 `
 
 type LatestConnectionRequestParams struct {
-	BotID       string
-	ChatID      string
-	Integration string
-	Label       string
+	BotID  string
+	ChatID string
+	Kind   string
+	Target string
 }
 
-// The newest request of a Bot in a chat for one Connection, whatever its state.
+// The newest request of a Bot in a chat for one capability target, whatever its state.
 func (q *Queries) LatestConnectionRequest(ctx context.Context, arg LatestConnectionRequestParams) (ConnectionRequest, error) {
 	row := q.db.QueryRowContext(ctx, latestConnectionRequest,
 		arg.BotID,
 		arg.ChatID,
-		arg.Integration,
-		arg.Label,
+		arg.Kind,
+		arg.Target,
 	)
 	var i ConnectionRequest
 	err := row.Scan(
 		&i.ID,
 		&i.BotID,
 		&i.ChatID,
+		&i.Kind,
+		&i.Target,
+		&i.DisplayLabel,
 		&i.Integration,
 		&i.Label,
 		&i.Reason,
@@ -132,7 +149,7 @@ func (q *Queries) LatestConnectionRequest(ctx context.Context, arg LatestConnect
 }
 
 const listConnectionRequests = `-- name: ListConnectionRequests :many
-SELECT id, bot_id, chat_id, integration, label, reason, turn, state, created_at, decided_at FROM connection_requests
+SELECT id, bot_id, chat_id, kind, target, display_label, integration, label, reason, turn, state, created_at, decided_at FROM connection_requests
 WHERE (CAST(?1 AS TEXT) = '' OR state = CAST(?1 AS TEXT))
   AND (CAST(?2 AS TEXT) = '' OR chat_id = CAST(?2 AS TEXT))
 ORDER BY created_at DESC, id DESC
@@ -159,6 +176,9 @@ func (q *Queries) ListConnectionRequests(ctx context.Context, arg ListConnection
 			&i.ID,
 			&i.BotID,
 			&i.ChatID,
+			&i.Kind,
+			&i.Target,
+			&i.DisplayLabel,
 			&i.Integration,
 			&i.Label,
 			&i.Reason,
@@ -194,5 +214,27 @@ type SetBotConnectionsParams struct {
 // setting of the Bot changes.
 func (q *Queries) SetBotConnections(ctx context.Context, arg SetBotConnectionsParams) error {
 	_, err := q.db.ExecContext(ctx, setBotConnections, arg.Connections, arg.Now, arg.ID)
+	return err
+}
+
+const setBotSkills = `-- name: SetBotSkills :exec
+UPDATE bots SET skills = ?1, skills_off = ?2, updated_at = ?3 WHERE id = ?4
+`
+
+type SetBotSkillsParams struct {
+	Skills    string
+	SkillsOff string
+	Now       int64
+	ID        string
+}
+
+// Always for this Bot enables one skill on the Bot (issue #2230): only skills and skills_off change.
+func (q *Queries) SetBotSkills(ctx context.Context, arg SetBotSkillsParams) error {
+	_, err := q.db.ExecContext(ctx, setBotSkills,
+		arg.Skills,
+		arg.SkillsOff,
+		arg.Now,
+		arg.ID,
+	)
 	return err
 }

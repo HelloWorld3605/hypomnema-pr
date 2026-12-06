@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"database/sql"
+	"encoding/json"
 	"testing"
 
 	"github.com/pressly/goose/v3"
@@ -762,7 +763,7 @@ func TestRecentBotChatTurns(t *testing.T) {
 	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatOwner, "pending question")
 	require.NoError(t, err)
 
-	turns, err := w.s.RecentBotChatTurns(ctx, 10)
+	turns, err := w.s.RecentBotChatTurns(ctx, 10, 10)
 	require.NoError(t, err)
 	require.Len(t, turns, 2)
 
@@ -770,14 +771,47 @@ func TestRecentBotChatTurns(t *testing.T) {
 	assert.Equal(t, "third question", turns[0].UserText)
 	assert.Equal(t, "third answer", turns[0].ReplyText)
 	assert.Equal(t, "claude-opus-5-5", turns[0].Model)
+	assert.False(t, turns[0].UsedTools)
+	// Earlier owner/coordinator messages before "third question" in chronological order:
+	// "first question", "checking...", "first final answer", "unanswered middle question".
+	require.Len(t, turns[0].History, 4)
+	assert.Equal(t, "first question", turns[0].History[0].Text)
+	assert.Equal(t, ChatOwner, turns[0].History[0].Role)
+	assert.Equal(t, "unanswered middle question", turns[0].History[3].Text)
 
 	assert.Equal(t, "first question", turns[1].UserText)
 	assert.Equal(t, "first final answer", turns[1].ReplyText)
 	assert.Equal(t, "claude-opus-5-5", turns[1].Model)
+	assert.Empty(t, turns[1].History)
 
-	// Respects limit N.
-	limited, err := w.s.RecentBotChatTurns(ctx, 1)
+	// Respects limit N and history cap.
+	limited, err := w.s.RecentBotChatTurns(ctx, 1, 2)
 	require.NoError(t, err)
 	require.Len(t, limited, 1)
 	assert.Equal(t, "third question", limited[0].UserText)
+	require.Len(t, limited[0].History, 2)
+	assert.Equal(t, "first final answer", limited[0].History[0].Text)
+	assert.Equal(t, "unanswered middle question", limited[0].History[1].Text)
+
+	// Tool-using turn via ChatTool row and via tool_call part are both flagged UsedTools=true.
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatOwner, "tool row question")
+	require.NoError(t, err)
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatTool, "pi ran bash: echo ok")
+	require.NoError(t, err)
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatCoordinator, "tool row reply")
+	require.NoError(t, err)
+
+	_, err = w.s.AddChatMessage(ctx, chat.ID, ChatOwner, "tool part question")
+	require.NoError(t, err)
+	_, err = w.s.AddChatMessageParts(ctx, chat.ID, ChatCoordinator, "tool part reply",
+		json.RawMessage(`[{"type":"tool_call","name":"web_search"},{"type":"text","text":"tool part reply"}]`))
+	require.NoError(t, err)
+
+	withTools, err := w.s.RecentBotChatTurns(ctx, 2, 10)
+	require.NoError(t, err)
+	require.Len(t, withTools, 2)
+	assert.Equal(t, "tool part question", withTools[0].UserText)
+	assert.True(t, withTools[0].UsedTools, "tool_call part must mark turn as UsedTools")
+	assert.Equal(t, "tool row question", withTools[1].UserText)
+	assert.True(t, withTools[1].UsedTools, "ChatTool row between owner and reply must mark turn as UsedTools")
 }

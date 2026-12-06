@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -57,6 +59,61 @@ func TestRouterBenchCLIProcessPrivacy(t *testing.T) {
 	}))
 	t.Cleanup(fakeDecisionUpstream.Close)
 
+	// Register a fake OpenAI-compatible judge provider so the pre-run judge sanity check passes and
+	// execution reaches the fake Jev decision upstream that echoes the privacy marker on HTTP 400.
+	fakeJudgeUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+
+		verdict := "[[SAME]]"
+		if len(req.Messages) > 0 {
+			p := req.Messages[len(req.Messages)-1].Content
+			const (
+				startA = "[The Start of Assistant A's Answer]\n"
+				endA   = "\n[The End of Assistant A's Answer]"
+				startB = "[The Start of Assistant B's Answer]\n"
+				endB   = "\n[The End of Assistant B's Answer]"
+			)
+			iA, jA := strings.Index(p, startA), strings.Index(p, endA)
+			iB, jB := strings.Index(p, startB), strings.Index(p, endB)
+			if iA >= 0 && jA >= iA+len(startA) && iB >= 0 && jB >= iB+len(startB) {
+				ansA := p[iA+len(startA) : jA]
+				ansB := p[iB+len(startB) : jB]
+				bad := func(s string) bool {
+					return strings.TrimSpace(s) == "" || strings.Contains(strings.ToLower(s), "banana")
+				}
+				switch {
+				case bad(ansA):
+					verdict = "[[B_CLEARLY_BETTER]]"
+				case bad(ansB):
+					verdict = "[[A_CLEARLY_BETTER]]"
+				}
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "chatcmpl_fake_judge",
+			"model": req.Model,
+			"choices": []map[string]any{
+				{"index": 0, "message": map[string]any{"role": "assistant", "content": verdict}},
+			},
+			"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 5},
+		})
+	}))
+	t.Cleanup(fakeJudgeUpstream.Close)
+
+	_, err = orch.Profiles().ApplyProvider(ctx, "fake-judge", fmt.Sprintf(
+		"name: fake-judge\nkind: openai_compatible\nbase_url: %s/v1\napi_type: chat\nmodels: [judge-m]\napi_key_ref: vault:fake\n",
+		fakeJudgeUpstream.URL,
+	))
+	require.NoError(t, err)
+
 	var gwLogs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&gwLogs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
@@ -78,8 +135,8 @@ func TestRouterBenchCLIProcessPrivacy(t *testing.T) {
 				Admits: func(model string) bool { return !p.BelowFloor(model) },
 			}, nil
 		},
-		func(context.Context, string) (string, error) { return "", nil },
-	)
+		func(context.Context, string) (string, error) { return "fake-provider-key", nil },
+	).WithAllowPrivateProviders(true)
 
 	mux := http.NewServeMux()
 	modelgateway.NewServer(gw, logger, modelgateway.Config{
@@ -98,7 +155,8 @@ func TestRouterBenchCLIProcessPrivacy(t *testing.T) {
 
 	// Human output run through runMain: stdout, stderr, and gateway logs must not contain marker.
 	var humanOut, humanErr bytes.Buffer
-	code := runMain(ctx, []string{"gateway", "router-bench", "--n", "1", "--gateway-url", gwSrv.URL},
+	code := runMain(ctx, []string{"gateway", "router-bench", "--n", "1",
+		"--judge", "fake-judge/judge-m", "--gateway-url", gwSrv.URL},
 		getenv, &humanOut, &humanErr)
 	assert.Equal(t, 0, code, "stderr=%s", humanErr.String())
 	require.Equal(t, int32(1), upstreamHits.Load(),
@@ -109,7 +167,8 @@ func TestRouterBenchCLIProcessPrivacy(t *testing.T) {
 
 	// JSON output run through runMain: stdout, stderr, and gateway logs must not contain marker.
 	var jsonOut, jsonErr bytes.Buffer
-	code = runMain(ctx, []string{"gateway", "router-bench", "--n", "1", "--json", "--gateway-url", gwSrv.URL},
+	code = runMain(ctx, []string{"gateway", "router-bench", "--n", "1", "--json",
+		"--judge", "fake-judge/judge-m", "--gateway-url", gwSrv.URL},
 		getenv, &jsonOut, &jsonErr)
 	assert.Equal(t, 0, code, "stderr=%s", jsonErr.String())
 	require.Equal(t, int32(2), upstreamHits.Load(),

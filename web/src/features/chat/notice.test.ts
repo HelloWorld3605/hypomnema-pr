@@ -43,6 +43,30 @@ describe("humanizeSystemNotice", () => {
         "Connection not granted: slack:ops was not given, since the integration was removed. Do not ask for it again now; go on without it, or tell the owner what it would take.",
         "Connection not granted: slack:ops (the integration was removed)",
       ],
+      [
+        "Skill granted: the owner enabled skill code-review, always for this Bot. Go on with what you asked it for.",
+        "Skill granted: code-review",
+      ],
+      [
+        "Skill declined: the owner did not enable skill code-review. Do not ask for it again now; go on without it, or tell the owner what it would take.",
+        "Skill declined: code-review",
+      ],
+      [
+        "Skill not granted: code-review was not enabled, since the skill was removed. Do not ask for it again now; go on without it, or tell the owner what it would take.",
+        "Skill not granted: code-review (the skill was removed)",
+      ],
+      [
+        "Repository granted: the owner assigned repository github.com/kl3inIT/hypomnema, always for this Bot. Go on with what you asked it for.",
+        "Repository granted: github.com/kl3inIT/hypomnema",
+      ],
+      [
+        "Repository declined: the owner did not assign repository github.com/kl3inIT/hypomnema. Do not ask for it again now; go on without it, or tell the owner what it would take.",
+        "Repository declined: github.com/kl3inIT/hypomnema",
+      ],
+      [
+        "Repository not granted: github.com/kl3inIT/hypomnema was not assigned, since the repository is already owned by another bot. Do not ask for it again now; go on without it, or tell the owner what it would take.",
+        "Repository not granted: github.com/kl3inIT/hypomnema (the repository is already owned by another bot)",
+      ],
       ["pi's model call failed: overloaded", "Model call failed: overloaded"],
       ["pi's compaction failed: session too small", "Context compaction failed: session too small"],
     ]

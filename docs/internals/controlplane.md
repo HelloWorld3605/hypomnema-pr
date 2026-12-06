@@ -61,7 +61,11 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   scoped to the Dispatch's repositories without merge rights and passed to the worker environment; git traffic is not
   proxied ([ADR](../decisions/2026-11-13-worker-credentials-in-the-environment.md)).
 - **Remote MCP servers (`mcpclient`).** Outbound connections pass through SSRF/egress guards (`egress` / `safedial`)
-  so untrusted tool endpoints cannot reach private or link-local addresses.
+  so untrusted tool endpoints cannot reach private or link-local addresses. OAuth sign-in discovery probes
+  `server/discover` (`2026-07-28`), falls back on `400`/`404`/`405`/`406` to legacy `initialize` (`2025-11-25`, then
+  without `Mcp-Protocol-Version`) — closing any opened `Mcp-Session-Id` with `DELETE` — and checks RFC 9728
+  protected-resource metadata (deduplicated; bounded to at most 6 requests to the resource server for the whole
+  discovery, 4 for the probe).
 
 ## Shared browser and egress gate
 

@@ -1464,21 +1464,33 @@ func reviewWakeText(e store.Event, review map[string]any, item string) string {
 		review["merge_state"], review["checks"], action, e.TaskID.String)
 }
 
-// BotChatTurn is one Bot chat user turn paired with its recorded coordinator reply and the model the chat (or its Bot)
-// runs with (issue #2008).
+// BotChatHistoryMessage is one earlier owner or coordinator message preceding a sampled Bot chat turn (issue #2214).
+type BotChatHistoryMessage struct {
+	Seq  int64
+	Role ChatRole
+	Text string
+}
+
+// BotChatTurn is one Bot chat user turn paired with its recorded coordinator reply, the model the chat (or its Bot)
+// runs with, its Bot/group metadata, whether tools ran during the turn, and bounded earlier history (issues #2008, #2214).
 type BotChatTurn struct {
-	ChatID    string
-	UserSeq   int64
-	ReplySeq  int64
-	UserText  string
-	ReplyText string
-	Model     string
-	CreatedAt time.Time
+	ChatID       string
+	UserSeq      int64
+	ReplySeq     int64
+	UserText     string
+	ReplyText    string
+	Model        string
+	BotID        string
+	ChannelGroup bool
+	UsedTools    bool
+	History      []BotChatHistoryMessage
+	CreatedAt    time.Time
 }
 
 // RecentBotChatTurns returns up to limit most recent Bot chat user turns that have a recorded non-empty coordinator
-// reply before the next owner message (issue #2008). Turns with no reply are skipped.
-func (s *Service) RecentBotChatTurns(ctx context.Context, limit int) ([]BotChatTurn, error) {
+// reply before the next owner message (issues #2008, #2214). Turns with no reply are skipped. When historyTurns > 0,
+// up to historyTurns earlier owner/coordinator messages per turn are batch-loaded in one bounded query.
+func (s *Service) RecentBotChatTurns(ctx context.Context, limit, historyTurns int) ([]BotChatTurn, error) {
 	if limit <= 0 {
 		return []BotChatTurn{}, nil
 	}
@@ -1491,14 +1503,65 @@ func (s *Service) RecentBotChatTurns(ctx context.Context, limit int) ([]BotChatT
 	out := make([]BotChatTurn, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, BotChatTurn{
-			ChatID:    r.ChatID,
-			UserSeq:   r.UserSeq,
-			ReplySeq:  r.ReplySeq,
-			UserText:  r.UserText,
-			ReplyText: r.ReplyText,
-			Model:     r.Model,
-			CreatedAt: time.UnixMilli(r.CreatedAt).UTC(),
+			ChatID:       r.ChatID,
+			UserSeq:      r.UserSeq,
+			ReplySeq:     r.ReplySeq,
+			UserText:     r.UserText,
+			ReplyText:    r.ReplyText,
+			Model:        r.Model,
+			BotID:        r.BotID,
+			ChannelGroup: r.ChannelGroup != 0,
+			UsedTools:    r.UsedTools != 0,
+			CreatedAt:    time.UnixMilli(r.CreatedAt).UTC(),
 		})
+	}
+
+	if historyTurns > 0 && len(out) > 0 {
+		type turnKey struct {
+			ChatID  string `json:"chat_id"`
+			UserSeq int64  `json:"user_seq"`
+		}
+
+		keys := make([]turnKey, 0, len(out))
+		for _, t := range out {
+			if t.UsedTools {
+				continue
+			}
+
+			keys = append(keys, turnKey{ChatID: t.ChatID, UserSeq: t.UserSeq})
+		}
+
+		if len(keys) > 0 {
+			raw, merr := json.Marshal(keys)
+			if merr != nil {
+				return nil, fmt.Errorf("marshaling history keys: %w", merr)
+			}
+
+			hRows, herr := s.read().ListChatTurnHistory(ctx, store.ListChatTurnHistoryParams{
+				TurnsJson:  string(raw),
+				MaxHistory: int64(historyTurns),
+			})
+			if herr != nil {
+				return nil, fmt.Errorf("listing chat turn history: %w", herr)
+			}
+
+			byKey := make(map[turnKey][]BotChatHistoryMessage, len(keys))
+			for _, h := range hRows {
+				k := turnKey{ChatID: h.ChatID, UserSeq: h.UserSeq}
+				byKey[k] = append(byKey[k], BotChatHistoryMessage{
+					Seq:  h.Seq,
+					Role: ChatRole(h.Role),
+					Text: h.Text,
+				})
+			}
+
+			for i := range out {
+				k := turnKey{ChatID: out[i].ChatID, UserSeq: out[i].UserSeq}
+				if hist := byKey[k]; len(hist) > 0 {
+					out[i].History = hist
+				}
+			}
+		}
 	}
 
 	return out, nil

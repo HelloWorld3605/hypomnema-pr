@@ -7,6 +7,7 @@ import {
   filterMentionOptions,
   filterSlashSkills,
   formatQuotedSelection,
+  isBuiltinSlashCommand,
   removeSlashQuery,
   serializeComposerMessage,
   type ComposerMentionOption,
@@ -33,6 +34,25 @@ describe("composerSlashQuery", () => {
   test("returns null for non-collapsed selection or caret mid-word", () => {
     expect(composerSlashQuery("/rev", 1, 4)).toBeNull()
     expect(composerSlashQuery("/review", 4, 4)).toBeNull()
+  })
+})
+
+describe("isBuiltinSlashCommand", () => {
+  test("matches exact built-in commands case-insensitively with optional whitespace", () => {
+    expect(isBuiltinSlashCommand("/new")).toBe(true)
+    expect(isBuiltinSlashCommand("/NEW")).toBe(true)
+    expect(isBuiltinSlashCommand("  /new  ")).toBe(true)
+    expect(isBuiltinSlashCommand("/stop")).toBe(true)
+    expect(isBuiltinSlashCommand("/STOP")).toBe(true)
+  })
+
+  test("does not match partial prefixes, longer commands, or multi-line drafts", () => {
+    expect(isBuiltinSlashCommand("/ne")).toBe(false)
+    expect(isBuiltinSlashCommand("/news")).toBe(false)
+    expect(isBuiltinSlashCommand("/new-chat")).toBe(false)
+    expect(isBuiltinSlashCommand("/sto")).toBe(false)
+    expect(isBuiltinSlashCommand("hello\n/new")).toBe(false)
+    expect(isBuiltinSlashCommand("")).toBe(false)
   })
 })
 

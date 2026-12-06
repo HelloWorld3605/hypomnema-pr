@@ -35,6 +35,14 @@ const PARTIAL_MENTION =
 const TRAILING_WORD_CHAR = /^(?:[\p{L}\p{N}_-]|\.[\p{L}\p{N}_])/u
 const TRAILING_MENTION_CHARS = /^[\p{L}\p{M}\p{N}_-]*/u
 
+// Built-in chat commands (internal/controlplane/channels/channels.go:126-127, chat-body.tsx:156):
+// an exact built-in command wins over `/` skill suggestions on Enter (issue #2231).
+const BUILTIN_SLASH_COMMANDS = new Set(["/new", "/stop"])
+
+export function isBuiltinSlashCommand(text: string): boolean {
+  return BUILTIN_SLASH_COMMANDS.has(text.trim().toLowerCase())
+}
+
 // Detects `/` at the start of a line (only optional whitespace before `/` on that line) and with
 // no further `/` or whitespace in the query, so mid-sentence paths like `/foo/bar` and URLs never
 // false-trigger (rakazo composer-slash.ts:46-63).
@@ -350,6 +358,9 @@ export function useComposerTriggers({
       return true
     }
     if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+      if (event.key === "Enter" && openKind === "slash" && isBuiltinSlashCommand(text)) {
+        return false
+      }
       event.preventDefault()
       if (openKind === "mention") {
         const picked = mentionOptions[activeIndex]

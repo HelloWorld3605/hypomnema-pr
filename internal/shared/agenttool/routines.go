@@ -18,9 +18,29 @@ const ToolRoutines = "routines"
 // t3code's t3_environment_link returns pending (apps/server/src/mcp/toolkits/orchestrator/tools.ts).
 const ToolRequestConnection = "request_connection"
 
+// ToolRequestSkill is a Bot's ask for a library skill not yet enabled on it (issue #2230; OpenMausBot
+// packages/phone-protocol/src/skill-request.ts:6-18). Only a Bot's pi in its main chat gets it.
+const ToolRequestSkill = "request_skill"
+
+// ToolRequestRepo is a non-main Bot's ask for an unowned registered repository (issue #2230; botrepos.go:18-42).
+// Only a non-main Bot's pi in its main chat gets it.
+const ToolRequestRepo = "request_repo"
+
 // RequestConnectionCall is the arguments of a request_connection call.
 type RequestConnectionCall struct {
 	Use    string `json:"use"`
+	Reason string `json:"reason"`
+}
+
+// RequestSkillCall is the arguments of a request_skill call.
+type RequestSkillCall struct {
+	Skill  string `json:"skill"`
+	Reason string `json:"reason"`
+}
+
+// RequestRepoCall is the arguments of a request_repo call.
+type RequestRepoCall struct {
+	Repo   string `json:"repo"`
 	Reason string `json:"reason"`
 }
 

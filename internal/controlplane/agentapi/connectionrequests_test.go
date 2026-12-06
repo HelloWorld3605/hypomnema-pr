@@ -14,6 +14,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/skillpack"
 )
 
 func requestArgs(t *testing.T, use string) string {
@@ -258,5 +259,99 @@ func TestTheGuideNamesRequestConnectionWhenThereIsOneToAskFor(t *testing.T) {
 
 	assert.Contains(t, w.api.BotTools(ctx, limited), agenttool.ToolRequestConnection)
 	assert.NotContains(t, w.api.BotTools(ctx, every), agenttool.ToolRequestConnection)
-	assert.Contains(t, agenttool.ToolGuide(w.api.BotTools(ctx, limited)), "request_connection, in your main chat only")
+	assert.Contains(t, agenttool.ToolGuide(w.api.BotTools(ctx, limited)), "in your main chat only")
+}
+
+func makeTestSkill(t *testing.T, name string) skillpack.Skill {
+	t.Helper()
+
+	manifest := "---\nname: " + name + "\ndescription: Test skill " + name + ".\n---\nbody\n"
+	archive, err := skillpack.Skill{Files: []skillpack.File{{Path: "SKILL.md", Data: []byte(manifest)}}}.Archive()
+	require.NoError(t, err)
+
+	sk, err := skillpack.FromArchive(archive)
+	require.NoError(t, err)
+
+	return sk
+}
+
+// Scenario (issue #2230): request_skill and request_repo are listed only in a Bot's main chat when grantable targets
+// exist; request_repo is never listed or callable for the main Bot.
+func TestRequestSkillAndRequestRepoTools(t *testing.T) {
+	t.Parallel()
+
+	w, _, _ := gatewayWorld(t, false, map[string]string{})
+	ctx := t.Context()
+
+	_, _, err := w.svc.AddSkill(
+		ctx, makeTestSkill(t, "sql-audit"), orchestration.SkillSource{Source: orchestration.SkillUpload},
+	)
+	require.NoError(t, err)
+	_, err = w.svc.AddRepo(ctx, "backend", "acme/backend", "main", "", "", "")
+	require.NoError(t, err)
+
+	bot, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "coder"})
+	require.NoError(t, err)
+
+	main, _, err := w.svc.OpenMainChat(ctx, bot.ID, "", "", orchestration.ChatModel{})
+	require.NoError(t, err)
+	side, err := w.svc.CreateChatWithID(ctx, "", bot.ID, "side", orchestration.ChatModel{})
+	require.NoError(t, err)
+
+	mainBotChat, _, err := w.svc.OpenMainChat(ctx, orchestration.DefaultBotID, "", "", orchestration.ChatModel{})
+	require.NoError(t, err)
+
+	_, _, err = w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+	pi, err := w.svc.AddBotToken(ctx, "pi", main.ID, bot.ID)
+	require.NoError(t, err)
+	sidePi, err := w.svc.AddBotToken(ctx, "pi", side.ID, bot.ID)
+	require.NoError(t, err)
+	mainBotPi, err := w.svc.AddBotToken(ctx, "pi", mainBotChat.ID, orchestration.DefaultBotID)
+	require.NoError(t, err)
+
+	// Main chat of non-main Bot sees both request_skill and request_repo.
+	assert.Contains(t, toolNames(w.tools(pi)), agenttool.ToolRequestSkill)
+	assert.Contains(t, toolNames(w.tools(pi)), agenttool.ToolRequestRepo)
+	assert.Contains(t, w.api.BotTools(ctx, bot), agenttool.ToolRequestSkill)
+	assert.Contains(t, w.api.BotTools(ctx, bot), agenttool.ToolRequestRepo)
+
+	// Side chat sees neither.
+	assert.NotContains(t, toolNames(w.tools(sidePi)), agenttool.ToolRequestSkill)
+	assert.NotContains(t, toolNames(w.tools(sidePi)), agenttool.ToolRequestRepo)
+
+	// Main Bot sees request_skill, never request_repo.
+	assert.Contains(t, toolNames(w.tools(mainBotPi)), agenttool.ToolRequestSkill)
+	assert.NotContains(t, toolNames(w.tools(mainBotPi)), agenttool.ToolRequestRepo)
+	mainBot, err := w.svc.GetBot(ctx, orchestration.DefaultBotID)
+	require.NoError(t, err)
+	assert.NotContains(t, w.api.BotTools(ctx, mainBot), agenttool.ToolRequestRepo)
+
+	status, _, _ := w.use(mainBotPi, agenttool.ToolRequestRepo, `{"repo":"backend","reason":"need it"}`)
+	assert.Equal(t, http.StatusNotFound, status, "main bot cannot call request_repo")
+
+	// Calling request_skill and request_repo from main chat creates pending requests.
+	_, text, isError := w.use(pi, agenttool.ToolRequestSkill, `{"skill":"sql-audit","reason":"audit queries"}`)
+	require.False(t, isError, text)
+	assert.Contains(t, text, "pending:")
+	assert.Contains(t, text, "request_skill")
+
+	_, text, isError = w.use(pi, agenttool.ToolRequestRepo, `{"repo":"backend","reason":"fix api"}`)
+	require.False(t, isError, text)
+	assert.Contains(t, text, "pending:")
+	assert.Contains(t, text, "request_repo")
+
+	// Grant both and confirm tools disappear once nothing grantable remains.
+	pending, err := w.svc.ListConnectionRequests(ctx, orchestration.ConnectionRequestFilter{
+		State: orchestration.RequestPending,
+	})
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	for _, r := range pending {
+		_, err = w.svc.DecideConnectionRequest(ctx, r.ID, true)
+		require.NoError(t, err)
+	}
+
+	assert.NotContains(t, toolNames(w.tools(pi)), agenttool.ToolRequestSkill)
+	assert.NotContains(t, toolNames(w.tools(pi)), agenttool.ToolRequestRepo)
 }

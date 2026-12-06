@@ -12,6 +12,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/skillpack"
 )
 
 // Scenario (issue #471, part D): a Bot asks for a Connection from its main chat. Only the owner's token lists and
@@ -138,4 +139,77 @@ func TestOnlyTheOwnerAnswersAConnectionRequest(t *testing.T) {
 	stops := append([]string(nil), w.pi.stops...)
 	w.pi.stopsMu.Unlock()
 	assert.Equal(t, []string{main.ID}, stops, "Grant stops the chat's pi once")
+}
+
+// Scenario (issue #2230): granting a pending skill request recycles idle pi so hypomnema skills sync reloads the
+// newly granted skill, while granting a repo request does not recycle pi. Both expose kind, target and display_label.
+func TestSkillAndRepoGrantsOverClientAPIAndPiRecycle(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	owner, _ := w.token("web", bearertoken.Owner)
+	ctx := t.Context()
+
+	manifest := "---\nname: sql-audit\ndescription: Audit SQL.\n---\nbody\n"
+	archive, err := skillpack.Skill{Files: []skillpack.File{{Path: "SKILL.md", Data: []byte(manifest)}}}.Archive()
+	require.NoError(t, err)
+	sk, err := skillpack.FromArchive(archive)
+	require.NoError(t, err)
+	_, _, err = w.svc.AddSkill(ctx, sk, orchestration.SkillSource{Source: orchestration.SkillUpload})
+	require.NoError(t, err)
+
+	_, err = w.svc.AddRepo(ctx, "backend", "acme/backend", "main", "", "", "")
+	require.NoError(t, err)
+
+	coder, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "coder"})
+	require.NoError(t, err)
+	main, _, err := w.svc.OpenMainChat(ctx, coder.ID, "", "", orchestration.ChatModel{})
+	require.NoError(t, err)
+
+	skillReq, err := w.svc.RequestSkill(ctx, coder.ID, main.ID, "sql-audit", "audit query")
+	require.NoError(t, err)
+	repoReq, err := w.svc.RequestRepo(ctx, coder.ID, main.ID, "backend", "fix bug")
+	require.NoError(t, err)
+
+	pending := openapi.ConnectionRequestStatePending
+	list, err := owner.ListConnectionRequestsWithResponse(ctx,
+		&openapi.ListConnectionRequestsParams{State: &pending, ChatId: &main.ID})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, list.StatusCode(), string(list.Body))
+	require.Len(t, list.JSON200.Data, 2)
+
+	byID := map[string]openapi.ConnectionRequest{}
+	for _, r := range list.JSON200.Data {
+		byID[r.Id] = r
+	}
+	assert.Equal(t, openapi.ConnectionRequestKindSkill, byID[skillReq.ID].Kind)
+	assert.Equal(t, "sql-audit", byID[skillReq.ID].Target)
+	assert.Equal(t, openapi.ConnectionRequestKindRepo, byID[repoReq.ID].Kind)
+	assert.Equal(t, "backend", byID[repoReq.ID].Target)
+	require.NotNil(t, byID[repoReq.ID].DisplayLabel)
+	assert.Equal(t, "acme/backend", *byID[repoReq.ID].DisplayLabel)
+
+	// Granting skill recycles pi once.
+	res, err := owner.DecideConnectionRequestWithResponse(ctx, skillReq.ID,
+		openapi.ConnectionRequestDecision{Decision: openapi.Grant})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, res.StatusCode(), string(res.Body))
+	assert.Equal(t, openapi.ConnectionRequestStateGranted, res.JSON200.State)
+
+	w.pi.stopsMu.Lock()
+	stopsAfterSkill := append([]string(nil), w.pi.stops...)
+	w.pi.stopsMu.Unlock()
+	assert.Equal(t, []string{main.ID}, stopsAfterSkill, "skill grant recycles pi")
+
+	// Granting repo does not recycle pi.
+	res, err = owner.DecideConnectionRequestWithResponse(ctx, repoReq.ID,
+		openapi.ConnectionRequestDecision{Decision: openapi.Grant})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, res.StatusCode(), string(res.Body))
+	assert.Equal(t, openapi.ConnectionRequestStateGranted, res.JSON200.State)
+
+	w.pi.stopsMu.Lock()
+	stopsAfterRepo := append([]string(nil), w.pi.stops...)
+	w.pi.stopsMu.Unlock()
+	assert.Equal(t, []string{main.ID}, stopsAfterRepo, "repo grant does not recycle pi")
 }

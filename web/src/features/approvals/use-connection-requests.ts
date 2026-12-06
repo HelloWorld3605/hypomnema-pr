@@ -4,6 +4,7 @@ import "@/api/client"
 import {
   listConnectionRequestsOptions,
   listConnectionRequestsQueryKey,
+  listReposQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import { decideConnectionRequest } from "@/api/generated/sdk.gen"
 import type { ConnectionRequest, ConnectionRequestDecision } from "@/api/generated/types.gen"
@@ -38,6 +39,9 @@ export function useDecideConnectionRequest(request: ConnectionRequest) {
         .data,
     onSettled: () => {
       void refreshBots()
+      if (request.kind === "repo") {
+        void queryClient.invalidateQueries({ queryKey: everyCall(listReposQueryKey()) })
+      }
       return queryClient.invalidateQueries({
         queryKey: everyCall(listConnectionRequestsQueryKey()),
       })

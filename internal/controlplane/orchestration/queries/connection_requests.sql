@@ -1,16 +1,21 @@
--- A Bot's requests for a Connection it was not given (issue #471, part D; migration connection_requests).
+-- A Bot's requests for a Connection, skill or repository it was not given (issues #471, #2230; migrations
+-- connection_requests and grant_requests_kind).
 
 -- name: InsertConnectionRequest :exec
-INSERT INTO connection_requests (id, bot_id, chat_id, integration, label, reason, turn, created_at)
-VALUES (@id, @bot_id, @chat_id, @integration, @label, @reason, @turn, @now);
+INSERT INTO connection_requests (
+    id, bot_id, chat_id, kind, target, display_label, integration, label, reason, turn, created_at
+)
+VALUES (
+    @id, @bot_id, @chat_id, @kind, @target, @display_label, @integration, @label, @reason, @turn, @now
+);
 
 -- name: GetConnectionRequest :one
 SELECT * FROM connection_requests WHERE id = @id;
 
 -- name: LatestConnectionRequest :one
--- The newest request of a Bot in a chat for one Connection, whatever its state.
+-- The newest request of a Bot in a chat for one capability target, whatever its state.
 SELECT * FROM connection_requests
-WHERE bot_id = @bot_id AND chat_id = @chat_id AND integration = @integration AND label = @label
+WHERE bot_id = @bot_id AND chat_id = @chat_id AND kind = @kind AND target = @target
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
@@ -35,3 +40,6 @@ DELETE FROM connection_requests WHERE chat_id = @chat_id;
 -- setting of the Bot changes.
 UPDATE bots SET connections = @connections, updated_at = @now WHERE id = @id;
 
+-- name: SetBotSkills :exec
+-- Always for this Bot enables one skill on the Bot (issue #2230): only skills and skills_off change.
+UPDATE bots SET skills = @skills, skills_off = @skills_off, updated_at = @now WHERE id = @id;
