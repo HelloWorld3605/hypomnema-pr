@@ -657,6 +657,13 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		return g.repository(parts[2]+"/"+parts[3], auth)
 	}
 
+	// GET /repositories/{id}, which gh's --paginate follows (its Link header names repositories by id).
+	if parts := strings.Split(path, "/"); r.Method == http.MethodGet && len(parts) == 3 && parts[1] == "repositories" {
+		if id, err := strconv.ParseInt(parts[2], 10, 64); err == nil && id >= 1000 && id < 1000+int64(len(g.Repositories)) {
+			return g.repository(g.Repositories[id-1000], auth)
+		}
+	}
+
 	return answer(http.StatusNotFound, map[string]any{"message": "Not Found"})
 }
 

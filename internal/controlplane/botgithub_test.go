@@ -185,3 +185,84 @@ func TestOnlyTheOwnerChangesABotsGitHubRepositories(t *testing.T) {
 	_, err = w.svc.PutBotFromChat(t.Context(), main.ID, b)
 	require.NoError(t, err, "its other settings stay the main Bot's to change")
 }
+
+// limit sets, as the owner does, the repositories bot's github.com:default is limited to.
+func (w *appWorld) limit(bot string, repos ...string) {
+	w.t.Helper()
+
+	b, err := w.svc.GetBot(w.t.Context(), bot)
+	require.NoError(w.t, err)
+
+	b.Scopes = limitedTo(repos...)
+	_, err = w.svc.PutBot(w.t.Context(), b)
+	require.NoError(w.t, err)
+}
+
+// Scenario (review of #2244): gh keeps its tunnel open between requests. The owner limits the Bot while it is open,
+// then narrows the limit: each next request on the same tunnel goes with a token of the repositories it is limited to
+// now, never the Connection's or the wider one's.
+func TestABotsGitHubLimitAppliesOnAnOpenTunnel(t *testing.T) {
+	t.Parallel()
+
+	w := newRepoWorld(t)
+	bot, chat := w.botChat(nil)
+	gh := w.ghOf(chat, bot)
+
+	status, _ := gh.get("repos/o/elsewhere")
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, "Bearer "+connToken, w.lastAuth("/repos/o/elsewhere"))
+
+	w.limit(bot, "o/a", "o/b")
+
+	status, _ = gh.get("repos/o/elsewhere")
+	assert.Equal(t, http.StatusNotFound, status, "the limit applies at the next request on the open tunnel")
+	assert.NotEqual(t, "Bearer "+connToken, w.lastAuth("/repos/o/elsewhere"))
+
+	status, _ = gh.get("repos/o/b")
+	require.Equal(t, http.StatusOK, status)
+	wide := w.lastAuth("/repos/o/b")
+
+	w.limit(bot, "o/a")
+
+	status, _ = gh.get("repos/o/b")
+	assert.Equal(t, http.StatusNotFound, status, "a narrowed limit applies at the next request too")
+	assert.NotEqual(t, wide, w.lastAuth("/repos/o/b"))
+}
+
+// Scenario (review of #2244, issue #802): gh --paginate follows GitHub's Link to /repositories/{id}/…, which the proxy
+// learns the name of with GET /repositories/{id}. For a limited Bot that read goes with the limited token, and for a
+// Bot whose limit makes no token nothing is sent to GitHub.
+func TestABotLimitedToItsRepositoriesLooksUpARepositoryIDWithItsToken(t *testing.T) {
+	t.Parallel()
+
+	t.Run("limited", func(t *testing.T) {
+		t.Parallel()
+
+		w := newRepoWorld(t)
+		bot, chat := w.botChat(limitedTo("o/a"))
+		gh := w.ghOf(chat, bot)
+
+		gh.get(fmt.Sprintf("repositories/%d/issues", w.gh.RepositoryID("o/b")))
+
+		lookup := fmt.Sprintf("/repositories/%d", w.gh.RepositoryID("o/b"))
+		require.NotEmpty(t, w.lastAuth(lookup), "the id is looked up")
+
+		for _, r := range w.gh.Requests() {
+			assert.NotEqual(t, "Bearer "+connToken, r.Auth, "the Connection's token never reaches GitHub: %s", r.Path)
+		}
+	})
+
+	t.Run("refused", func(t *testing.T) {
+		t.Parallel()
+
+		w := newRepoWorld(t)
+		bot, chat := w.botChat(limitedTo("o/a", "o/uncovered"))
+		gh := w.ghOf(chat, bot)
+		sent := len(w.gh.Requests())
+
+		status, body := gh.get(fmt.Sprintf("repositories/%d/issues", w.gh.RepositoryID("o/a")))
+		assert.Equal(t, http.StatusForbidden, status)
+		assert.Contains(t, body, "the GitHub App is not installed on o/uncovered")
+		assert.Len(t, w.gh.Requests(), sent, "nothing is sent to GitHub")
+	})
+}
