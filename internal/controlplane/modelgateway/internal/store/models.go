@@ -92,6 +92,7 @@ type GatewayUsageDaily struct {
 	Provider              string
 	UpstreamModel         string
 	AccountID             string
+	Effort                string
 	Requests              int64
 	Ok                    int64
 	Failed                int64

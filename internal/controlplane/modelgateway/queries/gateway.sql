@@ -145,12 +145,12 @@ INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, 
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
                            audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, cooling_code,
-                           refusal, moved_on_reason, created_at)
+                           refusal, moved_on_reason, effort, created_at)
 VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @outcome, @status,
         @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, @estimated, @duration_ms,
         @account_id, @error, @cache_write_tokens, @cache_write_1h_tokens, @cost_micros, @priced_model,
         @audio_ms, @characters, @web_searches, @images, @ttft_ms, @video_id, @video_rev, @cooling_code,
-        @refusal, @moved_on_reason, @now);
+        @refusal, @moved_on_reason, sqlc.narg('effort'), @now);
 
 -- name: InsertWorkerUsage :execrows
 -- A turn of a worker that called its model from its node (issue #2118), under an id its Dispatch and turn make, so a
@@ -158,16 +158,16 @@ VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @o
 INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
-                           source, created_at)
+                           source, effort, created_at)
 VALUES (@id, @key_id, @model, @provider, @upstream_model, 0, 1, 'ok', 0,
         @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, 0, @duration_ms,
-        @account_id, '', @cache_write_tokens, 0, @cost_micros, @priced_model, 'worker', @created_at)
+        @account_id, '', @cache_write_tokens, 0, @cost_micros, @priced_model, 'worker', sqlc.narg('effort'), @created_at)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: AddGatewayUsageDaily :exec
 -- One request added to the daily ledger (issue #856), in the transaction that writes its row: its UTC day, and the
 -- caller its key counts under, as UsageByKey groups them, without the key.
-INSERT INTO gateway_usage_daily (day, caller, model, provider, upstream_model, account_id, requests, ok, failed,
+INSERT INTO gateway_usage_daily (day, caller, model, provider, upstream_model, account_id, effort, requests, ok, failed,
                                  client_gone, no_account, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens,
                                  cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced,
                                  ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens,
@@ -179,7 +179,8 @@ SELECT CAST(@day AS INTEGER),
            WHEN k.dispatch_id IS NOT NULL OR (k.name LIKE 'dispatch-%' AND length(k.name) = 35) THEN 'workers'
            WHEN k.chat_id IS NOT NULL OR (k.name LIKE 'chat-%' AND length(k.name) = 31) THEN 'chats'
            ELSE 'owner' END AS TEXT),
-       CAST(@model AS TEXT), CAST(@provider AS TEXT), CAST(@upstream_model AS TEXT), CAST(@account_id AS TEXT), 1,
+       CAST(@model AS TEXT), CAST(@provider AS TEXT), CAST(@upstream_model AS TEXT), CAST(@account_id AS TEXT),
+       CAST(@effort AS TEXT), 1,
        CAST(@ok AS INTEGER), CAST(@failed AS INTEGER), CAST(@client_gone AS INTEGER), CAST(@no_account AS INTEGER),
        CAST(@prompt_tokens AS INTEGER), CAST(@completion_tokens AS INTEGER), CAST(@cached_tokens AS INTEGER),
        CAST(@reasoning_tokens AS INTEGER), CAST(@cache_write_tokens AS INTEGER), CAST(@web_searches AS INTEGER),
@@ -191,7 +192,7 @@ SELECT CAST(@day AS INTEGER),
        CASE WHEN @estimated = 0 THEN @prompt_tokens ELSE 0 END,
        CASE WHEN @estimated = 0 THEN @cached_tokens ELSE 0 END, CAST(@policy_refusals AS INTEGER)
 FROM gateway_keys k WHERE k.id = CAST(@key_id AS TEXT)
-ON CONFLICT (day, caller, model, provider, upstream_model, account_id) DO UPDATE SET
+ON CONFLICT (day, caller, model, provider, upstream_model, account_id, effort) DO UPDATE SET
     requests = requests + excluded.requests, ok = ok + excluded.ok, failed = failed + excluded.failed,
     client_gone = client_gone + excluded.client_gone, no_account = no_account + excluded.no_account,
     prompt_tokens = prompt_tokens + excluded.prompt_tokens,
@@ -212,7 +213,7 @@ ON CONFLICT (day, caller, model, provider, upstream_model, account_id) DO UPDATE
 
 -- name: ListGatewayUsageDaily :many
 -- The ledger's rows from a UTC day on, for the periods longer than the request rows are kept.
-SELECT * FROM gateway_usage_daily WHERE day >= @since ORDER BY day, caller, model, provider, upstream_model, account_id;
+SELECT * FROM gateway_usage_daily WHERE day >= @since ORDER BY day, caller, model, provider, upstream_model, account_id, effort;
 
 -- name: ListPerformanceSamples :many
 -- The requests to the text models since a moment (issue #856), for the speed by provider and model and by
@@ -268,7 +269,10 @@ FROM gateway_usage WHERE created_at >= @origin
 GROUP BY bucket ORDER BY bucket;
 
 -- name: UsageByModel :many
+-- One row for each model, provider and effort a request asked for ('' when none was recorded).
 SELECT model AS name,
+       provider,
+       CAST(COALESCE(effort, '') AS TEXT) AS effort,
        CAST(COUNT(*) AS INTEGER) AS requests,
        CAST(SUM(outcome IN ('upstream_error', 'transport_error', 'truncated')) AS INTEGER) AS failed,
        CAST(SUM(prompt_tokens) AS INTEGER) AS prompt_tokens,
@@ -285,7 +289,7 @@ SELECT model AS name,
        CAST(COALESCE(SUM(cost_micros), 0) AS INTEGER) AS cost_micros,
        CAST(COALESCE(SUM(cost_micros IS NULL AND prompt_tokens + completion_tokens + web_searches + audio_ms + characters > 0), 0) AS INTEGER) AS unpriced
 FROM gateway_usage WHERE created_at >= @since
-GROUP BY model ORDER BY SUM(prompt_tokens + completion_tokens) DESC, model;
+GROUP BY model, provider, 3 ORDER BY SUM(prompt_tokens + completion_tokens) DESC, model, provider, 3;
 
 -- name: UsageByKey :many
 -- A key the control plane made for a chat's pi counts under the chat's Bot, and one made for a worker's Dispatch

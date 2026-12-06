@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
 	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
@@ -84,6 +85,11 @@ type Usage struct {
 	// Refusal is RefusalPolicy when the provider refused the request for its safety policy (issue #1413), with the
 	// account that served it in AccountID; empty otherwise.
 	Refusal string
+	// Effort is the reasoning effort the request asked for (issue #2174), lower case, or the level an Antigravity
+	// variant's name states (which wins for a known variant); empty when there is none. ModelBase is the variant's
+	// base model id for display, empty when the model is not a variant.
+	Effort    string
+	ModelBase string
 	// CostMicros is what the tokens cost at the vendor's API, in
 	// micro-dollars, and PricedModel the model priced; nil and empty when the
 	// price book has none (issue #304).
@@ -186,6 +192,7 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 	}
 
 	s.price(ctx, &u)
+	u.Effort = usageEffort(s.providerKindFor(ctx, nil, u.Provider, u.Model), u.Effort, u.UpstreamModel, u.Model)
 
 	if s.limiter != nil && u.trackTPM {
 		s.limiter.recordTokens(u.KeyID, s.clock.Now(), u.Tokens.Prompt+u.Tokens.Completion)
@@ -203,6 +210,7 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			Characters: u.Characters, WebSearches: u.WebSearches, Images: u.Images, TtftMs: ttftMs(u.TTFT),
 			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
 			MovedOnReason: clipMovedOnReason(u.MovedOnReason, maxErrorText), Now: now,
+			Effort: nullableText(u.Effort),
 		}); err != nil {
 			return fmt.Errorf("recording usage: %w", err)
 		}
@@ -304,8 +312,9 @@ const dayMs = int64(24 * time.Hour / time.Millisecond)
 func daily(u Usage, now int64) store.AddGatewayUsageDailyParams {
 	p := store.AddGatewayUsageDailyParams{
 		Day: now - now%dayMs, KeyID: u.KeyID, Model: u.Model, Provider: u.Provider, UpstreamModel: u.UpstreamModel,
-		AccountID: u.AccountID, Failed: flag(u.Outcome.failed()), ClientGone: flag(u.Outcome == OutcomeClientGone),
-		NoAccount: flag(u.Outcome == OutcomeNoAccount), Estimated: flag(u.Tokens.Estimated),
+		AccountID: u.AccountID, Effort: u.Effort, Failed: flag(u.Outcome.failed()),
+		ClientGone: flag(u.Outcome == OutcomeClientGone),
+		NoAccount:  flag(u.Outcome == OutcomeNoAccount), Estimated: flag(u.Tokens.Estimated),
 		PromptTokens: u.Tokens.Prompt, CompletionTokens: u.Tokens.Completion, CachedTokens: u.Tokens.Cached,
 		ReasoningTokens: u.Tokens.Reasoning, CacheWriteTokens: u.Tokens.CacheWrite, WebSearches: u.WebSearches,
 		AudioMs: u.Audio.Milliseconds(), Characters: u.Characters, Images: u.Images,
@@ -361,15 +370,22 @@ func (s *Service) ListUsage(ctx context.Context, limit int) ([]Usage, error) {
 	}
 
 	out := make([]Usage, 0, len(rows))
+	kinds := map[string]string{}
 	for _, r := range rows {
-		out = append(out, usageOf(r))
+		kind := s.providerKindFor(ctx, kinds, r.Provider, r.Model)
+		out = append(out, usageOf(r, kind))
 	}
 
 	return out, nil
 }
 
 // usageOf is a stored row as a record.
-func usageOf(r store.ListGatewayUsageRow) Usage {
+func usageOf(r store.ListGatewayUsageRow, kind string) Usage {
+	modelBase := ""
+	if base, _, ok := prices.AntigravityVariant(kind, r.Model); ok {
+		modelBase = base
+	}
+
 	return Usage{
 		ID: r.ID, KeyID: r.KeyID, KeyName: r.KeyName, Model: r.Model, Provider: r.Provider,
 		UpstreamModel: r.UpstreamModel, Stream: r.Stream == 1, Attempts: int(r.Attempts),
@@ -391,6 +407,8 @@ func usageOf(r store.ListGatewayUsageRow) Usage {
 		CoolingCode:   CoolingCode(r.CoolingCode),
 		MovedOnReason: r.MovedOnReason,
 		Refusal:       r.Refusal,
+		Effort:        usageEffort(kind, r.Effort.String, r.UpstreamModel, r.Model),
+		ModelBase:     modelBase,
 		Source:        UsageSource(r.Source),
 		CreatedAt:     time.UnixMilli(r.CreatedAt).UTC(),
 	}

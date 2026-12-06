@@ -168,6 +168,32 @@ func antigravityEffortBase(model string) (string, bool) {
 	return "", false
 }
 
+// AntigravityVariant splits an Antigravity effort variant, such as gemini-4-neon-high or
+// antigravity-subscription/gemini-4-neon-high, into its base model and its effort level (issues #2155, #2174).
+// It matches only when kind is "antigravity_subscription" and the upstream model id (with any provider/ prefix
+// stripped) ends with -low, -medium, -high or -xhigh (9router-go internal/acp/agy/models.go:24-26), so a model
+// whose name merely contains a level elsewhere, or belongs to another provider kind, is not a variant.
+func AntigravityVariant(kind, model string) (base, effort string, ok bool) {
+	if kind != "antigravity_subscription" {
+		return "", "", false
+	}
+
+	if _, after, hasPrefix := strings.Cut(model, "/"); hasPrefix {
+		model = after
+	}
+
+	for _, level := range []string{"low", "medium", "high", "xhigh"} {
+		if b, found := strings.CutSuffix(model, "-"+level); found && b != "" {
+			b = strings.TrimSuffix(b, "-tiered")
+			if b != "" {
+				return b, level, true
+			}
+		}
+	}
+
+	return "", "", false
+}
+
 // Find returns the first model's metadata under the provider's vendors.
 // OpenCode Go's rows are for pricing; its model list supplies live metadata.
 func Find(kind string, models ...string) (Model, bool) {

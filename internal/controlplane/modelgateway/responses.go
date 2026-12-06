@@ -155,7 +155,7 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 
 	record := Usage{
 		KeyID: key.ID, Model: model.Name, Stream: true, started: started,
-		trackTPM: key.hasTPMLimit(), omitErrorText: key.OmitErrorText,
+		trackTPM: key.hasTPMLimit(), omitErrorText: key.OmitErrorText, Effort: requestEffort(raw),
 	}
 	serving, served := withServed(withKey(r, key))
 	s.serveResponses(w, serving, raw, session, model, &record, served)

@@ -12426,6 +12426,16 @@ components:
         runtime:
           type: string
           description: An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
+        base:
+          type: string
+          description: >-
+            For a model, its base name: an Antigravity effort variant such as gemini-4-neon-high has the base
+            gemini-4-neon (issue #2174); any other model is its own base. The id stays the full upstream id.
+        effort:
+          type: string
+          description: >-
+            For a model, the reasoning effort its requests asked for, lower case, else the level a variant's name
+            states; a model has one group for each effort. Absent when the requests gave none.
         counts: { $ref: "#/components/schemas/GatewayUsageCounts" }
     GatewayPerformance:
       type: object
@@ -12559,6 +12569,16 @@ components:
             attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters,
             such as `provider of model "primary": no first event for 2m; provider of model "backup": connection
             closed` (issue #1550); absent when it moved on from none.
+        model_base:
+          type: string
+          description: >-
+            The base name of the model asked for when it is an Antigravity effort variant, such as gemini-4-neon for
+            gemini-4-neon-high (issue #2174); absent for any other model.
+        effort:
+          type: string
+          description: >-
+            The reasoning effort the request asked for, lower case, else the level an Antigravity variant's name
+            states (issue #2174); absent when it gave none, and for the requests before it was recorded.
         refusal:
           type: string
           enum: [policy_refusal]

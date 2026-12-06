@@ -67,6 +67,11 @@ func (s *Service) RecordWorkerTurn(ctx context.Context, dispatchID string, t Wor
 		Tokens: agyTokens(t.Usage), Duration: t.Duration, Source: UsageSourceWorker, CreatedAt: at,
 	}
 	s.priceWithKind(ctx, &u, t.ProviderKind)
+	kind := t.ProviderKind
+	if kind == "" {
+		kind = s.providerKindFor(ctx, nil, u.Provider, u.Model)
+	}
+	u.Effort = usageEffort(kind, "", u.UpstreamModel, u.Model)
 
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
 		ms := u.CreatedAt.UnixMilli()
@@ -76,7 +81,7 @@ func (s *Service) RecordWorkerTurn(ctx context.Context, dispatchID string, t Wor
 			PromptTokens: u.Tokens.Prompt, CompletionTokens: u.Tokens.Completion, CachedTokens: u.Tokens.Cached,
 			ReasoningTokens: u.Tokens.Reasoning, DurationMs: u.Duration.Milliseconds(), AccountID: u.AccountID,
 			CacheWriteTokens: u.Tokens.CacheWrite, CostMicros: nullable(u.CostMicros), PricedModel: u.PricedModel,
-			CreatedAt: ms,
+			Effort: nullableText(u.Effort), CreatedAt: ms,
 		})
 		if err != nil {
 			return fmt.Errorf("recording the worker turn %s: %w", u.ID, err)

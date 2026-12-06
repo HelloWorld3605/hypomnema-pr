@@ -4523,6 +4523,14 @@ export type GatewayUsageGroup = {
    * An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
    */
   runtime?: string;
+  /**
+   * For a model, its base name: an Antigravity effort variant such as gemini-4-neon-high has the base gemini-4-neon (issue #2174); any other model is its own base. The id stays the full upstream id.
+   */
+  base?: string;
+  /**
+   * For a model, the reasoning effort its requests asked for, lower case, else the level a variant's name states; a model has one group for each effort. Absent when the requests gave none.
+   */
+  effort?: string;
   counts: GatewayUsageCounts;
 };
 
@@ -4633,6 +4641,14 @@ export type GatewayRequest = {
    * Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
    */
   moved_on_reason?: string;
+  /**
+   * The base name of the model asked for when it is an Antigravity effort variant, such as gemini-4-neon for gemini-4-neon-high (issue #2174); absent for any other model.
+   */
+  model_base?: string;
+  /**
+   * The reasoning effort the request asked for, lower case, else the level an Antigravity variant's name states (issue #2174); absent when it gave none, and for the requests before it was recorded.
+   */
+  effort?: string;
   /**
    * The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
    */

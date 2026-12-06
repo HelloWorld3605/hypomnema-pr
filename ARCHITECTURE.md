@@ -79,7 +79,7 @@ Read the matching doc before changing code in that area:
 |---|---|
 | Orchestration state machine, SQLite stores, fencing, events, scheduler | [docs/internals/orchestration.md](docs/internals/orchestration.md) |
 | Control plane wiring, auth, vault, service proxy, browser egress, doctor | [docs/internals/controlplane.md](docs/internals/controlplane.md) |
-| Model gateway, virtual keys, subscription adapters, cooling, pricing, Usage page | [docs/internals/model-gateway.md](docs/internals/model-gateway.md) |
+| Model gateway, virtual keys, subscription adapters, cooling, pricing, [Usage page & effort](docs/internals/model-gateway.md#usage-ledger-and-pricing) | [docs/internals/model-gateway.md](docs/internals/model-gateway.md) |
 | Node daemon, shim survival, cgroup v2 memory ceiling, disk & worktree policy | [docs/internals/node-and-disk.md](docs/internals/node-and-disk.md) |
 | Coordinator (`pi`), Channels (Lark, WhatsApp), linked messaging, Inbox, Routines, media | [docs/internals/messaging-and-bots.md](docs/internals/messaging-and-bots.md) |
 | Web SPA, OpenAPI codegen, shadcn/lint boundaries, Orca plugin | [docs/internals/web-client.md](docs/internals/web-client.md) |

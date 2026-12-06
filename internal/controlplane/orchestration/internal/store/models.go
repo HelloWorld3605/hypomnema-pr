@@ -774,6 +774,7 @@ type GatewayUsage struct {
 	Refusal            string
 	MovedOnReason      string
 	Source             string
+	Effort             sql.NullString
 }
 
 type GatewayUsageDaily struct {
@@ -783,6 +784,7 @@ type GatewayUsageDaily struct {
 	Provider              string
 	UpstreamModel         string
 	AccountID             string
+	Effort                string
 	Requests              int64
 	Ok                    int64
 	Failed                int64

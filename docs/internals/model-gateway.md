@@ -56,3 +56,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   from `AddChatKeyUnder`, not the chat ID), aging out with the 31-day retention window.
 - **Generated price book (`modelgateway/prices`).** Model pricing, context windows, output limits, and capabilities come
   from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables.
+- **Effort of a request (issue #2174).** `gateway_usage.effort` (nullable, no backfill) and `gateway_usage_daily.effort`
+  (empty string for rows without one) hold the level an Antigravity variant's name states (which wins over any body
+  field; `prices.AntigravityVariant`, shared with role routing, strips any `provider/` prefix and matches `-low`,
+  `-medium`, `-high` or `-xhigh` for `antigravity_subscription`), else the effort the request body asked for
+  (`reasoning_effort`, `reasoning.effort`, `output_config.effort`; `effort.go`). Rows keep the full upstream id. The
+  Usage page groups the model breakdown by base model (`base`, `effort` on each by-model group, one group per model and
+  effort in every period including 90d/12m), expands to the per-effort split, and shows a dash for no effort; filters
+  still take the full id.

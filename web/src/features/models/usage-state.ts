@@ -4,6 +4,7 @@ import type {
   GatewayTaskUsage,
   GatewayUsage,
   GatewayUsageCounts,
+  GatewayUsageGroup,
   WorkUsage,
 } from "@/api/generated/types.gen"
 
@@ -293,6 +294,59 @@ export function workUsage(u: WorkUsage | undefined): string | undefined {
   }
 
   return parts.length > 0 ? parts.join(" · ") : undefined
+}
+
+// effortLabel says an effort as a word: "Low", "Xhigh"; a dash when there is none (issue #2174).
+export function effortLabel(effort: string | undefined): string {
+  if (!effort) return "—"
+  return effort.charAt(0).toUpperCase() + effort.slice(1)
+}
+
+// A ModelRow is the usage of one base model (issue #2174): the requests of every id and effort it was asked for
+// under, with the parts a row expands to. An Antigravity variant such as gemini-4-neon-high joins its base
+// gemini-4-neon; the parts keep their full ids, which the filters take.
+export type ModelRow = {
+  base: string
+  counts: GatewayUsageCounts
+  // The efforts of its parts in the order they came, without a repeat; "" stands for none.
+  efforts: string[]
+  parts: GatewayUsageGroup[]
+}
+
+// modelRows groups the usage by model under the base the server names (a model without one is its own base), the
+// most used first as the server sends them.
+export function modelRows(groups: GatewayUsageGroup[]): ModelRow[] {
+  const rows = new Map<string, ModelRow>()
+  for (const g of groups) {
+    const base = g.base || g.id
+    const row = rows.get(base)
+    if (!row) {
+      rows.set(base, {
+        base,
+        counts: { ...g.counts },
+        efforts: [g.effort ?? ""],
+        parts: [g],
+      })
+      continue
+    }
+    row.counts = addCounts(row.counts, g.counts)
+    if (!row.efforts.includes(g.effort ?? "")) row.efforts.push(g.effort ?? "")
+    row.parts.push(g)
+  }
+  return [...rows.values()]
+}
+
+// effortsOf says a row's efforts: the one it has, a list of them, or a dash.
+export function effortsOf(row: ModelRow): string {
+  return row.efforts.map((e) => effortLabel(e || undefined)).join(", ")
+}
+
+function addCounts(a: GatewayUsageCounts, b: GatewayUsageCounts): GatewayUsageCounts {
+  const out = { ...a }
+  for (const key of Object.keys(b) as (keyof GatewayUsageCounts)[]) {
+    out[key] = (out[key] ?? 0) + b[key]
+  }
+  return out
 }
 
 // taskCost formats a By Task row's aggregated cost, matching cost() for GatewayUsageCounts.
