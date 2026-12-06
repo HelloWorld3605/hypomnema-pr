@@ -240,9 +240,13 @@ func TestABotsMainChatPointer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, first.ID, mainChatOf(t, w.s, DefaultBotID), "a chat of Lark's kind is no main chat")
 
-	fresh, err := w.s.StartMainChat(ctx, "", "", "a new topic", ChatModel{})
+	fresh, err := w.s.CreateChatWithID(ctx, "", "", "a new topic", ChatModel{})
 	require.NoError(t, err)
-	assert.Equal(t, fresh.ID, mainChatOf(t, w.s, DefaultBotID), "New chat moves the main chat")
+	assert.Equal(t, first.ID, mainChatOf(t, w.s, DefaultBotID), "New chat leaves the main chat unchanged")
+
+	_, err = w.s.SetMainChat(ctx, DefaultBotID, fresh.ID)
+	require.NoError(t, err)
+	assert.Equal(t, fresh.ID, mainChatOf(t, w.s, DefaultBotID), "SetMainChat moves the main chat")
 
 	kept, err := w.s.ListChatMessages(ctx, first.ID, 0, 0)
 	require.NoError(t, err)

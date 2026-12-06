@@ -1,13 +1,6 @@
 import { useNavigate } from "@tanstack/react-router"
 import { useState } from "react"
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { AvatarName } from "@/components/agent-avatar"
 import { pickedBotOf } from "@/features/bots/bots-state"
 import { useBotNames, useBots } from "@/features/bots/use-bots"
@@ -48,15 +41,13 @@ export function ChatScreen({ chatId, bot }: { chatId?: string; bot?: string }) {
 
 function NewChat({ initialBot }: { initialBot?: string }) {
   const navigate = useNavigate()
-  // The Bot the new chat talks with. With one Bot there is nothing to choose and the server takes the first.
-  // The page's draft (issue #433) keeps the chat's id it chose and the Bot picked, whose folder holds its files.
+  // A Bot-scoped New chat (issue #2156): the Bot comes from the row, menu or page that opened it.
+  // The page's draft (issue #433) keeps the chat's id it chose and its Bot, whose folder holds its files.
   const [saved] = useState(() => readDraft(newChatDraft))
   const listed = useBots().data
   const botName = useBotNames()
-  const bots = listed ?? []
-  const [picked, setPicked] = useState(initialBot ?? saved.bot ?? "")
-  const choice = bots.length > 1
-  // Until the Bots are read, the one picked stands, so that the files of the draft do not move meanwhile.
+  const picked = initialBot ?? saved.bot ?? ""
+  // Until the Bots are read, the one named stands, so that the files of the draft do not move meanwhile.
   const bot = pickedBotOf(listed, picked)
   const [chatId] = useState(() => saved.chat ?? newChatId())
   const attachments = useAttachments(chatId, bot, { files: saved.files, bot: saved.bot ?? bot })
@@ -84,23 +75,9 @@ function NewChat({ initialBot }: { initialBot?: string }) {
             <h1 className="w-full text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
               What should be built?
             </h1>
-            {choice && (
+            {bot && (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                Chat with
-                <Select value={bot} onValueChange={(value) => value && setPicked(value)}>
-                  <SelectTrigger aria-label="Bot" size="sm">
-                    <SelectValue>
-                      {(value: string) => <AvatarName name={botName(value)} />}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {bots.map((b) => (
-                      <SelectItem key={b.id} value={b.id}>
-                        <AvatarName name={b.name} />
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                Chat with <AvatarName name={botName(bot)} />
               </div>
             )}
             <Composer

@@ -43,15 +43,20 @@ export function BotChats({ bot }: { bot: Bot }) {
         </h3>
         <span className="text-xs text-muted-foreground tabular-nums">{others.length}</span>
       </div>
-      {bot.main_chat && (
-        <Link
-          to="/chats/$chatId"
-          params={{ chatId: bot.main_chat }}
-          className="self-start text-xs text-link hover:underline"
-        >
-          Open the main chat
+      <div className="flex flex-wrap items-center gap-3">
+        {bot.main_chat && (
+          <Link
+            to="/chats/$chatId"
+            params={{ chatId: bot.main_chat }}
+            className="text-xs text-link hover:underline"
+          >
+            Open the main chat
+          </Link>
+        )}
+        <Link to="/" search={{ bot: bot.id }} className="text-xs text-link hover:underline">
+          New chat
         </Link>
-      )}
+      </div>
       {chats.error ? (
         <p role="alert" className="rounded-lg bg-failed-soft p-3 text-xs text-failed">
           The chats could not be read.

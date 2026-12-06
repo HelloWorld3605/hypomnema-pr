@@ -231,7 +231,7 @@ function Reply({
 function Notice({ message }: { message: ChatMessage }) {
   const danger = failed(message)
   const wake = message.kind === "wake"
-  const [label, detail] = splitNotice(humanizeSystemNotice(message.text))
+  const [label, detail] = splitNotice(message.display_text || humanizeSystemNotice(message.text))
   const Icon = danger ? CircleAlert : Info
 
   return (

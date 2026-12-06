@@ -260,10 +260,9 @@ test("the owner opens the browser beside a chat, takes control, and uses the pag
   await expect(paneTab(page, "health page")).toHaveAttribute("title", "Chat with Atlas")
   await expect(page.getByRole("banner")).toHaveCount(0)
 
-  // Only this chat's tabs are offered, its Bot's and its worker's.
+  // Only this chat's tabs are offered, its Bot's and its worker's (no general New chat, issue #2156).
   await page.getByRole("button", { name: "Open new" }).click()
   await expect(page.getByRole("menuitem")).toHaveText([
-    "New chat",
     "My browser",
     "Example Domainworker",
     "Maps searchAtlas",
@@ -495,15 +494,14 @@ test("taking control of the owner's tab leaves the Bot's tab to the Bot", async 
   await shot(page, "pane-browser-owner-tab-bot-held")
 })
 
-// A control plane with no browser offers none: "+" has only a new chat.
+// A control plane with no browser (and no phone) hides "+" since there is nothing to open (issue #2156).
 test("a control plane with no browser offers no browser", async ({ page }) => {
   await fakeServer(page, { noBrowser: true })
   await page.goto("/chats/cht_1")
 
   await expect(page.getByText("add a health page")).toBeVisible()
   await expect(page.getByRole("tab")).toHaveCount(1)
-  await page.getByRole("button", { name: "Open new" }).click()
-  await expect(page.getByRole("menuitem")).toHaveText(["New chat"])
+  await expect(page.getByRole("button", { name: "Open new" })).toHaveCount(0)
 })
 
 // While the owner holds a tab the sidebar says so, on every page.

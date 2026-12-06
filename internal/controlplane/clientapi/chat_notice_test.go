@@ -61,6 +61,28 @@ func TestShownChatMessageHumanizesSystemNotices(t *testing.T) {
 			want: "1 run moved here from the previous main chat",
 		},
 		{
+			name: "display_text is preferred over legacy humanization for new main chat",
+			msg: orchestration.ChatMessage{
+				Role: orchestration.ChatSystem,
+				Kind: orchestration.ChatWake,
+				Text: "Runs run_01abc, run_02def moved here from chat cht_old11 when this chat became the Bot's " +
+					"main chat; this chat coordinates them now and their events wake it.",
+				DisplayText: "2 Runs moved to this chat",
+			},
+			want: "2 Runs moved to this chat",
+		},
+		{
+			name: "display_text is preferred over legacy humanization for former main chat",
+			msg: orchestration.ChatMessage{
+				Role: orchestration.ChatSystem,
+				Kind: orchestration.ChatWake,
+				Text: "Runs run_01abc, run_02def moved to chat cht_main99, " +
+					"the Bot's main chat now; their events wake that chat.",
+				DisplayText: "2 Runs moved to the main chat",
+			},
+			want: "2 Runs moved to the main chat",
+		},
+		{
 			name: "routed run notice on sender chat",
 			msg: orchestration.ChatMessage{
 				Role: orchestration.ChatSystem,

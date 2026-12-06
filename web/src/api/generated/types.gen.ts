@@ -6973,6 +6973,10 @@ export type ChatMessage = {
   kind?: ChatKind;
   text: string;
   /**
+   * Plain text shown to the owner in the web in place of text when text carries internal ids or instructions for pi (issue #2156); absent when text itself is shown.
+   */
+  display_text?: string;
+  /**
    * A reply's text and thinking, or a tool's result; absent for owner and system messages.
    */
   parts?: Array<ChatPart>;

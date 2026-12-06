@@ -5534,6 +5534,9 @@ type ChatMessage struct {
 	// DeliveredAt When the coordinator got an owner message or a wake-up.
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
 
+	// DisplayText Plain text shown to the owner in the web in place of text when text carries internal ids or instructions for pi (issue #2156); absent when text itself is shown.
+	DisplayText *string `json:"display_text,omitempty"`
+
 	// EventSeq The event a wake-up reports.
 	EventSeq *int64 `json:"event_seq,omitempty"`
 
@@ -14280,7 +14283,7 @@ type ClientInterface interface {
 
 	// CreateChatWithBody Start a chat with the coordinator
 	//
-	// The chat made becomes its Bot's main chat (issue #471): the web's New chat and the CLI's --new. The Bot's former main chat stays as it was, with its id and whatever still runs in it; it is only no longer the one a click on the Bot opens.
+	// Starts a separate chat with a Bot without changing its main chat (issue #2156): a Bot-scoped New chat in the web, `/new` in a chat, and the CLI's `--new` or `/new`. The Bot's main chat and its open Runs stay untouched.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -14289,7 +14292,7 @@ type ClientInterface interface {
 
 	// CreateChat Start a chat with the coordinator
 	//
-	// The chat made becomes its Bot's main chat (issue #471): the web's New chat and the CLI's --new. The Bot's former main chat stays as it was, with its id and whatever still runs in it; it is only no longer the one a click on the Bot opens.
+	// Starts a separate chat with a Bot without changing its main chat (issue #2156): a Bot-scoped New chat in the web, `/new` in a chat, and the CLI's `--new` or `/new`. The Bot's main chat and its open Runs stay untouched.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -19273,7 +19276,7 @@ func (c *Client) ListChats(ctx context.Context, params *ListChatsParams, reqEdit
 
 // CreateChatWithBody Start a chat with the coordinator
 //
-// The chat made becomes its Bot's main chat (issue #471): the web's New chat and the CLI's --new. The Bot's former main chat stays as it was, with its id and whatever still runs in it; it is only no longer the one a click on the Bot opens.
+// Starts a separate chat with a Bot without changing its main chat (issue #2156): a Bot-scoped New chat in the web, `/new` in a chat, and the CLI's `--new` or `/new`. The Bot's main chat and its open Runs stay untouched.
 //
 // Takes any type of body and a specified content type.
 //
@@ -19292,7 +19295,7 @@ func (c *Client) CreateChatWithBody(ctx context.Context, contentType string, bod
 
 // CreateChat Start a chat with the coordinator
 //
-// The chat made becomes its Bot's main chat (issue #471): the web's New chat and the CLI's --new. The Bot's former main chat stays as it was, with its id and whatever still runs in it; it is only no longer the one a click on the Bot opens.
+// Starts a separate chat with a Bot without changing its main chat (issue #2156): a Bot-scoped New chat in the web, `/new` in a chat, and the CLI's `--new` or `/new`. The Bot's main chat and its open Runs stay untouched.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -45311,7 +45314,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateChatWithBodyWithResponse Start a chat with the coordinator
 	//
-	// The chat made becomes its Bot's main chat (issue #471): the web's New chat and the CLI's --new. The Bot's former main chat stays as it was, with its id and whatever still runs in it; it is only no longer the one a click on the Bot opens.
+	// Starts a separate chat with a Bot without changing its main chat (issue #2156): a Bot-scoped New chat in the web, `/new` in a chat, and the CLI's `--new` or `/new`. The Bot's main chat and its open Runs stay untouched.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -45320,7 +45323,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateChatWithResponse Start a chat with the coordinator
 	//
-	// The chat made becomes its Bot's main chat (issue #471): the web's New chat and the CLI's --new. The Bot's former main chat stays as it was, with its id and whatever still runs in it; it is only no longer the one a click on the Bot opens.
+	// Starts a separate chat with a Bot without changing its main chat (issue #2156): a Bot-scoped New chat in the web, `/new` in a chat, and the CLI's `--new` or `/new`. The Bot's main chat and its open Runs stay untouched.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -68432,7 +68435,7 @@ func (c *ClientWithResponses) ListChatsWithResponse(ctx context.Context, params 
 
 // CreateChatWithBodyWithResponse Start a chat with the coordinator
 //
-// The chat made becomes its Bot's main chat (issue #471): the web's New chat and the CLI's --new. The Bot's former main chat stays as it was, with its id and whatever still runs in it; it is only no longer the one a click on the Bot opens.
+// Starts a separate chat with a Bot without changing its main chat (issue #2156): a Bot-scoped New chat in the web, `/new` in a chat, and the CLI's `--new` or `/new`. The Bot's main chat and its open Runs stay untouched.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -68447,7 +68450,7 @@ func (c *ClientWithResponses) CreateChatWithBodyWithResponse(ctx context.Context
 
 // CreateChatWithResponse Start a chat with the coordinator
 //
-// The chat made becomes its Bot's main chat (issue #471): the web's New chat and the CLI's --new. The Bot's former main chat stays as it was, with its id and whatever still runs in it; it is only no longer the one a click on the Bot opens.
+// Starts a separate chat with a Bot without changing its main chat (issue #2156): a Bot-scoped New chat in the web, `/new` in a chat, and the CLI's `--new` or `/new`. The Bot's main chat and its open Runs stay untouched.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

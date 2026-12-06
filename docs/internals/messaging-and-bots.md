@@ -27,6 +27,13 @@ Routines, Inbox workflows, and media/meeting pipelines.
   give the `coordinator` user access to the control plane's DB, `env`, or vault keys.
 - **Live masking.** `secretmask.Masker` redacts agent-read vault values in live streaming frames as well as persisted
   chat messages.
+- **Main chat and Bot-scoped new chats.** Each Bot has one `main_chat` (`bots.main_chat`) opened by a click on the Bot
+  (except when a secondary chat waits on the owner and the main chat does not, in which case the Bot row opens the
+  newest waiting secondary chat) and written to by `POST /chats/main` and `hypomnema chat` (creating one when the Bot
+  has none). `POST /chats` (a Bot's New chat, `hypomnema chat --new`, `/new` in web or CLI) creates a separate chat and
+  never changes `bots.main_chat` or moves open Runs (issue #2156; replacing OpenClaw `/new` per owner 2026-12-05, after
+  OpenMausBot `server/main-thread.ts:24-26` `mainThreadChoice`). Only Set as main chat (`PATCH /bots/{id}` `main_chat`,
+  Bot row menu, `hypomnema chats main <chat>`) changes a Bot's main chat; deleting the main chat clears the pointer.
 
 ## Channels (`internal/controlplane/channels`)
 

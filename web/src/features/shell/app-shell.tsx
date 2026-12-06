@@ -9,7 +9,6 @@ import {
   LayoutGrid,
   LogOut,
   Mic,
-  Plus,
   Repeat2,
   Settings,
   UsersRound,
@@ -36,13 +35,12 @@ import { cn } from "@/lib/utils"
 import { BotList } from "./bot-list"
 import { useChats } from "./chats"
 
-// The app's frame: a full-height teammate-first sidebar with a compact "+" New chat button in the header (Rakazo
-// sidebar-header.tsx:127-142), a prominent Inbox row at the very top with its Needs you count and a working dot
-// while any Bot works (OpenMausBot SidebarInboxRow.tsx:40-51, Sidebar.tsx:1320), the Bots immediately below
-// (bot-list.tsx), and secondary operational places (Team, Routines, Meetings, Studio, Bots) tucked into a
-// collapsible More group above Settings and Sign out (Paperclip CoordinatorSidebar.tsx:40-51,218-231; Rakazo
-// sidebar-footer.tsx:130-260). On a phone the sidebar hides and the header's ≡ opens the same content as a drawer
-// from the left (AppDrawer, issue #604).
+// The app's frame: a full-height teammate-first sidebar with a prominent Inbox row at the very top with its Needs you
+// count and a working dot while any Bot works (OpenMausBot SidebarInboxRow.tsx:40-51, Sidebar.tsx:1320), the Bots
+// immediately below (bot-list.tsx; new chats start from a Bot, issue #2156), and secondary operational places (Team,
+// Routines, Meetings, Studio, Bots) tucked into a collapsible More group above Settings and Sign out (Paperclip
+// CoordinatorSidebar.tsx:40-51,218-231; Rakazo sidebar-footer.tsx:130-260). On a phone the sidebar hides and the
+// header's ≡ opens the same content as a drawer from the left (AppDrawer, issue #604).
 
 // LiveUpdates keeps every page current from the event stream, from the Tasks' cursor, and renders
 // a calm global connection banner only when genuinely offline, auth-failed, or disconnected past
@@ -274,18 +272,11 @@ function SidebarContents({ currentChat, toggle }: { currentChat?: string; toggle
           <HypomnemaIcon className="size-6 shrink-0" />
           <HypomnemaWordmark className="h-[17.5px] w-auto" />
         </Link>
-        <div className="-mr-1.5 flex items-center gap-0.5">
-          <Link
-            to="/"
-            activeOptions={{ exact: true }}
-            aria-label="New chat"
-            title="New chat"
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Plus className="size-4" aria-hidden />
-          </Link>
-          {toggle && <SidebarTrigger aria-label="Hide sidebar" title="Hide sidebar (Ctrl+B)" />}
-        </div>
+        {toggle && (
+          <div className="-mr-1.5 flex items-center gap-0.5">
+            <SidebarTrigger aria-label="Hide sidebar" title="Hide sidebar (Ctrl+B)" />
+          </div>
+        )}
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 px-2">
         <Places />

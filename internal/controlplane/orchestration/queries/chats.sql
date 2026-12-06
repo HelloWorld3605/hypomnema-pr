@@ -109,8 +109,8 @@ WHERE (CAST(@bot AS TEXT) = '' OR chats.bot_id = CAST(@bot AS TEXT))
 ORDER BY chats.updated_at DESC, chats.id;
 
 -- name: SetBotMainChat :exec
--- The chat becomes its Bot's main chat (issue #471): the web's New chat, the CLI's --new, the first message to a
--- Bot that has none, or the owner's Set as main chat (issue #923).
+-- The chat becomes its Bot's main chat: the first message to a Bot that has none (issue #471), or the owner's Set as
+-- main chat (issue #923, #2156).
 UPDATE bots SET main_chat = @chat_id WHERE id = @bot;
 
 -- name: ClearMainChat :exec
@@ -121,12 +121,12 @@ UPDATE bots SET main_chat = NULL WHERE main_chat = CAST(@chat_id AS TEXT);
 UPDATE chats SET updated_at = @now WHERE id = @id;
 
 -- name: InsertRunAdoptionNotice :exec
-INSERT INTO chat_messages (chat_id, role, kind, text, to_coordinator, created_at)
-VALUES (@chat_id, 'system', 'wake', @text, 1, @now);
+INSERT INTO chat_messages (chat_id, role, kind, text, display_text, to_coordinator, created_at)
+VALUES (@chat_id, 'system', 'wake', @text, @display_text, 1, @now);
 
 -- name: InsertChatMessage :one
-INSERT INTO chat_messages (chat_id, role, kind, text, parts, attachments, event_seq, sender_id, sender_name, created_at, via)
-VALUES (@chat_id, @role, @kind, @text, @parts, @attachments, @event_seq, @sender_id, @sender_name, @now, @via)
+INSERT INTO chat_messages (chat_id, role, kind, text, display_text, parts, attachments, event_seq, sender_id, sender_name, created_at, via)
+VALUES (@chat_id, @role, @kind, @text, @display_text, @parts, @attachments, @event_seq, @sender_id, @sender_name, @now, @via)
 RETURNING seq;
 
 -- name: LastTurnInput :one

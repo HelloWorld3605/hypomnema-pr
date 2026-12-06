@@ -43,7 +43,15 @@ func TestANewMainChatTakesTheFormerMainChatsOpenRuns(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, w.undelivered(old.ID), 1, "the former main chat's pi has a wake-up waiting")
 
-	fresh, err := w.s.StartMainChat(ctx, "", "", "a new topic", ChatModel{})
+	fresh, err := w.s.CreateChatWithID(ctx, "", "", "a new topic", ChatModel{})
+	require.NoError(t, err)
+
+	// New chat never moves open Runs (issue #2156).
+	unchanged, err := w.s.GetRun(ctx, moving.ID)
+	require.NoError(t, err)
+	assert.Equal(t, old.ID, unchanged.ChatID, "New chat does not move the main chat's open Runs")
+
+	_, err = w.s.SetMainChat(ctx, DefaultBotID, fresh.ID)
 	require.NoError(t, err)
 
 	moved, err := w.s.GetRun(ctx, moving.ID)
@@ -57,11 +65,13 @@ func TestANewMainChatTakesTheFormerMainChatsOpenRuns(t *testing.T) {
 
 	assert.Empty(t, w.undelivered(old.ID), "the former main chat's pi is not woken for a Run it no longer has")
 	assert.Contains(t, w.lastLine(old.ID), "Run "+moving.ID+" moved to chat "+fresh.ID)
+	assert.Equal(t, "1 Run moved to the main chat", w.lastDisplayLine(old.ID))
 
 	notice := w.undelivered(fresh.ID)
 	require.Len(t, notice, 1)
 	assert.Contains(t, notice[0].Text, "Run "+moving.ID+" moved here from chat "+old.ID)
 	assert.Contains(t, notice[0].Text, "hypomnema runs show")
+	assert.Equal(t, "1 Run moved to this chat", notice[0].DisplayText)
 
 	require.NoError(t, w.s.CancelTask(ctx, movingTasks[1].ID))
 	require.NoError(t, w.s.CancelTask(ctx, stayingTasks[0].ID))
@@ -108,6 +118,16 @@ func (w *world) lastLine(chatID string) string {
 	require.NotEmpty(w.t, msgs)
 
 	return msgs[len(msgs)-1].Text
+}
+
+func (w *world) lastDisplayLine(chatID string) string {
+	w.t.Helper()
+
+	msgs, err := w.s.ListChatMessages(w.t.Context(), chatID, 0, 0)
+	require.NoError(w.t, err)
+	require.NotEmpty(w.t, msgs)
+
+	return msgs[len(msgs)-1].DisplayText
 }
 
 // Scenario: issue #1169, the Runs left open on a Bot's former main chat before the fix. The migration moves them to

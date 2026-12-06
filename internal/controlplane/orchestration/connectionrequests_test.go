@@ -327,7 +327,9 @@ func TestAlwaysGrantsNothingWhenTheAskNoLongerHolds(t *testing.T) {
 			require.NoError(t, err)
 		}, "every connection already"},
 		{"main chat moved", func(t *testing.T, w requestWorld) {
-			_, err := w.s.StartMainChat(t.Context(), "", w.bot.ID, "", ChatModel{})
+			next, err := w.s.CreateChatWithID(t.Context(), "", w.bot.ID, "", ChatModel{})
+			require.NoError(t, err)
+			_, err = w.s.SetMainChat(t.Context(), w.bot.ID, next.ID)
 			require.NoError(t, err)
 		}, "no longer the bot's main chat"},
 	} {
@@ -419,7 +421,9 @@ func TestAChatARequestWaitsInIsListed(t *testing.T) {
 	asked := w.request(t, "google:team")
 
 	// The main chat moves: the request's chat is an older one now.
-	_, err := w.s.StartMainChat(ctx, "", w.bot.ID, "", ChatModel{})
+	next, err := w.s.CreateChatWithID(ctx, "", w.bot.ID, "", ChatModel{})
+	require.NoError(t, err)
+	_, err = w.s.SetMainChat(ctx, w.bot.ID, next.ID)
 	require.NoError(t, err)
 
 	for range 3 {

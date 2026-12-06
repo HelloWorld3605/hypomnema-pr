@@ -19,11 +19,10 @@ import type { ChatChoice } from "./chat-model-state"
 // The New chat page and a pane's new chat tab start a chat alike, with the model and effort chosen there (issue
 // #369); what is not chosen is the Bot's.
 //
-// The chat made becomes its Bot's main chat (issue #471). To a Bot that has one, this is New chat: a new chat, and
-// the former main chat stays as it was. To a Bot with none, the first message asks for the Bot's main chat with the
-// page's id (POST /chats/main), so that a main chat the CLI made meanwhile takes it instead of a second chat; the
-// main chat keeps its own model, and files put under the page's id cannot go to it: the page says so and nothing is
-// sent.
+// To a Bot that has a main chat, New chat makes a separate chat (POST /chats) without changing the main chat (issue
+// #2156). To a Bot with no main chat, the first message asks for the Bot's main chat with the page's id (POST
+// /chats/main), so that a main chat the CLI made meanwhile takes it instead of a second chat; the main chat keeps its
+// own model, and files put under the page's id cannot go to it: the page says so and nothing is sent.
 //
 // Which of the two it is, the page reads in the Bots (issue #1055): a message sent before they are read waits for
 // them (ready), still in the box and the draft, since nothing was asked of the server yet; a reload keeps it, and a

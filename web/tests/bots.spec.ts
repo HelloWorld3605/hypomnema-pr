@@ -902,16 +902,16 @@ test("a Bot with a memory is removed with its chats", async ({ page }) => {
   expect(calls.map((c) => c.call)).toEqual(["DELETE /bots/trial", "DELETE /bots/trial"])
 })
 
-// Scenario: there are two Bots. The start screen offers them, the first chosen; the owner picks the other, and
-// the chat is made with it and names it in its header.
-test("a new chat is started with the Bot the owner picks", async ({ page }) => {
+// Scenario (issue #2156): a new chat starts scoped to a Bot (/?bot=<id>) with no Bot picker dropdown; the chat is
+// made with that Bot and names it in its header.
+test("a new chat is started with the Bot named in the URL", async ({ page }) => {
   const calls = await fakeServer(page, [coordinator, bot("researcher")])
-  await page.goto("/")
+  await page.goto("/?bot=researcher")
 
-  await expect(page.getByLabel("Bot", { exact: true })).toContainText("coordinator")
+  await expect(page.getByLabel("Bot", { exact: true })).toHaveCount(0)
+  await expect(page.getByText("Chat with researcher")).toBeVisible()
   expect(await fits(page)).toBe(true)
   await shot(page, "chat-pick-bot")
-  await choose(page, page.getByLabel("Bot", { exact: true }), "researcher")
   await page.getByRole("textbox", { name: "Message" }).fill("what changed in pi this week?")
   await page.keyboard.press("Enter")
 
@@ -931,11 +931,10 @@ test("a new chat is started with the Bot the owner picks", async ({ page }) => {
   })
 })
 
-// Scenario: there is one Bot. Nothing is offered, and the chat is made without naming a Bot: the server takes
-// the first.
-test("with one Bot the start screen offers no choice", async ({ page }) => {
+// Scenario (issue #2156): with one Bot, /?bot=coordinator offers no Bot picker and makes a new chat with coordinator.
+test("with one Bot the Bot-scoped start screen offers no choice", async ({ page }) => {
   const calls = await fakeServer(page)
-  await page.goto("/")
+  await page.goto("/?bot=coordinator")
 
   await page.getByRole("textbox", { name: "Message" }).fill("add a health page")
   await expect(page.getByLabel("Bot", { exact: true })).toHaveCount(0)

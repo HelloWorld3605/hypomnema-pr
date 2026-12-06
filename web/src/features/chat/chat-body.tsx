@@ -140,8 +140,8 @@ export function ChatBody({
     }
   }
 
-  // /new starts a new chat with the chat's Bot, which becomes its main chat, and opens it (issue #471), as Lark's
-  // /new and `hypomnema chat /new`: the message is not sent, and this chat stays as it is.
+  // /new starts a separate chat with the chat's Bot without changing its main chat, and opens it (issue #2156):
+  // the message is not sent, and this chat and the Bot's main chat stay as they are.
   async function startNew() {
     // The composer can submit before the chat has loaded (issue #1208).
     const source = chat.data ?? (await getChat({ path: { chat_id: chatId } })).data

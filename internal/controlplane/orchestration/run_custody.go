@@ -357,22 +357,25 @@ func moveMainRunsTx(ctx context.Context, q *store.Queries, now int64, from, to s
 	slices.Sort(moved)
 
 	runs := "Run " + moved[0]
+	count := "1 Run"
 	if len(moved) > 1 {
 		runs = "Runs " + strings.Join(moved, ", ")
+		count = fmt.Sprintf("%d Runs", len(moved))
 	}
 
 	text := fmt.Sprintf("%s moved here from chat %s when this chat became the Bot's main chat; this chat coordinates "+
 		"them now and their events wake it. Read each one's current Tasks, unanswered questions and review evidence "+
 		"before acting: hypomnema runs show <run> --json", runs, from)
 	if err := q.InsertRunAdoptionNotice(ctx, store.InsertRunAdoptionNoticeParams{
-		ChatID: to, Text: text, Now: now,
+		ChatID: to, Text: text, DisplayText: nullString(count + " moved to this chat"), Now: now,
 	}); err != nil {
 		return err
 	}
 
 	if _, err := q.InsertChatMessage(ctx, store.InsertChatMessageParams{
 		ChatID: from, Role: string(ChatSystem), Kind: string(ChatWake), Now: now,
-		Text: fmt.Sprintf("%s moved to chat %s, the Bot's main chat now; their events wake that chat.", runs, to),
+		Text:        fmt.Sprintf("%s moved to chat %s, the Bot's main chat now; their events wake that chat.", runs, to),
+		DisplayText: nullString(count + " moved to the main chat"),
 	}); err != nil {
 		return err
 	}

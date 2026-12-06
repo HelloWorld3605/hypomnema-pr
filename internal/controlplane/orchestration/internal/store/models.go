@@ -391,6 +391,7 @@ type ChatMessage struct {
 	WakeTodo      sql.NullString
 	Via           sql.NullString
 	Kind          string
+	DisplayText   sql.NullString
 }
 
 type ChatMessagesFt struct {
