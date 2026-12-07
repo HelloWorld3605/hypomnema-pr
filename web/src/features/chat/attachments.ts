@@ -375,6 +375,8 @@ export function useAttachments(
   const [problem, setProblem] = useState<string | null>(null)
 
   return {
+    chat,
+    bot,
     draft,
     items,
     problem,
